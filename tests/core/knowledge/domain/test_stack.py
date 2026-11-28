@@ -377,6 +377,27 @@ def test_a_stacking_that_is_not_a_bool_is_an_error_never_read_as_a_no(value):
         stack.stacking(declared, "stack.yaml")
 
 
+# -- `merge_disjoint`: the opt-in to rely on a pull request's green checks (GH-1228) ------
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_merge_disjoint_reads_a_declared_bool_as_it_is(value):
+    assert stack.merge_disjoint({"checks": {"tests": "pytest"}, "merge_disjoint": value}, "x") is (
+        value
+    )
+
+
+def test_a_product_that_does_not_declare_merge_disjoint_keeps_the_merge_of_today():
+    assert stack.merge_disjoint({"checks": {"tests": "pytest"}}, "x") is False
+
+
+@pytest.mark.parametrize("value", ["true", 1, None])
+def test_a_merge_disjoint_that_is_not_a_bool_is_an_error_never_read_as_a_no(value):
+    declared = {"checks": {"tests": "pytest"}, "merge_disjoint": value}
+    with pytest.raises(ValueError, match=r"stack.yaml: expected `merge_disjoint`.*true or false"):
+        stack.merge_disjoint(declared, "stack.yaml")
+
+
 # -- `adr_naming`: how the product names its ADRs (GH-611) --------------------------------
 
 
