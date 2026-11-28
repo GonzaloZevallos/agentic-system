@@ -2737,3 +2737,12 @@ candidates:
   - finding
   - return
   added_at: '2026-11-28T19:06:25.758+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When your change alters behaviour that a docs page or glossary describes, grep the docs for the old wording and update them in the same change, or flag in your return that the plan left them unplaced.
+  confidence: medium
+  seen_in:
+  - GH-1216
+  sources:
+  - finding
+  added_at: '2026-11-28T20:52:40.973+00:00'
