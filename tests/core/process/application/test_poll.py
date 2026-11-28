@@ -1699,15 +1699,16 @@ def test_a_comment_failing_with_any_other_value_error_still_escapes():
 
 
 class _ReadsStall(MemoryTracker):
-    """The first `queue()` read of a round is the GH-348 sweep's; the second is the round's
-    documents (GH-627), read before the registry's lock is taken. The stall this scenario is
-    about is that second one."""
+    """The first queue read of a round is the GH-348 sweep's (`queue()`, which reads
+    `queue_entries`); the second is the round's documents (GH-627, `queue_entries` since
+    GH-1212), read before the registry's lock is taken. The stall this scenario is about is
+    that second one."""
 
     def __init__(self):
         super().__init__()
         self.queue_reads = 0
 
-    def queue(self):
+    def queue_entries(self):
         self.queue_reads += 1
         if self.queue_reads == 1:
             return []

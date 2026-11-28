@@ -98,6 +98,7 @@ from .core.process.application.notify import NotifyCarry
 from .core.process.application.ports import (
     GhCallLog,
     Heartbeats,
+    IssueComment,
     LabelTimeline,
     Launcher,
     LockHeld,
@@ -171,6 +172,7 @@ from .core.process.domain.task import (
     TrackerFailureRecord,
 )
 from .core.process.domain.terminal_states import TerminalMemo
+from .core.process.domain.thread_memo import ThreadMemo
 from .core.process.domain.tracker_refs import issue_number
 from .shared import stage0 as stage0_paths
 from .shared.configuration import (
@@ -1836,6 +1838,7 @@ async def _poll(
         sweep_carry = SweepCarry()  # GH-824: the sweep's memory lives as long as this loop
         notify_carry = NotifyCarry()  # GH-1205: what the notifier said and read, per process
         terminal_memo = TerminalMemo()  # GH-992: determinate blocker closures, per process
+        thread_memo: ThreadMemo[IssueComment] = ThreadMemo()  # GH-1212: ready-task threads
         release_carry = FormatReleaseCarry()  # GH-1020: what was said and spent, per process
         try:
             while True:
@@ -1867,6 +1870,7 @@ async def _poll(
                             notify_carry=notify_carry,
                             format_release_carry=release_carry,
                             terminal_memo=terminal_memo,
+                            thread_memo=thread_memo,
                         ):
                             print(line, flush=True)
                     except TrackerCallFailed as exc:  # a stalled `gh` ends this round

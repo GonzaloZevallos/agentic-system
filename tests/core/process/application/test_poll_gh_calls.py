@@ -8,6 +8,7 @@ fewer `gh` calls, this test is where the number moves and the reviewer sees it."
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
@@ -19,9 +20,15 @@ from agentic.core.process.adapters.github.gh_call_log import InProcessGhCallLog
 from agentic.core.process.adapters.github.inbox import GhInbox
 from agentic.core.process.adapters.github.tracker import GhTracker
 from agentic.core.process.application import poll
+from agentic.core.process.application.ports import IssueComment
+from agentic.core.process.domain import rules
 from agentic.core.process.domain.gh_calls import GH_CALL_KINDS, GhCallKind, kind_of
 from agentic.core.process.domain.terminal_states import OpenView, TerminalMemo, served
+from agentic.core.process.domain.thread_memo import ThreadMemo
 from agentic.shared.configuration import Configuration
+from tests.core.process.application.test_poll import _cfg
+from tests.core.process.application.test_poll import _round as _poll_round
+from tests.core.process.application.test_poll_merge import _ports as _merge_ports
 from tests.fakes import FakeLauncher, MemoryRunRegistry, memory_ports
 
 # The `--json` fields that are connections of their own in GitHub's GraphQL schema.
@@ -328,3 +335,135 @@ def test_a_closure_kept_by_a_good_round_is_not_served_on_a_round_with_a_failed_l
 
     # Round 1 reads it once (the second candidate is served); round 2 reads it for each.
     assert totals.reads_of(CLOSED_BLOCKER) == 1 + len(CANDIDATES)
+
+
+# --- GH-1212: the thread memo of ready tasks ---------------------------------------------------
+# Seam: `poll.run_once` over in-memory ports with a counting tracker. With `refused` the decision
+# is forced to a refusal the poller notes, so the merge-decision read and the refusal-note read
+# both run on the one task.
+
+OLD_STAMP = "2026-11-20T00:00:00Z"
+ROUND_AT = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
+
+
+class Thread:
+    """One ready task, #5, its tracker counting every thread read."""
+
+    def __init__(self, monkeypatch, stamp: str = OLD_STAMP, refused: bool = False) -> None:
+        self.ports = _merge_ports(5)
+        self.ports.tracker._queue = [5]
+        self.ports.tracker.queue_updated[5] = stamp
+        self.ports.inbox.issues["5"] = {"id": "GH-5", "title": "t", "description": "no blockers"}
+        self.reads = 0
+        self.fail_reads = 0  # the next reads that fail
+        original = self.ports.tracker.timestamped_comments
+
+        def reading(task_id: str) -> list[IssueComment]:
+            self.reads += 1
+            if self.fail_reads:
+                self.fail_reads -= 1
+                raise ValueError("gh issue view failed: scripted")
+            return original(task_id)
+
+        setattr(self.ports.tracker, "timestamped_comments", reading)  # count at the call
+        if refused:
+            assess = poll.assess_merge
+
+            def assessed(*args, **kwargs):
+                result = assess(*args, **kwargs)
+                return dataclasses.replace(
+                    result, decision=rules.MergeDecision("refuse", "criteria_unreadable")
+                )
+
+            monkeypatch.setattr(poll, "assess_merge", assessed)
+
+    def cycle(self, tmp_path, memo: ThreadMemo[IssueComment] | None) -> tuple[list[str], int]:
+        before = self.reads
+        lines = _poll_round(
+            _cfg(tmp_path),
+            self.ports,
+            MemoryRunRegistry(),
+            FakeLauncher(),
+            ROUND_AT,
+            thread_memo=memo,
+        )
+        return lines, self.reads - before
+
+
+def test_an_unchanged_stamp_reads_the_thread_once_across_cycles_and_both_readers(
+    tmp_path, monkeypatch
+) -> None:
+    thread = Thread(monkeypatch, refused=True)
+    memo: ThreadMemo[IssueComment] = ThreadMemo()
+
+    first, first_reads = thread.cycle(tmp_path, memo)
+    assert any("refusal noted" in line for line in first)  # the note reader ran too
+    _, second_reads = thread.cycle(tmp_path, memo)
+    _, third_reads = thread.cycle(tmp_path, memo)
+
+    assert (first_reads, second_reads, third_reads) == (1, 0, 0)
+
+
+def test_a_changed_stamp_reads_the_thread_once_more(tmp_path, monkeypatch) -> None:
+    thread = Thread(monkeypatch, refused=True)
+    memo: ThreadMemo[IssueComment] = ThreadMemo()
+    thread.cycle(tmp_path, memo)
+    thread.cycle(tmp_path, memo)
+
+    thread.ports.tracker.queue_updated[5] = "2026-11-21T00:00:00Z"
+    _, changed_reads = thread.cycle(tmp_path, memo)
+    _, after_reads = thread.cycle(tmp_path, memo)
+
+    assert (changed_reads, after_reads) == (1, 0)
+
+
+def test_a_failed_read_on_cycle_one_is_read_again_on_cycle_two(tmp_path, monkeypatch) -> None:
+    thread = Thread(monkeypatch)
+    thread.fail_reads = 1
+    memo: ThreadMemo[IssueComment] = ThreadMemo()
+
+    _, first_reads = thread.cycle(tmp_path, memo)
+    _, second_reads = thread.cycle(tmp_path, memo)
+    _, third_reads = thread.cycle(tmp_path, memo)
+
+    assert (first_reads, second_reads, third_reads) == (1, 1, 0)
+
+
+def test_a_stamp_too_recent_to_trust_is_read_every_cycle(tmp_path, monkeypatch) -> None:
+    thread = Thread(monkeypatch, stamp="2026-11-27T11:59:30Z")
+    memo: ThreadMemo[IssueComment] = ThreadMemo()
+
+    _, first_reads = thread.cycle(tmp_path, memo)
+    _, second_reads = thread.cycle(tmp_path, memo)
+
+    assert (first_reads, second_reads) == (1, 1)
+
+
+def test_without_a_memo_every_cycle_reads_as_before(tmp_path, monkeypatch) -> None:
+    thread = Thread(monkeypatch, refused=True)
+
+    _, first_reads = thread.cycle(tmp_path, None)
+    _, second_reads = thread.cycle(tmp_path, None)
+
+    # Round 1: the merge read and the refusal-note read; round 2: the note is recorded, so only
+    # the merge read.
+    assert (first_reads, second_reads) == (2, 1)
+
+
+def test_a_served_cycle_decides_like_a_live_one_and_a_new_decision_follows_a_new_stamp(
+    tmp_path, monkeypatch
+) -> None:
+    thread = Thread(monkeypatch)
+    memo: ThreadMemo[IssueComment] = ThreadMemo()
+
+    first, _ = thread.cycle(tmp_path, memo)
+    second, second_reads = thread.cycle(tmp_path, memo)
+    assert second == first and second_reads == 0
+
+    thread.ports.tracker.timestamped["GH-5"] = [
+        IssueComment("Escalated: a question for the owner", "2026-11-21T00:00:00Z")
+    ]
+    thread.ports.tracker.queue_updated[5] = "2026-11-21T00:00:01Z"
+    held, held_reads = thread.cycle(tmp_path, memo)
+
+    assert held_reads == 1 and held != first
