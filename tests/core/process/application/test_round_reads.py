@@ -2,11 +2,34 @@
 
 from __future__ import annotations
 
+import functools
+from datetime import UTC, datetime
+
 import pytest
 
-from agentic.core.process.application.ports import IssueState, TrackerRateLimited
+from agentic.core.process.application import poll
+from agentic.core.process.application.ports import IssueState, TrackerRateLimited, Upstream
 from agentic.core.process.application.round_reads import RoundReads
-from tests.fakes import MemoryTracker
+from agentic.core.process.domain import rules
+from agentic.shared.configuration import Configuration
+from tests.core.process.application import test_poll_stack_hold as stack_hold
+from tests.core.process.application.test_poll import (
+    _cfg,
+    _Locks,
+    _round,
+    _seed_body,
+)
+from tests.core.process.application.test_poll_merge import _ports as merge_ports
+from tests.core.process.application.test_poll_stacked_parent import (
+    CHILD as STACKED_CHILD,
+)
+from tests.core.process.application.test_poll_stacked_parent import (
+    PARENT as STACKED_PARENT,
+)
+from tests.core.process.application.test_poll_stacked_parent import (
+    _ports as stacked_ports,
+)
+from tests.fakes import FakeLauncher, MemoryRunRegistry, MemoryTracker
 
 OPEN = IssueState("OPEN", "", (), None)
 
@@ -92,3 +115,190 @@ def test_an_exception_outside_the_cached_tuple_propagates_and_is_not_cached():
 
 def test_a_number_never_read_has_not_failed():
     assert not RoundReads(_Script({})).failed(3)
+
+
+# --- through the gatherers and `run_once` ---
+
+NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
+SHARED = 50
+SHARERS = tuple(range(101, 121))
+CHAIN = (130, 131, 132)  # 130 is blocked by 131, which is blocked by 132: all queued
+ORPHANS = (201, 202, 203)
+
+
+def _scenario():
+    """A queue of: 20 launch candidates sharing one open blocker, a chain of three, a candidate
+    whose only blocker is a Ready stacked parent (switch on), and three orphan-eligible issues
+    that share the same open blocker."""
+    ports = stacked_ports()
+    ports.stack.declared_stacking = True
+    ports.documents.save(
+        {
+            "id": f"GH-{STACKED_PARENT}",
+            "status": "ready_for_review",
+            "subtasks": {"a": {"reviewed_head": "a" * 40}},
+        }
+    )
+    ports.tracker.states[SHARED] = IssueState("OPEN", "", (), None)
+    for number in SHARERS + ORPHANS:
+        ports.tracker.states[number] = IssueState("OPEN", "", (SHARED,), None)
+    ports.tracker.states[130] = IssueState("OPEN", "", (131,), None)
+    ports.tracker.states[131] = IssueState("OPEN", "", (132,), None)
+    ports.tracker.states[132] = IssueState("OPEN", "", (), None)
+    _seed_body(ports, 132)
+    for number in ORPHANS:
+        ports.documents.save({"id": f"GH-{number}", "status": "planned"})
+    ports.tracker._queue = [STACKED_CHILD, *SHARERS, *CHAIN, *ORPHANS]
+    return ports
+
+
+def _passes(ports, reads):
+    cfg = Configuration(product_dir="/p")
+    queued = poll.queue_documents(ports)
+    upstream = functools.cache(lambda: Upstream("origin/master", "b" * 40, None))
+    reports: list[rules.BlockerReport] = []
+    by_issue: dict[int, rules.BlockerReport] = {}
+    blockers_of: dict[int, tuple[int, ...]] = {}
+    hints: dict = {}
+    launches = poll.gather_launches(
+        cfg,
+        ports,
+        MemoryRunRegistry(),
+        upstream,
+        reports,
+        by_issue,
+        queued,
+        None,
+        blockers_of,
+        None,
+        hints,
+        reads=reads,
+    )
+    o_reports: list[rules.BlockerReport] = []
+    o_by_issue: dict[int, rules.BlockerReport] = {}
+    orphans, lines = poll.gather_orphans(
+        cfg,
+        ports,
+        _Locks(),
+        queued,
+        frozenset(),
+        frozenset(),
+        NOW,
+        upstream,
+        o_reports,
+        o_by_issue,
+        reads=reads,
+    )
+    return (launches, reports, by_issue, blockers_of, hints, orphans, lines, o_reports, o_by_issue)
+
+
+def test_the_launch_and_orphan_passes_decide_as_today_and_read_each_number_once():
+    live, with_reader = _scenario(), _scenario()
+
+    today = _passes(live, None)
+    shared = _passes(with_reader, RoundReads(with_reader.tracker))
+
+    assert shared == today
+    assert today[2][STACKED_CHILD] == rules.BlockerReport(stacked_on=STACKED_PARENT)
+    assert today[2][130] == rules.BlockerReport(open=(131,))
+    assert today[2][101] == rules.BlockerReport(open=(SHARED,))
+    assert today[3][130] == (131,) and today[3][131] == (132,)
+    assert max(live.tracker.issue_state_calls.values()) > 1
+    assert set(with_reader.tracker.issue_state_calls.values()) == {1}
+    assert with_reader.tracker.issue_state_calls[SHARED] == 1
+
+
+def _flaky(ports, number, failure):
+    """`number`'s first read raises `failure`; the second would answer open."""
+    answer = ports.tracker.issue_state
+    seen: list[int] = []
+
+    def read(asked):
+        if asked == number and not seen:
+            seen.append(asked)
+            raise failure
+        return answer(asked)
+
+    ports.tracker.issue_state = read
+
+
+def test_a_read_that_failed_once_stays_doubt_for_every_sharer_of_the_round():
+    ports = _scenario()
+    _flaky(ports, SHARED, ValueError("gh failed"))
+
+    _, _, by_issue, _, _, _, _, o_reports, o_by_issue = _passes(ports, RoundReads(ports.tracker))
+
+    unknown = rules.BlockerReport(unknown=(SHARED,))
+    assert {by_issue[n] for n in SHARERS} == {unknown}
+    assert {o_by_issue[n] for n in ORPHANS} == {unknown}
+    control = _scenario()
+    _flaky(control, SHARED, ValueError("gh failed"))
+    live = _passes(control, None)
+    assert {live[2][n] for n in SHARERS} == {unknown, rules.BlockerReport(open=(SHARED,))}
+
+
+def test_a_failed_read_is_never_served_to_needs_human_which_reads_live_and_stores_nothing():
+    ports = merge_ports(5)
+    ports.tracker.states[5] = IssueState("OPEN", "", (), None, ("needs-human",))
+    ports.tracker.states[8] = IssueState("OPEN", "", (5,), None)
+    _flaky(ports, 5, OSError("gh down"))
+    ports.tracker._queue = [8]
+    ports.documents.save({"id": "GH-8", "status": "planned"})
+    reads = RoundReads(ports.tracker)
+    cfg = Configuration(product_dir="/p")
+    upstream = functools.cache(lambda: Upstream("origin/master", "b" * 40, None))
+
+    launched = poll._blocked(cfg, ports, 8, upstream, reads=reads)
+    person = poll._needs_human(ports, 5, reads=reads)
+    orphan = poll._blocked(cfg, ports, 8, upstream, reads=reads)
+
+    assert launched == orphan == rules.BlockerReport(unknown=(5,))
+    assert person is True  # a live read, not the failure that reads as "not a person's"
+    assert reads.failed(5)  # the live read stored nothing: the failure still stands
+    assert poll._needs_human(ports, 5, reads=None) is True
+
+
+def test_needs_human_with_unreadable_labels_is_false_and_a_key_error_still_escapes():
+    ports = merge_ports(5)
+    ports.tracker.states[5] = IssueState("OPEN", "", (), None, None)
+    assert poll._needs_human(ports, 5, reads=RoundReads(ports.tracker)) is False
+
+    ports.tracker.states.pop(5)
+    answer = ports.tracker.issue_state
+
+    def missing(number):
+        raise KeyError(number) if number == 5 else answer(number)
+
+    ports.tracker.issue_state = missing
+    with pytest.raises(KeyError):
+        poll._needs_human(ports, 5, reads=RoundReads(ports.tracker))
+    with pytest.raises(KeyError):
+        poll._needs_human(ports, 5)
+
+
+def _run(ports, tmp_path):
+    return _round(_cfg(tmp_path), ports, MemoryRunRegistry(), FakeLauncher(), NOW)
+
+
+def test_a_blocker_that_is_also_a_landing_member_is_read_once_across_the_whole_round(tmp_path):
+    ports = merge_ports(5)
+    ports.tracker.states[5] = IssueState("OPEN", "", (), None, ())
+    for number in SHARERS + (201,):
+        ports.tracker.states[number] = IssueState("OPEN", "", (5,), None)
+    ports.documents.save({"id": "GH-201", "status": "planned"})
+    ports.tracker._queue = [*SHARERS, 201]
+
+    _run(ports, tmp_path)
+
+    assert ports.tracker.issue_state_calls[5] == 1
+
+
+def test_a_stack_parent_read_by_stack_hold_and_blocking_twenty_issues_is_read_twice(tmp_path):
+    ports = stack_hold._world(stack_hold.CHILD, escalated=False)
+    for number in SHARERS:
+        ports.tracker.states[number] = IssueState("OPEN", "", (stack_hold.PARENT,), None)
+    ports.tracker._queue = [stack_hold.CHILD, *SHARERS]
+
+    _round(_cfg(tmp_path), ports, MemoryRunRegistry(), FakeLauncher(), stack_hold.NOW)
+
+    assert ports.tracker.issue_state_calls[stack_hold.PARENT] == 2
