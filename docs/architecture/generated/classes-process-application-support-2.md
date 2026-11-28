@@ -20,6 +20,8 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__BoardSchema["BoardSchema"]
+    class ports__BoardSchemaRejected["BoardSchemaRejected"]
     class ports__BoardSent["BoardSent"]
     class ports__BoardWritten["BoardWritten"]
     class ports__BranchPullRequest["BranchPullRequest"]
@@ -33,8 +35,6 @@ classDiagram
     class ports__Checkout["Checkout"]
     class ports__CiLogs["CiLogs"]
     class ports__CommandResult["CommandResult"]
-    class ports__Commands["Commands"]
-    class ports__CommitCiReader["CommitCiReader"]
 ```
 
 ## Relaciones con otras páginas
@@ -43,7 +43,6 @@ classDiagram
   - `ports.AttemptFailed` se asocia con `ports.CheckRuns`
 - [application: support (parte 5)](classes-process-application-support-5.md)
   - `ports.Ports` se asocia con `ports.CheckScheduler`
-  - `ports.Ports` se asocia con `ports.Commands`
 - [application: support (parte 6)](classes-process-application-support-6.md)
   - `ports.RawResult` se asocia con `ports.CheckRuns`
 - [application: support (parte 9)](classes-process-application-support-9.md)
