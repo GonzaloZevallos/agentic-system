@@ -38,6 +38,8 @@ classDiagram
     class exempt_queue__ExemptFacts["ExemptFacts"]
     class exempt_queue__ExemptRank["ExemptRank"]
     class exempt_queue__ExemptWait["ExemptWait"]
+    class gh_calls__DrainedCalls["DrainedCalls"]
+    class github_access__ApiCall["ApiCall"]
     class github_access__GithubAccess["GithubAccess"]
     class github_access__HttpResponse["HttpResponse"]
     class github_access__NotAnHttpResponse["NotAnHttpResponse"]
@@ -46,6 +48,4 @@ classDiagram
     class github_budget__Budget["Budget"]
     class github_budget__GraphqlReading["GraphqlReading"]
     class github_budget__ResourceBudget["ResourceBudget"]
-    class github_budget__Start["Start"]
-    class github_budget__Unmeasured["Unmeasured"]
 ```
