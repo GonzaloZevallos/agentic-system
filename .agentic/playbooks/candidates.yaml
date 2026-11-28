@@ -2756,3 +2756,23 @@ candidates:
   - finding
   - return
   added_at: '2026-11-28T22:54:07.291+00:00'
+- slug: developer
+  category: standard-seams
+  lesson: Do not edit a repo guard (page caps, allowance lists, inventories) outside the declared seams. Look for a change that avoids it; if none, record the command and output proving it in Decisions.
+  confidence: medium
+  seen_in:
+  - GH-1198
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-28T23:10:08.236+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: 'When an invariant cannot hold beside another, do not map it as met: record in Decisions the command output that proves it, state the shipped variant, and mark it claimed unsatisfiable in Coverage.'
+  confidence: medium
+  seen_in:
+  - GH-1198
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-28T23:10:08.236+00:00'
