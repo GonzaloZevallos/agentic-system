@@ -10,6 +10,7 @@ import pytest
 from agentic.core.process.application import poll
 from agentic.core.process.application.ports import IssueState, TrackerRateLimited, Upstream
 from agentic.core.process.application.round_reads import RoundReads
+from agentic.core.process.application.stack_facts import StackMemo
 from agentic.core.process.domain import rules
 from agentic.shared.configuration import Configuration
 from tests.core.process.application import test_poll_stack_hold as stack_hold
@@ -19,6 +20,8 @@ from tests.core.process.application.test_poll import (
     _round,
     _seed_body,
 )
+from tests.core.process.application.test_poll_landing_order import _stuck as landing_stuck
+from tests.core.process.application.test_poll_merge import MASTER as landing_master
 from tests.core.process.application.test_poll_merge import _ports as merge_ports
 from tests.core.process.application.test_poll_stacked_parent import (
     CHILD as STACKED_CHILD,
@@ -237,25 +240,64 @@ def test_a_read_that_failed_once_stays_doubt_for_every_sharer_of_the_round():
     assert {live[2][n] for n in SHARERS} == {unknown, rules.BlockerReport(open=(SHARED,))}
 
 
-def test_a_failed_read_is_never_served_to_needs_human_which_reads_live_and_stores_nothing():
-    ports = merge_ports(5)
-    ports.tracker.states[5] = IssueState("OPEN", "", (), None, ("needs-human",))
-    ports.tracker.states[8] = IssueState("OPEN", "", (5,), None)
-    _flaky(ports, 5, OSError("gh down"))
-    ports.tracker._queue = [8]
+def test_a_blocker_whose_first_read_failed_is_still_read_live_for_needs_human_in_the_round():
+    """A delivered `needs-human` task that blocks others: the launch pass's read of it fails, the
+    landing pass reads it live (so it is not the head), and the orphan pass still doubts it."""
+    ports = merge_ports(5, 7)
+    queued_at = {7: "2026-11-10T08:00:00+00:00", 5: "2026-11-10T10:00:00+00:00"}
+    for number, at in queued_at.items():
+        ports.documents.record_closure(f"GH-{number}", {"landing_queued_at": at})
+    landing_stuck(ports, 7)
+    ports.tracker.states[7] = IssueState("OPEN", "", (), None, ("needs-human",))
+    ports.tracker.states[5] = IssueState("OPEN", "", (), None, ())
+    ports.tracker.states[8] = IssueState("OPEN", "", (7,), None)  # an orphan blocked by 7
+    ports.tracker.states[9] = IssueState("OPEN", "", (7,), None)  # a launch candidate too
     ports.documents.save({"id": "GH-8", "status": "planned"})
+    ports.tracker._queue = [8, 9]
+    _flaky(ports, 7, OSError("gh down"))
     reads = RoundReads(ports.tracker)
     cfg = Configuration(product_dir="/p")
     upstream = functools.cache(lambda: Upstream("origin/master", "b" * 40, None))
+    queued = poll.queue_documents(ports)
+    unknown = rules.BlockerReport(unknown=(7,))
 
-    launched = poll._blocked(cfg, ports, 8, upstream, reads=reads)
-    person = poll._needs_human(ports, 5, reads=reads)
-    orphan = poll._blocked(cfg, ports, 8, upstream, reads=reads)
+    by_launch: dict[int, rules.BlockerReport] = {}
+    poll.gather_launches(
+        cfg, ports, MemoryRunRegistry(), upstream, [], by_launch, queued, reads=reads
+    )
+    assert by_launch[9] == unknown and reads.failed(7)
 
-    assert launched == orphan == rules.BlockerReport(unknown=(5,))
-    assert person is True  # a live read, not the failure that reads as "not a person's"
-    assert reads.failed(5)  # the live read stored nothing: the failure still stands
-    assert poll._needs_human(ports, 5, reads=None) is True
+    lands: list[rules.LandCandidate] = []
+    found = poll.gather_merges(
+        ports,
+        frozenset(),
+        landing_master,
+        _Locks(),
+        [],
+        lands,
+        dry_run=False,
+        memo=StackMemo(),
+        reads=reads,
+    )
+    assert found == [5]  # 7 needs a person: it is not the Cabeza, 5 is
+    assert 7 not in [candidate.issue for candidate in lands]
+    assert reads.failed(7)  # the live read stored nothing
+
+    by_orphan: dict[int, rules.BlockerReport] = {}
+    poll.gather_orphans(
+        cfg,
+        ports,
+        _Locks(),
+        queued,
+        frozenset(),
+        frozenset(),
+        NOW,
+        upstream,
+        [],
+        by_orphan,
+        reads=reads,
+    )
+    assert by_orphan[8] == unknown
 
 
 def test_needs_human_with_unreadable_labels_is_false_and_a_key_error_still_escapes():
