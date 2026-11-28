@@ -26,6 +26,7 @@ from . import (
     exempt_queue,
     format_retakes,
     hold,
+    instant,
     launch_order,
     merge_ci,
     presubmit,
@@ -2634,11 +2635,11 @@ def promotion_pending(state: TaskState) -> bool:
     role = _FIRST_ROLE.get(state.get("type", ""))
     if not promotion or role is None:
         return False
-    at = _instant(promotion.get("at"))
+    at = instant.parse_instant(promotion.get("at"))
     if at is None:
         return False
     for run in state.get("runs", []):
-        started = _instant(run.get("started_at"))
+        started = instant.parse_instant(run.get("started_at"))
         if run.get("role") == role and started is not None and started > at:
             return False
     return True
@@ -2731,8 +2732,41 @@ def after_validate(state: TaskState) -> str | None:
     if status == "returned":
         return definition_entry(state, "define", light=False)
     if status == "definition_ready":
-        return "plan" if skips_definition(state) else (design_step(state) or "plan")
+        return after_definition(state)
     return {"discarded": "discard"}.get(status)
+
+
+def _design_or_plan(state: TaskState) -> str:
+    """Where a task goes once PRD approval is settled: the plan on the light path, else the next
+    design node, else the plan. The one fall-through `after_definition` and `after_early_size`
+    share, so the early check never changes where the task goes when it does not split."""
+    return "plan" if skips_definition(state) else (design_step(state) or "plan")
+
+
+def after_definition(state: TaskState) -> str | None:
+    """Where a task whose PRD PM approved (`definition_ready`) goes: nowhere when escalated; the
+    plan on the light path; the early size check while it is due (`early_size_due`, ADR-0110);
+    else the design branch or the plan. The one function `after_validate` and `resume_target`
+    both read, so a resume lands where the live routing would have."""
+    if state.get("escalated"):
+        return None
+    if skips_definition(state):
+        return "plan"
+    if early_size_due(state):
+        return "early_size"
+    return _design_or_plan(state)
+
+
+def after_early_size(state: TaskState) -> str | None:
+    """Where the task goes after the early size check: nowhere when escalated (a task cap); the
+    split when it wrote parts and has no subtasks yet; else the design branch or the plan. It
+    never reads `after_definition`: one `sizer_failed` row leaves the check due, and that would
+    loop. The one retry is a later invocation's."""
+    if state.get("escalated"):
+        return None
+    if state.get("parts") and not state.get("subtasks"):
+        return "split"
+    return _design_or_plan(state)
 
 
 def after_ux_flow(state: TaskState) -> str | None:
@@ -4035,13 +4069,13 @@ def stranded_tracker_only(document: Mapping[str, Any]) -> bool:
         elif entry.get("kind") == "resumed" and seen_estimate:
             resumed_at = entry.get("at")
             seen_estimate = False  # a later estimate opens a new pair: the last one counts
-    resumed = _instant(resumed_at)
+    resumed = instant.parse_instant(resumed_at)
     if resumed is None:
         return False
     for run in document.get("runs", []):
         if run.get("role") != TECH_LEAD.name:
             continue
-        started = _instant(run.get("started_at"))
+        started = instant.parse_instant(run.get("started_at"))
         if started is None or started > resumed:
             return False
     return True
@@ -4091,13 +4125,11 @@ def resume_target(state: TaskState) -> str | None:
     if status == "returned":
         return definition_entry(state, "define", light=False)
     if status == "definition_ready":
-        # Through the design branch first, on a feature PM flagged `touches_ui`
-        # (ADR-0040): the same one function `after_validate` and every design node's
-        # own `after_*` already call, so a resume lands exactly where the live routing
-        # would have, however many lead returns or PRD versions came before the pause.
-        if skips_definition(state):
-            return "plan"
-        return design_step(state) or "plan"
+        # The early size check while it is due, then the design branch on a feature PM flagged
+        # `touches_ui` (ADR-0040): the same `after_definition` that `after_validate` calls, so a
+        # resume lands exactly where the live routing would have, however many lead returns or
+        # PRD versions came before the pause.
+        return after_definition(state)
     # `discarded` is an end like `pull_request`: nothing left to run.
     return {"defined": "validate"}.get(status)
 
@@ -4446,7 +4478,7 @@ def escalation_at(entries: Sequence[PauseEntry]) -> datetime | None:
     escalations = [entry for entry in entries if entry["kind"] == "escalation"]
     if not escalations:
         return None
-    at = _instant(escalations[-1].get("at"))
+    at = instant.parse_instant(escalations[-1].get("at"))
     return None if at is None else at.astimezone(UTC)
 
 
@@ -4693,7 +4725,7 @@ def stated_reset(state: TaskState) -> datetime | None:
     entries without one, or with one that is not ISO-8601 with an offset, are ignored.
     `None` when none states a reset: the pause then follows its calendar as ever."""
     stated = [
-        _instant(entry.get("resets_at"))
+        instant.parse_instant(entry.get("resets_at"))
         for entry in current_epoch(state)
         if entry["kind"] == "failure" and entry["value"] in _RESET_STATING_REASONS
     ]
@@ -4802,24 +4834,12 @@ def auto_resume_limit(state: TaskState, reason: ResumeKey) -> int:
 CLOCK_TOLERANCE = timedelta(seconds=120)
 
 
-def _instant(value: object) -> datetime | None:
-    """`value` as an aware datetime, `None` when it is missing, not text, not ISO-8601
-    or carries no offset (it could not be compared with GitHub's own `createdAt`)."""
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo is not None else None
-
-
 def run_ends(state: TaskState) -> list[datetime] | None:
     """Every run's own `ended_at`, `None` when any is missing or unreadable: the caller
     then falls back to the whole-chase count, which fails toward the human."""
     ends: list[datetime] = []
     for run in state.get("runs", []):
-        end = _instant(run.get("ended_at"))
+        end = instant.parse_instant(run.get("ended_at"))
         if end is None:
             return None
         ends.append(end)
@@ -4830,7 +4850,7 @@ def round_starts(rounds: Sequence[RoleRun]) -> list[datetime] | None:
     """Every round's own `started_at`, `None` when any is missing or unreadable."""
     starts: list[datetime] = []
     for run in rounds:
-        start = _instant(run.get("started_at"))
+        start = instant.parse_instant(run.get("started_at"))
         if start is None:
             return None
         starts.append(start)
@@ -5307,7 +5327,7 @@ def spend_runs(runs: Sequence[Mapping[str, object]]) -> tuple[list[SpendRun], in
     out: list[SpendRun] = []
     skipped = 0
     for run in runs:
-        end = _instant(run.get("ended_at"))
+        end = instant.parse_instant(run.get("ended_at"))
         cost = run.get("cost_usd")
         if (
             end is None
@@ -5319,7 +5339,7 @@ def spend_runs(runs: Sequence[Mapping[str, object]]) -> tuple[list[SpendRun], in
             skipped += 1
             continue
         end = end.astimezone(UTC)
-        start = _instant(run.get("started_at"))
+        start = instant.parse_instant(run.get("started_at"))
         start = end if start is None else min(start.astimezone(UTC), end)
         out.append(SpendRun(start, end, float(cost)))
     return out, skipped
@@ -6228,6 +6248,7 @@ def head_reviewed(
 
 MergeRefusal = Literal[
     "not_ready",
+    "thread_unread",
     "open_escalation",
     "pr_not_open",
     "adr_number_taken",
@@ -6261,9 +6282,13 @@ MergeRefusal = Literal[
 """Why `auto_merge_decision` refuses, one reason per condition:
 
 - `not_ready`: the task is not `ready_for_review`.
+- `thread_unread`: the issue thread was needed to tell whether an escalation is open and could
+  not be read (`MergeFacts.thread_unread`). Right after `not_ready` and before
+  `open_escalation`, so an unreadable thread is never reported as an owner escalation. Not a
+  person's: the landing waits for the next read and writes nothing.
 - `open_escalation` (GH-784): an owner escalation is still open, or could not be shown closed
-  (`MergeFacts.open_escalation` is not `False`). Right after `not_ready`, so a paused status is
-  still `not_ready`. Left to the human: nothing in the landing resolves it.
+  (`MergeFacts.open_escalation` is not `False`). Right after `thread_unread`, so a paused status
+  is still `not_ready`. Left to the human: nothing in the landing resolves it.
 - `pr_not_open`: the pull request is merged, closed or unreadable. Second, so that a pull
   request that is not open is never reported as a review or findings problem.
 - `adr_number_taken` (GH-229): an ADR the branch's own commits added has a number master
@@ -6464,6 +6489,9 @@ class MergeFacts:
     checks_passed: bool | None
     current_master: str | None
     open_escalation: bool | None
+    # True only when the issue thread was needed to judge `open_escalation` and the read failed;
+    # derived in one place, `poll._merge_facts`, and read only by `auto_merge_decision`.
+    thread_unread: bool = False
     merge_failures: int = 0
     merge_failure: MergeFailure | None = None
     ci_required: tuple[str, ...] = ()
@@ -6821,10 +6849,10 @@ def ci_trusted(untrusted: bool | None, dispatched: bool | None) -> bool:
 def auto_merge_decision(facts: MergeFacts) -> MergeDecision:
     """The one place the conditions of an automatic merge live (GH-178, ADR-0045); no
     adapter, CLI or poller re-derives any of them. Checked in this order and refused at the
-    first that fails: `not_ready`, `open_escalation` (the fact is not `False`: `None` is never
-    clear, GH-784), `pr_not_open`, `adr_number_taken`, `not_approved`,
-    `head_not_reviewed`, `perf_unverified` (only when `perf_convened`), `drawing_unsettled`
-    (only when `drawing_checked`), `criteria_unreadable`
+    first that fails: `not_ready`, `thread_unread` (the flag is set), `open_escalation` (the fact
+    is not `False`: `None` is never clear, GH-784), `pr_not_open`, `adr_number_taken`,
+    `not_approved`, `head_not_reviewed`, `perf_unverified` (only when `perf_convened`),
+    `drawing_unsettled` (only when `drawing_checked`), `criteria_unreadable`
     (`criteria_regressed is None`), `criteria_over_cap` (it is not empty), `open_findings_blocking`,
     `open_findings`, `eval_set_unreadable`, `eval_set`, `stacking.refusal` (only when `stack` is
     not `None`: `stack_parent_unmerged`, `stack_restack_due` or `stack_base_orphaned`, GH-855; a
@@ -6854,6 +6882,8 @@ def auto_merge_decision(facts: MergeFacts) -> MergeDecision:
     of the last failure (`merge_failure`) is never read."""
     if facts.status != "ready_for_review":
         return MergeDecision("refuse", "not_ready")
+    if facts.thread_unread:
+        return MergeDecision("refuse", "thread_unread")
     if facts.open_escalation is not False:
         return MergeDecision("refuse", "open_escalation")
     if facts.pr_state != "OPEN":

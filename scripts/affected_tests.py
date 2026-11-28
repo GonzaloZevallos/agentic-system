@@ -60,6 +60,7 @@ WALKERS = (
     "tests/core/process/domain/test_escalation_spec_guard.py",
     "tests/core/process/application/test_release.py",
     "tests/core/process/application/test_prompt_placeholder_scan.py",
+    "tests/core/process/application/test_notify.py",
 )
 KNOWLEDGE = "agentic.core.knowledge.domain"
 TABLE: tuple[Row, ...] = (
@@ -87,6 +88,9 @@ TABLE: tuple[Row, ...] = (
             "tests/core/process/adapters/filesystem/test_perf_lock.py",
             "tests/core/process/adapters/filesystem/test_prompts.py",
             "tests/core/process/adapters/shell/test_perf_runner.py",
+            "tests/core/process/adapters/test_evaluation.py",
+            "tests/core/process/adapters/github/test_tracker.py",
+            "tests/core/process/application/test_dry_run.py",
             "tests/test_conformance_scope.py",
         ),
         "no module imports it until the rollback of #738 wires it, and these scan the adapter "
@@ -98,10 +102,27 @@ TABLE: tuple[Row, ...] = (
             "tests/core/process/adapters/filesystem/test_perf_lock.py",
             "tests/core/process/adapters/filesystem/test_prompts.py",
             "tests/core/process/adapters/shell/test_perf_runner.py",
+            "tests/core/process/adapters/test_evaluation.py",
+            "tests/core/process/adapters/github/test_tracker.py",
+            "tests/core/process/application/test_dry_run.py",
             "tests/test_conformance_scope.py",
         ),
         "`tests/conformance.py` names it as the only implementation of the `BudgetStore` "
         "port, and these import `tests/conformance.py` or read it with the stand-in check",
+    ),
+    Row(
+        "agentic/core/process/adapters/filesystem/notified.py",
+        (
+            "tests/core/process/adapters/filesystem/test_perf_lock.py",
+            "tests/core/process/adapters/filesystem/test_prompts.py",
+            "tests/core/process/adapters/shell/test_perf_runner.py",
+            "tests/core/process/adapters/test_evaluation.py",
+            "tests/core/process/adapters/github/test_tracker.py",
+            "tests/core/process/application/test_dry_run.py",
+            "tests/test_conformance_scope.py",
+        ),
+        "`tests/conformance.py` names it as a stand-in of the `Notified` port, and these import "
+        "`tests/conformance.py` or read it with the stand-in check",
     ),
     Row(
         "agentic/core/process/adapters/git/workspace.py",
@@ -109,6 +130,9 @@ TABLE: tuple[Row, ...] = (
             "tests/core/process/adapters/filesystem/test_perf_lock.py",
             "tests/core/process/adapters/filesystem/test_prompts.py",
             "tests/core/process/adapters/shell/test_perf_runner.py",
+            "tests/core/process/adapters/test_evaluation.py",
+            "tests/core/process/adapters/github/test_tracker.py",
+            "tests/core/process/application/test_dry_run.py",
             "tests/test_conformance_scope.py",
         ),
         "`tests/conformance.py` names it as the only implementation of the `PendingPaths` "

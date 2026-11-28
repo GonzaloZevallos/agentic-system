@@ -7,11 +7,13 @@ Esta página muestra las clases públicas de los módulos del grupo `github` de 
   - [adapters: filesystem (parte 2)](classes-process-adapters-filesystem-2.md)
   - [adapters: git](classes-process-adapters-git.md)
   - [adapters: shell](classes-process-adapters-shell.md)
+  - [adapters: smtp](classes-process-adapters-smtp.md)
   - [adapters: toplevel](classes-process-adapters-toplevel.md)
 
 ```mermaid
 classDiagram
     class github__account__AccountKeys["AccountKeys"]
+    class github__activity__GhActivity["GhActivity"]
     class github__board__GhBoard["GhBoard"]
     class github__ci_logs__GhCiLogs["GhCiLogs"]
     class github__commit_ci__GhCommitCi["GhCommitCi"]
@@ -21,6 +23,7 @@ classDiagram
     class github__inbox__GhInbox["GhInbox"]
     class github__label_timeline__GhLabelTimeline["GhLabelTimeline"]
     class github__run__GhRetry["GhRetry"]
+    class github__run__RateLimitLatch["RateLimitLatch"]
     class github__run__StreamRead["StreamRead"]
     class github__tracker__GhTracker["GhTracker"]
 ```

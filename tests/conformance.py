@@ -44,6 +44,7 @@ from agentic.core.process.application.ports import (
     ProductKnowledge,
     ProductStack,
     Prompts,
+    RepoOrigin,
     RoleRunner,
     RunRegistry,
     RunStopped,
@@ -70,6 +71,7 @@ from tests.fakes import (
     FakeLandRecord,
     FakeLauncher,
     FakeLoadReader,
+    FakeOrigin,
     FakePerfLock,
     FakePerfRunner,
     FakeReaper,
@@ -126,6 +128,7 @@ _land_record: LandRecord = FakeLandRecord()
 _label_timeline: LabelTimeline = FakeLabelTimeline()
 _format_filer: FormatFiler = FakeFormatFiler()
 _format_fixes: FormatFixReads = FakeFormatFixReads()
+_repo_origin: RepoOrigin = FakeOrigin()
 
 
 def ports_of_doubles() -> Ports:
@@ -187,6 +190,7 @@ COVERED: dict[str, type] = {
     "LabelTimeline": FakeLabelTimeline,
     "FormatFiler": FakeFormatFiler,
     "FormatFixReads": FakeFormatFixReads,
+    "RepoOrigin": FakeOrigin,
 }
 
 
@@ -202,6 +206,12 @@ _INLINE = (
     "the stand-ins live inline in test modules outside mypy's scope, "
     "so only their member names are checked"
 )
+
+_INLINE_UNIMPLEMENTED = (
+    "nothing reads the port yet (GH-1056 part 4 wires it): the only stand-in is the inline stub "
+    "of the evaluation test, outside mypy's scope, so only its member names are checked"
+)
+_NOTIFIER_STAND_IN = ("tests/core/process/adapters/langgraph/test_graph_evaluation.py", "_Stub")
 
 UNCOVERED: dict[str, Uncovered] = {
     "BoardSchema": Uncovered(
@@ -278,6 +288,15 @@ UNCOVERED: dict[str, Uncovered] = {
     "FailurePolicy": Uncovered(
         (("tests/core/process/application/test_stage0_rotate.py", "Policy"),), _INLINE
     ),
+    "Notifier": Uncovered((_NOTIFIER_STAND_IN,), _INLINE_UNIMPLEMENTED),
+    "Notified": Uncovered(
+        (
+            ("agentic/core/process/adapters/filesystem/notified.py", "FilesystemNotified"),
+            _NOTIFIER_STAND_IN,
+        ),
+        _INLINE_UNIMPLEMENTED,
+    ),
+    "Activity": Uncovered((_NOTIFIER_STAND_IN,), _INLINE_UNIMPLEMENTED),
 }
 
 
@@ -366,3 +385,24 @@ def prompts_serve_spec_blocks(
         raise AssertionError(f"Prompts.spec_block({bad!r}) answered instead of raising ValueError")
     if prompts.spec_block_names() != ("../x", "alpha", "zeta"):
         raise AssertionError(f"Prompts.spec_block_names answered {prompts.spec_block_names()!r}")
+
+
+def tracker_queue_entries_agree_with_queue(tracker: Tracker) -> None:
+    """The `Tracker.queue_entries` contract (GH-1212), stated once: the entries are sorted
+    strictly ascending by number, every `updated_at` is a `str` (`""` when none is known,
+    never `None`), and the numbers are exactly those of `queue()`. Raises `AssertionError`
+    for a tracker that answers otherwise."""
+    entries = tracker.queue_entries()
+    numbers = [entry.number for entry in entries]
+    if numbers != sorted(set(numbers)):
+        raise AssertionError(f"Tracker.queue_entries not strictly ascending by number: {numbers}")
+    for entry in entries:
+        if not isinstance(entry.updated_at, str):
+            raise AssertionError(
+                f"Tracker.queue_entries gave #{entry.number} an updated_at of "
+                f"{entry.updated_at!r}, not a str"
+            )
+    if numbers != tracker.queue():
+        raise AssertionError(
+            f"Tracker.queue_entries numbers {numbers} differ from Tracker.queue() {tracker.queue()}"
+        )

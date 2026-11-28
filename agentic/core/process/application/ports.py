@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
@@ -27,6 +27,7 @@ from ..domain.github_access import Turn as Turn
 from ..domain.github_access import WriteGate as WriteGate
 from ..domain.github_budget import Budget
 from ..domain.landing import IssueRef
+from ..domain.notify import NotifiedRecord
 from ..domain.performance import Run, Scenario
 from ..domain.playbook import Playbook
 from ..domain.playbook_land import LandAttempt
@@ -1762,6 +1763,16 @@ class IssueComment:
 
 
 @dataclass(frozen=True)
+class QueueEntry:
+    """One queued issue as the queue call returns it (GH-1212): its `number` and the
+    `updated_at` stamp GitHub gave in that same call. `updated_at` is `""` when GitHub gave
+    none -- never `None` -- so a reader compares strings only."""
+
+    number: int
+    updated_at: str
+
+
+@dataclass(frozen=True)
 class ListedPullRequest:
     """One pull request of the product as the playbook delivery reads it (ADR-0043):
     `state` is `OPEN`, `MERGED` or `CLOSED`, `merge_commit` the commit a merge made (empty
@@ -1996,6 +2007,12 @@ class Tracker(Protocol):
         ascending (GH-137): the poller's own candidate pool, so "primero el número más
         bajo" is decided here and not left to however `gh issue list` happens to order
         a page today."""
+        ...
+
+    def queue_entries(self) -> list[QueueEntry]:
+        """The same pool as `queue()`, from the same single call, each issue with the
+        `updatedAt` stamp that call returned (GH-1212): ascending by number, `updated_at`
+        `""` when GitHub gave none. `queue()` is these numbers."""
         ...
 
     def held_issues(self) -> frozenset[int]:
@@ -2694,6 +2711,131 @@ class BoardSent(Protocol):
 
 
 @dataclass(frozen=True)
+class Mail:
+    """One message the notifier sends: a `subject` and a plain-text `body`."""
+
+    subject: str
+    body: str
+
+
+@dataclass(frozen=True)
+class ActivityRow:
+    """One merged pull request or closed issue the activity read found."""
+
+    number: int
+    title: str
+    url: str
+    instant: datetime
+
+
+class NotifyFailed(Exception):
+    """A send that did not go through. `cause` is the type name of the underlying error and
+    nothing else: the message of the original is never carried (GH-1056, ADR-0106)."""
+
+    def __init__(self, cause: str):
+        super().__init__(cause)
+        self.cause = cause
+
+    def __str__(self) -> str:
+        return self.cause
+
+
+@dataclass(frozen=True)
+class NotifySettings:
+    """What the notifier use case reads of the configuration (GH-1057), raw: `digest_hour` is the
+    hour as written and `events` the kind names as written, `None` for all kinds."""
+
+    digest_hour: str | None
+    events: tuple[str, ...] | None
+
+
+class RepoOrigin(Protocol):
+    """Where the product's repository says it lives (GH-1205), read for the notifier's links."""
+
+    def url(self) -> str | None:
+        """The text of the `origin` remote, `None` when it cannot be read. Never raises, and
+        nothing of a failure travels: a remote may carry credentials."""
+        ...
+
+
+class Notifier(Protocol):
+    """Sends the email notices (GH-1056)."""
+
+    def send(self, mail: Mail) -> None:
+        """Sends `mail`. Raises `NotifyFailed` when it did not go through."""
+        ...
+
+
+class Notified(Protocol):
+    """The notifier's memory of what it settled, on disk (GH-1056)."""
+
+    def load(self) -> NotifiedRecord:
+        """The record, empty when the file is missing or unreadable."""
+        ...
+
+    def save(self, record: NotifiedRecord) -> None: ...
+
+
+@dataclass(frozen=True)
+class ActivityPage:
+    """What one Activity read returned: `rows` oldest first, ordered by `(instant, number)`,
+    and `cut_at`, the instant of the first matching row that was not returned (the row
+    `limit + 1`, the contract of `domain.notify.advance_read_at`), `None` when none was cut.
+    Every instant is aware UTC; a page that is not is a `ValueError` at construction."""
+
+    rows: tuple[ActivityRow, ...]
+    cut_at: datetime | None
+
+    def __post_init__(self) -> None:
+        for row in self.rows:
+            if not _is_utc(row.instant):
+                raise ValueError("an activity row's instant is not aware UTC")
+        if self.cut_at is not None and not _is_utc(self.cut_at):
+            raise ValueError("an activity page's cut_at is not aware UTC")
+        keys = [(row.instant, row.number) for row in self.rows]
+        if keys != sorted(keys):
+            raise ValueError("an activity page's rows are not sorted by (instant, number)")
+        if self.cut_at is not None and self.rows and self.cut_at < self.rows[-1].instant:
+            raise ValueError("an activity page's cut_at is earlier than its last row")
+
+    @property
+    def cut(self) -> bool:
+        """Whether the read stopped at its limit with matching rows left."""
+        return self.cut_at is not None
+
+
+def _is_utc(instant: datetime) -> bool:
+    offset = instant.utcoffset()
+    return offset is not None and offset == timedelta(0)
+
+
+class ActivityFailed(Exception):
+    """An Activity read that did not go through. `cause` is the type name of the underlying
+    error and nothing else: no message, HTTP status or `gh` output is carried (GH-1056)."""
+
+    def __init__(self, cause: str):
+        super().__init__(cause)
+        self.cause = cause
+
+    def __str__(self) -> str:
+        return self.cause
+
+
+class Activity(Protocol):
+    """What happened in the product's repository, for the digest (GH-1056). Both reads return
+    an `ActivityPage` oldest first, ordered by `(instant, number)`, with `since` exclusive.
+    Both raise only `ActivityFailed`."""
+
+    def merged_prs(self, since: datetime, limit: int) -> ActivityPage:
+        """The pull requests merged after `since`, oldest first, at most `limit`."""
+        ...
+
+    def closed_issues(self, since: datetime, limit: int) -> ActivityPage:
+        """The issues closed after `since`, oldest first, at most `limit`."""
+        ...
+
+
+@dataclass(frozen=True)
 class CheckRequest:
     """A gate asking for a share of the machine's cores (GH-361, ADR-0070). `enqueued_at`
     and `token` are `None` on the gate's first call and are the grant's on every later one,
@@ -2875,6 +3017,15 @@ class Ports:
     # What the release of a format hold reads (GH-1067). `None` releases nothing and makes no
     # call, which is how every run went before it existed (dry-run, evaluation).
     format_fixes: FormatFixReads | None = None
+    # The email notifier (GH-1056): what sends, what it remembers and what it reads. `None` for
+    # all three, which is how every run goes until a later part wires them (dry-run, evaluation).
+    notifier: Notifier | None = None
+    notified: Notified | None = None
+    activity: Activity | None = None
+    # The digest hour and the kinds to mail, as configured (GH-1057). `None` with the notifier.
+    notify_settings: NotifySettings | None = None
+    # Where the notifier's links point (GH-1205). `None` with the notifier.
+    origin: RepoOrigin | None = None
     # The paths a checkout has pending against its HEAD. `None` reads none, which is how every
     # run went before it existed; nothing reads it yet.
     pending_paths: PendingPaths | None = None

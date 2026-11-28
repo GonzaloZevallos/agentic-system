@@ -20,6 +20,8 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__Commands["Commands"]
+    class ports__CommitCiReader["CommitCiReader"]
     class ports__ExperimentFile["ExperimentFile"]
     class ports__FailurePolicy["FailurePolicy"]
     class ports__FastForwardView["FastForwardView"]
@@ -33,7 +35,6 @@ classDiagram
     class ports__Heartbeats["Heartbeats"]
     class ports__HeldListMayBeCut["HeldListMayBeCut"]
     class ports__Inbox["Inbox"]
-    class ports__InstalledProducts["InstalledProducts"]
 ```
 
 ## Relaciones con otras páginas
@@ -41,11 +42,13 @@ classDiagram
 - [application: support (parte 1)](classes-process-application-support-1.md)
   - `ci_push.PushFailed` hereda de `ports.GitError`
 - [application: support (parte 5)](classes-process-application-support-5.md)
+  - `ports.Ports` se asocia con `ports.Commands`
   - `ports.Ports` se asocia con `ports.FlagVocabulary`
   - `ports.Ports` se asocia con `ports.Inbox`
+- [application: support (parte 6)](classes-process-application-support-6.md)
   - `ports.RemergeDiffUnsupported` hereda de `ports.GitError`
 - [application: support (parte 7)](classes-process-application-support-7.md)
-  - `ports.HeldListMayBeCut` hereda de `ports.TrackerCallFailed`
   - `ports.SystemRepo` se asocia con `ports.Inbox`
 - [application: support (parte 8)](classes-process-application-support-8.md)
+  - `ports.HeldListMayBeCut` hereda de `ports.TrackerCallFailed`
   - `ports.UnstageablePath` hereda de `ports.GitError`

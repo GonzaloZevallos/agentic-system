@@ -108,7 +108,7 @@ READS = {
     "Tracker": _names(
         """branch_ci changed_files ci_report dispatched_ci held_issues issue_comments
         issue_created_at issue_state list_pull_requests pull_request pull_request_body
-        pull_requests_on queue timestamped_comments watched_branch_ci"""
+        pull_requests_on queue queue_entries timestamped_comments watched_branch_ci"""
     ),
     "TaskDocuments": _names("flakes_since ids ids_touched_since load path_for text"),
     "Workspace": _names(
@@ -203,8 +203,21 @@ UNREACHED = {
 
 # Ports that are not ports: `Ports` carries the run's limits and its clock beside them. The
 # filing of format refusals (GH-1030) and the reads that release a format hold (GH-1067) are
-# dropped, not wrapped: a dry round files nothing and releases nothing.
-_NOT_PORTS = frozenset({"limits", "now", "format_filing", "format_fixes"})
+# dropped, not wrapped: a dry round files nothing and releases nothing. The notifier's five
+# (GH-1056, GH-1205) are dropped too: a dry round sends no mail and writes no record.
+_NOT_PORTS = frozenset(
+    {
+        "limits",
+        "now",
+        "format_filing",
+        "format_fixes",
+        "notifier",
+        "notified",
+        "activity",
+        "origin",
+        "notify_settings",
+    }
+)
 _LABELS = {
     "documents": "TaskDocuments",
     "stack": "ProductStack",
@@ -242,7 +255,17 @@ def read_only_ports(
     }
     return (
         # GH-1030: a dry round files no issue of a format refusal, whatever the ports carry.
-        _replace(ports, **wrapped, format_filing=None, format_fixes=None),
+        _replace(
+            ports,
+            **wrapped,
+            format_filing=None,
+            format_fixes=None,
+            notifier=None,
+            notified=None,
+            activity=None,
+            origin=None,
+            notify_settings=None,
+        ),
         _wrap(registry, "RunRegistry", log),
         _wrap(lock, "RunLock", log),
         _wrap(launcher, "Launcher", log),

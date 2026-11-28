@@ -20,6 +20,9 @@ from agentic.core.process.adapters.shell import NullStopFlag, ShellCommands, She
 from agentic.core.process.application.limits import RunLimits
 from agentic.core.process.application.ports import (
     REMERGE_DIFF_MIN_GIT,
+    Activity,
+    ActivityPage,
+    ActivityRow,
     AddedAdr,
     AddedLine,
     Board,
@@ -48,9 +51,14 @@ from agentic.core.process.application.ports import (
     LaunchAttempt,
     ListedPullRequest,
     LoadReader,
+    Mail,
     MergeCallFailed,
     MergeConflict,
     MergeFailed,
+    Notified,
+    Notifier,
+    NotifyFailed,
+    NotifySettings,
     OwnerRuleEntry,
     PendingPaths,
     PerfLock,
@@ -60,8 +68,10 @@ from agentic.core.process.application.ports import (
     ProductKnowledge,
     ProductStack,
     Prompts,
+    QueueEntry,
     RawResult,
     RemergeDiffUnsupported,
+    RepoOrigin,
     RiskArea,
     RoleRunner,
     RunRegistration,
@@ -96,6 +106,7 @@ from agentic.core.process.domain.design import Design, NotReady, PrototypeListin
 from agentic.core.process.domain.docs import Ancestry, Docs
 from agentic.core.process.domain.exempt_queue import ExemptAttempt, ExemptCandidate, ExemptWait
 from agentic.core.process.domain.landing import IssueRef
+from agentic.core.process.domain.notify import NotifiedRecord
 from agentic.core.process.domain.performance import Run, Scenario
 from agentic.core.process.domain.playbook import Playbook
 from agentic.core.process.domain.playbook_land import LandAttempt
@@ -1811,6 +1822,8 @@ class MemoryTracker:
         # GH-137: the poller's own candidate pool, and the structured facts per issue
         # number a test scripts with `states`.
         self._queue: list[int] = []
+        # GH-1212: the `updatedAt` stamp `queue_entries` gives each queued number (absent: "").
+        self.queue_updated: dict[int, str] = {}
         # GH-344: the task ids `close_issue` closed, and the exceptions it raises first.
         self.closed_issues: list[str] = []
         # GH-619: the comment each `close_issue` carried, by task id (absent when none).
@@ -2163,9 +2176,12 @@ class MemoryTracker:
         return self.issue_created.get(task_id)
 
     def queue(self) -> list[int]:
+        return [e.number for e in self.queue_entries()]
+
+    def queue_entries(self) -> list[QueueEntry]:
         if self.queue_error is not None:
             raise self.queue_error
-        return sorted(self._queue)
+        return [QueueEntry(n, self.queue_updated.get(n, "")) for n in sorted(self._queue)]
 
     def held_issues(self) -> frozenset[int]:
         if self.held_issues_error is not None:
@@ -2975,6 +2991,88 @@ def stepping_now(
     return now
 
 
+class FakeNotifier:
+    """Keeps every `Mail` sent; `fail` makes the next `send` calls raise `NotifyFailed`."""
+
+    def __init__(self) -> None:
+        self.sent: list[Mail] = []
+        self.calls = 0
+        self.fail = 0
+
+    def send(self, mail: Mail) -> None:
+        self.calls += 1
+        if self.fail:
+            self.fail -= 1
+            raise NotifyFailed("OSError")
+        self.sent.append(mail)
+
+
+class FakeNotified:
+    """The record in memory; `save_fails` lists the 1-based save calls that raise."""
+
+    def __init__(self, record: NotifiedRecord | None = None) -> None:
+        self.record = record or NotifiedRecord(None, None, None, {})
+        self.saves: list[NotifiedRecord] = []
+        self.calls = 0
+        self.save_fails: set[int] = set()
+
+    def load(self) -> NotifiedRecord:
+        return self.record
+
+    def save(self, record: NotifiedRecord) -> None:
+        self.calls += 1
+        if self.calls in self.save_fails:
+            raise OSError("disk full: secret-path")
+        self.saves.append(record)
+        self.record = record
+
+
+class FakeActivity:
+    """Rows seeded per read, answered as the real one does: after `since`, oldest first, cut at
+    `limit`. `error` raises on every read; `reads` records `(kind, since)`."""
+
+    def __init__(
+        self, *, closed: Sequence[ActivityRow] = (), merged: Sequence[ActivityRow] = ()
+    ) -> None:
+        self.closed = list(closed)
+        self.merged = list(merged)
+        self.error: Exception | None = None
+        self.reads: list[tuple[str, datetime]] = []
+
+    def _read(
+        self, kind: str, rows: list[ActivityRow], since: datetime, limit: int
+    ) -> ActivityPage:
+        self.reads.append((kind, since))
+        if self.error is not None:
+            raise self.error
+        later = [r for r in rows if r.instant.tzinfo is None or r.instant > since]
+        ordered = sorted(later, key=lambda r: (r.instant, r.number))
+        cut_at = ordered[limit].instant if len(ordered) > limit else None
+        return ActivityPage(tuple(ordered[:limit]), cut_at)
+
+    def merged_prs(self, since: datetime, limit: int) -> ActivityPage:
+        return self._read("merged", self.merged, since, limit)
+
+    def closed_issues(self, since: datetime, limit: int) -> ActivityPage:
+        return self._read("closed", self.closed, since, limit)
+
+
+class FakeOrigin:
+    """A `RepoOrigin` that answers `remote` (or `None`), raises `error` when set, and counts its
+    reads in `calls`."""
+
+    def __init__(self, remote: str | None = "https://github.com/acme/shop") -> None:
+        self.remote = remote
+        self.error: Exception | None = None
+        self.calls = 0
+
+    def url(self) -> str | None:
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return self.remote
+
+
 def memory_ports(
     runner: RoleRunner | None = None,
     *,
@@ -3007,6 +3105,11 @@ def memory_ports(
     format_filing: FormatFiler | None = None,
     format_fixes: FormatFixReads | None = None,
     pending_paths: PendingPaths | None = None,
+    notifier: Notifier | None = None,
+    notified: Notified | None = None,
+    activity: Activity | None = None,
+    notify_settings: NotifySettings | None = None,
+    origin: RepoOrigin | None = None,
 ) -> Ports:
     return Ports(
         runner=runner if runner is not None else ScriptedRunner(),
@@ -3039,6 +3142,11 @@ def memory_ports(
         format_filing=format_filing,
         format_fixes=format_fixes,
         pending_paths=pending_paths,
+        notifier=notifier,
+        notified=notified,
+        activity=activity,
+        notify_settings=notify_settings,
+        origin=origin,
     )
 
 
@@ -3579,3 +3687,64 @@ def eval_set_yaml(*issues: int, smoke: int | None = None, extra: str = "") -> st
         ]
     lines.append(f"smoke: {issues[0] if smoke is None else smoke}")
     return "\n".join(lines) + "\n" + extra
+
+
+def measured(state: Mapping[str, Any]) -> dict[str, Any]:
+    """`state` with the early size check already answered (`fits`): the one place the seed row is
+    written, so a test that is not about the early check never runs the definition sizer."""
+    row = {"verdict": "go", "cause": "fits", "at": "2026-01-01T00:00:00+00:00"}
+    return {**state, "early_split": [row]}
+
+
+class Measured:
+    """A compiled graph whose runs on a task start with the early size check answered
+    (`measured`), so a test that is not about it never runs the definition sizer. Anything else
+    is the graph's own."""
+
+    def __init__(self, graph: Any):
+        self._graph = graph
+
+    async def ainvoke(self, input: Any, config: Any = None, **kwargs: Any) -> Any:
+        if isinstance(input, Mapping):
+            await self._graph.aupdate_state(config, measured({}), as_node="classify")
+        return await self._graph.ainvoke(input, config=config, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._graph, name)
+
+
+class MeasuredBuilder:
+    """The graph builder `cli._run` compiles itself: what it compiles is a `Measured` graph."""
+
+    def __init__(self, builder: Any):
+        self._builder = builder
+
+    def compile(self, *args: Any, **kwargs: Any) -> Measured:
+        return Measured(self._builder.compile(*args, **kwargs))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._builder, name)
+
+
+def early_sized(
+    hand_files: int = 1,
+    hand_lines: int = 10,
+    test_lines: int = 10,
+    parts: Sequence[dict[str, object]] = (),
+    cost: float = 0.05,
+) -> RawResult:
+    """What the definition sizer answers: the declared size of the whole task and, when it cuts
+    it, the parts (each with the edges' reasons and the default size of a part)."""
+    items = [{**PART_DEFAULTS, **_reasons_for(p), **p} for p in parts]
+    return RawResult(
+        {
+            "markdown": "Bucket read; cut.",
+            "estimated_cost_usd": 5.0,
+            "estimated_files": 5,
+            "hand_files": hand_files,
+            "hand_lines": hand_lines,
+            "test_lines": test_lines,
+            "parts": items,
+        },
+        cost,
+    )

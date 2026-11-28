@@ -281,6 +281,7 @@ async def test_a_paused_task_resumes_through_the_cli_and_run_refuses_to_redo_it(
     from agentic.core.process.adapters.langgraph.graph import build_graph
     from agentic.shared.configuration import Configuration
     from tests.fakes import (
+        MeasuredBuilder,
         MemoryWorkspace,
         ScriptedRunner,
         answers,
@@ -307,7 +308,9 @@ async def test_a_paused_task_resumes_through_the_cli_and_run_refuses_to_redo_it(
     )
     ports = memory_ports(script)
     ports.workspace.moved.add(MemoryWorkspace.ROOT / "GH-1")
-    monkeypatch.setattr(cli, "graph", build_graph(lambda cfg: ports, arm_for=composition._arm_for))
+    monkeypatch.setattr(
+        cli, "graph", MeasuredBuilder(build_graph(lambda cfg: ports, arm_for=composition._arm_for))
+    )
     monkeypatch.setenv("AGENTIC_PRODUCT_DIR", str(tmp_path))
     monkeypatch.setenv("AGENTIC_TASK_MAX_BUDGET_USD", "0.7")
     cfg = Configuration.from_sources({}, os.environ)
@@ -351,6 +354,7 @@ async def test_a_checkpointed_decided_task_is_still_decided_after_a_resume(
     from agentic.core.process.adapters.langgraph.graph import build_graph
     from agentic.shared.configuration import Configuration
     from tests.fakes import (
+        MeasuredBuilder,
         MemoryWorkspace,
         ScriptedRunner,
         answers,
@@ -377,7 +381,7 @@ async def test_a_checkpointed_decided_task_is_still_decided_after_a_resume(
     )
     ports = memory_ports(script)
     ports.workspace.moved.add(MemoryWorkspace.ROOT / "GH-1")
-    app = build_graph(lambda cfg: ports, arm_for=composition._arm_for)
+    app = MeasuredBuilder(build_graph(lambda cfg: ports, arm_for=composition._arm_for))
     monkeypatch.setattr(cli, "graph", app)
     monkeypatch.setenv("AGENTIC_PRODUCT_DIR", str(tmp_path))
     monkeypatch.setenv("AGENTIC_TASK_MAX_BUDGET_USD", "0.7")
@@ -517,6 +521,7 @@ async def test_a_resume_emits_only_what_it_spent_never_the_tasks_whole_cost(
     from agentic.core.process.adapters.langgraph.graph import build_graph
     from agentic.shared.configuration import Configuration
     from tests.fakes import (
+        MeasuredBuilder,
         MemoryWorkspace,
         ScriptedRunner,
         answers,
@@ -543,7 +548,9 @@ async def test_a_resume_emits_only_what_it_spent_never_the_tasks_whole_cost(
     )
     ports = memory_ports(script)
     ports.workspace.moved.add(MemoryWorkspace.ROOT / "GH-1")
-    monkeypatch.setattr(cli, "graph", build_graph(lambda cfg: ports, arm_for=composition._arm_for))
+    monkeypatch.setattr(
+        cli, "graph", MeasuredBuilder(build_graph(lambda cfg: ports, arm_for=composition._arm_for))
+    )
     monkeypatch.setenv("AGENTIC_PRODUCT_DIR", str(tmp_path))
     monkeypatch.setenv("AGENTIC_TASK_MAX_BUDGET_USD", "0.7")
     cfg = Configuration.from_sources({}, os.environ)
@@ -4307,14 +4314,17 @@ async def test_poll_hands_every_round_the_same_sweep_carry_and_a_dry_round_none(
     monkeypatch, tmp_path
 ):
     """GH-824: the carry is a local of the loop, not a module global; `_dry_round` has none."""
+    from agentic.core.process.application.notify import NotifyCarry
     from agentic.core.process.application.worktree_sweep import SweepCarry
     from agentic.shared.configuration import Configuration
     from tests.fakes import FakeLauncher, MemoryRunRegistry
 
     carries: list[object] = []
+    notify_carries: list[object] = []
 
     def run_once(*args, **kwargs):
         carries.append(kwargs.get("sweep_carry", "absent"))
+        notify_carries.append(kwargs.get("notify_carry", "absent"))
         return ["agentic: poll: nothing to do"]
 
     monkeypatch.setattr(cli.pollmod, "run_once", run_once)
@@ -4342,12 +4352,16 @@ async def test_poll_hands_every_round_the_same_sweep_carry_and_a_dry_round_none(
         )
     first, second = carries
     assert isinstance(first, SweepCarry) and first is second
+    # GH-1205: the notifier's carry is the loop's too, one per process.
+    one, two = notify_carries
+    assert isinstance(one, NotifyCarry) and one is two
 
     carries.clear()
+    notify_carries.clear()
     cli._dry_round(
         Configuration(product_dir=tmp_path), memory_ports(), MemoryRunRegistry(), FakeLock()
     )
-    assert carries == ["absent"]
+    assert carries == ["absent"] and notify_carries == ["absent"]
 
 
 @pytest.mark.anyio
