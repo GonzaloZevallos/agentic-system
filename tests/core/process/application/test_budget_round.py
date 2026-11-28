@@ -15,6 +15,7 @@ from agentic.core.process.application.budget_round import (
 from agentic.core.process.application.ports import TrackerCallFailed
 from agentic.core.process.domain.gh_calls import GhCallKind, GhConsumer
 from agentic.core.process.domain.github_budget import GraphqlReading, Unmeasured
+from tests.conftest import zero_calls
 
 NOW = datetime(2026, 11, 27, 12, 0, 0, tzinfo=UTC)
 RESET = int(NOW.timestamp()) + 90
@@ -37,6 +38,8 @@ def log_with(**counts: int) -> InProcessGhCallLog:
     kinds: dict[str, GhCallKind] = {
         "issue_list": "issue_list",
         "api": "api",
+        "api_graphql": "api_graphql",
+        "api_rest": "api_rest",
         "other": "other",
         "pr_view": "pr_view",
     }
@@ -81,20 +84,14 @@ def test_first_round_prints_unmeasured_points_with_counts_in_kind_order() -> Non
     assert line == (
         "agentic: poll: graphql budget: remaining 4990/5000, reset in 90 s, "
         "round points: unmeasured, calls issue_list=1 issue_view=0 pr_list=0 pr_view=0 "
-        "api=3 other=2"
+        "api=3 api_graphql=0 api_rest=0 other=2 "
+        "issue_list[other]=1 api[other]=3 other[other]=2"
     )
     assert carry.previous == GraphqlReading(10, 5000, 4990, datetime.fromtimestamp(RESET, UTC))
     assert telemetry.events == [
         (
             "poller",
-            {
-                "issue_list": 1,
-                "issue_view": 0,
-                "pr_list": 0,
-                "pr_view": 0,
-                "api": 3,
-                "other": 2,
-            },
+            zero_calls(issue_list=1, api=3, other=2),
             4990,
             Unmeasured.UNMEASURED,
         )
@@ -148,7 +145,7 @@ def test_failed_read_prints_counts_and_clears_the_carry(failure: str) -> None:
 
     assert line == (
         "agentic: poll: graphql budget: not read, calls issue_list=0 issue_view=0 "
-        "pr_list=0 pr_view=0 api=2 other=0"
+        "pr_list=0 pr_view=0 api=2 api_graphql=0 api_rest=0 other=0 api[other]=2"
     )
     assert carry.previous is None
     assert telemetry.events[-1][2:] == (None, Unmeasured.UNMEASURED)
@@ -223,3 +220,70 @@ def test_a_base_exception_from_the_read_propagates() -> None:
         budget_round(read, log, carry, NoTelemetry(), now=now)
 
     assert sum(log.drain().values()) == 0
+
+
+TOTALS = "issue_list=0 issue_view=0 pr_list=0 pr_view=0 api=0 api_graphql=0 api_rest=0 other=0"
+
+
+def test_per_caller_entries_follow_the_totals_for_non_zero_counts_only() -> None:
+    log = InProcessGhCallLog()
+    with log.caller("landing"):
+        log.record("api_graphql")
+    with log.caller("launch_blockers"):
+        log.record("issue_view")
+        log.record("api_graphql")
+        log.record("api_graphql")
+    with log.caller("stack_facts"):
+        log.record("api_rest")
+    log.record("api")
+    telemetry = Recorder()
+
+    line = budget_round(lambda: document(10), log, BudgetCarry(), telemetry, now=now)
+
+    assert line.endswith(
+        ", calls issue_list=0 issue_view=1 pr_list=0 pr_view=0 api=1 api_graphql=3 api_rest=1 "
+        "other=0 "
+        "issue_view[launch_blockers]=1 api_graphql[launch_blockers]=2 "
+        "api_rest[stack_facts]=1 api_graphql[landing]=1 api[other]=1"
+    )
+    assert telemetry.events[0][1] == zero_calls(issue_view=1, api=1, api_graphql=3, api_rest=1)
+
+
+def test_the_same_counts_text_is_in_the_success_and_the_not_read_line() -> None:
+    def scoped() -> InProcessGhCallLog:
+        log = InProcessGhCallLog()
+        with log.caller("needs_human"):
+            log.record("pr_list")
+            log.record("api_rest")
+        log.record("api_graphql")
+        return log
+
+    read_line = budget_round(lambda: document(10), scoped(), BudgetCarry(), NoTelemetry(), now=now)
+    unread_line = budget_round(lambda: None, scoped(), BudgetCarry(), NoTelemetry(), now=now)
+
+    assert read_line.partition("calls ")[2].startswith(
+        "issue_list=0 issue_view=0 pr_list=1 pr_view=0 api=0 "
+    )
+    assert read_line.partition("calls ")[2] == unread_line.partition("calls ")[2]
+    assert unread_line.endswith(
+        "api_graphql=1 api_rest=1 other=0 pr_list[needs_human]=1 api_rest[needs_human]=1 "
+        "api_graphql[other]=1"
+    )
+
+
+def test_a_quiet_round_has_the_totals_and_no_caller_entries() -> None:
+    quiet = budget_round(
+        lambda: document(10), InProcessGhCallLog(), BudgetCarry(), NoTelemetry(), now=now
+    )
+    assert quiet.endswith(f"calls {TOTALS}")
+    assert "[" not in quiet
+
+
+def test_the_unavailable_line_carries_no_counts() -> None:
+    log = InProcessGhCallLog()
+    with log.caller("landing"):
+        log.record("api_graphql")
+    line = budget_round(lambda: document(10), log, BudgetCarry(), Raising(), now=now)
+    assert line == UNAVAILABLE
+    assert "calls" not in line
+    assert "[" not in line
