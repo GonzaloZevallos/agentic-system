@@ -317,6 +317,15 @@ Lo que corre `agentic stack review`: Tech Lead en modo proactivo con el efímero
 _Avoid_: cambio de stack, migración (ninguna corrida cambia código: siempre propone)
 _Campo_: sin término de arte
 
+**Huella de tarea**:
+El conjunto de rutas del repo que una tarea se espera que toque; la admisión la usa para no arrancar un candidato que pisa a una tarea en curso. Sale del cuerpo del issue por dos vías: la lista bajo `Files` (cada viñeta se lee con la regla de lista: cualquier ruta relativa al repo, aunque no tenga extensión, como `scripts/deploy`) y los fragmentos con comillas invertidas fuera de bloques de código (regla estricta: debe parecer un archivo, o sea una última parte con punto, un nombre de `FILE_NAMES` o una extensión de `ROOT_EXTENSIONS`; un directorio, un glob, una ruta absoluta o con `..` no entra). Solo se descarta lo que no puede ser una ruta de archivo; el resto de la lista sigue siendo una huella conocida.
+Un único paso privado de limpieza (`_clean`: sin `./`, sin barras duplicadas) fija la forma de toda ruta que entra a una huella o se compara, y `normalise` descarta además lo que `ignored` marca: lo generado para el presupuesto de tamaño (lockfiles por nombre, más los globs generados y de docs que pasa quien llama) y lo que cubre un glob `footprint_ignore`. Los tests, los docs escritos y los prompts se quedan. Más de 40 rutas (contadas tras deduplicar) no es una huella sino **desconocida**.
+Desconocida es `None`; vacía no existe nunca (`frozenset()` no es una huella: cero rutas es `None`). Un candidato desconocido siempre se admite y no bloquea a nadie. Los puntos calientes (hotspots) se leen como grupos: dos rutas que caen bajo el mismo glob chocan aunque no coincidan, y por eso cada huella guarda una sola vez los índices de los que toca. Quien tiene una ruta es un titular, con precedencia `live` > `landing` > `external` > `human`; una tarea con varias filas queda con el titular más fuerte y la unión de sus rutas. Un candidato no espera a sí mismo ni a su padre apilado directo (el abuelo y los hermanos sí cuentan; los ciclos son legales); `blockers` los devuelve ordenados por issue y `admitted` suma al candidato como `live`.
+Un glob rechazado (`master_gain.glob_refusal`) levanta ValueError nombrando el glob y la razón, nunca se descarta en silencio. Límites conocidos: un hotspot que cae entero dentro de lo ignorado no lo toca ninguna huella y nadie lo avisa, y validar los globs al cargar el stack es de una parte posterior.
+En el código es `domain/footprint.py`: `Admission`, `Blocker`, `blockers`, `blocker`, `admitted`, `parse_body`, `normalise`, `ignored`.
+_Avoid_: alcance, lista de archivos, conjunto de rutas vacío, solapamiento
+_Campo_: sin término de arte
+
 ### Cómo se piden cosas
 
 **Consulta**:
