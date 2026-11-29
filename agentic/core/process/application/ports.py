@@ -697,6 +697,24 @@ class ProductStack(Protocol):
         when the key is there but not a boolean."""
         ...
 
+    def hotspots(self, revision: str) -> tuple[str, ...]:
+        """The globs that group paths for the footprint comparison (`core.knowledge`, GH-1230),
+        as the commit `revision` declares them, in file order. Empty when the key is absent.
+        Nothing reads it yet. Raises `ValueError` when the key is there but broken."""
+        ...
+
+    def footprint_ignore(self, revision: str) -> tuple[str, ...]:
+        """The globs of the paths that never enter a task's footprint (`core.knowledge`,
+        GH-1230), as the commit `revision` declares them, in file order. Empty when the key is
+        absent. Nothing reads it yet. Raises `ValueError` when the key is there but broken."""
+        ...
+
+    def footprint_admission(self, revision: str) -> bool:
+        """The switch of footprint-aware admission (`core.knowledge`, GH-1230), as the commit
+        `revision` declares it: `True` when the key is absent, which holds only while nothing
+        reads it. Raises `ValueError` when the key is there but not a boolean."""
+        ...
+
     def risk_areas(self, revision: str) -> tuple[RiskArea, ...]:
         """The areas of risk the product declares for classification (`core.knowledge`), as the
         commit `revision` declares them, in file order. Empty when the key is absent. Raises

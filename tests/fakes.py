@@ -677,6 +677,18 @@ class MemoryStack:
         # Not tracked in `revisions` either, `witness`'s own reason.
         return self.declared_stacking
 
+    def hotspots(self, revision: str) -> tuple[str, ...]:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        return ()
+
+    def footprint_ignore(self, revision: str) -> tuple[str, ...]:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        return ()
+
+    def footprint_admission(self, revision: str) -> bool:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        return True
+
     def risk_areas(self, revision: str) -> tuple[RiskArea, ...]:
         # Not tracked in `revisions` either, `witness`'s own reason.
         if self.risk_areas_error is not None:

@@ -125,6 +125,18 @@ class GitStack:
             raise ValueError(f"stack declaration at {revision}: not valid YAML: {error}") from error
         return stack.stacking(data, source)
 
+    def hotspots(self, revision: str) -> tuple[str, ...]:
+        data, source = self._declaration(revision)
+        return stack.hotspots(data, source)
+
+    def footprint_ignore(self, revision: str) -> tuple[str, ...]:
+        data, source = self._declaration(revision)
+        return stack.footprint_ignore(data, source)
+
+    def footprint_admission(self, revision: str) -> bool:
+        data, source = self._declaration(revision)
+        return stack.footprint_admission(data, source)
+
     def risk_areas(self, revision: str) -> tuple[RiskArea, ...]:
         data, source = self._declaration(revision)
         return tuple(

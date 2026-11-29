@@ -417,6 +417,23 @@ def test_this_repo_declares_stacking_on_and_the_gate_reads_a_real_bool():
     assert stack.stacking({"checks": {"tests": "pytest"}}, STACK_YAML) is False
 
 
+def test_this_repos_stack_loads_through_the_three_footprint_loaders():
+    """GH-1230: this repo's real `.agentic/stack.yaml`, read through the domain exactly as
+    `GitStack` would. Its four append-only paths never enter a footprint, it names no hotspot
+    and leaves the admission switch at its default."""
+    data = yaml.safe_load(STACK_YAML.read_text(encoding="utf-8"))
+    assert stack.footprint_ignore(data, STACK_YAML) == (
+        "CONTEXT-MAP.md",
+        "agentic/core/*/CONTEXT.md",
+        "docs/adr/**",
+        "docs/decisiones-del-dueño.md",
+    )
+    assert stack.hotspots(data, STACK_YAML) == ()
+    assert stack.footprint_admission(data, STACK_YAML) is True
+    assert "hotspots" not in data
+    assert "footprint_admission" not in data
+
+
 def test_the_declared_delivery_checks_are_this_repos_four_checks_and_docs_in_order():
     """This repo's own fast tier, read through the domain exactly as `GitStack` would; the
     reserved `docs` check joins it last because the stack declares `docs:` (ADR-0074)."""
