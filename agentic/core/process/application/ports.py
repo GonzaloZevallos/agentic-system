@@ -696,6 +696,13 @@ class ProductStack(Protocol):
         when the key is there but not a boolean."""
         ...
 
+    def merge_disjoint(self, revision: str) -> bool:
+        """Whether a merge may rely on the pull request's green checks when master's delta is
+        disjoint (`core.knowledge`), as the commit `revision` declares it. Opt-in: `False` when
+        the key is absent, the merge of today byte for byte. Raises `ValueError` when the key is
+        there but not a boolean."""
+        ...
+
     def risk_areas(self, revision: str) -> tuple[RiskArea, ...]:
         """The areas of risk the product declares for classification (`core.knowledge`), as the
         commit `revision` declares them, in file order. Empty when the key is absent. Raises
