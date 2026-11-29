@@ -288,10 +288,11 @@ def test_candidate_never_waits_for_itself() -> None:
 def test_direct_parent_is_exempt_but_grandparent_and_sibling_are_not() -> None:
     admission = Admission(
         [(2, "live", fs("a.py")), (3, "live", fs("a.py")), (4, "live", fs("a.py"))],
-        {1: fs("a.py"), 2: fs("a.py")},
-        {1: 2, 2: 3},
+        {1: fs("a.py"), 2: fs("a.py"), 4: fs("a.py")},
+        {1: 2, 2: 3, 4: 2},
     )
-    # #2 is #1's parent: exempt. #3 is #1's grandparent and #4 a sibling: both count.
+    # #2 is #1's parent: exempt. #3 is #1's grandparent and #4 a sibling (also stacked on
+    # #2, in flight): both count.
     assert [b.issue for b in blockers(admission, 1)] == [3, 4]
 
 
