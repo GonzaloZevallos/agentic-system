@@ -15,15 +15,20 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from agentic import composition
 from agentic.core.process.adapters.github.gh_call_log import InProcessGhCallLog
 from agentic.core.process.adapters.github.inbox import GhInbox
 from agentic.core.process.adapters.github.tracker import GhTracker
-from agentic.core.process.application import poll
+from agentic.core.process.application import landing_plan, poll
+from agentic.core.process.application.ports import IssueComment, IssueState
 from agentic.core.process.domain.gh_calls import GH_CALL_KINDS, GhCallKind, kind_of
 from agentic.core.process.domain.terminal_states import OpenView, TerminalMemo, served
 from agentic.shared.configuration import Configuration
 from tests.conftest import zero_calls
-from tests.fakes import FakeLauncher, MemoryRunRegistry, memory_ports
+from tests.core.process.application import test_landing_plan as landing_plans
+from tests.fakes import FakeLauncher, FakeStopFlag, MemoryRunRegistry, MemoryTracker, memory_ports
 
 # The `--json` fields that are connections of their own in GitHub's GraphQL schema.
 NESTED_CONNECTIONS = frozenset({"labels", "comments", "assignees", "reviews", "commits", "files"})
@@ -322,3 +327,111 @@ def test_a_closure_kept_by_a_good_round_is_not_served_on_a_round_with_a_failed_l
 
     # Round 1 reads it once (the second candidate is served); round 2 reads it for each.
     assert totals.reads_of(CLOSED_BLOCKER) == 1 + len(CANDIDATES)
+
+
+# --- GH-1223 part 2: every poller issue read charges its own caller -------------------------------
+
+CALLER_MERGED_PR = {
+    "data": {
+        "repository": {
+            "pullRequest": {
+                "state": "MERGED",
+                "createdAt": "2026-11-01T00:00:00Z",
+                "mergedAt": "2026-11-02T00:00:00Z",
+                "mergeCommit": {"oid": "abc123"},
+                "commits": {"nodes": []},
+            }
+        }
+    }
+}
+
+
+class IssueScript:
+    """A `Run` that answers by argv: `gh issue view N` from `views` (a number absent from it
+    fails), `gh api graphql` with a merged pull request, `gh repo view` with `o/r`."""
+
+    def __init__(self, views: Mapping[int, dict[str, Any]]) -> None:
+        self.views = dict(views)
+        self.argvs: list[Sequence[str]] = []
+
+    def __call__(self, args: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        self.argvs.append(args)
+        argv = list(args)
+        if argv[1:3] == ["issue", "view"] and int(argv[3]) in self.views:
+            return subprocess.CompletedProcess(args, 0, json.dumps(self.views[int(argv[3])]), "")
+        if argv[1:3] == ["api", "graphql"]:
+            return subprocess.CompletedProcess(args, 0, json.dumps(CALLER_MERGED_PR), "")
+        if argv[1:3] == ["repo", "view"]:
+            return subprocess.CompletedProcess(args, 0, json.dumps({"nameWithOwner": "o/r"}), "")
+        return subprocess.CompletedProcess(args, 1, "", "boom")
+
+
+def view(state: str = "OPEN", *, labels: tuple[str, ...] = (), closed_by: int | None = None):
+    """The JSON `gh issue view` prints; `closed_by` is the pull request that closed it."""
+    return {
+        "state": state,
+        "stateReason": "COMPLETED" if state == "CLOSED" else "",
+        "blockedBy": {"nodes": []},
+        "closedByPullRequestsReferences": (
+            [] if closed_by is None else [{"url": f"https://github.com/o/r/pull/{closed_by}"}]
+        ),
+        "labels": [{"name": name} for name in labels],
+    }
+
+
+class ReadingTracker(MemoryTracker):
+    """The memory tracker for everything but the issue read, which goes through a real
+    `GhTracker` over `script` and so is counted into `log`."""
+
+    def __init__(self, tmp_path: Path, script: IssueScript, log: InProcessGhCallLog) -> None:
+        super().__init__()
+        self.real = GhTracker(tmp_path, script, calls=log)
+
+    def issue_state(self, number: int) -> IssueState:
+        return self.real.issue_state(number)
+
+
+def charged(log: InProcessGhCallLog) -> dict[tuple[GhCallKind, str], int]:
+    return dict(log.drain_all().by_caller)
+
+
+def test_the_composition_hands_the_adapters_log_to_the_ports(tmp_path) -> None:
+    log = InProcessGhCallLog()
+    ports = composition._ports(Configuration(product_dir=tmp_path), FakeStopFlag(), calls=log)
+    script = IssueScript({5: view()})
+    tracker = GhTracker(tmp_path, script, calls=ports.gh_calls)
+
+    with ports.gh_calls.caller("needs_human"):
+        tracker.issue_state(5)
+
+    assert ports.gh_calls is log
+    assert charged(log) == {("issue_view", "needs_human"): 1}
+
+
+def test_a_failed_read_does_not_leave_its_caller_set_for_the_next_read(tmp_path) -> None:
+    log = InProcessGhCallLog()
+    script = IssueScript({6: view()})  # 5 is unreadable
+    ports = memory_ports(tracker=ReadingTracker(tmp_path, script, log), gh_calls=log)
+
+    with pytest.raises(Exception):  # noqa: B017, PT011 - any read failure, as the sites catch
+        with ports.gh_calls.caller("landing"):
+            ports.tracker.issue_state(5)
+    ports.tracker.issue_state(6)
+
+    assert charged(log) == {("issue_view", "landing"): 1, ("issue_view", "other"): 1}
+
+
+def test_landing_release_driven_directly_charges_landing(tmp_path) -> None:
+    log = InProcessGhCallLog()
+    script = IssueScript({5: view("OPEN", labels=())})
+    ports = memory_ports(tracker=ReadingTracker(tmp_path, script, log), gh_calls=log)
+    ports.tracker.timestamped["GH-5"] = [
+        IssueComment("Escalated: x", "2026-10-23T06:05:00+00:00"),
+        IssueComment("merge master in", "2026-10-23T06:47:00+00:00"),
+    ]
+    raw = landing_plans._escalated()
+
+    release = landing_plan.release(ports, Configuration(product_dir=tmp_path), "GH-5", raw, 5)
+
+    assert release.released is True
+    assert charged(log) == {("issue_view", "landing"): 1}
