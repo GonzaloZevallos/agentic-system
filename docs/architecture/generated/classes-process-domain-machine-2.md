@@ -9,7 +9,6 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
-  - [domain: landing (parte 4)](classes-process-domain-landing-4.md)
   - [domain: machine (parte 1)](classes-process-domain-machine-1.md)
   - [domain: machine (parte 3)](classes-process-domain-machine-3.md)
   - [domain: machine (parte 4)](classes-process-domain-machine-4.md)
@@ -34,6 +33,10 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
+    class github_budget__GraphqlReading["GraphqlReading"]
+    class github_budget__ResourceBudget["ResourceBudget"]
+    class github_budget__Start["Start"]
+    class github_budget__Unmeasured["Unmeasured"]
     class github_budget__Wait["Wait"]
     class notify__DigestEvent["DigestEvent"]
     class notify__DigestKey["DigestKey"]
@@ -45,16 +48,7 @@ classDiagram
     class notify__ReleaseEvent["ReleaseEvent"]
     class notify__SplitFacts["SplitFacts"]
     class notify__WaitingEvent["WaitingEvent"]
-    class notify_message__AcceptedDeparture["AcceptedDeparture"]
-    class notify_message__DigestRow["DigestRow"]
-    class notify_message__DigestView["DigestView"]
-    class notify_message__Message["Message"]
     notify__DigestEvent --> notify__DigestKey
     notify__ReleaseEvent --> notify__EventKey
     notify__WaitingEvent --> notify__EventKey
 ```
-
-## Relaciones con otras páginas
-
-- [domain: machine (parte 3)](classes-process-domain-machine-3.md)
-  - `notify_message.DigestView` se asocia con `notify_message.WindowedSection`

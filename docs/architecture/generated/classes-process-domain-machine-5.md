@@ -9,7 +9,6 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
-  - [domain: landing (parte 4)](classes-process-domain-landing-4.md)
   - [domain: machine (parte 1)](classes-process-domain-machine-1.md)
   - [domain: machine (parte 2)](classes-process-domain-machine-2.md)
   - [domain: machine (parte 3)](classes-process-domain-machine-3.md)
@@ -34,6 +33,10 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
+    class stage0_rotation__Red["Red"]
+    class stage0_rotation__Stop["Stop"]
+    class stage0_rotation__SwitchRecord["SwitchRecord"]
+    class stage0_rotation__Target["Target"]
     class stage0_rotation__Unavailable["Unavailable"]
     class stage0_rotation__Unreadable["Unreadable"]
     class stage0_rotation__WindowEntry["WindowEntry"]

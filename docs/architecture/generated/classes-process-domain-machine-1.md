@@ -9,7 +9,6 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
-  - [domain: landing (parte 4)](classes-process-domain-landing-4.md)
   - [domain: machine (parte 2)](classes-process-domain-machine-2.md)
   - [domain: machine (parte 3)](classes-process-domain-machine-3.md)
   - [domain: machine (parte 4)](classes-process-domain-machine-4.md)
@@ -39,14 +38,14 @@ classDiagram
     class exempt_queue__ExemptFacts["ExemptFacts"]
     class exempt_queue__ExemptRank["ExemptRank"]
     class exempt_queue__ExemptWait["ExemptWait"]
+    class footprint__Admission["Admission"]
+    class footprint__Blocker["Blocker"]
+    class footprint__Candidate["Candidate"]
+    class footprint__Row["Row"]
     class github_access__GithubAccess["GithubAccess"]
     class github_access__HttpResponse["HttpResponse"]
     class github_access__NotAnHttpResponse["NotAnHttpResponse"]
     class github_access__Turn["Turn"]
     class github_access__WriteGate["WriteGate"]
     class github_budget__Budget["Budget"]
-    class github_budget__GraphqlReading["GraphqlReading"]
-    class github_budget__ResourceBudget["ResourceBudget"]
-    class github_budget__Start["Start"]
-    class github_budget__Unmeasured["Unmeasured"]
 ```

@@ -83,7 +83,7 @@ def test_listed_path_with_line_number_is_dropped_and_the_rest_kept() -> None:
 
 
 @pytest.mark.parametrize(
-    "token", ["pyproject.toml", "Makefile", ".agentic/stack.yaml", "src/app/page.tsx"]
+    "token", ["pyproject.toml", "Makefile", ".config/app.yaml", "src/app/page.tsx"]
 )
 def test_prose_span_that_is_a_file_is_accepted(token: str) -> None:
     assert parse_body(f"Touches `{token}` only.") == (token,)
@@ -134,8 +134,8 @@ def test_ignored_by_path_kind() -> None:
     assert ignored("gen/out.txt", generated, []) is True  # generated through a glob
     assert ignored("agentic/a.py", generated, []) is False  # hand
     assert ignored("tests/test_a.py", generated, []) is False  # test paths stay
-    assert ignored("docs/guide.md", [], []) is False  # written docs stay unless passed
-    assert ignored("docs/guide.md", ["docs/**"], []) is True
+    assert ignored("manual/guide.md", [], []) is False  # written docs stay unless passed
+    assert ignored("manual/guide.md", ["manual/**"], []) is True
 
 
 def test_ignored_lockfile_by_basename() -> None:
