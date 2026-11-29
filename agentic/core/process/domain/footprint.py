@@ -124,7 +124,8 @@ def parse_body(body: str) -> tuple[str, ...] | None:
 
 
 def overlaps(a: Footprint, b: Footprint, hotspots: Sequence[str]) -> bool:
-    """Whether two footprints share a path, or each holds a path matched by one hotspot glob."""
+    """Whether two footprints share a path, or each holds a path matched by one hotspot glob.
+    Both are meant to be `normalise` output: paths are compared as given, not cleaned here."""
     if a is None or b is None:
         return False
     if a & b:
