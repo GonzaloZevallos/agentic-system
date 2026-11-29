@@ -663,67 +663,67 @@ ALLOWANCES: tuple[Allowance, ...] = (
     Allowance(
         "tests/core/knowledge/adapters/git/test_stack.py",
         "docs/adr/*",
-        "names the append-only paths of the footprint keys as strings the loaders validate; it never opens the files",
+        "names footprint globs as strings the loaders validate; never opens the files",
     ),
     Allowance(
         "tests/core/knowledge/adapters/git/test_stack.py",
         "agentic/core/*/docs/adr/*",
-        "names the append-only paths of the footprint keys as strings the loaders validate; it never opens the files",
+        "names footprint globs as strings the loaders validate; never opens the files",
     ),
     Allowance(
         "tests/core/knowledge/domain/test_stack.py",
         "docs/adr/*",
-        "names the append-only paths of the footprint keys as strings the loaders validate; it never opens the files",
+        "names footprint globs as strings the loaders validate; never opens the files",
     ),
     Allowance(
         "tests/core/knowledge/domain/test_stack.py",
         "agentic/core/*/docs/adr/*",
-        "names the append-only paths of the footprint keys as strings the loaders validate; it never opens the files",
+        "names footprint globs as strings the loaders validate; never opens the files",
     ),
     Allowance(
         "tests/core/knowledge/domain/test_stack.py",
         "docs/README.md",
-        "names the append-only paths of the footprint keys as strings the loaders validate; it never opens the files",
+        "names footprint globs as strings the loaders validate; never opens the files",
     ),
     Allowance(
         "tests/core/knowledge/domain/test_stack.py",
         "docs/decisiones-del-dueño.md",
-        "names the append-only paths of the footprint keys as strings the loaders validate; it never opens the files",
+        "names footprint globs as strings the loaders validate; never opens the files",
     ),
     Allowance(
         "tests/core/knowledge/domain/test_stack.py",
         "docs/orquestacion.md",
-        "names the append-only paths of the footprint keys as strings the loaders validate; it never opens the files",
+        "names footprint globs as strings the loaders validate; never opens the files",
     ),
     Allowance(
         "tests/core/knowledge/domain/test_stack.py",
         "scripts/docs/*",
-        "names the append-only paths of the footprint keys as strings the loaders validate; it never opens the files",
+        "names footprint globs as strings the loaders validate; never opens the files",
     ),
     Allowance(
         "tests/core/process/application/test_preflight.py",
         "docs/adr/*",
-        "names the append-only paths of the footprint keys as strings the loaders validate; it never opens the files",
+        "names footprint globs as strings the loaders validate; never opens the files",
     ),
     Allowance(
         "tests/core/process/application/test_preflight.py",
         "agentic/core/*/docs/adr/*",
-        "names the append-only paths of the footprint keys as strings the loaders validate; it never opens the files",
+        "names footprint globs as strings the loaders validate; never opens the files",
     ),
     Allowance(
         "tests/test_stack.py",
         "docs/adr/*",
-        "names the append-only paths of the footprint keys as strings the loaders validate; it never opens the files",
+        "names footprint globs as strings the loaders validate; never opens the files",
     ),
     Allowance(
         "tests/test_stack.py",
         "agentic/core/*/docs/adr/*",
-        "names the append-only paths of the footprint keys as strings the loaders validate; it never opens the files",
+        "names footprint globs as strings the loaders validate; never opens the files",
     ),
     Allowance(
         "tests/test_stack.py",
         "docs/decisiones-del-dueño.md",
-        "names the append-only paths of the footprint keys as strings the loaders validate; it never opens the files",
+        "names footprint globs as strings the loaders validate; never opens the files",
     ),
 )
 
