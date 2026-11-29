@@ -58,6 +58,7 @@ from ...application.ports import UnstageablePath as UnstageablePath
 from ...domain import rules
 from ...domain.ci import Containment
 from ...domain.docs import Ancestry
+from ...domain.merge_probe import MergeProbe, parse_merge_tree
 from ...domain.scratch import KEPT_DIR, LEGACY_SCRATCH_DIR, kept_path_for
 from ...domain.size_budget import NumstatRow
 from ...domain.task import DependencyState, MergeOutcome
@@ -879,20 +880,28 @@ class GitWorkspace:
             raise GitError(f"git merge-base {left} {right} failed: a commit is not available")
         return self._git("merge-base", left, right)
 
-    def merge_conflicts(self, head: str, master: str) -> bool | None:
+    def merge_conflicts(self, head: str, master: str) -> MergeProbe | None:
         """See `Workspace.merge_conflicts`: both shas are fetched first, then `git
-        merge-tree --write-tree` merges them in the object database alone -- no worktree,
-        branch or index is touched. Only its own two exits mean something: 0 is clean,
-        1 is a conflict. Anything else is `None`, which the caller counts as unread.
-        Every git call here is bounded (`fetch_commit` is not: its `cat-file` has no
-        timeout), so a stuck git costs a conflict left unread, never a hung poller."""
+        merge-tree --write-tree --name-only -z` merges them in the object database alone --
+        no worktree, branch or index is touched. It runs under `LC_ALL=C` and its stdout is
+        captured as bytes: `parse_merge_tree` is the only place they become text. Only its
+        own two exits mean something: 0 is clean, 1 is a conflict. Anything else is `None`,
+        which the caller counts as unread. Every git call here is bounded (`fetch_commit` is
+        not: its `cat-file` has no timeout), so a stuck git costs a conflict left unread,
+        never a hung poller.
+
+        `--write-tree` needs git 2.38; older git exits 129, which reads as `None`. Each
+        probe writes the merged tree objects (and the conflicted blobs) into the object
+        database, unreachable from any ref: `git gc` prunes them."""
         try:
             if not (self._commit_bounded(head) and self._commit_bounded(master)):
                 return None
-            result = self._run_timed("merge-tree", "--write-tree", "--quiet", master, head)
+            result = self._run_bytes(
+                "merge-tree", "--write-tree", "--name-only", "-z", master, head
+            )
         except (GitError, OSError, subprocess.SubprocessError):
             return None
-        return {0: False, 1: True}.get(result.returncode)
+        return parse_merge_tree(result.stdout, result.returncode)
 
     def _commit_bounded(self, sha: str) -> bool:
         """`fetch_commit` with every git call under a timeout: a timeout raises."""
@@ -1161,11 +1170,16 @@ class GitWorkspace:
         except OSError:
             return False
 
+    def _git_env(self) -> dict[str, str]:
+        """The environment of every bounded git call: the identity, and no prompt for a
+        credential a stuck remote could wait on."""
+        return {**os.environ, **self.identity, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": ""}
+
     def _run_bounded(self, *args: str) -> None:
         subprocess.run(
             ["git", *args],
             cwd=self.product_dir,
-            env={**os.environ, **self.identity, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": ""},
+            env=self._git_env(),
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -1176,10 +1190,23 @@ class GitWorkspace:
         return subprocess.run(
             ["git", *args],
             cwd=self.product_dir,
-            env={**os.environ, **self.identity, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": ""},
+            env=self._git_env(),
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            timeout=MERGE_TREE_TIMEOUT_S,
+        )
+
+    def _run_bytes(self, *args: str) -> subprocess.CompletedProcess[bytes]:
+        """`_run_timed` under `LC_ALL=C` with stdout and stderr left as bytes, for output a
+        parser decodes itself (`parse_merge_tree`)."""
+        return subprocess.run(
+            ["git", *args],
+            cwd=self.product_dir,
+            env={**self._git_env(), **_C_LOCALE},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=False,
             timeout=MERGE_TREE_TIMEOUT_S,
         )
 
