@@ -11,24 +11,37 @@ from __future__ import annotations
 import json
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from agentic import composition
+from agentic.core.process.adapters.github.format_fix_reads import GhFormatFixReads, GhRepoSlug
 from agentic.core.process.adapters.github.gh_call_log import InProcessGhCallLog
 from agentic.core.process.adapters.github.inbox import GhInbox
 from agentic.core.process.adapters.github.tracker import GhTracker
 from agentic.core.process.application import landing_plan, poll
+from agentic.core.process.application.format_release import FormatReleaseCarry
 from agentic.core.process.application.ports import IssueComment, IssueState
+from agentic.core.process.application.worktree_sweep import SweepCarry
 from agentic.core.process.domain.gh_calls import GH_CALL_KINDS, GhCallKind, kind_of
 from agentic.core.process.domain.terminal_states import OpenView, TerminalMemo, served
 from agentic.shared.configuration import Configuration
 from tests.conftest import zero_calls
+from tests.core.process.application import test_format_release as format_released
 from tests.core.process.application import test_landing_plan as landing_plans
-from tests.fakes import FakeLauncher, FakeStopFlag, MemoryRunRegistry, MemoryTracker, memory_ports
+from tests.core.process.application import test_poll_format_retakes as held
+from tests.fakes import (
+    FakeLauncher,
+    FakeStopFlag,
+    MemoryRunRegistry,
+    MemoryStack,
+    MemoryTracker,
+    MemoryWorkspace,
+    memory_ports,
+)
 
 # The `--json` fields that are connections of their own in GitHub's GraphQL schema.
 NESTED_CONNECTIONS = frozenset({"labels", "comments", "assignees", "reviews", "commits", "files"})
@@ -435,3 +448,127 @@ def test_landing_release_driven_directly_charges_landing(tmp_path) -> None:
 
     assert release.released is True
     assert charged(log) == {("issue_view", "landing"): 1}
+
+
+def run_round(tmp_path: Path, ports: Any, **extra: Any) -> list[str]:
+    registry = extra.pop("registry", None) or MemoryRunRegistry()
+    return poll.run_once(
+        Configuration(product_dir=tmp_path, max_concurrent_runs=2),
+        ports,
+        registry,
+        FakeLauncher(),
+        datetime(2026, 11, 27, tzinfo=UTC),
+        "agentic",
+        sleep=lambda seconds: None,
+        lock=LockDouble(),
+        current_boot=None,
+        **extra,
+    )
+
+
+def test_launch_blockers_and_blocker_verdict_charge_their_own_callers(tmp_path) -> None:
+    log = InProcessGhCallLog()
+    run = BlockerRun()
+    ports = memory_ports(
+        tracker=GhTracker(tmp_path, run, calls=log),
+        inbox=GhInbox(tmp_path, run=run, calls=log),
+        gh_calls=log,
+    )
+
+    run_round(tmp_path, ports)
+    by_caller = charged(log)
+
+    assert by_caller[("issue_view", "launch_blockers")] == len(CANDIDATES)
+    assert by_caller[("issue_view", "blocker_verdict")] >= 1  # the closed blocker, read live
+    assert by_caller[("api_graphql", "blocker_verdict")] >= 1  # its closing pull request
+    assert ("issue_view", "other") not in by_caller
+
+
+def test_a_closure_served_by_the_memo_opens_no_blocker_verdict_scope(tmp_path) -> None:
+    log = InProcessGhCallLog()
+    run = BlockerRun()
+    ports = memory_ports(
+        tracker=GhTracker(tmp_path, run, calls=log),
+        inbox=GhInbox(tmp_path, run=run, calls=log),
+        gh_calls=log,
+    )
+    memo = TerminalMemo()
+    run_round(tmp_path, ports, terminal_memo=memo)
+    first = charged(log)[("issue_view", "blocker_verdict")]
+
+    run_round(tmp_path, ports, terminal_memo=memo)
+
+    by_caller = charged(log)
+    # Round 2 serves the closed blocker from the memo: only the open one is read live.
+    assert by_caller[("issue_view", "blocker_verdict")] == first - 1
+    assert by_caller[("issue_view", "launch_blockers")] == len(CANDIDATES)
+
+
+def test_worktree_sweep_charges_its_own_caller(tmp_path) -> None:
+    log = InProcessGhCallLog()
+    script = IssueScript({7: view("CLOSED", closed_by=60)})
+    workspace = MemoryWorkspace()
+    workspace.stale_checkouts = ["GH-7"]
+    ports = memory_ports(
+        workspace=workspace,
+        tracker=ReadingTracker(tmp_path, script, log),
+        stack=MemoryStack(product="mine"),
+        gh_calls=log,
+    )
+
+    run_round(tmp_path, ports, sweep_carry=SweepCarry())
+
+    by_caller = charged(log)
+    assert by_caller[("issue_view", "worktree_sweep")] == 1
+    assert by_caller[("api_graphql", "worktree_sweep")] == 1  # the closing pull request
+    assert ("issue_view", "other") not in by_caller
+    assert "GH-7" in workspace.removed_checkouts  # the sweep ran, so the read was its own
+
+
+FIX_URL = "https://github.com/o/r/issues/50"
+
+
+def format_held_round(
+    tmp_path: Path, numbers: tuple[int, ...]
+) -> dict[tuple[GhCallKind, str], int]:
+    log = InProcessGhCallLog()
+    script = IssueScript({50: view("CLOSED", closed_by=60)})
+    fixes = GhFormatFixReads(
+        GhTracker(tmp_path, script, calls=log),
+        GhRepoSlug(tmp_path, script, calls=log),
+        lambda sha: True,
+        calls=log,
+    )
+    ports = memory_ports(documents=format_released._OmitsNone(), gh_calls=log, format_fixes=fixes)
+    for number in numbers:
+        held._pause(
+            ports, counts={held.RULE: 2}, hold={**held.HOLD, "issue_url": FIX_URL}, number=number
+        )
+    ports.tracker._queue = list(numbers)
+    poll.run_once(
+        held._cfg(tmp_path, max_concurrent_runs=2),
+        ports,
+        MemoryRunRegistry(),
+        FakeLauncher(),
+        held.T0 + timedelta(days=2),
+        "agentic",
+        sleep=held._no_sleep,
+        lock=format_released._Locks(),
+        current_boot="boot",
+        format_release_carry=FormatReleaseCarry(),
+    )
+    return charged(log)
+
+
+def test_format_release_charges_its_own_caller(tmp_path) -> None:
+    by_caller = format_held_round(tmp_path, (19,))
+
+    assert by_caller[("issue_view", "format_release")] == 1
+    assert by_caller[("api_graphql", "format_release")] == 1
+    assert ("issue_view", "other") not in by_caller
+
+
+def test_two_holds_sharing_one_fix_issue_read_it_once_for_format_release(tmp_path) -> None:
+    by_caller = format_held_round(tmp_path, (19, 20))
+
+    assert by_caller[("issue_view", "format_release")] == 1
