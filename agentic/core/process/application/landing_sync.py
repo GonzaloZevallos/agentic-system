@@ -26,6 +26,8 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Literal, Protocol
 
+from agentic.shared.configuration import Configuration
+
 from ..domain import adr_dated, adr_numbers, landing, rules, spec_delivery, stacking
 from ..domain.adr_numbers import Renaming
 from ..domain.docs import Docs, conflict_line
@@ -224,6 +226,12 @@ class Merges:
         self.passed.add(sha)
         self._workspace.fetch_commit(sha)
         return self._workspace.merge_upstream_into(self._path, sha)
+
+
+def landing_checkout(state: TaskState, cfg: Configuration, ports: Ports) -> Checkout:
+    """The task's checkout for a landing step that runs without a role (GH-1248): the one place a
+    step module outside this one reaches `task_checkout`, so the creator is traced here once."""
+    return task_checkout(state, cfg, ports)
 
 
 @contextmanager
