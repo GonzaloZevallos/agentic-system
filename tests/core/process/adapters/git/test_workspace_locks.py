@@ -5,18 +5,23 @@ config, and an error that is not a lock error is not retried."""
 
 from __future__ import annotations
 
-import re
 import subprocess
-import sys
-import textwrap
-import time
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
 from agentic.core.process.adapters.git import GitWorkspace
 from agentic.core.process.adapters.git import workspace as workspace_module
-from agentic.core.process.application.ports import GitError, MergeConflict, MergeFailed
+from agentic.core.process.application.ports import (
+    Checkout,
+    GitError,
+    MergeConflict,
+    MergeFailed,
+)
 from agentic.shared.configuration import Configuration
 
 IDENTITY = Configuration(product_dir=Path("/tmp/p")).git_identity
@@ -32,50 +37,6 @@ def git(*args: str, cwd: Path) -> str:
         text=True,
         check=True,
     ).stdout.strip()
-
-
-# The test's own wait for its own commit inside the race below. Literals of this file: the
-# system's lock constants are not read here, so the system's calls stay the only ones under test.
-COMMIT_LOCK_PATTERN = re.compile(r"Unable to create '.*\.lock': File exists|cannot lock ref")
-COMMIT_LOCK_OPTIONS = (
-    "-c",
-    "core.filesRefLockTimeout=5000",
-    "-c",
-    "core.packedRefsTimeout=5000",
-)
-COMMIT_ATTEMPTS = 5
-
-
-def run_commit(argv: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
-
-
-def pause(seconds: float) -> None:
-    time.sleep(seconds)
-
-
-def commit_waiting(*args: str, cwd: Path) -> str:
-    """The test's own `git commit` while sibling committers hold the same locks: waits
-    on a lock error and raises at once on any other, with git's stderr in the message."""
-    argv = [
-        "git",
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        *COMMIT_LOCK_OPTIONS,
-        "commit",
-        *args,
-    ]
-    for attempt in range(COMMIT_ATTEMPTS):
-        result = run_commit(argv, cwd)
-        if result.returncode == 0:
-            return result.stdout.strip()
-        failure = f"{' '.join(argv)} failed ({result.returncode}): {result.stderr}"
-        if not COMMIT_LOCK_PATTERN.search(result.stderr) or attempt == COMMIT_ATTEMPTS - 1:
-            raise RuntimeError(failure)
-        pause(0.05 * 2**attempt)
-    raise AssertionError("unreachable")
 
 
 def completed(code: int, stderr: str = "") -> subprocess.CompletedProcess[str]:
@@ -192,94 +153,218 @@ def test_a_worktree_add_that_meets_a_held_lock_is_retried_and_other_errors_are_n
     assert len(elsewhere.calls) == 1
 
 
-COMMITTER = textwrap.dedent(
-    """
-    import subprocess, sys
-    worktree = sys.argv[1]
-    for i in range({n}):
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit",
-                        "--allow-empty", "-q", "-m", str(i)], cwd=worktree)
-        subprocess.run(["git", "pack-refs", "--all"], cwd=worktree)
-    """
-)
+# -- the same calls on a real `.git`, against the lock file each really takes ----------------
+#
+# No process races the system's calls here: the test holds the lock file itself, so the
+# contention is certain, and frees it only after the call under test has been seen to start.
+# The wait is git's own (`-c` keys of the call), so the cases that must wait run without the
+# adapter's retries, and the counterparts run without the wait, to show the lock is the cause.
+
+# How long the held lock outlives the start of the call under test.
+HOLD_S = 0.5
+SUB = "api"
 
 
-def test_the_systems_git_calls_hold_up_against_a_developer_committing_in_a_sibling(tmp_path):
-    """A real `.git`: a separate process commits (and packs refs) in one worktree while the
-    turn's workspace creates worktrees and merges into the task branch, N times. The
-    adapter does the waiting; this test retries nothing."""
-    repo = tmp_path / "product"
-    repo.mkdir()
-    git("init", "-q", "-b", "master", cwd=repo)
-    (repo / "README.md").write_text("v0\n")
-    git("add", "-A", cwd=repo)
-    git("commit", "-q", "-m", "v0", cwd=repo)
-    ws = GitWorkspace(repo, IDENTITY)
-    task = ws.task_checkout("GH-9")
-    busy = ws.subtask_checkout("GH-9", "busy")
-    rounds = 15
-    commits_before = int(git("rev-list", "--count", busy.branch, cwd=repo))
+@dataclass
+class Repo:
+    root: Path
+    ws: GitWorkspace
+    task: Checkout
 
-    # Several processes, so that the locks `commit` and `pack-refs` take overlap the ones
-    # the system's calls need often enough for a call without the wait to fail.
-    committers = [
-        subprocess.Popen([sys.executable, "-c", COMMITTER.format(n=rounds * 8), str(busy.path)])
-        for _ in range(4)
-    ]
+    def lock(self, name: str) -> Path:
+        return self.root / ".git" / name
+
+
+@dataclass
+class Case:
+    """One call of the system that takes a ref lock: the argument git sees it by, the lock
+    file it takes (relative to `.git`), the call itself (its failure text, None when it went
+    through) and what must hold afterwards."""
+
+    word: str
+    lock: str
+    call: Callable[[], str | None]
+    assert_done: Callable[[], None]
+    assert_refused: Callable[[], None]
+
+
+class Observed:
+    """What the test saw, in order: `started`, `released`, `returned`."""
+
+    def __init__(self) -> None:
+        self.events: list[str] = []
+        self.started = threading.Event()
+
+    def start(self) -> None:
+        if not self.started.is_set():
+            self.events.append("started")
+            self.started.set()
+
+
+@contextmanager
+def holding(
+    monkeypatch: pytest.MonkeyPatch, repo: Repo, case: Case, *, releases_on_start: bool
+) -> Iterator[Observed]:
+    """Hold `case.lock`. A wrapper around the real `GitWorkspace._run` notes when the call
+    under test starts; with `releases_on_start` a thread frees the lock `HOLD_S` after that,
+    never before it, otherwise the lock is held until the call has returned."""
+    seen = Observed()
+    original = GitWorkspace._run
+
+    def run(
+        self: GitWorkspace, *args: str, cwd: Path | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        if case.word in args:
+            seen.start()
+        return original(self, *args, cwd=cwd)
+
+    monkeypatch.setattr(GitWorkspace, "_run", run)
+    lock = repo.lock(case.lock)
+    lock.touch(exist_ok=False)
+
+    def release() -> None:
+        if seen.started.wait(timeout=30):
+            threading.Event().wait(HOLD_S)  # an event nobody sets: a bounded delay
+            lock.unlink()
+            seen.events.append("released")
+
+    releaser = threading.Thread(target=release) if releases_on_start else None
+    if releaser is not None:
+        releaser.start()
     try:
-        for i in range(rounds):
-            made = ws.subtask_checkout("GH-9", f"s{i}")
-            (made.path / f"f{i}.txt").write_text(f"{i}\n")
-            git("add", "-A", cwd=made.path)
-            commit_waiting("-q", "-m", f"s{i}", cwd=made.path)
-            assert ws.merge(task.path, made.branch) is None
+        yield seen
     finally:
-        for committer in committers:
-            try:
-                committer.wait(timeout=120)
-            except subprocess.TimeoutExpired:
-                committer.kill()
-                committer.wait()
+        if releaser is not None:
+            releaser.join(timeout=30)
+        lock.unlink(missing_ok=True)
 
-    # The committers did create pressure: their exit codes are not the point (they fail
-    # against each other), the commits they landed on the busy branch are.
-    assert int(git("rev-list", "--count", busy.branch, cwd=repo)) > commits_before
-    assert all((task.path / f"f{i}.txt").is_file() for i in range(rounds))
-    config = (repo / ".git" / "config").read_text()
+
+def new_repo(tmp_path: Path) -> Repo:
+    root = tmp_path / "product"
+    root.mkdir()
+    git("init", "-q", "-b", "master", cwd=root)
+    (root / "README.md").write_text("v0\n")
+    git("add", "-A", cwd=root)
+    git("commit", "-q", "-m", "v0", cwd=root)
+    ws = GitWorkspace(root, IDENTITY)
+    return Repo(root, ws, ws.task_checkout("GH-9"))
+
+
+def is_ancestor(repo: Repo, commit: str, of: str) -> bool:
+    argv = ["git", "merge-base", "--is-ancestor", commit, of]
+    return subprocess.run(argv, cwd=repo.root).returncode == 0
+
+
+def merge_case(repo: Repo) -> Case:
+    """`merge` of a subtask branch into the task branch: git takes the task branch's lock."""
+    made = repo.ws.subtask_checkout("GH-9", SUB)
+    (made.path / "api.txt").write_text("api\n")
+    git("add", "-A", cwd=made.path)
+    git("commit", "-q", "-m", "api", cwd=made.path)
+
+    def call() -> str | None:
+        result = repo.ws.merge(repo.task.path, made.branch)
+        if result is None:
+            return None
+        assert isinstance(result, MergeFailed)
+        return result.reason
+
+    def assert_done() -> None:
+        assert is_ancestor(repo, made.branch, repo.task.branch)
+        assert (repo.task.path / "api.txt").is_file()
+
+    def assert_refused() -> None:
+        assert not repo.ws.merge_in_progress(repo.task.path)
+        assert not is_ancestor(repo, made.branch, repo.task.branch)
+
+    return Case("merge", "refs/heads/agentic/GH-9.lock", call, assert_done, assert_refused)
+
+
+def branch_case(repo: Repo) -> Case:
+    """The creation of a subtask branch: git takes `refs/heads/agentic/GH-9.<sub>.lock`."""
+    branch = f"agentic/GH-9.{SUB}"
+    path = repo.root / ".agentic" / "worktrees" / f"GH-9.{SUB}"
+
+    def call() -> str | None:
+        try:
+            repo.ws.subtask_checkout("GH-9", SUB)
+        except GitError as error:
+            return str(error)
+        return None
+
+    def assert_done() -> None:
+        assert git("rev-parse", branch, cwd=repo.root) == git(
+            "rev-parse", repo.task.branch, cwd=repo.root
+        )
+        assert path.is_dir()
+
+    def assert_refused() -> None:
+        assert not repo.ws._branch_exists(branch)
+        assert not path.exists()
+
+    return Case("branch", f"refs/heads/{branch}.lock", call, assert_done, assert_refused)
+
+
+CASES = pytest.mark.parametrize("build", [merge_case, branch_case], ids=["merge", "branch"])
+
+
+def no_option_in_config(repo: Repo) -> None:
+    config = repo.lock("config").read_text()
     assert "RefLockTimeout" not in config and "packedRefsTimeout" not in config
 
 
-@pytest.mark.parametrize(
-    ("results", "calls", "outcome"),
-    [
-        ([completed(128, LOCK_ERROR), completed(128, REF_LOCK_ERROR), completed(0)], 3, "returns"),
-        ([completed(1, "fatal: nothing to commit")] * 5, 1, "raises"),
-        ([completed(128, LOCK_ERROR)] * 5, COMMIT_ATTEMPTS, "raises"),
-    ],
-    ids=["lock-twice-then-ok", "non-lock-error", "lock-every-time"],
-)
-def test_the_commit_helper_waits_on_lock_errors_only_and_gives_up_after_five(
-    tmp_path, monkeypatch, results, calls, outcome
+@CASES
+def test_a_call_waits_on_a_lock_git_holds_and_goes_through_once_it_is_freed(
+    tmp_path, monkeypatch, build
 ):
-    script = list(results)
-    seen: list[list[str]] = []
-    waited: list[float] = []
+    """No retries of the adapter: what waits is git, on the `-c` keys the call carries."""
+    monkeypatch.setattr(workspace_module, "LOCK_RETRIES", 0)
+    repo = new_repo(tmp_path)
+    case = build(repo)
 
-    def fake_run(argv: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-        seen.append(argv)
-        result = script.pop(0)
-        result.stdout = "committed" if result.returncode == 0 else ""
-        return result
+    with holding(monkeypatch, repo, case, releases_on_start=True) as seen:
+        refusal = case.call()
+        seen.events.append("returned")
 
-    monkeypatch.setattr(sys.modules[__name__], "run_commit", fake_run)
-    monkeypatch.setattr(sys.modules[__name__], "pause", waited.append)
+    assert refusal is None
+    assert seen.events == ["started", "released", "returned"]
+    assert not repo.lock(case.lock).exists()
+    case.assert_done()
+    no_option_in_config(repo)
 
-    if outcome == "returns":
-        assert commit_waiting("-m", "x", cwd=tmp_path) == "committed"
-        assert len(waited) == 2 and waited[0] < waited[1]
-    else:
-        with pytest.raises(RuntimeError) as raised:
-            commit_waiting("-m", "x", cwd=tmp_path)
-        assert results[0].stderr in str(raised.value)
-    assert len(seen) == calls
-    assert all(argv[-3:] == ["commit", "-m", "x"] for argv in seen)
+
+@pytest.mark.parametrize(
+    ("options", "retries"),
+    [
+        pytest.param((), 0, id="no-wait"),
+        pytest.param(
+            (
+                "-c",
+                "core.filesRefLockTimeout=200",
+                "-c",
+                "core.packedRefsTimeout=200",
+            ),
+            1,
+            id="held-past-the-bound",
+        ),
+    ],
+)
+@CASES
+def test_a_lock_that_is_held_until_the_call_returns_is_refused_and_names_the_lock(
+    tmp_path, monkeypatch, build, options, retries
+):
+    """Without the wait (the counterpart: the lock is the cause of the refusal) and with a
+    wait shorter than the hold, the call is refused and says which lock file stopped it."""
+    monkeypatch.setattr(workspace_module, "_LOCK_OPTIONS", options)
+    monkeypatch.setattr(workspace_module, "LOCK_RETRIES", retries)
+    monkeypatch.setattr(workspace_module, "LOCK_BACKOFF_S", 0.01)
+    repo = new_repo(tmp_path)
+    case = build(repo)
+
+    with holding(monkeypatch, repo, case, releases_on_start=False) as seen:
+        refusal = case.call()
+        seen.events.append("returned")
+
+    assert refusal is not None and case.lock in refusal
+    assert seen.events == ["started", "returned"]
+    case.assert_refused()
