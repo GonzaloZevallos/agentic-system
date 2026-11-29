@@ -230,7 +230,11 @@ class Merges:
 
 def landing_checkout(state: TaskState, cfg: Configuration, ports: Ports) -> Checkout:
     """The task's checkout for a landing step that runs without a role (GH-1248): the one place a
-    step module outside this one reaches `task_checkout`, so the creator is traced here once."""
+    step module outside this one reaches `task_checkout`, so the creator is traced here once.
+
+    Debt (GH-1248): this hides `landing_regenerate` from `tests/test_checkout_creators.py`. Part 2b
+    of GH-1229, where the lock-holding caller appears, lists the module in `ALLOWED`, adds its
+    RunLock trace to the ADR-0052 addendum, calls `task_checkout` directly and deletes this."""
     return task_checkout(state, cfg, ports)
 
 
