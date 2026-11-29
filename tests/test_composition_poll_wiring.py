@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 
@@ -16,10 +16,11 @@ from agentic.core.process.adapters.github.board import GhBoard
 from agentic.core.process.adapters.shell import NullStopFlag
 from agentic.core.process.application import preflight
 from agentic.core.process.application.ports import Ports, RateLimitWatch, TrackerRateLimited
-from agentic.core.process.domain.board import FieldWrite
+from agentic.core.process.domain.board import Etapa, FieldWrite
 from agentic.shared.configuration import Configuration
 from tests.core.process.adapters.github.test_board import identity, issue_node
 
+AN_ETAPA = get_args(Etapa)[0]  # any option: the write only has to reach the field mutation
 RATE_LIMITED = "gh: API rate limit exceeded for user ID 1. (HTTP 403)"
 GRAPHQL_RATE_LIMITED = {"data": None, "errors": [{"extensions": {"code": "RATE_LIMITED"}}]}
 
@@ -102,7 +103,7 @@ def test_a_rate_limited_board_body_swallowed_by_the_verdict_is_seen_by_the_watch
     # A new card, nothing sent before: the add goes through, the field mutation is limited. The
     # stop is swallowed by `_attempt` (`_verdict`), and re-raised only because nothing was written.
     with pytest.raises(TrackerRateLimited):
-        ports.board.write([FieldWrite(7, "etapa", "Próximo")])
+        ports.board.write([FieldWrite(7, "etapa", AN_ETAPA)])
     assert "updateProjectV2ItemFieldValue" in run.bodies[-1]["query"]
     assert [watch.take(), watch.take()] == [True, False]
 
@@ -112,7 +113,7 @@ def test_control_a_board_on_its_own_latch_leaves_the_watch_clear(cfg):
     _, watch = _wire(cfg, run)
     alone = GhBoard(cfg.product_dir, "o", 3, run, log=lambda line: None)
     with pytest.raises(TrackerRateLimited):
-        alone.write([FieldWrite(7, "etapa", "Próximo")])
+        alone.write([FieldWrite(7, "etapa", AN_ETAPA)])
     assert "updateProjectV2ItemFieldValue" in run.bodies[-1]["query"]
     assert watch.take() is False
 
