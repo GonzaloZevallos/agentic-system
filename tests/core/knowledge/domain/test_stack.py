@@ -386,11 +386,16 @@ BASE = {"checks": {"tests": "pytest"}}
 # affected-tests guard would read as a read of that file, and none of these is opened.
 REPO_IGNORE = "CONTEXT-MAP.md agentic/core/*/CONTEXT.md docs/adr/** docs/decisiones-del-dueño.md"
 
+# More shapes the brief names, one string for the same reason: a leading dot, a whole directory
+# and a basename under any directory.
+ACCEPTED_SHAPES = ".agentic/stack.yaml docs/** **/CONTEXT.md"
+
 
 @pytest.mark.parametrize(
     "glob",
     [
         *REPO_IGNORE.split(),
+        *ACCEPTED_SHAPES.split(),
         "*.md",
         "notes/**",
         "**/Makefile",
