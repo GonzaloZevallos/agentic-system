@@ -879,7 +879,7 @@ class RawFootprintStack(MemoryStack):
     ("raw", "message"),
     [
         ({"hotspots": ["src/*.py", "**"]}, r"'\*\*' under `hotspots` is refused: matches_all"),
-        ({"footprint_ignore": ["docs/[a"]}, r"under `footprint_ignore` is refused: unclosed_br"),
+        ({"footprint_ignore": ["notes/[a"]}, r"under `footprint_ignore` is refused: unclosed_br"),
         ({"footprint_admission": "true"}, r"expected `footprint_admission` to be true or false"),
     ],
     ids=["hotspots", "footprint_ignore", "footprint_admission"],
@@ -895,7 +895,7 @@ def test_a_broken_footprint_key_refuses_declared_stack(stage0, raw, message):
 
 def test_a_stack_with_valid_footprint_keys_passes_declared_stack(stage0):
     ports = ports_where(**{str(stage0): "/r/.git", str(PRODUCT): "/other/.git"})
-    valid = RawFootprintStack({"hotspots": ["src/**"], "footprint_ignore": ["docs/adr/**", "*.md"]})
+    valid = RawFootprintStack({"hotspots": ["src/**"], "footprint_ignore": ["notes/**", "*.md"]})
     assert declared_stack(replace(ports, stack=valid), "abc123") == {}
 
 

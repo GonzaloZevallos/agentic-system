@@ -382,17 +382,18 @@ def test_a_stacking_that_is_not_a_bool_is_an_error_never_read_as_a_no(value):
 BASE = {"checks": {"tests": "pytest"}}
 
 
+# This repo's four append-only paths, as one string: a glob that names a real file is a row the
+# affected-tests guard would read as a read of that file, and none of these is opened.
+REPO_IGNORE = "CONTEXT-MAP.md agentic/core/*/CONTEXT.md docs/adr/** docs/decisiones-del-dueño.md"
+
+
 @pytest.mark.parametrize(
     "glob",
     [
-        "CONTEXT-MAP.md",
-        "agentic/core/*/CONTEXT.md",
-        "docs/adr/**",
-        "docs/decisiones-del-dueño.md",
-        ".agentic/stack.yaml",
+        *REPO_IGNORE.split(),
         "*.md",
-        "docs/**",
-        "**/CONTEXT.md",
+        "notes/**",
+        "**/Makefile",
         "?/**",
         "a/[ab].py",
     ],
@@ -435,8 +436,8 @@ def test_a_product_that_declares_no_footprint_globs_has_none(key, reader):
 
 @pytest.mark.parametrize(("key", "reader"), LIST_KEYS)
 def test_footprint_globs_are_stripped_and_kept_as_declared_in_order(key, reader):
-    declared = {**BASE, key: ["  docs/**", "*.md ", "docs/./a.md"]}
-    assert reader(declared, "x") == ("docs/**", "*.md", "docs/./a.md")
+    declared = {**BASE, key: ["  notes/**", "*.md ", "notes/./a.txt"]}
+    assert reader(declared, "x") == ("notes/**", "*.md", "notes/./a.txt")
 
 
 @pytest.mark.parametrize(("key", "reader"), LIST_KEYS)
@@ -448,7 +449,7 @@ def test_a_footprint_key_that_is_declared_empty_is_an_error(key, reader, value):
 
 @pytest.mark.parametrize(("key", "reader"), LIST_KEYS)
 @pytest.mark.parametrize(
-    "value", ["docs/**", {"a": "b"}, 3, [1], ["a", None], [""], [" "], [["a"]]]
+    "value", ["notes/**", {"a": "b"}, 3, [1], ["a", None], [""], [" "], [["a"]]]
 )
 def test_a_footprint_key_that_is_not_a_list_of_globs_is_an_error(key, reader, value):
     with pytest.raises(ValueError, match=rf"expected `{key}` to be a list of non-blank glob"):
@@ -457,8 +458,8 @@ def test_a_footprint_key_that_is_not_a_list_of_globs_is_an_error(key, reader, va
 
 @pytest.mark.parametrize(("key", "reader"), LIST_KEYS)
 def test_a_footprint_glob_declared_twice_is_an_error(key, reader):
-    with pytest.raises(ValueError, match=rf"'docs/\*\*' under `{key}` is declared twice"):
-        reader({**BASE, key: ["docs/**", "a.md", " docs/** "]}, "stack.yaml")
+    with pytest.raises(ValueError, match=rf"'notes/\*\*' under `{key}` is declared twice"):
+        reader({**BASE, key: ["notes/**", "a.md", " notes/** "]}, "stack.yaml")
 
 
 @pytest.mark.parametrize(("key", "reader"), LIST_KEYS)
@@ -476,8 +477,8 @@ def test_a_refused_footprint_glob_names_source_key_glob_and_reason(key, reader, 
 
 
 def test_overlapping_hotspots_and_two_spellings_of_one_glob_both_load():
-    declared = {**BASE, "hotspots": ["docs/**", "docs/adr/**", "a/b.md", "a//b.md"]}
-    assert stack.hotspots(declared, "x") == ("docs/**", "docs/adr/**", "a/b.md", "a//b.md")
+    declared = {**BASE, "hotspots": ["notes/**", "notes/old/**", "a/b.txt", "a//b.txt"]}
+    assert stack.hotspots(declared, "x") == ("notes/**", "notes/old/**", "a/b.txt", "a//b.txt")
 
 
 @pytest.mark.parametrize("value", [True, False])

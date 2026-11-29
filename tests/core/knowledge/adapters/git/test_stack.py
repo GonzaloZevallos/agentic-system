@@ -401,13 +401,13 @@ def test_footprint_keys_are_read_at_the_given_revision(product):
         product,
         "checks:\n  tests: pytest\n"
         "hotspots:\n  - ' src/*.py '\n"
-        "footprint_ignore:\n  - 'docs/adr/**'\n  - CONTEXT-MAP.md\n"
+        "footprint_ignore:\n  - 'notes/**'\n  - CONTEXT-MAP.md\n"
         "footprint_admission: false\n",
     )
     bare = commit_stack(product, "checks:\n  tests: pytest\n")
     git = GitStack(product)
     assert git.hotspots(declared) == ("src/*.py",)
-    assert git.footprint_ignore(declared) == ("docs/adr/**", "CONTEXT-MAP.md")
+    assert git.footprint_ignore(declared) == ("notes/**", "CONTEXT-MAP.md")
     assert git.footprint_admission(declared) is False
     assert git.footprint_ignore(bare) == ()  # the revision decides, not HEAD
 

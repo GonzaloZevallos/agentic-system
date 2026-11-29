@@ -238,6 +238,6 @@ Generada por `scripts/docs/generate.py` desde `KEY_REFERENCE` en `agentic/core/k
 
 - **Presencia**: opcional
 - **Se lee como**: `bool`
-- **Si falta**: `false`
+- **Si falta**: `true`
 - **Qué es**: boolean: false is the switch that turns footprint-aware admission off; absent means true; nothing reads it yet
 - **Lector**: `agentic.core.knowledge.domain.stack.footprint_admission`

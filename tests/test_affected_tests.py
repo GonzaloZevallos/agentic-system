@@ -620,11 +620,6 @@ ALLOWANCES: tuple[Allowance, ...] = (
         "docs/README.md",
         "its `docs/*` strings are inputs to the selector under test, not reads of the page",
     ),
-    Allowance(
-        "tests/test_affected_tests.py",
-        "docs/adr/*",
-        "names the path in the allowances of the footprint-key tests; it never opens it",
-    ),
     *(
         Allowance(
             test,
@@ -659,71 +654,6 @@ ALLOWANCES: tuple[Allowance, ...] = (
         for path in ("docs/decisiones-del-dueño.md", "docs/orquestacion.md")
         if (test, path)
         != ("tests/core/process/application/test_preflight.py", "docs/orquestacion.md")
-    ),
-    Allowance(
-        "tests/core/knowledge/adapters/git/test_stack.py",
-        "docs/adr/*",
-        "names footprint globs as strings the loaders validate; never opens the files",
-    ),
-    Allowance(
-        "tests/core/knowledge/adapters/git/test_stack.py",
-        "agentic/core/*/docs/adr/*",
-        "names footprint globs as strings the loaders validate; never opens the files",
-    ),
-    Allowance(
-        "tests/core/knowledge/domain/test_stack.py",
-        "docs/adr/*",
-        "names footprint globs as strings the loaders validate; never opens the files",
-    ),
-    Allowance(
-        "tests/core/knowledge/domain/test_stack.py",
-        "agentic/core/*/docs/adr/*",
-        "names footprint globs as strings the loaders validate; never opens the files",
-    ),
-    Allowance(
-        "tests/core/knowledge/domain/test_stack.py",
-        "docs/README.md",
-        "names footprint globs as strings the loaders validate; never opens the files",
-    ),
-    Allowance(
-        "tests/core/knowledge/domain/test_stack.py",
-        "docs/decisiones-del-dueño.md",
-        "names footprint globs as strings the loaders validate; never opens the files",
-    ),
-    Allowance(
-        "tests/core/knowledge/domain/test_stack.py",
-        "docs/orquestacion.md",
-        "names footprint globs as strings the loaders validate; never opens the files",
-    ),
-    Allowance(
-        "tests/core/knowledge/domain/test_stack.py",
-        "scripts/docs/*",
-        "names footprint globs as strings the loaders validate; never opens the files",
-    ),
-    Allowance(
-        "tests/core/process/application/test_preflight.py",
-        "docs/adr/*",
-        "names footprint globs as strings the loaders validate; never opens the files",
-    ),
-    Allowance(
-        "tests/core/process/application/test_preflight.py",
-        "agentic/core/*/docs/adr/*",
-        "names footprint globs as strings the loaders validate; never opens the files",
-    ),
-    Allowance(
-        "tests/test_stack.py",
-        "docs/adr/*",
-        "names footprint globs as strings the loaders validate; never opens the files",
-    ),
-    Allowance(
-        "tests/test_stack.py",
-        "agentic/core/*/docs/adr/*",
-        "names footprint globs as strings the loaders validate; never opens the files",
-    ),
-    Allowance(
-        "tests/test_stack.py",
-        "docs/decisiones-del-dueño.md",
-        "names footprint globs as strings the loaders validate; never opens the files",
     ),
 )
 

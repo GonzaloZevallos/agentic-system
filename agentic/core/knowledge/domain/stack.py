@@ -1527,7 +1527,13 @@ class DeclaredRiskArea:
 
 @dataclass(frozen=True)
 class Computed:
-    """A key whose absence is a value the reader computes itself (`{}`, `()`, `False`)."""
+    """A key whose absence is a value the reader computes itself (`{}`, `()`, `False`).
+
+    `absent_as` is the one case the generated reference cannot derive from the reader's type: a
+    bool that reads `True` when absent (`footprint_admission`) says so here, as the text the
+    reference prints, and a bool without it reads as `false`."""
+
+    absent_as: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1796,7 +1802,7 @@ KEY_REFERENCE: tuple[KeyReference, ...] = (
         "footprint_admission",
         footprint_admission,
         (),
-        Computed(),
+        Computed(absent_as="`true`"),
         "boolean: false is the switch that turns footprint-aware admission off; absent means "
         "true; nothing reads it yet",
     ),
