@@ -9,6 +9,7 @@ fewer `gh` calls, this test is where the number moves and the reviewer sees it."
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
@@ -156,7 +157,8 @@ class BlockerRun:
             self.items.append(0)
             return subprocess.CompletedProcess(args, 1, "", "boom")
         self.items.append(len(answer) if isinstance(answer, list) else 1)
-        return subprocess.CompletedProcess(args, 0, json.dumps(answer), "")
+        stdout = answer if isinstance(answer, str) else json.dumps(answer)
+        return subprocess.CompletedProcess(args, 0, stdout, "")
 
     def answer(self, argv: list[str]) -> Any:
         if argv[1:3] == ["issue", "list"]:
@@ -169,8 +171,13 @@ class BlockerRun:
                 {"url": issue_url(n), "title": "t", "body": "", "labels": []}
                 for n in self.open_listing
             ]
-        if argv[1:3] == ["issue", "view"]:
-            return self.issue(int(argv[3]))
+        if argv[1:3] == ["issue", "view"]:  # only the closing-PR lookup stays on `issue view`
+            return {"closedByPullRequestsReferences": [{"url": "https://github.com/o/r/pull/60"}]}
+        path = next((a for a in argv if a.startswith("repos/")), "")
+        found = re.search(r"/issues/(\d+)(/dependencies/blocked_by\?per_page=100)?$", path)
+        if argv[1] == "api" and found:
+            number = int(found.group(1))
+            return self.dependencies(number) if found.group(2) else self.issue(number)
         if argv[1:3] == ["api", "graphql"]:
             return {
                 "data": {
@@ -188,28 +195,21 @@ class BlockerRun:
         return []
 
     def issue(self, number: int) -> dict[str, Any]:
-        if number in CANDIDATES:
-            nodes = [{"number": CLOSED_BLOCKER}, {"number": OPEN_BLOCKER}]
-            return self.view("OPEN", "", nodes, [])
         if number == CLOSED_BLOCKER:
             closed = self.closed_blocker_state == "CLOSED"
-            return self.view(
-                self.closed_blocker_state,
-                "COMPLETED" if closed else "",
-                [],
-                [{"url": "https://github.com/o/r/pull/60"}] if closed else [],
-            )
-        return self.view("OPEN", "", [], [])
+            return self.payload("closed" if closed else "open", "completed" if closed else None)
+        return self.payload("open", None)
+
+    def dependencies(self, number: int) -> str:
+        """The `gh api -i` stdout of the blocked_by list: a 200 with headers and the rows."""
+        rows = (
+            [{"number": CLOSED_BLOCKER}, {"number": OPEN_BLOCKER}] if number in CANDIDATES else []
+        )
+        return "HTTP/2.0 200 OK\r\ncontent-type: application/json\r\n\r\n" + json.dumps(rows)
 
     @staticmethod
-    def view(state: str, reason: str, nodes: list[dict[str, int]], closing: list[dict[str, str]]):
-        return {
-            "state": state,
-            "stateReason": reason,
-            "blockedBy": {"nodes": nodes},
-            "closedByPullRequestsReferences": closing,
-            "labels": [],
-        }
+    def payload(state: str, reason: str | None) -> dict[str, Any]:
+        return {"state": state, "state_reason": reason, "labels": []}
 
 
 class Totals:
@@ -226,7 +226,8 @@ class Totals:
         return sum(estimated_points(a, n) for a, n in zip(self.run.argvs, self.run.items))
 
     def reads_of(self, number: int) -> int:
-        return sum(1 for a in self.run.argvs if a[1:3] == ["issue", "view"] and a[3] == str(number))
+        path = f"repos/{{owner}}/{{repo}}/issues/{number}"
+        return sum(1 for a in self.run.argvs if a[1:3] == ["api", path])
 
 
 def rounds(
