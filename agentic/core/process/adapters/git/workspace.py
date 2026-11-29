@@ -142,6 +142,7 @@ _COMMIT = "\x01"
 _PLAIN = ("-c", "core.quotepath=off")
 _NUMBER = re.compile("[0-9]{4}")
 _GIT_VERSION = re.compile(r"git version (\d+)\.(\d+)")
+_SHA40 = re.compile(r"[0-9a-f]{40}")
 
 
 # Where the tree a checkout's setup ran on is recorded, in the worktree's own git dir
@@ -1007,6 +1008,33 @@ class GitWorkspace:
             raise GitError(f"git rev-list {older}..{newer} failed: {result.stderr.strip()}")
         lines = (line.split() for line in result.stdout.splitlines() if line.strip())
         return tuple(rules.Commit(sha, tuple(parents)) for sha, *parents in lines)
+
+    def first_parent_since(self, last_green: str, tip: str, limit: int) -> tuple[str, ...] | None:
+        """The shas on the first-parent line of `tip` strictly newer than `last_green`, newest
+        first, or None. Read only, one `git rev-list` over at most `limit + 1` commits, and it
+        does not fetch: a tip that is not here is unreadable. The answer is the whole span or
+        None, never a prefix: None when an id is not 40 lowercase hex, `limit` is not an int of
+        at least 1 (a bool is not), git fails or prints anything else than shas, or
+        `last_green` is not within the window (reachable only through a second parent, not an
+        ancestor, unknown, or further back than `limit`). `last_green == tip` gives `()`."""
+        if not (
+            isinstance(limit, int)
+            and not isinstance(limit, bool)
+            and limit >= 1
+            and _SHA40.fullmatch(last_green)
+            and _SHA40.fullmatch(tip)
+        ):
+            return None
+        try:
+            result = self._run("rev-list", "--first-parent", "-n", str(limit + 1), tip)
+        except (GitError, OSError, subprocess.SubprocessError):
+            return None
+        if result.returncode != 0:
+            return None
+        lines = result.stdout.splitlines()
+        if not all(_SHA40.fullmatch(line) for line in lines) or last_green not in lines:
+            return None
+        return tuple(lines[: lines.index(last_green)])
 
     def git_version(self) -> tuple[int, int] | None:
         try:

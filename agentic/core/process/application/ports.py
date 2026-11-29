@@ -1536,6 +1536,14 @@ class Workspace(Protocol):
         Raises `GitError` when git cannot answer, an unknown ref included."""
         ...
 
+    def first_parent_since(self, last_green: str, tip: str, limit: int) -> tuple[str, ...] | None:
+        """The shas on the first-parent line of `tip` strictly newer than `last_green`, newest
+        first, `()` when they are the same commit; None when the span cannot be read whole:
+        an id that is not 40 lowercase hex, `limit` below 1, git failing, or `last_green` not
+        within `limit + 1` first-parent commits of `tip`. Never a prefix. Read only, and it
+        does not fetch."""
+        ...
+
     def merge_resolution(self, merge: str) -> str:
         """What a merge commit changed against what git's own merge of its parents gives
         (GH-589): the stdout of `git show --remerge-diff --format= <merge>`, `""` when the
