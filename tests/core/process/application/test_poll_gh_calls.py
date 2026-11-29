@@ -24,8 +24,9 @@ from agentic.core.process.adapters.github.inbox import GhInbox
 from agentic.core.process.adapters.github.tracker import GhTracker
 from agentic.core.process.application import landing_plan, poll
 from agentic.core.process.application.format_release import FormatReleaseCarry
-from agentic.core.process.application.ports import IssueComment, IssueState
+from agentic.core.process.application.ports import IssueComment, IssueState, Upstream
 from agentic.core.process.application.worktree_sweep import SweepCarry
+from agentic.core.process.domain import playbook_candidates
 from agentic.core.process.domain.gh_calls import GH_CALL_KINDS, GhCallKind, kind_of
 from agentic.core.process.domain.terminal_states import OpenView, TerminalMemo, served
 from agentic.shared.configuration import Configuration
@@ -33,6 +34,8 @@ from tests.conftest import zero_calls
 from tests.core.process.application import test_format_release as format_released
 from tests.core.process.application import test_landing_plan as landing_plans
 from tests.core.process.application import test_poll_format_retakes as held
+from tests.core.process.application import test_poll_merge as merge_plans
+from tests.core.process.application import test_split_sweep as split_sweeps
 from tests.fakes import (
     FakeLauncher,
     FakeStopFlag,
@@ -572,3 +575,134 @@ def test_two_holds_sharing_one_fix_issue_read_it_once_for_format_release(tmp_pat
     by_caller = format_held_round(tmp_path, (19, 20))
 
     assert by_caller[("issue_view", "format_release")] == 1
+
+
+# --- the sites reached through documents rather than the queue ------------------------------------
+
+
+def reading_ports(tmp_path: Path, views: Mapping[int, dict[str, Any]], log: InProcessGhCallLog):
+    """Memory ports whose issue read goes through a real `GhTracker` over `IssueScript(views)`
+    and is counted into `log`, as in the rows above."""
+    script = IssueScript(views)
+    return memory_ports(tracker=ReadingTracker(tmp_path, script, log), gh_calls=log)
+
+
+def test_an_escalated_document_with_a_closed_issue_charges_the_reflect_read_to_other(
+    tmp_path,
+) -> None:
+    """Plain row, not an xfail: `reflect_run._closed_escalations` has no caller of its own in
+    `GhCaller` yet, so its read stays on `other`. The day a `reflect` caller exists this fails,
+    and the row must move to it."""
+    log = InProcessGhCallLog()
+    ports = reading_ports(tmp_path, {9: view("CLOSED")}, log)
+    ports.documents.save(
+        {
+            "id": "GH-9",
+            "status": "waiting_on_human",
+            "sections": {playbook_candidates.HUMAN: "### Decision 1\nstop"},
+        }
+    )
+
+    run_round(tmp_path, ports)
+
+    by_caller = charged(log)
+    assert by_caller[("issue_view", "other")] >= 1
+    assert not any(kind == "issue_view" and who != "other" for kind, who in by_caller)
+
+
+def merge_round_ports(tmp_path: Path, views: Mapping[int, dict[str, Any]], log, *numbers: int):
+    """The ready, approved tasks of `test_poll_merge` over a tracker whose issue read is real."""
+    ports = reading_ports(tmp_path, views, log)
+    ports.workspace.upstream_answer = Upstream("origin/master", merge_plans.MASTER, None)
+    ports.workspace.conflict_answers[(merge_plans.HEAD, merge_plans.MASTER)] = False
+    for number in numbers:
+        merge_plans._ready(ports, number)
+    return ports
+
+
+def test_needs_human_charges_its_own_caller(tmp_path) -> None:
+    log = InProcessGhCallLog()
+    ports = merge_round_ports(tmp_path, {5: view("OPEN")}, log, 5)
+
+    run_round(tmp_path, ports)
+
+    by_caller = charged(log)
+    assert by_caller[("issue_view", "needs_human")] >= 1
+    assert ("issue_view", "other") not in by_caller
+
+
+def escalate_landing(ports: Any, number: int) -> None:
+    """Task `number` as a landing diagnose that failed left it, a human having answered."""
+    task_id = f"GH-{number}"
+    ports.documents.save(
+        {
+            **ports.documents.load(task_id),
+            "merge_failures": {"head": merge_plans.HEAD, "count": 3, "failure": "gh_rejected"},
+            "escalated": "Landing Diagnoser did not deliver after 1 attempt: max_turns",
+            "escalation_class": "failure",
+            "landing": [
+                {
+                    "head": merge_plans.HEAD,
+                    "step": "diagnose",
+                    "refusal": "merge_failed",
+                    "at": landing_plans.ATTEMPT_AT,
+                    "failure": "max_turns",
+                }
+            ],
+        }
+    )
+    ports.tracker.timestamped[task_id] = [
+        IssueComment("Escalated: x", landing_plans.ESCALATED_AT),
+        IssueComment("merge master in", landing_plans.ANSWERED_AT),
+    ]
+
+
+def test_a_round_that_asks_for_the_release_of_an_escalated_landing_charges_landing(
+    tmp_path,
+) -> None:
+    log = InProcessGhCallLog()
+    ports = merge_round_ports(tmp_path, {5: view("OPEN")}, log, 5)
+    escalate_landing(ports, 5)
+
+    run_round(tmp_path, ports)
+
+    by_caller = charged(log)
+    assert by_caller[("issue_view", "landing")] >= 1
+    assert ("issue_view", "other") not in by_caller
+
+
+STACK_PARENT = {
+    "issue": 4,
+    "task_id": "GH-4",
+    "head": merge_plans.HEAD,
+    "started_at": "2026-11-16T10:00:00Z",
+}
+
+
+def test_a_stacked_child_in_the_merge_round_charges_stack_facts(tmp_path) -> None:
+    log = InProcessGhCallLog()
+    ports = merge_round_ports(tmp_path, {4: view("OPEN"), 6: view("OPEN")}, log)
+    merge_plans._ready(ports, 6, stack_parent=STACK_PARENT)
+
+    run_round(tmp_path, ports)
+
+    by_caller = charged(log)
+    assert by_caller[("issue_view", "stack_facts")] >= 1  # the parent, read for the child
+    assert by_caller[("issue_view", "needs_human")] >= 1  # the child's own, from the order
+    assert ("issue_view", "landing") not in by_caller
+    assert ("issue_view", "other") not in by_caller
+
+
+def test_split_sweep_charges_its_own_caller(tmp_path) -> None:
+    log = InProcessGhCallLog()
+    ports = reading_ports(tmp_path, {8: view("CLOSED"), 9: view("CLOSED")}, log)
+    ports.documents.save(
+        split_sweeps.split_state(split_repointed_at="2026-11-01T00:00:00Z"),
+    )
+    ports.tracker._queue = [5]
+
+    run_round(tmp_path, ports)
+
+    by_caller = charged(log)
+    assert by_caller[("issue_view", "split_sweep")] >= 1  # the parts, read once each
+    assert ("issue_view", "other") not in by_caller
