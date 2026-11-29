@@ -146,6 +146,7 @@ def ports_of_doubles() -> Ports:
         sample_app=_sample_app,
         reaper=_reaper,
         check_scheduler=_check_scheduler,
+        gh_calls=_gh_call_log,
         limits=RunLimits(),
         check_results=_check_results,
         scratch=_scratch,

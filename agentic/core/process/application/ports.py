@@ -9,7 +9,7 @@ second product arrived and it is this repo (README.md, 8; ADR-0017).
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -22,7 +22,7 @@ from ..domain.ci import CiReport, CiUnreadable, Containment, DispatchedRun, JobL
 from ..domain.design import Design, NotReady, PrototypeListing
 from ..domain.docs import Ancestry, Docs
 from ..domain.exempt_queue import ExemptAttempt, ExemptCandidate, ExemptKind, ExemptWait
-from ..domain.gh_calls import DrainedCalls, GhCaller, GhCallKind
+from ..domain.gh_calls import GH_CALL_KINDS, DrainedCalls, GhCaller, GhCallKind
 from ..domain.github_access import Turn as Turn
 from ..domain.github_access import WriteGate as WriteGate
 from ..domain.github_budget import Budget
@@ -832,6 +832,22 @@ class GhCallLog(Protocol):
     def drain(self) -> Mapping[GhCallKind, int]: ...
 
     def drain_all(self) -> DrainedCalls: ...
+
+
+class NullGhCallLog:
+    """The `GhCallLog` of ports that launch no `gh`: it counts nothing and drains zeros."""
+
+    def record(self, kind: GhCallKind) -> None:
+        return None
+
+    def caller(self, c: GhCaller) -> AbstractContextManager[None]:
+        return nullcontext()
+
+    def drain(self) -> Mapping[GhCallKind, int]:
+        return dict.fromkeys(GH_CALL_KINDS, 0)
+
+    def drain_all(self) -> DrainedCalls:
+        return DrainedCalls(totals=self.drain(), by_caller={})
 
 
 class Commands(Protocol):
@@ -2983,6 +2999,10 @@ class Ports:
     reaper: ProcessReaper
     # The machine-wide scheduler of check suites (GH-361): the only way a gate gets cores.
     check_scheduler: CheckScheduler
+    # The log every `gh` adapter of these ports counts into (GH-1223): the same object, so a
+    # `caller` scope opened here is the one the adapters' `record` reads. No default: a
+    # construction that forgets it would charge every read to `other`.
+    gh_calls: GhCallLog
     # Not a port: the run as a process, shared by every branch of a fan-out, with
     # nothing outside it to talk to (`limits.py`). It rides here because `Ports` is
     # what a use case receives.

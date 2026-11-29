@@ -42,6 +42,7 @@ from agentic.core.process.application.ports import (
     FormatFiler,
     FormatFixReads,
     FreeSpace,
+    GhCallLog,
     GitError,
     Grant,
     Inbox,
@@ -59,6 +60,7 @@ from agentic.core.process.application.ports import (
     Notifier,
     NotifyFailed,
     NotifySettings,
+    NullGhCallLog,
     OwnerRuleEntry,
     PendingPaths,
     PerfLock,
@@ -3114,6 +3116,7 @@ def memory_ports(
     activity: Activity | None = None,
     notify_settings: NotifySettings | None = None,
     origin: RepoOrigin | None = None,
+    gh_calls: GhCallLog | None = None,
 ) -> Ports:
     return Ports(
         runner=runner if runner is not None else ScriptedRunner(),
@@ -3129,6 +3132,7 @@ def memory_ports(
         sample_app=sample_app if sample_app is not None else MemorySampleApp(),
         reaper=reaper if reaper is not None else FakeReaper(),
         check_scheduler=check_scheduler if check_scheduler is not None else FakeCheckScheduler(),
+        gh_calls=gh_calls if gh_calls is not None else NullGhCallLog(),
         limits=limits if limits is not None else RunLimits(),
         now=now if now is not None else stepping_now(),
         perf_runner=perf_runner,

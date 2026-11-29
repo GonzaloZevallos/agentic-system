@@ -602,7 +602,8 @@ def _owner_release(
     if decision is None:
         return _unreleased("waiting_on_human")
     try:
-        issue = ports.tracker.issue_state(number)
+        with ports.gh_calls.caller("landing"):
+            issue = ports.tracker.issue_state(number)
     except (ValueError, OSError):
         return _unreleased("waiting_on_human")
     if issue.state != "OPEN" or issue.labels is None or NEEDS_HUMAN in issue.labels:

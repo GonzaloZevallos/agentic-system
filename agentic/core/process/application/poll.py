@@ -1040,7 +1040,8 @@ def _needs_human(ports: Ports, number: int) -> bool:
     """Whether the issue carries `needs-human`: the one read of the issue per delivered task. An
     issue that cannot be read does not make its task a person's: the document says the rest."""
     try:
-        labels = ports.tracker.issue_state(number).labels
+        with ports.gh_calls.caller("needs_human"):
+            labels = ports.tracker.issue_state(number).labels
     except (ValueError, OSError):
         return False
     return labels is not None and escalate_module.NEEDS_HUMAN in labels
@@ -2449,7 +2450,8 @@ def gather_retakes(
 
 
 def _blocker_numbers(ports: Ports, number: int) -> tuple[int, ...]:
-    state = ports.tracker.issue_state(number)
+    with ports.gh_calls.caller("launch_blockers"):
+        state = ports.tracker.issue_state(number)
     return rules.blocker_numbers(state.blocked_by, lambda: ports.inbox.task(number)["description"])
 
 
@@ -2488,7 +2490,8 @@ def _blocker_verdict(
         state_reason = served_closure.state_reason
         closing_merge_commit = served_closure.closing_merge_commit
     else:
-        state = ports.tracker.issue_state(blocker)
+        with ports.gh_calls.caller("blocker_verdict"):
+            state = ports.tracker.issue_state(blocker)
         if open_view is not None:
             terminal_states.record(open_view.memo, blocker, state)
         if state.state != "CLOSED":
