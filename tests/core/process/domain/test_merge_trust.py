@@ -656,14 +656,54 @@ def test_rules_is_loaded_only_when_a_function_needs_it() -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_the_module_body_never_imports_rules() -> None:
-    tree = ast.parse(Path(merge_trust.__file__).read_text())
-    for node in tree.body:
-        names = (
-            [node.module or ""] + [alias.name for alias in node.names]
-            if isinstance(node, ast.ImportFrom)
-            else [alias.name for alias in node.names]
-            if isinstance(node, ast.Import)
-            else []
-        )
-        assert not any(name.split(".")[-1] == "rules" for name in names), ast.dump(node)
+def _module_level_rules_imports(source: str) -> list[str]:
+    """Every import of `rules` that runs at import time: anywhere outside a function body,
+    including inside module-level `if`, `try`, `with` and class blocks."""
+    found: list[str] = []
+
+    def visit(node: ast.AST) -> None:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+            return
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            names = [alias.name for alias in node.names]
+            if isinstance(node, ast.ImportFrom):
+                names.append(node.module or "")
+            if any("rules" in name.split(".") for name in names):
+                found.append(ast.unparse(node))
+        for child in ast.iter_child_nodes(node):
+            visit(child)
+
+    visit(ast.parse(source))
+    return found
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import agentic.core.process.domain.rules",
+        "from agentic.core.process.domain import rules",
+        "from agentic.core.process.domain.rules import same_commit",
+        "from . import rules",
+        "if TYPE_CHECKING:\n    from agentic.core.process.domain import rules",
+        "try:\n    import agentic.core.process.domain.rules\nexcept ImportError:\n    pass",
+        "class K:\n    from agentic.core.process.domain.rules import same_commit",
+    ],
+)
+def test_the_rules_import_guard_rejects_a_module_level_import(source: str) -> None:
+    assert _module_level_rules_imports(source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def f():\n    from agentic.core.process.domain import rules\n    return rules",
+        "async def f():\n    import agentic.core.process.domain.rules",
+        "from agentic.core.process.domain import docs, instant",
+    ],
+)
+def test_the_rules_import_guard_accepts_a_function_body_import(source: str) -> None:
+    assert not _module_level_rules_imports(source)
+
+
+def test_the_module_never_imports_rules_at_module_level() -> None:
+    assert _module_level_rules_imports(Path(merge_trust.__file__).read_text()) == []
