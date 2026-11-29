@@ -376,7 +376,11 @@ def _synced(context: LandingContext, state: TaskState, unit: str, sha: str) -> R
         except GitError as failed:
             return _failed_reason(f"syncing {sha} failed", failed, sha), "returned"
         scope = _sync_carries(context, state, unit, reviewed, merged, checkout.path)
-        if scope is None or scope[0].scope != "carried":
+        if (
+            scope is None
+            or scope[0].scope != "carried"
+            or not landing.verifier_carry_ok(scope[0], rules.carry_remit(state))
+        ):
             return f"Master ({sha}) was merged into the branch; review the result as it is.", (
                 "delivered"
             )

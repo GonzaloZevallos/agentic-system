@@ -548,3 +548,31 @@ async def test_after_the_escalation_a_resume_with_verdicts_leaves_the_final_due(
     resumed = apply(paused, drawing_answer.resume_patch(paused, None, None, answered, at=AT))
     assert not resumed.get("escalated") and rules.all_approved(resumed)
     assert rules.final_validation_due(resumed)
+
+
+# ---- a carried head owes no rerun, a refused carry owes both (GH-1229, part 7) ------------
+
+
+def _owing_both() -> Any:
+    """Both PM's final validation and Tech Writer's review ran after the integration review."""
+    state = state_of(("copy_review", "final_validation"))
+    runs = [
+        *state["runs"],
+        {"role": "Tech Writer", "section": rules.TECH_WRITER_REVIEW.name, "version": 1},
+        {"role": "PM", "section": rules.PM_FINAL.name, "version": 1},
+    ]
+    return {**state, "runs": runs, "pm_final_approved": 1}
+
+
+def test_a_carried_head_creates_no_review_run_so_neither_verifier_is_due():
+    state = _owing_both()
+    assert not rules.final_validation_due(state)
+    assert not rules.copy_review_due(state)
+
+
+def test_a_newer_integration_review_makes_both_verifiers_due_again():
+    state = _owing_both()
+    review = {"role": "Tech Lead", "section": rules.review_section(INTEGRATION), "version": 2}
+    state = {**state, "runs": [*state["runs"], review]}
+    assert rules.final_validation_due(state)
+    assert rules.copy_review_due(state)
