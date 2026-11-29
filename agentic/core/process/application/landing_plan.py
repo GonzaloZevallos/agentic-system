@@ -176,7 +176,11 @@ def spent(
     `verdict_syncs_for_upstream` they are counted by sha and never by head; without a sha they
     are 0. All of them and the diagnoses' readings (`last_verdict`, `verdict_sync_due`) count
     only the entries after the last resolved `land_slice` (`landing.sync_epoch`, GH-297);
-    `passes` never reset. `important_passes` counts the `fix_important` entries (GH-294)."""
+    `passes` never reset. `important_passes` counts the `fix_important` entries (GH-294).
+    `regenerations_for_upstream` (GH-1249) counts every `regenerate_master` entry of `upstream`,
+    open or closed, whatever its outcome, over the whole list (no epoch, no restoration hands it
+    back) and never by head; `regeneration_failed_on_head` is one of `head` closed without
+    `resolved_at`. Neither moves `passes`, `syncs` or the unsynced and conflicting counters."""
     done = all_entries(raw)
     live = live_entries(raw)
     epoch = landing.sync_epoch(live)
@@ -240,6 +244,19 @@ def spent(
                 and e.get("outcome") == "declined"
             )
         ),
+        regenerations_for_upstream=count(
+            lambda e: e.get("step") == "regenerate_master" and for_upstream(e)
+        ),
+        regeneration_failed_on_head=head is not None
+        and count(
+            lambda e: (
+                e.get("step") == "regenerate_master"
+                and e.get("head") == head
+                and bool(e.get("closed_at"))
+                and not e.get("resolved_at")
+            )
+        )
+        > 0,
     )
 
 
