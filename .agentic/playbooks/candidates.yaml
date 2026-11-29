@@ -2776,3 +2776,23 @@ candidates:
   - finding
   - return
   added_at: '2026-11-28T23:10:08.236+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: When the brief states an invariant, make the code satisfy it. Never widen a test with an allowlist to let a violation pass. If it truly cannot hold, record the command and output in Decisions and assumptions.
+  confidence: medium
+  seen_in:
+  - GH-1157
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-29T03:23:56.569+00:00'
+- slug: developer
+  category: process-suite-red
+  lesson: After merging the base into your branch, rerun the guard and convention tests the base brought in, and fix your new tests that break them, before you deliver.
+  confidence: medium
+  seen_in:
+  - GH-1157
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-29T03:23:56.569+00:00'
