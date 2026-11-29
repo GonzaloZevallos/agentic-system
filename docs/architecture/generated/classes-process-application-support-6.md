@@ -23,6 +23,7 @@ classDiagram
     class ports__ProductStack["ProductStack"]
     class ports__Prompts["Prompts"]
     class ports__QueueEntry["QueueEntry"]
+    class ports__RateLimitWatch["RateLimitWatch"]
     class ports__RawResult["RawResult"]
     class ports__RemergeDiffUnsupported["RemergeDiffUnsupported"]
     class ports__RepoOrigin["RepoOrigin"]
@@ -34,7 +35,6 @@ classDiagram
     class ports__RunRegistry["RunRegistry"]
     class ports__RunStopped["RunStopped"]
     class ports__SampleApp["SampleApp"]
-    class ports__SampleAppHandle["SampleAppHandle"]
 ```
 
 ## Relaciones con otras páginas
