@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from ..domain.board import Field, FieldWrite
+from ..domain.board_schema import FieldNode, Step
 from ..domain.check_schedule import CheckPriority
 from ..domain.ci import CiReport, CiUnreadable, Containment, DispatchedRun, JobLog
 from ..domain.design import Design, NotReady, PrototypeListing
@@ -1762,6 +1763,16 @@ class IssueComment:
 
 
 @dataclass(frozen=True)
+class QueueEntry:
+    """One queued issue as the queue call returns it (GH-1212): its `number` and the
+    `updated_at` stamp GitHub gave in that same call. `updated_at` is `""` when GitHub gave
+    none -- never `None` -- so a reader compares strings only."""
+
+    number: int
+    updated_at: str
+
+
+@dataclass(frozen=True)
 class ListedPullRequest:
     """One pull request of the product as the playbook delivery reads it (ADR-0043):
     `state` is `OPEN`, `MERGED` or `CLOSED`, `merge_commit` the commit a merge made (empty
@@ -1996,6 +2007,12 @@ class Tracker(Protocol):
         ascending (GH-137): the poller's own candidate pool, so "primero el número más
         bajo" is decided here and not left to however `gh issue list` happens to order
         a page today."""
+        ...
+
+    def queue_entries(self) -> list[QueueEntry]:
+        """The same pool as `queue()`, from the same single call, each issue with the
+        `updatedAt` stamp that call returned (GH-1212): ascending by number, `updated_at`
+        `""` when GitHub gave none. `queue()` is these numbers."""
         ...
 
     def held_issues(self) -> frozenset[int]:
@@ -2662,6 +2679,24 @@ class Board(Protocol):
         raises once an issue was sent: it returns what it sent (an issue not in `written` is
         not recorded as sent) and whether a transport cause cut the round short. With nothing
         sent, a stop raises its cause."""
+        ...
+
+
+class BoardSchemaRejected(Exception):
+    """GitHub refused a schema change: its answer carried GraphQL errors. Plain on purpose,
+    not a `TrackerCallFailed` or `TrackerTransient`: nothing retries a schema write."""
+
+
+class BoardSchema(Protocol):
+    """The GitHub Project's schema (GH-1166): what `board migrate` reads and changes. Apart
+    from `Board`, which the poller holds and which can change nothing here."""
+
+    def fields(self) -> tuple[FieldNode, ...]:
+        """The Project's fields as they are now: one fresh read per call."""
+        ...
+
+    def apply(self, step: Step) -> None:
+        """Makes one step true on the Project. `BoardSchemaRejected` when GitHub refuses."""
         ...
 
 

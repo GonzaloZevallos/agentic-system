@@ -20,6 +20,9 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__ProductStack["ProductStack"]
+    class ports__Prompts["Prompts"]
+    class ports__QueueEntry["QueueEntry"]
     class ports__RawResult["RawResult"]
     class ports__RemergeDiffUnsupported["RemergeDiffUnsupported"]
     class ports__RepoOrigin["RepoOrigin"]
@@ -32,9 +35,6 @@ classDiagram
     class ports__RunStopped["RunStopped"]
     class ports__SampleApp["SampleApp"]
     class ports__SampleAppHandle["SampleAppHandle"]
-    class ports__SchemaGuard["SchemaGuard"]
-    class ports__Scratch["Scratch"]
-    class ports__SentEntry["SentEntry"]
 ```
 
 ## Relaciones con otras páginas
@@ -44,7 +44,7 @@ classDiagram
 - [application: support (parte 3)](classes-process-application-support-3.md)
   - `ports.RemergeDiffUnsupported` hereda de `ports.GitError`
 - [application: support (parte 5)](classes-process-application-support-5.md)
+  - `ports.Ports` se asocia con `ports.ProductStack`
+  - `ports.Ports` se asocia con `ports.Prompts`
   - `ports.Ports` se asocia con `ports.RoleRunner`
   - `ports.Ports` se asocia con `ports.SampleApp`
-- [application: support (parte 8)](classes-process-application-support-8.md)
-  - `run_role.GuardChain` agrega a `ports.SchemaGuard`
