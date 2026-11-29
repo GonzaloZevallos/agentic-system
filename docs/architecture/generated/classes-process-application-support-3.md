@@ -44,6 +44,7 @@ classDiagram
 - [application: support (parte 5)](classes-process-application-support-5.md)
   - `ports.Ports` se asocia con `ports.Commands`
   - `ports.Ports` se asocia con `ports.FlagVocabulary`
+  - `ports.Ports` se asocia con `ports.GhCallLog`
   - `ports.Ports` se asocia con `ports.Inbox`
 - [application: support (parte 6)](classes-process-application-support-6.md)
   - `ports.RemergeDiffUnsupported` hereda de `ports.GitError`
