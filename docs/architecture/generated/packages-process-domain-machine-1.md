@@ -29,6 +29,7 @@ graph TD
     m_domain__output_repair["domain.output_repair"]
     m_domain__account_reset --> g_domain__state
     m_domain__exempt_queue --> g_domain__state
+    m_domain__gh_calls --> m_domain__github_access
     m_domain__notify --> g_domain__state
     m_domain__notify_message --> g_domain__roles
     m_domain__notify_message --> g_domain__state

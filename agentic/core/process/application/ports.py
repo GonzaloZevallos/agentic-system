@@ -22,7 +22,7 @@ from ..domain.ci import CiReport, CiUnreadable, Containment, DispatchedRun, JobL
 from ..domain.design import Design, NotReady, PrototypeListing
 from ..domain.docs import Ancestry, Docs
 from ..domain.exempt_queue import ExemptAttempt, ExemptCandidate, ExemptKind, ExemptWait
-from ..domain.gh_calls import GhCallKind
+from ..domain.gh_calls import DrainedCalls, GhCaller, GhCallKind
 from ..domain.github_access import Turn as Turn
 from ..domain.github_access import WriteGate as WriteGate
 from ..domain.github_budget import Budget
@@ -812,15 +812,26 @@ class GhCallLog(Protocol):
     missing `gh` counts too. It is not a GitHub request: a launch may make none, or several
     (a GraphQL call, a paginated read).
 
-    `drain` returns the counts since the last drain, all six kinds present and zeros
-    included, and resets them. Exactly one consumer drains (the poller round, in a later
-    part): a second would take counts the first never sees.
+    `record` charges the current caller: the innermost open `caller` scope, `other` when
+    none is open. `caller` is a synchronous scope only: it follows the context of the code
+    that runs inside the `with` (including `asyncio.to_thread`), not a thread another
+    executor starts.
+
+    `drain_all` returns the counts since the last drain, every kind present and zeros
+    included, with the non-zero counts per (kind, caller), and resets them; `drain` returns
+    only the totals and resets as well. Exactly one consumer drains per log (the poller
+    round, or the merge, land and run children): a second would take counts the first
+    never sees.
 
     The log is per process: it does not see the `gh` another process launches."""
 
     def record(self, kind: GhCallKind) -> None: ...
 
+    def caller(self, c: GhCaller) -> AbstractContextManager[None]: ...
+
     def drain(self) -> Mapping[GhCallKind, int]: ...
+
+    def drain_all(self) -> DrainedCalls: ...
 
 
 class Commands(Protocol):

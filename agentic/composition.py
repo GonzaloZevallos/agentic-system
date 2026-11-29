@@ -18,7 +18,7 @@ import re
 import sqlite3
 import subprocess
 from collections.abc import AsyncIterator, Callable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import AbstractContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -133,7 +133,7 @@ from .core.process.application.stage0_rotate import Prune
 from .core.process.domain import reaping
 from .core.process.domain.check_schedule import Limits
 from .core.process.domain.ci import CiReport, CiUnreadable
-from .core.process.domain.gh_calls import GH_CALL_KINDS, GhCallKind
+from .core.process.domain.gh_calls import GH_CALL_KINDS, DrainedCalls, GhCaller, GhCallKind
 from .core.process.domain.github_access import GithubAccess
 from .core.process.domain.poller_units import unit_dir
 from .core.process.domain.presubmit import ApiBreakLine
@@ -252,8 +252,14 @@ class _UncountedGhCalls:
     def record(self, kind: GhCallKind) -> None:
         return None
 
+    def caller(self, c: GhCaller) -> AbstractContextManager[None]:
+        return nullcontext()
+
     def drain(self) -> Mapping[GhCallKind, int]:
         return dict.fromkeys(GH_CALL_KINDS, 0)
+
+    def drain_all(self) -> DrainedCalls:
+        return DrainedCalls(totals=self.drain(), by_caller={})
 
 
 def budget_read(cwd: Path) -> Callable[[], object | None]:
