@@ -2,8 +2,7 @@ Esta página muestra los módulos del grupo `machine` de `domain` y los imports 
 
 - Padre: [domain](packages-process-domain.md)
 - Hermanas:
-  - [domain: checks (parte 1)](packages-process-domain-checks-1.md)
-  - [domain: checks (parte 2)](packages-process-domain-checks-2.md)
+  - [domain: checks](packages-process-domain-checks.md)
   - [domain: landing](packages-process-domain-landing.md)
   - [domain: machine (parte 2)](packages-process-domain-machine-2.md)
   - [domain: playbook](packages-process-domain-playbook.md)
@@ -19,6 +18,7 @@ graph TD
     g_domain__state["state (grupo)"]
     m_domain__account_reset["domain.account_reset"]
     m_domain__boot["domain.boot"]
+    m_domain__conflict_memo["domain.conflict_memo"]
     m_domain__exempt_queue["domain.exempt_queue"]
     m_domain__gh_calls["domain.gh_calls"]
     m_domain__github_access["domain.github_access"]

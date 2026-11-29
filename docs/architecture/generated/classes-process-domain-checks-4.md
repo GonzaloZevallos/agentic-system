@@ -33,7 +33,6 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
 
 ```mermaid
 classDiagram
-    class presubmit__RedCheck["RedCheck"]
     class presubmit__RerunForm["RerunForm"]
     class presubmit__TimeoutFact["TimeoutFact"]
     class presubmit__UngrantedWorkers["UngrantedWorkers"]
