@@ -1,8 +1,7 @@
-Esta página muestra los módulos del grupo `checks` de `domain` y los imports que hacen; un nodo `<nombre> (grupo)` es otro grupo de `domain` (cada grupo tiene su página) y `<nombre> (paquete)` otro paquete: con su página si es un paquete de `process`, sin ella si es de fuera. El grupo se dividió por cantidad: esta es la parte 1 de 2, con módulos consecutivos en orden alfabético, y las otras partes aparecen como nodos `<grupo> parte <n> (grupo)`.
+Esta página muestra los módulos del grupo `checks` de `domain` y los imports que hacen; un nodo `<nombre> (grupo)` es otro grupo de `domain` (cada grupo tiene su página) y `<nombre> (paquete)` otro paquete: con su página si es un paquete de `process`, sin ella si es de fuera.
 
 - Padre: [domain](packages-process-domain.md)
 - Hermanas:
-  - [domain: checks (parte 2)](packages-process-domain-checks-2.md)
   - [domain: landing](packages-process-domain-landing.md)
   - [domain: machine (parte 1)](packages-process-domain-machine-1.md)
   - [domain: machine (parte 2)](packages-process-domain-machine-2.md)
@@ -13,7 +12,6 @@ Esta página muestra los módulos del grupo `checks` de `domain` y los imports q
 
 ```mermaid
 graph TD
-    g_domain__checks__2["checks parte 2 (grupo)"]
     g_domain__machine["machine (grupo)"]
     g_domain__state["state (grupo)"]
     m_domain__check_results["domain.check_results"]
@@ -24,9 +22,22 @@ graph TD
     m_domain__ci_workflow["domain.ci_workflow"]
     m_domain__coverage["domain.coverage"]
     m_domain__master_gain["domain.master_gain"]
-    m_domain__check_runs --> g_domain__checks__2
-    m_domain__ci --> g_domain__checks__2
+    m_domain__merge_ci["domain.merge_ci"]
+    m_domain__merge_conflict["domain.merge_conflict"]
+    m_domain__performance["domain.performance"]
+    m_domain__presubmit["domain.presubmit"]
+    m_domain__run_check["domain.run_check"]
+    m_domain__speculation["domain.speculation"]
+    m_domain__suppressions["domain.suppressions"]
+    m_domain__check_runs --> m_domain__presubmit
     m_domain__ci --> g_domain__machine
     m_domain__ci --> g_domain__state
+    m_domain__ci --> m_domain__presubmit
     m_domain__master_gain --> m_domain__check_results
+    m_domain__merge_ci --> g_domain__state
+    m_domain__merge_ci --> m_domain__master_gain
+    m_domain__merge_conflict --> g_domain__state
+    m_domain__presubmit --> g_domain__state
+    m_domain__run_check --> m_domain__presubmit
+    m_domain__speculation --> g_domain__state
 ```

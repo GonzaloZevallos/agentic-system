@@ -209,7 +209,7 @@ CLUSTERS: Mapping[str, str] = {
     "domain.merge_ci": "checks",
     "domain.merge_conflict": "checks",
     "domain.merge_hold": "landing",
-    "domain.merge_probe": "checks",
+    "domain.merge_probe": "machine",
     "domain.notify": "machine",
     "domain.notify_message": "machine",
     "domain.output_repair": "machine",

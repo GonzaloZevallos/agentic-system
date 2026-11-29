@@ -44,8 +44,8 @@ classDiagram
     class coverage__Refusal["Refusal"]
     class coverage__Rejected["Rejected"]
     class merge_ci__PairCounts["PairCounts"]
-    class merge_probe__MergeProbe["MergeProbe"]
     class performance__Limit["Limit"]
+    class performance__Measurement["Measurement"]
     coverage__Rejected --> coverage__Refusal
 ```
 

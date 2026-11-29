@@ -33,7 +33,6 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
 
 ```mermaid
 classDiagram
-    class performance__Measurement["Measurement"]
     class performance__MetricResult["MetricResult"]
     class performance__Result["Result"]
     class performance__Run["Run"]
@@ -46,6 +45,7 @@ classDiagram
     class presubmit__CiDispatch["CiDispatch"]
     class presubmit__GateForm["GateForm"]
     class presubmit__PlannedForm["PlannedForm"]
+    class presubmit__RedCheck["RedCheck"]
 ```
 
 ## Relaciones con otras páginas
