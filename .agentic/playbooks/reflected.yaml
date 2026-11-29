@@ -1852,4 +1852,4 @@ tasks:
       - GH-1238
   GH-1240@review:
     cost_usd: 0.0
-    attempts: 1
+    attempts: 2
