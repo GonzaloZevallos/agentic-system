@@ -46,6 +46,7 @@ classDiagram
     class ci__CiVerdict["CiVerdict"]
     class ci__DispatchedRun["DispatchedRun"]
     class ci__FailingHeader["FailingHeader"]
+    class ci__FullTierVerdict["FullTierVerdict"]
     check_schedule__Entry --> check_schedule__CheckPriority
     check_schedule__Request --> check_schedule__CheckPriority
 ```

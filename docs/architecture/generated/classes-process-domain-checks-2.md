@@ -33,23 +33,19 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
 
 ```mermaid
 classDiagram
-    class ci__FullTierVerdict["FullTierVerdict"]
     class ci__GhostWatch["GhostWatch"]
     class ci__HeaderScan["HeaderScan"]
     class ci__JobLog["JobLog"]
     class ci_workflow__WorkflowNames["WorkflowNames"]
     class ci_workflow__WrongId["WrongId"]
+    class conflict_memo__Clean["Clean"]
+    class conflict_memo__Conflict["Conflict"]
+    class conflict_memo__ConflictMemo["ConflictMemo"]
+    class conflict_memo__Unread["Unread"]
     class coverage__Entry["Entry"]
     class coverage__Parsed["Parsed"]
     class coverage__Refusal["Refusal"]
     class coverage__Rejected["Rejected"]
     class merge_ci__PairCounts["PairCounts"]
-    class performance__Limit["Limit"]
-    class performance__Measurement["Measurement"]
     coverage__Rejected --> coverage__Refusal
 ```
-
-## Relaciones con otras páginas
-
-- [domain: checks (parte 3)](classes-process-domain-checks-3.md)
-  - `performance.MetricResult` se asocia con `performance.Limit`
