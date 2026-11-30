@@ -91,7 +91,7 @@ def test_the_writer_probes_a_due_pair_the_decision_passes_did_not_read():
     )  # fmt: skip
 
     assert ports.workspace.conflict_probes == [(_head_of(5), MOVED)]
-    assert _row(ports)["paths"] == list(PATHS)  # type: ignore[index]
+    assert _row(ports)["paths"] == list(PATHS)
 
 
 def test_a_task_with_a_live_child_a_lock_record_or_an_action_is_never_written():
@@ -115,7 +115,7 @@ def test_the_conflict_a_busy_task_skipped_is_written_once_it_is_free_with_its_pa
 
     _round(ports, memo=carried)
 
-    assert _row(ports)["paths"] == list(PATHS)  # type: ignore[index]
+    assert _row(ports)["paths"] == list(PATHS)
 
 
 def test_a_record_that_applies_is_never_replaced_except_to_gain_the_paths_it_lacks():
@@ -144,7 +144,7 @@ def test_a_record_of_another_pair_is_replaced():
 
     _round(ports)
 
-    assert _row(ports)["master"] == MOVED  # type: ignore[index]
+    assert _row(ports)["master"] == MOVED
 
 
 def test_a_held_or_dry_round_probes_nothing_writes_nothing_and_only_prunes():
