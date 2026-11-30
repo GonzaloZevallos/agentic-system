@@ -1856,4 +1856,4 @@ tasks:
     attempts: 3
   GH-1249@review:
     cost_usd: 0.0
-    attempts: 1
+    attempts: 2
