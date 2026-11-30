@@ -27,6 +27,7 @@ NOT_REOPENING = (
     "apply_adr_decision",
     "fix_pr_body",
     "escalate_api_break",
+    "regenerate_master",
     "escalate",
     "none",
 )

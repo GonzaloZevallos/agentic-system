@@ -71,7 +71,8 @@ def release_fixed_holds(
         if (url, at) in carry.spent or not free_writer(task_id):
             continue
         if url not in issues:
-            issues[url] = reads.closing(url)
+            with ports.gh_calls.caller("format_release"):
+                issues[url] = reads.closing(url)
         issue = issues[url]
         if issue is None:
             continue

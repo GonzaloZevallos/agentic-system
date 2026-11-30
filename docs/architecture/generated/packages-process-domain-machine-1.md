@@ -13,6 +13,7 @@ Esta página muestra los módulos del grupo `machine` de `domain` y los imports 
 
 ```mermaid
 graph TD
+    g_domain__checks["checks (grupo)"]
     g_domain__landing["landing (grupo)"]
     g_domain__machine__2["machine parte 2 (grupo)"]
     g_domain__roles["roles (grupo)"]
@@ -20,6 +21,7 @@ graph TD
     m_domain__account_reset["domain.account_reset"]
     m_domain__boot["domain.boot"]
     m_domain__exempt_queue["domain.exempt_queue"]
+    m_domain__footprint["domain.footprint"]
     m_domain__gh_calls["domain.gh_calls"]
     m_domain__github_access["domain.github_access"]
     m_domain__github_budget["domain.github_budget"]
@@ -29,9 +31,10 @@ graph TD
     m_domain__notify["domain.notify"]
     m_domain__notify_message["domain.notify_message"]
     m_domain__output_repair["domain.output_repair"]
-    m_domain__poller_units["domain.poller_units"]
     m_domain__account_reset --> g_domain__state
     m_domain__exempt_queue --> g_domain__state
+    m_domain__footprint --> g_domain__checks
+    m_domain__footprint --> g_domain__state
     m_domain__gh_calls --> m_domain__github_access
     m_domain__notify --> g_domain__state
     m_domain__notify_message --> g_domain__roles
@@ -40,5 +43,4 @@ graph TD
     m_domain__output_repair --> g_domain__landing
     m_domain__output_repair --> g_domain__machine__2
     m_domain__output_repair --> g_domain__state
-    m_domain__poller_units --> g_domain__machine__2
 ```
