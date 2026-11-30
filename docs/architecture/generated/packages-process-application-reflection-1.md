@@ -17,6 +17,7 @@ Esta página muestra los módulos del grupo `reflection` de `application` y los 
 
 ```mermaid
 graph TD
+    g_application__checks["checks (grupo)"]
     g_application__landing["landing (grupo)"]
     g_application__lifecycle["lifecycle (grupo)"]
     g_application__reflection__2["reflection parte 2 (grupo)"]
@@ -31,9 +32,9 @@ graph TD
     m_application__board_sync["application.board_sync"]
     m_application__early_size["application.early_size"]
     m_application__issue_cache["application.issue_cache"]
+    m_application__landing_regenerate["application.landing_regenerate"]
     m_application__owner_rules["application.owner_rules"]
     m_application__playbook_land["application.playbook_land"]
-    m_application__reflect["application.reflect"]
     m_application__board_sync --> g_application__lifecycle
     m_application__board_sync --> g_application__support
     m_application__board_sync --> g_domain__landing
@@ -46,6 +47,15 @@ graph TD
     m_application__early_size --> g_pkg__agentic__shared
     m_application__issue_cache --> g_application__support
     m_application__issue_cache --> g_domain__machine
+    m_application__landing_regenerate --> g_application__checks
+    m_application__landing_regenerate --> g_application__landing
+    m_application__landing_regenerate --> g_application__lifecycle
+    m_application__landing_regenerate --> g_application__support
+    m_application__landing_regenerate --> g_domain__checks
+    m_application__landing_regenerate --> g_domain__landing
+    m_application__landing_regenerate --> g_domain__machine
+    m_application__landing_regenerate --> g_domain__state
+    m_application__landing_regenerate --> g_pkg__agentic__shared
     m_application__owner_rules --> g_application__support
     m_application__owner_rules --> g_domain__roles
     m_application__owner_rules --> g_domain__state
@@ -55,9 +65,4 @@ graph TD
     m_application__playbook_land --> g_domain__checks
     m_application__playbook_land --> g_domain__playbook
     m_application__playbook_land --> g_domain__state
-    m_application__reflect --> g_application__support
-    m_application__reflect --> g_domain__playbook
-    m_application__reflect --> g_domain__roles
-    m_application__reflect --> g_domain__state
-    m_application__reflect --> g_pkg__agentic__shared
 ```

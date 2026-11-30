@@ -28,6 +28,7 @@ graph TD
     m_application__review_scope["application.review_scope"]
     m_application__shadow_review["application.shadow_review"]
     m_application__split["application.split"]
+    m_application__stacked_start["application.stacked_start"]
     m_application__tracker_only["application.tracker_only"]
     m_application__pre_pr_fix --> g_application__landing
     m_application__pre_pr_fix --> g_application__support
@@ -51,6 +52,9 @@ graph TD
     m_application__split --> g_pkg__agentic__shared
     m_application__split --> g_pkg__domain
     m_application__split --> m_application__tracker_only
+    m_application__stacked_start --> g_application__support
+    m_application__stacked_start --> g_pkg__agentic__shared
+    m_application__stacked_start --> g_pkg__domain
     m_application__tracker_only --> g_application__landing
     m_application__tracker_only --> g_application__support
     m_application__tracker_only --> g_pkg__agentic__shared

@@ -109,6 +109,7 @@ from agentic.core.process.domain.design import Design, NotReady, PrototypeListin
 from agentic.core.process.domain.docs import Ancestry, Docs
 from agentic.core.process.domain.exempt_queue import ExemptAttempt, ExemptCandidate, ExemptWait
 from agentic.core.process.domain.landing import IssueRef
+from agentic.core.process.domain.merge_probe import MergeProbe
 from agentic.core.process.domain.notify import NotifiedRecord
 from agentic.core.process.domain.performance import Run, Scenario
 from agentic.core.process.domain.playbook import Playbook
@@ -681,6 +682,18 @@ class MemoryStack:
     def stacking(self, revision: str) -> bool:
         # Not tracked in `revisions` either, `witness`'s own reason.
         return self.declared_stacking
+
+    def hotspots(self, revision: str) -> tuple[str, ...]:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        return ()
+
+    def footprint_ignore(self, revision: str) -> tuple[str, ...]:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        return ()
+
+    def footprint_admission(self, revision: str) -> bool:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        return True
 
     def merge_disjoint(self, revision: str) -> bool:
         # Not tracked in `revisions` either, `witness`'s own reason.
@@ -1766,9 +1779,10 @@ class MemoryWorkspace:
             raise GitError(self.merge_base_error)
         return self.merge_bases.get((left, right), MERGE_BASE)
 
-    def merge_conflicts(self, head: str, master: str) -> bool | None:
+    def merge_conflicts(self, head: str, master: str) -> MergeProbe | None:
         self.conflict_probes.append((head, master))
-        return self.conflict_answers.get((head, master))
+        answer = self.conflict_answers.get((head, master))
+        return None if answer is None else MergeProbe(answer, None)
 
     def upstream(self) -> Upstream:
         self.upstream_calls += 1

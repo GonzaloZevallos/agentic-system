@@ -34,6 +34,9 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
+    class github_access__Turn["Turn"]
+    class github_access__WriteGate["WriteGate"]
+    class github_budget__Budget["Budget"]
     class github_budget__GraphqlReading["GraphqlReading"]
     class github_budget__ResourceBudget["ResourceBudget"]
     class github_budget__Start["Start"]
@@ -41,12 +44,10 @@ classDiagram
     class github_budget__Wait["Wait"]
     class issue_cache__CachedRead["CachedRead"]
     class issue_cache__IssueCacheEntry["IssueCacheEntry"]
+    class merge_probe__MergeProbe["MergeProbe"]
     class notify__DigestEvent["DigestEvent"]
     class notify__DigestKey["DigestKey"]
     class notify__EventKey["EventKey"]
-    class notify__Judged["Judged"]
-    class notify__NotifiedRecord["NotifiedRecord"]
-    class notify__NotifyKinds["NotifyKinds"]
     notify__DigestEvent --> notify__DigestKey
 ```
 
