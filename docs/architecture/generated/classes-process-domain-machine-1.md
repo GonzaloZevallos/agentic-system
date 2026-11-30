@@ -47,4 +47,5 @@ classDiagram
     class github_access__ApiCall["ApiCall"]
     class github_access__GithubAccess["GithubAccess"]
     class github_access__HttpResponse["HttpResponse"]
+    class github_access__NotAnHttpResponse["NotAnHttpResponse"]
 ```
