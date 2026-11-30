@@ -1872,3 +1872,5 @@ tasks:
       - GH-1236
   GH-1276@review:
     cost_usd: 0.0
+  GH-1247@review:
+    cost_usd: 0.0386
