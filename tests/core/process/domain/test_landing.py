@@ -1719,3 +1719,209 @@ def test_the_stack_escalation_text_names_an_unfetchable_head_and_no_free_text():
     text = landing.STACK_ESCALATION["stack_parent_unmerged"]
     assert "can no longer be fetched" in text and "base branch" in text
     assert "merge the parent by hand" in text.lower()
+
+
+# --- GH-1249: `regenerate_master`, the no-model step a conflict of generated docs takes ---
+
+CONFLICT_REFUSALS = [
+    ("merge_conflict", {}),
+    ("checks_failed", {"failed_step": "conflict"}),
+    ("ci_blocked_by_conflict", {}),
+]
+CONFLICT_IDS = ["merge_conflict", "checks_failed_conflict", "ci_blocked_by_conflict"]
+CLEAN_SYNC_REFUSALS = ["attempts_exhausted", "ci_stale_exhausted", "stack_restack_due"]
+
+
+def _regen(refusal, facts=None, spent=None, *, regenerable=True, turn="head"):
+    return landing.landing_step(
+        refusal,
+        _facts(**(facts or {})),
+        spent or _spent(),
+        (),
+        turn=turn,
+        regenerable=regenerable,
+    )
+
+
+@pytest.mark.parametrize(("refusal", "facts"), CONFLICT_REFUSALS, ids=CONFLICT_IDS)
+def test_a_conflicting_head_that_can_regenerate_takes_the_step_and_no_role(refusal, facts):
+    step = _regen(refusal, facts)
+    assert step == LandingStep("regenerate_master", refusal)
+
+
+@pytest.mark.parametrize(("refusal", "facts"), CONFLICT_REFUSALS, ids=CONFLICT_IDS)
+def test_the_default_regenerable_leaves_the_step_it_was(refusal, facts):
+    assert _regen(refusal, facts, regenerable=False) == LandingStep("sync_master", refusal)
+    assert _step(refusal, **facts) == LandingStep("sync_master", refusal)
+    spent = _spent(syncs=landing.LANDING_SYNCS_MAX)
+    assert _regen(refusal, facts, spent, regenerable=False).kind == "diagnose"
+
+
+@pytest.mark.parametrize(("refusal", "facts"), CONFLICT_REFUSALS, ids=CONFLICT_IDS)
+def test_a_spent_quota_for_the_upstream_falls_to_the_role_sync(refusal, facts):
+    spent = _spent(regenerations_for_upstream=landing.LANDING_REGENERATIONS_MAX)
+    assert _regen(refusal, facts, spent) == LandingStep("sync_master", refusal)
+
+
+@pytest.mark.parametrize(("refusal", "facts"), CONFLICT_REFUSALS, ids=CONFLICT_IDS)
+def test_a_failed_regeneration_on_the_head_falls_to_the_role_sync_even_for_a_new_upstream(
+    refusal, facts
+):
+    spent = _spent(regeneration_failed_on_head=True, regenerations_for_upstream=0)
+    assert _regen(refusal, facts, spent) == LandingStep("sync_master", refusal)
+
+
+def test_the_regeneration_never_reads_the_sync_budgets():
+    spent = _spent(
+        syncs=landing.LANDING_SYNCS_MAX,
+        unsynced_for_upstream=landing.LANDING_UNSYNCED_MAX,
+        conflicting_syncs_for_upstream=landing.LANDING_CONFLICT_SYNCS_MAX,
+        passes=landing.LANDING_PASSES_MAX,
+    )
+    assert _regen("merge_conflict", None, spent).kind == "regenerate_master"
+
+
+def test_the_fall_through_keeps_the_fallback_of_each_refusal():
+    spent = _spent(regenerations_for_upstream=1, conflicting_syncs_for_upstream=2)
+    assert _regen("merge_conflict", None, spent).kind == "diagnose"
+    # the CI case falls back to the clean sync, which the conflict cap never refuses
+    assert _regen("ci_blocked_by_conflict", None, spent).kind == "sync_master"
+
+
+def test_the_one_ci_sync_of_a_pair_still_ends_in_exhaustion_before_any_regeneration():
+    spent = _spent(conflict_ci_syncs_on_pair=1)
+    assert _regen("ci_blocked_by_conflict", None, spent).kind == "diagnose"
+
+
+def test_a_waiting_task_never_regenerates():
+    for refusal, facts in CONFLICT_REFUSALS:
+        assert _regen(refusal, facts, turn="waiting") == LandingStep("wait", refusal)
+
+
+@pytest.mark.parametrize("refusal", CLEAN_SYNC_REFUSALS)
+def test_the_clean_sync_refusals_never_regenerate(refusal):
+    assert _regen(refusal).kind == "sync_master"
+
+
+def test_a_released_ci_failure_that_lacks_the_upstream_never_regenerates():
+    spent = _spent(ci_release_due=True, head_has_upstream=False)
+    assert _regen("ci_failed", None, spent).kind == "sync_master"
+
+
+def test_a_verdict_sync_never_regenerates():
+    spent = _spent(verdict_sync_due=True)
+    assert _regen("merge_conflict", None, spent).kind == "sync_master"
+
+
+def _regen_row(**over) -> dict:
+    return {
+        "head": HEAD,
+        "step": "regenerate_master",
+        "refusal": "merge_conflict",
+        "upstream": UPSTREAM,
+        "at": "2026-11-29T10:00:00+00:00",
+        **over,
+    }
+
+
+def test_close_failed_closes_without_lacks_or_resolution_and_takes_the_cost_since_the_base():
+    (out,) = landing.close_failed([_regen_row(cost_base=1.0)], "t1", 3.5)
+    assert out["closed_at"] == "t1"
+    assert out["cost_usd"] == 2.5
+    assert "lacks" not in out and "resolved_at" not in out
+    assert out["upstream"] == UPSTREAM and out["step"] == "regenerate_master"
+
+
+@pytest.mark.parametrize("closed", [{"resolved_at": "r"}, {"closed_at": "c"}])
+def test_close_failed_leaves_a_closed_last_entry_and_an_empty_list_as_they_are(closed):
+    entries = [_regen_row(cost_usd=1.0, **closed)]
+    assert landing.close_failed(entries, "t1", 9.0) == entries
+    assert landing.close_failed([], "t1", 9.0) == []
+
+
+def test_a_failed_close_is_final_for_every_other_reader_of_the_list():
+    from agentic.core.process.domain.landing_order import unproductive_steps
+
+    entries = landing.close_failed([_regen_row()], "t1", 0.0)
+    assert landing.resolve_open(entries, "t2", 9.0) == entries
+    assert landing.close_unsynced(entries, "t2", 9.0, UPSTREAM) == entries
+    assert rules.entry_closed(entries[-1])
+    state = {**_state(entries, "approved"), "pull_request": "7"}
+    assert rules.landing_pass(state) is None and not landing.landing_open(state)
+    since = datetime(2026, 11, 29, 9, 0, tzinfo=UTC)
+    assert unproductive_steps(entries, HEAD, since) == 1
+    assert unproductive_steps(entries, "f" * 40, since) == 0
+
+
+def test_a_resolved_regeneration_is_not_unproductive():
+    from agentic.core.process.domain.landing_order import unproductive_steps
+
+    entries = [_regen_row(resolved_at="2026-11-29T10:05:00+00:00")]
+    assert unproductive_steps(entries, HEAD, datetime(2026, 11, 29, 9, 0, tzinfo=UTC)) == 0
+
+
+REGENERATED = "9" * 40
+
+
+def _row(**over) -> dict:
+    return {
+        "at": "t",
+        "upstream": UPSTREAM,
+        "mode": "mechanical",
+        "cause": "regenerated",
+        "attempt_s": 1.0,
+        "resumed": False,
+        "regeneration": REGENERATED,
+        **over,
+    }
+
+
+@pytest.mark.parametrize(
+    ("entries", "rows", "head", "unsettled"),
+    [
+        ([_regen_row()], [_row()], REGENERATED, True),
+        ([_regen_row()], [_row()], REGENERATED[:12], True),
+        ([_regen_row(closed_at="c")], [_row()], REGENERATED, False),
+        ([_regen_row(resolved_at="r")], [_row()], REGENERATED, False),
+        ([_regen_row(step="sync_master")], [_row()], REGENERATED, False),
+        ([_regen_row(), _regen_row(step="fix")], [_row()], REGENERATED, False),
+        ([_regen_row()], [_row(mode="session", resumed=True)], REGENERATED, False),
+        ([_regen_row()], [_row()], HEAD, False),
+        ([_regen_row()], [_row()], None, False),
+        ([_regen_row()], [_row(regeneration=7)], REGENERATED, False),
+        ([_regen_row()], ["not a row", None, 3], REGENERATED, False),
+        ([_regen_row()], [{"mode": "mechanical"}], REGENERATED, False),
+        ([_regen_row()], [], REGENERATED, False),
+        ([], [_row()], REGENERATED, False),
+    ],
+    ids=[
+        "cut_after_push",
+        "prefix_head",
+        "closed_last",
+        "resolved_last",
+        "other_step",
+        "not_the_last",
+        "non_mechanical_row",
+        "other_head",
+        "no_head",
+        "unreadable_regeneration",
+        "unreadable_rows",
+        "row_without_commit",
+        "no_rows",
+        "no_entries",
+    ],
+)
+def test_regeneration_unsettled_only_for_an_open_last_entry_whose_commit_is_the_head(
+    entries, rows, head, unsettled
+):
+    assert landing.regeneration_unsettled(entries, rows, head) is unsettled
+
+
+def test_regeneration_unsettled_finds_the_row_among_others():
+    rows = [_row(regeneration=HEAD), _row(mode="session", regeneration="1" * 40), _row()]
+    assert landing.regeneration_unsettled([_regen_row()], rows, REGENERATED)
+
+
+def test_regenerate_master_is_a_no_model_step_that_a_checks_child_may_carry():
+    assert landing.run_kind_of("regenerate_master", "merge_conflict") == "land_checks"
+    assert landing.run_kind_admits("land_checks", "regenerate_master", "merge_conflict")

@@ -3,7 +3,8 @@ Esta página muestra los módulos del grupo `machine` de `domain` y los imports 
 - Padre: [domain](packages-process-domain.md)
 - Hermanas:
   - [domain: checks](packages-process-domain-checks.md)
-  - [domain: landing](packages-process-domain-landing.md)
+  - [domain: landing (parte 1)](packages-process-domain-landing-1.md)
+  - [domain: landing (parte 2)](packages-process-domain-landing-2.md)
   - [domain: machine (parte 2)](packages-process-domain-machine-2.md)
   - [domain: playbook](packages-process-domain-playbook.md)
   - [domain: roles](packages-process-domain-roles.md)
@@ -30,6 +31,7 @@ graph TD
     m_domain__poller_units["domain.poller_units"]
     m_domain__account_reset --> g_domain__state
     m_domain__exempt_queue --> g_domain__state
+    m_domain__gh_calls --> m_domain__github_access
     m_domain__notify --> g_domain__state
     m_domain__notify_message --> g_domain__roles
     m_domain__notify_message --> g_domain__state

@@ -23,6 +23,7 @@ from agentic.core.process.application import poll
 from agentic.core.process.domain.gh_calls import GH_CALL_KINDS, GhCallKind, kind_of
 from agentic.core.process.domain.terminal_states import OpenView, TerminalMemo, served
 from agentic.shared.configuration import Configuration
+from tests.conftest import zero_calls
 from tests.fakes import FakeLauncher, MemoryRunRegistry, memory_ports
 
 # The `--json` fields that are connections of their own in GitHub's GraphQL schema.
@@ -96,14 +97,7 @@ def test_an_idle_round_launches_four_issue_lists_and_nothing_else(tmp_path) -> N
     lines, run, calls = one_round(tmp_path)
 
     assert lines == ["agentic: poll: nothing to do this round"]
-    assert {kind: calls[kind] for kind in GH_CALL_KINDS} == {
-        "issue_list": 4,
-        "issue_view": 0,
-        "pr_list": 0,
-        "pr_view": 0,
-        "api": 0,
-        "other": 0,
-    }
+    assert {kind: calls[kind] for kind in GH_CALL_KINDS} == zero_calls(issue_list=4)
     assert sum(calls.values()) == len(run.argvs)  # every launch the fake saw was counted
 
 
@@ -276,7 +270,8 @@ def test_two_candidates_sharing_a_closed_blocker_read_it_once_in_a_round(tmp_pat
     without, _ = rounds(tmp_path, 1, None)
     with_memo, _ = rounds(tmp_path, 1, TerminalMemo())
 
-    assert without.reads_of(CLOSED_BLOCKER) == len(CANDIDATES)
+    # GH-1238: the round's own reader already shares the read between candidates, memo or not.
+    assert without.reads_of(CLOSED_BLOCKER) == 1
     assert with_memo.reads_of(CLOSED_BLOCKER) == 1
 
 
@@ -291,7 +286,7 @@ def test_a_reopened_blocker_in_the_open_listing_is_read_live_and_judged_open(tmp
     totals, lines = rounds(tmp_path, 2, memo, before=reopen)
     expected, expected_lines = rounds(tmp_path, 2, None, before=reopen)
 
-    assert totals.reads_of(CLOSED_BLOCKER) == 1 + len(CANDIDATES)  # round 2: live, per candidate
+    assert totals.reads_of(CLOSED_BLOCKER) == 2  # one live read per round: the memo serves nothing
     assert lines == expected_lines  # the same decision as with no memo
     reopened_view = OpenView(memo, frozenset({CLOSED_BLOCKER}))
     assert served(memo, CLOSED_BLOCKER, reopened_view) is None
@@ -327,5 +322,5 @@ def test_a_closure_kept_by_a_good_round_is_not_served_on_a_round_with_a_failed_l
 
     totals, _ = rounds(tmp_path, 2, TerminalMemo(), before=fails_after_the_first)
 
-    # Round 1 reads it once (the second candidate is served); round 2 reads it for each.
-    assert totals.reads_of(CLOSED_BLOCKER) == 1 + len(CANDIDATES)
+    # One live read per round (GH-1238): the failed listing leaves no closure to serve.
+    assert totals.reads_of(CLOSED_BLOCKER) == 2

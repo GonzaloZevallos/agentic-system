@@ -246,6 +246,7 @@ KEYS = (
     "not_ready_exit",
     "adr_naming",
     "stacking",
+    "merge_disjoint",
 )
 # The six risk ids every product has (GH-591). The process side defines its own `BUILTIN_RISKS`
 # and a test pins the two equal: this tuple is only here so `risk_areas` can refuse a repeat.
@@ -606,6 +607,21 @@ def stacking(data: object, source: object) -> bool:
     value = declared["stacking"]
     if not isinstance(value, bool):
         raise ValueError(f"{source}: expected `stacking` to be true or false, a boolean")
+    return value
+
+
+def merge_disjoint(data: object, source: object) -> bool:
+    """Whether a merge may rely on the pull request's green checks when master's delta since
+    that pass is disjoint from the pull request's paths. Opt-in: a key absent is `False`, the
+    merge of today. Present, it must be a real bool -- `isinstance`, so `1` and `"true"` are
+    refused and not coerced: a typo that read as a yes would let a merge skip checks nobody
+    agreed to skip. Not a version pin."""
+    declared = _declared(data, source)
+    if "merge_disjoint" not in declared:
+        return False
+    value = declared["merge_disjoint"]
+    if not isinstance(value, bool):
+        raise ValueError(f"{source}: expected `merge_disjoint` to be true or false, a boolean")
     return value
 
 
@@ -1676,5 +1692,14 @@ KEY_REFERENCE: tuple[KeyReference, ...] = (
         Computed(),
         "boolean: true lets a part start on its Ready same-split parent's branch, once the "
         "launch judgement reads it; absent means false, the launch of today",
+    ),
+    KeyReference(
+        "merge_disjoint",
+        merge_disjoint,
+        (),
+        Computed(),
+        "boolean: true lets a merge rely on the pull request's green checks when master's delta "
+        "since that pass is disjoint, once a consumer reads it; absent means false, the merge "
+        "of today",
     ),
 )

@@ -3,10 +3,24 @@ from pathlib import Path
 
 import pytest
 
+from agentic.core.process.domain.gh_calls import GH_CALL_KINDS, GhCallKind
 from agentic.shared import stage0 as stage0_paths
 
 REAL_STAGE0_ROOT = stage0_paths.DEFAULT_ROOT
 """What `DEFAULT_ROOT` is on import, before `no_real_stage0_root` replaces it."""
+
+
+def zero_calls(**overrides: int) -> dict[GhCallKind, int]:
+    """Every `GhCallKind` at zero but the ones given; a name that is not a kind is an error,
+    so a test cannot pin a count under a kind that does not exist."""
+    unknown = set(overrides) - set(GH_CALL_KINDS)
+    if unknown:
+        raise KeyError(f"not gh call kinds: {sorted(unknown)}")
+    counts: dict[GhCallKind, int] = dict.fromkeys(GH_CALL_KINDS, 0)
+    for kind in GH_CALL_KINDS:
+        if kind in overrides:
+            counts[kind] = overrides[kind]
+    return counts
 
 
 @pytest.fixture

@@ -217,3 +217,11 @@ Generada por `scripts/docs/generate.py` desde `KEY_REFERENCE` en `agentic/core/k
 - **Si falta**: `false`
 - **Qué es**: boolean: true lets a part start on its Ready same-split parent's branch, once the launch judgement reads it; absent means false, the launch of today
 - **Lector**: `agentic.core.knowledge.domain.stack.stacking`
+
+## `merge_disjoint`
+
+- **Presencia**: opcional
+- **Se lee como**: `bool`
+- **Si falta**: `false`
+- **Qué es**: boolean: true lets a merge rely on the pull request's green checks when master's delta since that pass is disjoint, once a consumer reads it; absent means false, the merge of today
+- **Lector**: `agentic.core.knowledge.domain.stack.merge_disjoint`

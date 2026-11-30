@@ -162,14 +162,14 @@ _API_FIELD_FLAGS = frozenset({"-f", "-F", "--field", "--raw-field"})
 
 
 @dataclass(frozen=True)
-class _ApiCall:
+class ApiCall:
     method: str | None
     fields: tuple[str, ...]
     has_input: bool
     paths: tuple[str, ...]
 
 
-def _read_api(args: Sequence[str]) -> _ApiCall:
+def read_api(args: Sequence[str]) -> ApiCall:
     """The method, the `key=value` fields, whether `--input` is given and the positional
     arguments (the endpoint), in the arguments that follow `api`; the value of a flag is never
     a positional."""
@@ -200,7 +200,7 @@ def _read_api(args: Sequence[str]) -> _ApiCall:
             has_input = True
         elif flag in _API_FIELD_FLAGS:
             fields.append(value)
-    return _ApiCall(method, tuple(fields), has_input, tuple(paths))
+    return ApiCall(method, tuple(fields), has_input, tuple(paths))
 
 
 def _document_mutates(document: str) -> bool:
@@ -213,7 +213,7 @@ def _document_mutates(document: str) -> bool:
     return rest == "" or rest.startswith("mutation") or document.startswith("@")
 
 
-def _graphql_is_write(call: _ApiCall) -> bool:
+def _graphql_is_write(call: ApiCall) -> bool:
     if call.has_input:
         return True
     queries = [field[len("query=") :] for field in call.fields if field.startswith("query=")]
@@ -232,7 +232,7 @@ def is_write(args: Sequence[str]) -> bool:
     if not args:
         return True
     if args[0] == "api":
-        call = _read_api(args[1:])
+        call = read_api(args[1:])
         if call.paths[:1] == ("graphql",):
             return _graphql_is_write(call)
         if call.method is not None:
