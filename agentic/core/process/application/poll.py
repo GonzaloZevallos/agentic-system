@@ -698,6 +698,8 @@ class MergeAssessment:
     conflict_source: ConflictSource | None = None
     # GH-885: `stacking.unfetchable_patch` of this assessment, `None` when it changes nothing.
     unfetchable: dict[str, object] | None = None
+    # The conflict git recorded applies to this exact (head, master) pair; never GitHub's reading.
+    recorded_conflict: bool = False
 
 
 @dataclass(frozen=True)
@@ -850,6 +852,7 @@ def assess_merge(
         unread,
         source if facts.conflicts else None,
         unfetchable=clock or None,
+        recorded_conflict=recorded,
     )
 
 
@@ -1624,6 +1627,7 @@ def gather_merges(
     skip: frozenset[int] = frozenset(),
     eval_set_unread: rules.EvalSetUnread | None = None,
     reads: RoundReads | None = None,
+    conflicting: set[int] | None = None,
 ) -> list[int]:
     """Every delivered, unclosed task `rules.auto_merge_decision` finds worth a merge
     child -- `merge` or `run_checks` -- and a line appended to `lines` for each one it
@@ -1657,7 +1661,9 @@ def gather_merges(
     called); it still decides and says its order lines. `memo` (GH-860) is the round's one
     `StackMemo`: the children of one parent share its reads. `skip` (GH-899) are the stacked
     children the round holds: they never enter the landing order, so none is assessed, noted,
-    ordered, charged a turn or made the head."""
+    ordered, charged a turn or made the head. `conflicting` (when given) collects the issues of
+    the assessed tasks whose recorded conflict applies to their current pair: the board's
+    Motivo, output only."""
     out = lines if lines is not None else []
     now = now or datetime.now(UTC)
     if current_master is None:
@@ -1722,6 +1728,8 @@ def gather_merges(
                     reruns,
                 )
             continue
+        if conflicting is not None and assessed.recorded_conflict:
+            conflicting.add(number)
         turn = landing_order.turn_of(number, round_.head)
         facts, decision, report, pull_request = (
             assessed.facts,
@@ -4014,6 +4022,7 @@ def run_once(
         )
         dependents = launch_order.dependents(launch_edges(open_refs, queued_all, queue_blockers))
         merges: list[int] = []
+        conflicting: set[int] = set()
         backed_off_merges: list[int] = []
         backoff_ends: dict[int, datetime] = {}
         merge_lines: list[str] = []
@@ -4042,6 +4051,7 @@ def run_once(
                 skip=stack_held,
                 eval_set_unread=eval_set_unread_of(upstream(), eval_set),
                 reads=reads,
+                conflicting=conflicting,
             )
         for number in reruns:
             blocker_reports.append(rules.BlockerReport())
@@ -4282,6 +4292,7 @@ def run_once(
             live_issues=_live_issues(ports, registry, plan.actions),
             blockers=blockers_by_issue,
             stack_pauses=_stack_pauses(stack_view),
+            conflicting=frozenset(conflicting),
         )
         if notify_carry is not None:
             notes += notify.poll_round(ports, now, notify_carry)

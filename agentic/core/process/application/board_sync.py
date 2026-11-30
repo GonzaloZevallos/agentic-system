@@ -95,6 +95,7 @@ def _facts(
     blockers: Mapping[int, rules.BlockerReport],
     today: date,
     stack_pauses: Mapping[int, tuple[PauseCause, int | None]],
+    conflicting: frozenset[int] = frozenset(),
 ) -> list[domain.IssueFacts]:
     from .resume import state_from  # at call time: `resume` reaches `poll`, which imports this
 
@@ -113,6 +114,7 @@ def _facts(
                 today=today,
                 resumes_itself=document is not None and rules.poller_retakes(state_from(document)),
                 stack_pause=stack_pauses.get(row.number),
+                conflicts_with_master=row.number in conflicting,
             )
         )
     return facts
@@ -163,6 +165,7 @@ def mirror(
     live_issues: frozenset[int],
     blockers: Mapping[int, rules.BlockerReport],
     stack_pauses: Mapping[int, tuple[PauseCause, int | None]],
+    conflicting: frozenset[int] = frozenset(),
 ) -> list[str]:
     """One round of the mirror: the log lines it has to say (none when idle). No board
     configured, or a recent whole failure still resting, makes no call at all."""
@@ -194,7 +197,8 @@ def mirror(
         lines.append("agentic: poll: board: issue list reached its limit, older ones not mirrored")
     issues = _settle(memory.issues, read, lines)
     cards = [
-        domain.card(f) for f in _facts(ports, read.rows, live_issues, blockers, today, stack_pauses)
+        domain.card(f)
+        for f in _facts(ports, read.rows, live_issues, blockers, today, stack_pauses, conflicting)
     ]
     pending = domain.due(cards, {n: e.fingerprint for n, e in issues.items()})
     writes: dict[int, list[domain.FieldWrite]] = {}
