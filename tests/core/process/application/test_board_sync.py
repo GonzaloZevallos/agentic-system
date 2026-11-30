@@ -32,9 +32,16 @@ def row(number: int, labels: frozenset[str] = AGENTIC, closed: date | None = Non
     return IssueRow(number, "closed" if closed else "open", labels, closed)
 
 
-def mirror(ports, *, live=frozenset(), blockers=None, now=NOW, stack_pauses=None):
+def mirror(
+    ports, *, live=frozenset(), blockers=None, now=NOW, stack_pauses=None, conflicting=frozenset()
+):
     return board_sync.mirror(
-        ports, now, live_issues=live, blockers=blockers or {}, stack_pauses=stack_pauses or {}
+        ports,
+        now,
+        live_issues=live,
+        blockers=blockers or {},
+        stack_pauses=stack_pauses or {},
+        conflicting=conflicting,
     )
 
 
@@ -456,3 +463,20 @@ def test_a_pause_the_poller_retakes_itself_reads_se_retoma_sola_through_the_docu
     mirror(ports)
     by_field = {w.field: w.value for w in board.written}
     assert (by_field["etapa"], by_field["motivo"]) == (TE_NECESITA, domain.RETAKES_ITSELF)
+
+
+def test_a_conflicting_number_sets_the_motivo_on_that_delivered_card_only() -> None:
+    docs = documents(i1={"status": "ready_for_review"}, i2={"status": "ready_for_review"})
+    board = FakeBoard(open=[row(1), row(2)])
+    ports, _ = ports_with(board, docs)
+    mirror(ports, conflicting=frozenset({1}))
+    motivo = {w.issue: w.value for w in board.written if w.field == "motivo"}
+    assert motivo == {1: domain.CONFLICT_MOTIVO, 2: domain.IN_PR}
+
+
+def test_with_the_default_no_card_gets_the_conflict_motivo() -> None:
+    docs = documents(i1={"status": "ready_for_review"})
+    board = FakeBoard(open=[row(1)])
+    ports, _ = ports_with(board, docs)
+    mirror(ports)
+    assert [w.value for w in board.written if w.field == "motivo"] == [domain.IN_PR]

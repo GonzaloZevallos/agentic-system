@@ -113,7 +113,8 @@ def _task(
 ) -> tuple[bool, SweepMemory]:
     """Sweeps one task; whether it removed it, and the memory. Raises what `sweep` names."""
     try:
-        state = ports.tracker.issue_state(int(task.removeprefix("GH-"))).state
+        with ports.gh_calls.caller("worktree_sweep"):
+            state = ports.tracker.issue_state(int(task.removeprefix("GH-"))).state
     except TrackerCallFailed:
         raise
     except ValueError:

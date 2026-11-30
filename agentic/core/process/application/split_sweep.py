@@ -354,7 +354,8 @@ def _judge(
     rows: list[tuple[str, str | None, rules.BlockerVerdict]] = []
     for number in numbers:
         if number not in states:
-            states[number] = ports.tracker.issue_state(number)
+            with ports.gh_calls.caller("split_sweep"):
+                states[number] = ports.tracker.issue_state(number)
         part = states[number]
         if part.state != "CLOSED":
             part_verdict: rules.BlockerVerdict = "open"

@@ -666,6 +666,7 @@ def _ports(
         sample_app=ShellSampleApp(load_reader),
         reaper=reaper,
         check_scheduler=FilesystemCheckLedger(cfg.check_ledger_dir, product_key, reaper, limits),
+        gh_calls=calls,
         perf_runner=PerfShellRunner(product_key, reaper, stop_flag, load_reader),
         load_reader=load_reader,
         perf_lock=FilesystemPerfLock(cfg.perf_lock_path, stop_flag),

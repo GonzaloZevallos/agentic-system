@@ -388,6 +388,56 @@ def test_stacking_is_read_at_the_given_revision_and_defaults_to_off(product):
     assert GitStack(product).stacking(off) is False  # the revision decides, not HEAD
 
 
+def test_footprint_keys_default_to_none_and_on_when_the_revision_lacks_them(product):
+    bare = commit_stack(product, "checks:\n  tests: pytest\n")
+    git = GitStack(product)
+    assert git.hotspots(bare) == ()
+    assert git.footprint_ignore(bare) == ()
+    assert git.footprint_admission(bare) is True
+
+
+def test_footprint_keys_are_read_at_the_given_revision(product):
+    declared = commit_stack(
+        product,
+        "checks:\n  tests: pytest\n"
+        "hotspots:\n  - ' src/*.py '\n"
+        "footprint_ignore:\n  - 'notes/**'\n  - CONTEXT-MAP.md\n"
+        "footprint_admission: false\n",
+    )
+    bare = commit_stack(product, "checks:\n  tests: pytest\n")
+    git = GitStack(product)
+    assert git.hotspots(declared) == ("src/*.py",)
+    assert git.footprint_ignore(declared) == ("notes/**", "CONTEXT-MAP.md")
+    assert git.footprint_admission(declared) is False
+    assert git.footprint_ignore(bare) == ()  # the revision decides, not HEAD
+
+
+def test_a_broken_footprint_key_at_a_revision_raises_value_error(product):
+    broken = commit_stack(
+        product,
+        "checks:\n  tests: pytest\nhotspots: ['**']\nfootprint_ignore: []\n"
+        "footprint_admission: 'no'\n",
+    )
+    git = GitStack(product)
+    with pytest.raises(ValueError, match="matches_all"):
+        git.hotspots(broken)
+    with pytest.raises(ValueError, match="declared empty"):
+        git.footprint_ignore(broken)
+    with pytest.raises(ValueError, match="true or false"):
+        git.footprint_admission(broken)
+
+
+def test_merge_disjoint_is_read_at_the_given_revision_and_defaults_to_off(product):
+    off = commit_stack(product, "checks:\n  tests: pytest\n")
+    on = commit_stack(product, "checks:\n  tests: pytest\nmerge_disjoint: true\n")
+    bad = commit_stack(product, "checks:\n  tests: pytest\nmerge_disjoint: 'true'\n")
+    assert GitStack(product).merge_disjoint(off) is False
+    assert GitStack(product).merge_disjoint(on) is True
+    assert GitStack(product).merge_disjoint(off) is False  # the revision decides, not HEAD
+    with pytest.raises(ValueError, match="expected `merge_disjoint`"):
+        GitStack(product).merge_disjoint(bad)
+
+
 def test_a_stack_declaration_that_is_not_yaml_raises_value_error_never_a_yaml_error(product):
     broken = commit_stack(product, "stacking: [unclosed\n")
     with pytest.raises(ValueError, match="not valid YAML"):

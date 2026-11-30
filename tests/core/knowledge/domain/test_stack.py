@@ -377,6 +377,152 @@ def test_a_stacking_that_is_not_a_bool_is_an_error_never_read_as_a_no(value):
         stack.stacking(declared, "stack.yaml")
 
 
+# -- `hotspots`, `footprint_ignore`, `footprint_admission`: the footprint keys (GH-1230) ----
+
+BASE = {"checks": {"tests": "pytest"}}
+
+
+# This repo's four append-only paths, as one string: a glob that names a real file is a row the
+# affected-tests guard would read as a read of that file, and none of these is opened.
+REPO_IGNORE = "CONTEXT-MAP.md agentic/core/*/CONTEXT.md docs/adr/** docs/decisiones-del-dueño.md"
+
+# More shapes the brief names, one string for the same reason: a leading dot, a whole directory
+# and a basename under any directory.
+ACCEPTED_SHAPES = ".agentic/stack.yaml docs/** **/CONTEXT.md"
+
+
+@pytest.mark.parametrize(
+    "glob",
+    [
+        *REPO_IGNORE.split(),
+        *ACCEPTED_SHAPES.split(),
+        "*.md",
+        "notes/**",
+        "**/Makefile",
+        "?/**",
+        "a/[ab].py",
+    ],
+)
+def test_footprint_glob_refusal_accepts_a_glob_that_names_some_paths(glob):
+    assert stack.footprint_glob_refusal(glob) is None
+
+
+@pytest.mark.parametrize(
+    ("glob", "reason"),
+    [
+        ("*", "matches_all"),
+        ("**", "matches_all"),
+        ("**/*", "matches_all"),
+        ("**/**", "matches_all"),
+        ("*/**", "matches_all"),
+        ("***", "matches_all"),
+        ("**/*/**", "matches_all"),
+        ("  ", "empty"),
+        ("", "empty"),
+        ("/x", "absolute"),
+        ("a/../b", "parent"),
+        ("..", "parent"),
+        ("a\\b", "backslash"),
+        ("a/[b.py", "unclosed_bracket"),
+        ("[", "unclosed_bracket"),
+    ],
+)
+def test_footprint_glob_refusal_names_why_a_glob_is_refused(glob, reason):
+    assert stack.footprint_glob_refusal(glob) == reason
+
+
+LIST_KEYS = [("hotspots", stack.hotspots), ("footprint_ignore", stack.footprint_ignore)]
+
+
+@pytest.mark.parametrize(("key", "reader"), LIST_KEYS)
+def test_a_product_that_declares_no_footprint_globs_has_none(key, reader):
+    assert reader(BASE, "x") == ()
+
+
+@pytest.mark.parametrize(("key", "reader"), LIST_KEYS)
+def test_footprint_globs_are_stripped_and_kept_as_declared_in_order(key, reader):
+    declared = {**BASE, key: ["  notes/**", "*.md ", "notes/./a.txt"]}
+    assert reader(declared, "x") == ("notes/**", "*.md", "notes/./a.txt")
+
+
+@pytest.mark.parametrize(("key", "reader"), LIST_KEYS)
+@pytest.mark.parametrize("value", [[], None])
+def test_a_footprint_key_that_is_declared_empty_is_an_error(key, reader, value):
+    with pytest.raises(ValueError, match=re.escape(f"`{key}` {stack.EMPTY_DECLARATION}")):
+        reader({**BASE, key: value}, "stack.yaml")
+
+
+@pytest.mark.parametrize(("key", "reader"), LIST_KEYS)
+@pytest.mark.parametrize(
+    "value", ["notes/**", {"a": "b"}, 3, [1], ["a", None], [""], [" "], [["a"]]]
+)
+def test_a_footprint_key_that_is_not_a_list_of_globs_is_an_error(key, reader, value):
+    with pytest.raises(ValueError, match=rf"expected `{key}` to be a list of non-blank glob"):
+        reader({**BASE, key: value}, "stack.yaml")
+
+
+@pytest.mark.parametrize(("key", "reader"), LIST_KEYS)
+def test_a_footprint_glob_declared_twice_is_an_error(key, reader):
+    with pytest.raises(ValueError, match=rf"'notes/\*\*' under `{key}` is declared twice"):
+        reader({**BASE, key: ["notes/**", "a.md", " notes/** "]}, "stack.yaml")
+
+
+@pytest.mark.parametrize(("key", "reader"), LIST_KEYS)
+@pytest.mark.parametrize(
+    ("glob", "reason"), [("**", "matches_all"), ("/x", "absolute"), ("a/[b", "unclosed_bracket")]
+)
+def test_a_refused_footprint_glob_names_source_key_glob_and_reason(key, reader, glob, reason):
+    with pytest.raises(ValueError) as caught:
+        reader({**BASE, key: ["ok.md", glob]}, "stack.yaml")
+    message = str(caught.value)
+    assert "stack.yaml" in message
+    assert f"`{key}`" in message
+    assert repr(glob) in message
+    assert reason in message
+
+
+def test_overlapping_hotspots_and_two_spellings_of_one_glob_both_load():
+    declared = {**BASE, "hotspots": ["notes/**", "notes/old/**", "a/b.txt", "a//b.txt"]}
+    assert stack.hotspots(declared, "x") == ("notes/**", "notes/old/**", "a/b.txt", "a//b.txt")
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_footprint_admission_reads_a_declared_bool_as_it_is(value):
+    assert stack.footprint_admission({**BASE, "footprint_admission": value}, "x") is value
+
+
+def test_footprint_admission_is_on_when_the_product_does_not_declare_it():
+    assert stack.footprint_admission(BASE, "x") is True
+
+
+@pytest.mark.parametrize("value", [None, 1, 0, "true", "false", [], [True], 1.0])
+def test_a_footprint_admission_that_is_not_a_bool_is_an_error_never_read_as_a_no(value):
+    declared = {**BASE, "footprint_admission": value}
+    with pytest.raises(ValueError, match=r"stack.yaml: expected `footprint_admission`.*true or"):
+        stack.footprint_admission(declared, "stack.yaml")
+
+
+# -- `merge_disjoint`: the opt-in to rely on a pull request's green checks (GH-1228) ------
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_merge_disjoint_reads_a_declared_bool_as_it_is(value):
+    assert stack.merge_disjoint({"checks": {"tests": "pytest"}, "merge_disjoint": value}, "x") is (
+        value
+    )
+
+
+def test_a_product_that_does_not_declare_merge_disjoint_keeps_the_merge_of_today():
+    assert stack.merge_disjoint({"checks": {"tests": "pytest"}}, "x") is False
+
+
+@pytest.mark.parametrize("value", ["true", 1, None])
+def test_a_merge_disjoint_that_is_not_a_bool_is_an_error_never_read_as_a_no(value):
+    declared = {"checks": {"tests": "pytest"}, "merge_disjoint": value}
+    with pytest.raises(ValueError, match=r"stack.yaml: expected `merge_disjoint`.*true or false"):
+        stack.merge_disjoint(declared, "stack.yaml")
+
+
 # -- `adr_naming`: how the product names its ADRs (GH-611) --------------------------------
 
 
