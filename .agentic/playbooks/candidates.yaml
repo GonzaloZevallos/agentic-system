@@ -2796,3 +2796,22 @@ candidates:
   - finding
   - return
   added_at: '2026-11-29T03:23:56.569+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: When the brief names a single source of truth for a value, grep the whole diff and its callers for any other code that recomputes it, and remove those paths before you deliver.
+  confidence: medium
+  seen_in:
+  - GH-1226
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-30T12:36:57.629+00:00'
+- slug: developer
+  category: spec-behaviour
+  lesson: When a change alters the behaviour a flow or architecture doc describes, search docs for the old statement and update it in the same change, with a file or symbol reference.
+  confidence: medium
+  seen_in:
+  - GH-1226
+  sources:
+  - finding
+  added_at: '2026-11-30T12:36:57.629+00:00'
