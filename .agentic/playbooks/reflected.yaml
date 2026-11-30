@@ -1860,3 +1860,13 @@ tasks:
     attempts: 3
   GH-1226@review:
     cost_usd: 0.0519
+  GH-1236@review:
+    cost_usd: 0.0503
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1236
