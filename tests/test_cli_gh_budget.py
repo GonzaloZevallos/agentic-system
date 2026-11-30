@@ -6,6 +6,7 @@ log, never the process one."""
 import threading
 import time
 from collections.abc import Mapping
+from contextlib import AbstractContextManager
 from types import SimpleNamespace
 
 import pytest
@@ -18,7 +19,7 @@ from agentic.core.measurement.adapters.otel import telemetry
 from agentic.core.process.adapters.github.gh_call_log import InProcessGhCallLog
 from agentic.core.process.application.landing import LandResult
 from agentic.core.process.application.ports import LockHeld
-from agentic.core.process.domain.gh_calls import GH_CALL_KINDS, GhCallKind
+from agentic.core.process.domain.gh_calls import GH_CALL_KINDS, DrainedCalls, GhCaller, GhCallKind
 from agentic.shared.configuration import Configuration
 from tests.fakes import MemoryRunRegistry, memory_ports
 from tests.test_cli import FakeLock, lock_record
@@ -48,9 +49,15 @@ class CountingLog:
     def record(self, kind: GhCallKind) -> None:
         raise AssertionError("nothing records into this log")
 
+    def caller(self, c: GhCaller) -> AbstractContextManager[None]:
+        raise AssertionError("nothing opens a scope on this log")
+
     def drain(self) -> Mapping[GhCallKind, int]:
         self.drains += 1
         return self.counts
+
+    def drain_all(self) -> DrainedCalls:
+        raise AssertionError("only the poller round drains per caller")
 
 
 def with_calls(counts: Mapping[GhCallKind, int]) -> Mapping[GhCallKind, int]:
@@ -111,6 +118,8 @@ async def test_an_invocation_stamps_its_calls_on_the_task_span_and_drains_once(s
     assert span.attributes["agentic.gh.consumer"] == "run"
     assert span.attributes["agentic.gh.calls"] == (
         "api=4",
+        "api_graphql=0",
+        "api_rest=0",
         "issue_list=0",
         "issue_view=0",
         "other=0",

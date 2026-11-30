@@ -8,6 +8,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
   - [application: landing](classes-process-application-landing.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
+  - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - [application: reflection](classes-process-application-reflection.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
@@ -20,6 +21,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__TaskDocuments["TaskDocuments"]
     class ports__Tracker["Tracker"]
     class ports__TrackerCallFailed["TrackerCallFailed"]
     class ports__TrackerRateLimited["TrackerRateLimited"]
@@ -34,7 +36,6 @@ classDiagram
     class ports__Workspace["Workspace"]
     class preflight__RunsOnItsOwnCheckout["RunsOnItsOwnCheckout"]
     class preflight__ScratchInARepository["ScratchInARepository"]
-    class run_role__Escalating["Escalating"]
     ports__TrackerRateLimited --|> ports__TrackerCallFailed
     ports__TrackerTimedOut --|> ports__TrackerCallFailed
     ports__TrackerTransient --|> ports__TrackerCallFailed
@@ -50,12 +51,8 @@ classDiagram
   - `ports.HeldListMayBeCut` hereda de `ports.TrackerCallFailed`
   - `ports.UnstageablePath` hereda de `ports.GitError`
 - [application: support (parte 5)](classes-process-application-support-5.md)
+  - `ports.Ports` se asocia con `ports.TaskDocuments`
   - `ports.Ports` se asocia con `ports.Tracker`
   - `ports.Ports` se asocia con `ports.Workspace`
 - [application: support (parte 7)](classes-process-application-support-7.md)
   - `ports.SystemRepo` se asocia con `ports.Tracker`
-- [application: support (parte 9)](classes-process-application-support-9.md)
-  - `run_role.EstimateCapReached` hereda de `run_role.Escalating`
-  - `run_role.PromptFailure` hereda de `run_role.Escalating`
-  - `run_role.RoleFailure` hereda de `run_role.Escalating`
-  - `run_role.TaskCapReached` hereda de `run_role.Escalating`

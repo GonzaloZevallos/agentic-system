@@ -17,6 +17,7 @@ from agentic.core.process.domain.gh_calls import GH_CALL_KINDS, GhCallKind
 from agentic.core.process.domain.github_budget import Unmeasured
 from agentic.core.process.domain.roles import PJM
 from agentic.shared.stage0 import CHECKOUT
+from tests.conftest import zero_calls
 from tests.readme_metrics import Family, _documented
 
 TRACEPARENT = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
@@ -1363,14 +1364,9 @@ def test_an_escalation_patch_with_two_refusals_carries_the_counts(spans):
     assert "agentic.role.repairs" not in span.attributes
 
 
-ONE_CALL_EACH: dict[GhCallKind, int] = {
-    "issue_list": 3,
-    "issue_view": 0,
-    "pr_list": 1,
-    "pr_view": 0,
-    "api": 2,
-    "other": 0,
-}
+ONE_CALL_EACH: dict[GhCallKind, int] = zero_calls(
+    issue_list=3, pr_list=1, api=2, api_graphql=5, api_rest=4
+)
 NO_CALLS: dict[GhCallKind, int] = dict.fromkeys(GH_CALL_KINDS, 0)
 
 
@@ -1382,6 +1378,8 @@ def test_gh_budget_exports_one_span_with_the_four_attributes(spans):
         "agentic.gh.consumer": "poller",
         "agentic.gh.calls": (
             "api=2",
+            "api_graphql=5",
+            "api_rest=4",
             "issue_list=3",
             "issue_view=0",
             "other=0",
@@ -1427,6 +1425,8 @@ def test_finish_invocation_stamps_the_run_calls_zeros_included(spans):
     assert span.attributes["agentic.gh.consumer"] == "run"
     assert span.attributes["agentic.gh.calls"] == (
         "api=2",
+        "api_graphql=5",
+        "api_rest=4",
         "issue_list=3",
         "issue_view=0",
         "other=0",

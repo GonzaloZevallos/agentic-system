@@ -8,6 +8,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
   - [application: landing](classes-process-application-landing.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
+  - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - [application: reflection](classes-process-application-reflection.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
@@ -23,6 +24,7 @@ classDiagram
     class ports__ProductStack["ProductStack"]
     class ports__Prompts["Prompts"]
     class ports__QueueEntry["QueueEntry"]
+    class ports__RateLimitWatch["RateLimitWatch"]
     class ports__RawResult["RawResult"]
     class ports__RemergeDiffUnsupported["RemergeDiffUnsupported"]
     class ports__RepoOrigin["RepoOrigin"]
@@ -34,7 +36,6 @@ classDiagram
     class ports__RunRegistry["RunRegistry"]
     class ports__RunStopped["RunStopped"]
     class ports__SampleApp["SampleApp"]
-    class ports__SampleAppHandle["SampleAppHandle"]
 ```
 
 ## Relaciones con otras páginas

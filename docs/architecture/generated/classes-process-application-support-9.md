@@ -8,6 +8,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
   - [application: landing](classes-process-application-landing.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
+  - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - [application: reflection](classes-process-application-reflection.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
@@ -20,6 +21,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class run_role__Escalating["Escalating"]
     class run_role__EstimateCapReached["EstimateCapReached"]
     class run_role__EstimateStop["EstimateStop"]
     class run_role__GuardChain["GuardChain"]
@@ -32,6 +34,10 @@ classDiagram
     class spec_guard__Unreadable["Unreadable"]
     class stack_facts__StackMemo["StackMemo"]
     class stack_hold__StackHold["StackHold"]
+    run_role__EstimateCapReached --|> run_role__Escalating
+    run_role__PromptFailure --|> run_role__Escalating
+    run_role__RoleFailure --|> run_role__Escalating
+    run_role__TaskCapReached --|> run_role__Escalating
 ```
 
 ## Relaciones con otras páginas
@@ -42,8 +48,3 @@ classDiagram
   - `run_role.Output` se asocia con `ports.CheckRuns`
 - [application: support (parte 7)](classes-process-application-support-7.md)
   - `run_role.GuardChain` agrega a `ports.SchemaGuard`
-- [application: support (parte 8)](classes-process-application-support-8.md)
-  - `run_role.EstimateCapReached` hereda de `run_role.Escalating`
-  - `run_role.PromptFailure` hereda de `run_role.Escalating`
-  - `run_role.RoleFailure` hereda de `run_role.Escalating`
-  - `run_role.TaskCapReached` hereda de `run_role.Escalating`

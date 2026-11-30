@@ -3,6 +3,7 @@
 import json
 import subprocess
 from collections import Counter
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -23,10 +24,16 @@ class MemoryLog:
     def record(self, kind):
         self.kinds.append(kind)
 
+    def caller(self, c):
+        return nullcontext()
+
     def drain(self):
         counts = Counter(self.kinds)
         self.kinds = []
         return counts
+
+    def drain_all(self):
+        raise AssertionError("no consumer drains this log per caller")
 
 
 class ScriptedRun:

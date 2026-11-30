@@ -8,6 +8,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
   - [application: landing](classes-process-application-landing.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
+  - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - [application: reflection](classes-process-application-reflection.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
@@ -20,6 +21,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__SampleAppHandle["SampleAppHandle"]
     class ports__SchemaGuard["SchemaGuard"]
     class ports__Scratch["Scratch"]
     class ports__SentEntry["SentEntry"]
@@ -34,15 +36,12 @@ classDiagram
     class ports__Stage0Users["Stage0Users"]
     class ports__StopFlag["StopFlag"]
     class ports__SystemRepo["SystemRepo"]
-    class ports__TaskDocuments["TaskDocuments"]
 ```
 
 ## Relaciones con otras páginas
 
 - [application: support (parte 3)](classes-process-application-support-3.md)
   - `ports.SystemRepo` se asocia con `ports.Inbox`
-- [application: support (parte 5)](classes-process-application-support-5.md)
-  - `ports.Ports` se asocia con `ports.TaskDocuments`
 - [application: support (parte 8)](classes-process-application-support-8.md)
   - `ports.SystemRepo` se asocia con `ports.Tracker`
 - [application: support (parte 9)](classes-process-application-support-9.md)
