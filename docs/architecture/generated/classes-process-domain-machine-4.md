@@ -34,8 +34,6 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
-    class reaping__ParsedMark["ParsedMark"]
-    class reaping__ReapScope["ReapScope"]
     class reaping__ReapedProcess["ReapedProcess"]
     class refusal__OutputRefusal["OutputRefusal"]
     class retakes__Budget["Budget"]
@@ -47,4 +45,7 @@ classDiagram
     class scratch__OwnerRecord["OwnerRecord"]
     class scratch__PartitionFolder["PartitionFolder"]
     class scratch__PartitionListing["PartitionListing"]
+    class scratch__RecordFact["RecordFact"]
+    class scratch__Removal["Removal"]
+    class scratch__ScratchListing["ScratchListing"]
 ```

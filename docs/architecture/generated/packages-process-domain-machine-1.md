@@ -27,6 +27,7 @@ graph TD
     m_domain__github_budget["domain.github_budget"]
     m_domain__instant["domain.instant"]
     m_domain__launch_order["domain.launch_order"]
+    m_domain__merge_probe["domain.merge_probe"]
     m_domain__notify["domain.notify"]
     m_domain__notify_message["domain.notify_message"]
     m_domain__output_repair["domain.output_repair"]
