@@ -34,6 +34,7 @@ from ..domain import (
     document,
     exempt_queue,
     experiment,
+    footprint,
     format_retakes,
     hold,
     landing_order,
@@ -2805,15 +2806,10 @@ def _stack_hint(memo: stacking_rules.ParentMemo, parent: int) -> StackHint | Non
     return StackHint(parent, next(iter(heads))) if len(heads) == 1 else None
 
 
-def _issue_number(url: str) -> int | None:
-    tail = url.rstrip("/").rsplit("/", 1)[-1]
-    return int(tail) if tail.isdigit() else None
-
-
 def _labels_of(refs: Sequence[IssueRef]) -> dict[int, tuple[str, ...] | None]:
     """The labels each open issue carries, from the round's one read of them (`None`: the
     tracker did not say)."""
-    return {n: ref.labels for ref in refs if (n := _issue_number(ref.url)) is not None}
+    return {n: ref.labels for ref in refs if (n := footprint.issue_number(ref.url)) is not None}
 
 
 def read_open_refs(ports: Ports) -> tuple[list[IssueRef], str | None]:
@@ -2842,7 +2838,7 @@ def launch_edges(
     candidate the refs did not list is still an edge source."""
     edges: dict[int, tuple[int, ...]] = {}
     for ref in refs:
-        number = _issue_number(ref.url)
+        number = footprint.issue_number(ref.url)
         if number is None or queued.get(number) is not None:
             continue
         edges[number] = rules.blockers_from_body(ref.body)
@@ -3884,7 +3880,7 @@ def run_once(
     open_view: OpenView | None = None
     if terminal_memo is not None and not starts_nothing and refs_note is None:
         open_numbers = frozenset(
-            n for ref in open_refs if (n := _issue_number(ref.url)) is not None
+            n for ref in open_refs if (n := footprint.issue_number(ref.url)) is not None
         )
         open_view = OpenView(terminal_memo, open_numbers)
     format_rules: dict[int, FormatCarried] = {}

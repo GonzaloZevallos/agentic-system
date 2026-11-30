@@ -487,6 +487,48 @@ class MemoryFlags:
         return self.vocabulary
 
 
+class FakeFootprintStack:
+    """The four stack keys footprint admission reads (GH-1290), at any revision. `error` makes
+    every read raise it; `revisions` is each revision asked, of any key. Importable from here so
+    the admission's seam tests share one fake."""
+
+    def __init__(
+        self,
+        hotspots: tuple[str, ...] = (),
+        footprint_ignore: tuple[str, ...] = (),
+        generated: tuple[str, ...] = (),
+        admission: bool = True,
+        error: Exception | None = None,
+    ) -> None:
+        self._hotspots = hotspots
+        self._ignore = footprint_ignore
+        self._generated = generated
+        self._admission = admission
+        self.error = error
+        self.revisions: list[str] = []
+
+    def _asked(self, revision: str) -> None:
+        self.revisions.append(revision)
+        if self.error is not None:
+            raise self.error
+
+    def hotspots(self, revision: str) -> tuple[str, ...]:
+        self._asked(revision)
+        return self._hotspots
+
+    def footprint_ignore(self, revision: str) -> tuple[str, ...]:
+        self._asked(revision)
+        return self._ignore
+
+    def footprint_admission(self, revision: str) -> bool:
+        self._asked(revision)
+        return self._admission
+
+    def generated(self, revision: str) -> tuple[str, ...]:
+        self._asked(revision)
+        return self._generated
+
+
 class MemoryStack:
     """The product's declared stack, whatever the revision; `revisions` says which were
     asked, of either key."""
@@ -1153,6 +1195,10 @@ class MemoryWorkspace:
         self.started: dict[str, str] = {}
         self.diff_reads: list[tuple[str, str]] = []
         self.diff_paths: tuple[str, ...] = ()
+        # GH-1290: `changed_paths`'s answer per head (wins over `diff_paths`), and the heads
+        # for which it raises `GitError`.
+        self.diff_paths_by_head: dict[str, tuple[str, ...]] = {}
+        self.diff_error_heads: set[str] = set()
         # GH-591: what `touched_paths` answers (renames as both paths, deletions included), the
         # text that makes it raise `GitError`, and each call.
         self.touched: tuple[str, ...] = ()
@@ -1643,7 +1689,9 @@ class MemoryWorkspace:
 
     def changed_paths(self, base: str, head: str) -> tuple[str, ...]:
         self.diff_reads.append((base, head))
-        return self.diff_paths
+        if head in self.diff_error_heads:
+            raise GitError(f"git diff {base}...{head} failed: scripted")
+        return self.diff_paths_by_head.get(head, self.diff_paths)
 
     def touched_paths(self, base: str, head: str) -> tuple[str, ...]:
         self.touched_reads.append((base, head))
