@@ -15,6 +15,7 @@ from agentic.core.process.application.ports import (
     IssueComment,
     IssueState,
     LockRecord,
+    NullGhCallLog,
     TrackerCallFailed,
 )
 from agentic.core.process.application.stack_facts import (
@@ -72,6 +73,7 @@ class _Tracker:
 class _Ports:
     workspace: _Workspace
     tracker: _Tracker
+    gh_calls: NullGhCallLog = field(default_factory=NullGhCallLog)
 
 
 def _issue(state: Literal["OPEN", "CLOSED"], merge: str | None = None) -> IssueState:
@@ -285,6 +287,7 @@ class _World:
         self.documents = _Documents()
         self.lock = _Lock()
         self.memo = StackMemo()
+        self.gh_calls = NullGhCallLog()
 
     def parent(self, n: int, state: IssueState | None = None, **doc: object) -> StackParent:
         """Issue `n` is open and idle unless said otherwise; its document is `doc`."""

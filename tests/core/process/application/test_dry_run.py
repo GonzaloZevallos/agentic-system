@@ -200,12 +200,13 @@ def test_every_port_comes_back_wrapped_and_the_untabled_ones_refuse():
     wrapped, reg, lck, launcher, log = read_only_ports(base, Raises(), Raises(), None)
     for field in dataclasses.fields(wrapped):
         value = getattr(wrapped, field.name)
-        if field.name in ("limits", "now"):
+        if field.name in ("limits", "now", "gh_calls"):
             assert not isinstance(value, ReadOnly)
         elif getattr(base, field.name) is None:
             assert value is None
         else:
             assert isinstance(value, ReadOnly), field.name
+    assert wrapped.gh_calls is base.gh_calls  # the counter the adapters count into, unwrapped
     assert all(isinstance(each, ReadOnly) for each in (reg, lck, launcher))
     with pytest.raises(DryRunRefused):
         wrapped.runner.run

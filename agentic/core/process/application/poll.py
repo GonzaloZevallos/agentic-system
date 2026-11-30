@@ -1042,10 +1042,11 @@ def _needs_human(ports: Ports, number: int, *, reads: RoundReads | None = None) 
     `reads` (GH-1238) serves the round's snapshot, except a failed one: a cached failure reads as
     "not a person's", which fails open, so that number is read live and the answer is not kept."""
     try:
-        if reads is not None and not reads.failed(number):
-            labels = reads.state(number).labels
-        else:
-            labels = ports.tracker.issue_state(number).labels
+        with ports.gh_calls.caller("needs_human"):
+            if reads is not None and not reads.failed(number):
+                labels = reads.state(number).labels
+            else:
+                labels = ports.tracker.issue_state(number).labels
     except (ValueError, OSError):
         return False
     return labels is not None and escalate_module.NEEDS_HUMAN in labels
@@ -2481,7 +2482,8 @@ def gather_retakes(
 def _blocker_numbers(
     ports: Ports, number: int, *, reads: RoundReads | None = None
 ) -> tuple[int, ...]:
-    state = reads.state(number) if reads is not None else ports.tracker.issue_state(number)
+    with ports.gh_calls.caller("launch_blockers"):
+        state = reads.state(number) if reads is not None else ports.tracker.issue_state(number)
     return rules.blocker_numbers(state.blocked_by, lambda: ports.inbox.task(number)["description"])
 
 
@@ -2524,7 +2526,10 @@ def _blocker_verdict(
         state_reason = served_closure.state_reason
         closing_merge_commit = served_closure.closing_merge_commit
     else:
-        state = reads.state(blocker) if reads is not None else ports.tracker.issue_state(blocker)
+        with ports.gh_calls.caller("blocker_verdict"):
+            state = (
+                reads.state(blocker) if reads is not None else ports.tracker.issue_state(blocker)
+            )
         if open_view is not None:
             terminal_states.record(open_view.memo, blocker, state)
         if state.state != "CLOSED":
