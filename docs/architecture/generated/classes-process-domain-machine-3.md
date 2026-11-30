@@ -33,6 +33,7 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
+    class notify_message__DigestRow["DigestRow"]
     class notify_message__DigestView["DigestView"]
     class notify_message__Message["Message"]
     class notify_message__WindowedSection["WindowedSection"]
@@ -47,6 +48,5 @@ classDiagram
     class scratch__Leftover["Leftover"]
     class scratch__Orphans["Orphans"]
     class scratch__Owner["Owner"]
-    class scratch__OwnerEntry["OwnerEntry"]
     notify_message__DigestView --> notify_message__WindowedSection
 ```

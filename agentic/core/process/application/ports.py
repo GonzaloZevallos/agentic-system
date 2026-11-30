@@ -27,6 +27,7 @@ from ..domain.github_access import Turn as Turn
 from ..domain.github_access import WriteGate as WriteGate
 from ..domain.github_budget import Budget
 from ..domain.landing import IssueRef
+from ..domain.merge_probe import MergeProbe
 from ..domain.notify import NotifiedRecord
 from ..domain.performance import Run, Scenario
 from ..domain.playbook import Playbook
@@ -1740,12 +1741,14 @@ class Workspace(Protocol):
         a caller can tell an unreadable base from a file the base does not hold."""
         ...
 
-    def merge_conflicts(self, head: str, master: str) -> bool | None:
-        """Whether the commit `head` conflicts when merged with the commit `master` (GH-255),
-        after fetching both shas: `True` is a definite conflict, `False` a clean merge, and
-        `None` anything that could not be read -- a sha that cannot be fetched, a git
-        failure, a timeout, a missing git. Never raises, and never writes a worktree, a
-        branch or the index. `None` is never a verdict: the caller treats it as unread."""
+    def merge_conflicts(self, head: str, master: str) -> MergeProbe | None:
+        """What merging the commit `head` with the commit `master` shows (GH-255, GH-1229),
+        after fetching both shas: `conflicts` `True` is a definite conflict, `False` a clean
+        merge, and `paths` the files whose contents conflict, `None` when git's output names
+        something else (`parse_merge_tree`). The whole answer is `None` for anything that
+        could not be read -- a sha that cannot be fetched, a git failure, a timeout, a
+        missing git. Never raises, and never writes a worktree, a branch or the index. `None`
+        is never a verdict: the caller treats it as unread."""
         ...
 
     def overlay(self, checkout: Path, sha: str, paths: Sequence[str]) -> None:

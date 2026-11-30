@@ -25,10 +25,10 @@ graph TD
     m_domain__github_budget["domain.github_budget"]
     m_domain__instant["domain.instant"]
     m_domain__launch_order["domain.launch_order"]
+    m_domain__merge_probe["domain.merge_probe"]
     m_domain__notify["domain.notify"]
     m_domain__notify_message["domain.notify_message"]
     m_domain__output_repair["domain.output_repair"]
-    m_domain__poller_units["domain.poller_units"]
     m_domain__account_reset --> g_domain__state
     m_domain__exempt_queue --> g_domain__state
     m_domain__gh_calls --> m_domain__github_access
@@ -39,5 +39,4 @@ graph TD
     m_domain__output_repair --> g_domain__landing
     m_domain__output_repair --> g_domain__machine__2
     m_domain__output_repair --> g_domain__state
-    m_domain__poller_units --> g_domain__machine__2
 ```

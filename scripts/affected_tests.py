@@ -146,12 +146,14 @@ TABLE: tuple[Row, ...] = (
             "tests/core/process/adapters/filesystem/test_prompts.py",
             "tests/core/process/adapters/shell/test_perf_runner.py",
             "tests/core/process/adapters/test_evaluation.py",
+            "tests/core/process/adapters/git/test_workspace_merge.py",
             "tests/core/process/adapters/github/test_tracker.py",
             "tests/core/process/application/test_dry_run.py",
             "tests/test_conformance_scope.py",
         ),
         "`tests/conformance.py` names it as the only implementation of the `PendingPaths` "
-        "port, and these import `tests/conformance.py` or read it with the stand-in check",
+        "port, and these import `tests/conformance.py` or read it with the stand-in check; "
+        "`test_workspace_merge.py` holds the real-git fixtures of the merge-tree probe",
     ),
     Row(
         "agentic/core/process/application/landing*.py",

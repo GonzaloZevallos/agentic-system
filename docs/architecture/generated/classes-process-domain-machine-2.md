@@ -36,6 +36,7 @@ classDiagram
     class github_budget__Start["Start"]
     class github_budget__Unmeasured["Unmeasured"]
     class github_budget__Wait["Wait"]
+    class merge_probe__MergeProbe["MergeProbe"]
     class notify__DigestEvent["DigestEvent"]
     class notify__DigestKey["DigestKey"]
     class notify__EventKey["EventKey"]
@@ -47,7 +48,6 @@ classDiagram
     class notify__SplitFacts["SplitFacts"]
     class notify__WaitingEvent["WaitingEvent"]
     class notify_message__AcceptedDeparture["AcceptedDeparture"]
-    class notify_message__DigestRow["DigestRow"]
     notify__DigestEvent --> notify__DigestKey
     notify__ReleaseEvent --> notify__EventKey
     notify__WaitingEvent --> notify__EventKey

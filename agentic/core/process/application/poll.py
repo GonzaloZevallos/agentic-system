@@ -659,7 +659,8 @@ def read_conflicts(
     if recorded:
         return True, "recorded"
     probe = ports.workspace.merge_conflicts(head, master)
-    return rules.merge_conflicts_from(pull_request, head, master, probe, recorded=False), "probe"
+    verdict = None if probe is None else probe.conflicts
+    return rules.merge_conflicts_from(pull_request, head, master, verdict, recorded=False), "probe"
 
 
 def read_criteria(ports: Ports, head: str, master: str) -> tuple[str, ...] | None:
