@@ -9,6 +9,7 @@ fewer `gh` calls, this test is where the number moves and the reviewer sees it."
 from __future__ import annotations
 
 import json
+import math
 import re
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
@@ -28,6 +29,10 @@ from tests.fakes import FakeLauncher, MemoryRunRegistry, memory_ports
 
 # The `--json` fields that are connections of their own in GitHub's GraphQL schema.
 NESTED_CONNECTIONS = frozenset({"labels", "comments", "assignees", "reviews", "commits", "files"})
+PAGE_NODES = 100  # the nodes of one page of a connection: the model's page size
+# GH-1277: what asking for `labels` adds to one page of the queue read. A nested `labels(first:100)`
+# connection under a 100-node page is about 101 requests, which GitHub's rule rounds to 1 point.
+LABELS_POINTS_PER_PAGE = 1
 GRAPHQL_KINDS: frozenset[GhCallKind] = frozenset({"issue_list", "issue_view", "pr_list", "pr_view"})
 
 
@@ -40,10 +45,11 @@ def estimated_points(argv: Sequence[str], items_returned: int) -> int:
     which is why the poller's `round C points` is compared with this, never equated."""
     if kind_of(argv[1:]) not in GRAPHQL_KINDS:
         return 0
-    points = 1
+    pages = max(1, math.ceil(items_returned / PAGE_NODES))
+    points = pages
     if items_returned and "--json" in argv:
         fields = argv[argv.index("--json") + 1].split(",")
-        points += sum(1 for field in fields if field in NESTED_CONNECTIONS)
+        points += pages * sum(1 for field in fields if field in NESTED_CONNECTIONS)
     return points
 
 
@@ -106,6 +112,51 @@ def test_the_recorded_argv_say_which_lists_a_round_reads(tmp_path) -> None:
 
     labels = [argv[argv.index("--label") + 1] if "--label" in argv else None for argv in run.argvs]
     assert labels == ["agentic", "agentic", "agentic-hold", None]
+
+
+def test_the_round_asks_for_labels_in_exactly_one_of_its_agentic_lists(tmp_path) -> None:
+    """GH-1277: the count of `issue list --label agentic` calls is the one it was; the round's
+    own queue read is the only one that carries labels."""
+    _, run, _ = one_round(tmp_path)
+
+    agentic = [a for a in run.argvs if "--label" in a and a[a.index("--label") + 1] == "agentic"]
+    fields = [a[a.index("--json") + 1] for a in agentic]
+    assert len(agentic) == 2
+    assert sorted(fields) == ["number,updatedAt", "number,updatedAt,labels"]
+
+
+class _QueueRun(CountingRun):
+    """A `CountingRun` whose listing holds `queued` issues, each with an empty label set."""
+
+    def __init__(self, queued: int) -> None:
+        super().__init__()
+        self.body = json.dumps(
+            [{"number": n, "updatedAt": "", "labels": []} for n in range(1, queued + 1)]
+        )
+
+    def __call__(self, args: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        super().__call__(args, **kwargs)
+        return subprocess.CompletedProcess(args, 0, self.body, "")
+
+
+def _queue_points(tracker_call: str, queued: int) -> int:
+    """The model's points of one `tracker_call` (`queue`, `queue_entries`) over `queued` issues."""
+    run = _QueueRun(queued)
+    getattr(GhTracker(Path("/p"), run), tracker_call)()
+    return sum(estimated_points(argv, queued) for argv in run.argvs)
+
+
+def test_asking_for_labels_costs_at_most_one_point_per_page_in_the_model() -> None:
+    """The test's MODEL of GitHub's rule, not a measurement: the queue read of 200 queued
+    issues, before (`queue`) and after (`queue_entries`) adding `labels`. How many of them are
+    delivered tasks (0 or 20) changes what `_needs_human` reads afterwards, not this read. The
+    model gives 2 -> 4: a delta of 2 points over 2 pages, within `LABELS_POINTS_PER_PAGE` per
+    page. The real figure is `agentic.gh.round_points` of a poller round after the merge."""
+    pages = math.ceil(200 / PAGE_NODES)
+    before = _queue_points("queue", 200)
+    after = _queue_points("queue_entries", 200)
+    assert (before, after) == (2, 4)
+    assert after - before <= LABELS_POINTS_PER_PAGE * pages
 
 
 def test_the_estimated_points_of_an_idle_round_are_one_per_empty_list(tmp_path) -> None:

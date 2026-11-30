@@ -4,12 +4,25 @@ from __future__ import annotations
 
 import functools
 from datetime import UTC, datetime
+from typing import get_protocol_members
 
 import pytest
 
 from agentic.core.process.application import poll
-from agentic.core.process.application.ports import IssueState, TrackerRateLimited, Upstream
-from agentic.core.process.application.round_reads import RoundReads
+from agentic.core.process.application.ports import (
+    IssueState,
+    QueueEntry,
+    Tracker,
+    TrackerRateLimited,
+    Upstream,
+)
+from agentic.core.process.application.round_reads import (
+    LABEL_WRITES,
+    NOT_LABELS,
+    LabelWrites,
+    QueueLabels,
+    RoundReads,
+)
 from agentic.core.process.application.stack_facts import StackMemo
 from agentic.core.process.domain import rules
 from agentic.shared.configuration import Configuration
@@ -344,3 +357,180 @@ def test_a_stack_parent_read_by_stack_hold_and_blocking_twenty_issues_is_read_tw
     _round(_cfg(tmp_path), ports, MemoryRunRegistry(), FakeLauncher(), stack_hold.NOW)
 
     assert ports.tracker.issue_state_calls[stack_hold.PARENT] == 2
+
+
+# --- GH-1277: the queue read's labels, and the writes that end them ---
+
+
+def _delivered_pair():
+    """Landing members 7 (stuck behind `needs-human`) and 5, both queued, no issue scripted."""
+    ports = merge_ports(5, 7)
+    for number, at in {7: "2026-11-10T08:00:00+00:00", 5: "2026-11-10T10:00:00+00:00"}.items():
+        ports.documents.record_closure(f"GH-{number}", {"landing_queued_at": at})
+    landing_stuck(ports, 7)
+    ports.tracker._queue = [5, 7]
+    return ports
+
+
+def _merge_round(ports):
+    """The landing gatherer over the round's own queue read, as `run_once` builds it."""
+    documents, queue_labels = poll.queue_snapshot(ports)
+    assert set(documents) == {5, 7}
+    ports = poll.replace(ports, tracker=LabelWrites(ports.tracker, queue_labels))
+    lands: list[rules.LandCandidate] = []
+    found = poll.gather_merges(
+        ports,
+        frozenset(),
+        landing_master,
+        _Locks(),
+        [],
+        lands,
+        dry_run=False,
+        memo=StackMemo(),
+        reads=RoundReads(ports.tracker, queue_labels),
+    )
+    return found, lands
+
+
+def test_a_queued_delivered_task_with_needs_human_in_its_queue_labels_waits_with_no_issue_read():
+    ports = _delivered_pair()
+    ports.tracker.queue_labels = {7: ("agentic", "needs-human"), 5: ("agentic",)}
+
+    found, lands = _merge_round(ports)
+
+    assert found == [5] and 7 not in [c.issue for c in lands]
+    assert sum(ports.tracker.issue_state_calls.values()) == 0
+
+
+@pytest.mark.parametrize("labels", [None, "outside"])
+def test_unknown_labels_and_a_number_outside_the_queue_read_the_issue_live(labels):
+    ports = _delivered_pair()
+    ports.tracker.states[7] = IssueState("OPEN", "", (), None, ("needs-human",))
+    ports.tracker.states[5] = IssueState("OPEN", "", (), None, ())
+    if labels == "outside":
+        ports.tracker._queue = [5]
+    queue_labels = QueueLabels(ports.tracker.queue_entries(), ports.inbox.issue_of)
+    reads = RoundReads(ports.tracker, queue_labels)
+
+    assert poll._needs_human(ports, 7, reads=reads) is True
+    assert ports.tracker.issue_state_calls[7] == 1
+
+
+def _blocked_then_written(write):
+    ports = _delivered_pair()
+    ports.tracker.queue_labels = {7: ("agentic",), 5: ("agentic",)}
+    ports.tracker.states[7] = IssueState("OPEN", "", (), None, ())
+    queue_labels = QueueLabels(ports.tracker.queue_entries(), ports.inbox.issue_of)
+    tracker = LabelWrites(ports.tracker, queue_labels)
+    reads = RoundReads(tracker, queue_labels)
+    reads.state(7)  # what `_blocked` caches
+    assert ports.tracker.issue_state_calls[7] == 1
+    ports.tracker.states[7] = IssueState("OPEN", "", (), None, ("needs-human",))
+    write(tracker)
+    return ports, reads
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda t: t.put_label("GH-7", "needs-human"),
+        lambda t: t.label("GH-7", "needs-human"),
+    ],
+)
+def test_a_label_write_after_a_cached_state_makes_needs_human_read_the_issue_again(write):
+    ports, reads = _blocked_then_written(write)
+
+    assert poll._needs_human(ports, 7, reads=reads) is True
+    assert ports.tracker.issue_state_calls[7] == 2
+
+
+def test_the_generation_ends_a_cached_failure_too():
+    tracker = _Script({9: [ValueError("down"), OPEN]})
+    queue_labels = QueueLabels([QueueEntry(9, "", ("agentic",))], lambda task_id: 9)
+    reads = RoundReads(tracker, queue_labels)
+    with pytest.raises(ValueError):
+        reads.state(9)
+    assert reads.failed(9)
+
+    LabelWrites(tracker, queue_labels).unlabel("GH-9", "x")
+
+    assert not reads.failed(9)
+    assert reads.state(9) == OPEN and tracker.issue_state_calls[9] == 2
+    assert reads.labels(9) is None  # written on: the snapshot's (unknown), not the queue's
+
+
+def test_the_generation_rises_before_the_write_whatever_its_result():
+    class Failing(MemoryTracker):
+        def put_label(self, task_id, label):
+            raise OSError("gh down")
+
+    queue_labels = QueueLabels([QueueEntry(4, "", ("agentic",))], lambda task_id: 4)
+    with pytest.raises(OSError):
+        LabelWrites(Failing(), queue_labels).put_label("GH-4", "needs-human")
+    assert queue_labels.generation(4) == 1 and queue_labels.generation(5) == 0
+
+
+def test_every_tracker_member_is_a_label_write_or_not_a_label_and_nothing_else_is_forwarded():
+    members = get_protocol_members(Tracker)
+    assert members - LABEL_WRITES - NOT_LABELS == frozenset()
+    assert LABEL_WRITES <= members and NOT_LABELS <= members
+    assert not LABEL_WRITES & NOT_LABELS
+    writes = LabelWrites(MemoryTracker(), QueueLabels([], lambda task_id: None))
+    with pytest.raises(AttributeError):
+        writes.not_on_the_port  # noqa: B018
+    assert writes.queue() == []
+
+
+@pytest.mark.parametrize(
+    "row",
+    ["with", "without", "unknown", "outside", "put_in_round", "drop_in_round"],
+)
+def test_the_landing_order_is_the_same_with_the_queue_labels_and_with_none_of_them(row):
+    """Differential: each row runs with the queue's labels and with every label `None` (all
+    live); the landing head and members and the writes made are the same, only the live reads
+    differ (asserted apart)."""
+
+    def run(labelled: bool):
+        ports = _delivered_pair()
+        # what GitHub holds when the round reads: the write of the row already landed
+        live_7 = () if row in ("without", "drop_in_round") else ("needs-human",)
+        ports.tracker.states[7] = IssueState("OPEN", "", (), None, live_7)
+        ports.tracker.states[5] = IssueState("OPEN", "", (), None, ())
+        known = {
+            "with": ("agentic", "needs-human"),
+            "without": ("agentic",),
+            "unknown": None,
+            "outside": ("agentic", "needs-human"),
+            "put_in_round": ("agentic",),  # the queue read was before the put
+            "drop_in_round": ("agentic", "needs-human"),
+        }[row]
+        ports.tracker.queue_labels = {5: ("agentic",) if labelled else None}
+        ports.tracker.queue_labels[7] = known if labelled else None
+        if row == "outside":
+            ports.tracker._queue = [5]
+        documents, queue_labels = poll.queue_snapshot(ports)
+        tracker = LabelWrites(ports.tracker, queue_labels)
+        if row == "put_in_round":
+            tracker.put_label("GH-7", "needs-human")
+        if row == "drop_in_round":
+            tracker.drop_label("GH-7", "needs-human")
+        round_ports = poll.replace(ports, tracker=tracker)
+        reads = RoundReads(tracker, queue_labels)
+        lands: list[rules.LandCandidate] = []
+        found = poll.gather_merges(
+            round_ports,
+            frozenset(),
+            landing_master,
+            _Locks(),
+            [],
+            lands,
+            dry_run=False,
+            memo=StackMemo(),
+            reads=reads,
+        )
+        return found, [c.issue for c in lands], sum(ports.tracker.issue_state_calls.values())
+
+    with_labels, without_labels = run(True), run(False)
+
+    assert with_labels[:2] == without_labels[:2]
+    assert with_labels[2] <= without_labels[2]

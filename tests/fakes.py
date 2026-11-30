@@ -1828,6 +1828,9 @@ class MemoryTracker:
         self._queue: list[int] = []
         # GH-1212: the `updatedAt` stamp `queue_entries` gives each queued number (absent: "").
         self.queue_updated: dict[int, str] = {}
+        # GH-1277: the label names `queue_entries` gives each queued number (absent: `None`,
+        # GitHub did not say).
+        self.queue_labels: dict[int, tuple[str, ...] | None] = {}
         # GH-344: the task ids `close_issue` closed, and the exceptions it raises first.
         self.closed_issues: list[str] = []
         # GH-619: the comment each `close_issue` carried, by task id (absent when none).
@@ -2185,7 +2188,10 @@ class MemoryTracker:
     def queue_entries(self) -> list[QueueEntry]:
         if self.queue_error is not None:
             raise self.queue_error
-        return [QueueEntry(n, self.queue_updated.get(n, "")) for n in sorted(self._queue)]
+        return [
+            QueueEntry(n, self.queue_updated.get(n, ""), self.queue_labels.get(n))
+            for n in sorted(self._queue)
+        ]
 
     def held_issues(self) -> frozenset[int]:
         if self.held_issues_error is not None:
