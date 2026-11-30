@@ -1856,4 +1856,5 @@ tasks:
     attempts: 3
   GH-1249@review:
     cost_usd: 0.0
-    attempts: 2
+    failed: 'Reflector failed 1 times: You''ve hit your weekly limit · resets 11am (America/Argentina/Buenos_Aires) (terminal reason: api_error, HTTP 429, exit code 1)'
+    attempts: 3
