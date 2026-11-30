@@ -96,6 +96,7 @@ CLUSTERS: Mapping[str, str] = {
     "application.escalate": "build",
     "application.evaluated": "build",
     "application.final_validation": "definition",
+    "application.footprint_round": "definition",
     "application.format_hold": "support",
     "application.format_issue": "support",
     "application.format_release": "support",
