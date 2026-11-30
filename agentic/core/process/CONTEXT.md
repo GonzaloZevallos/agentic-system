@@ -848,6 +848,8 @@ _Campo_: sin término de arte
 
 Desde GH-588 el aterrizaje actúa solo sobre la Cabeza del orden de aterrizaje: un pull request que espera su turno solo recibe `wait` o `none` (ADR-0090).
 
+Un conflicto con master que los docs generados del producto pueden resolver se resuelve sin modelo con `regenerate_master` (GH-1249, ADR-0048): `_regenerate_or_sync` lo elige antes del `sync_master` del rol, una sola vez por (tarea, sha de upstream) (`LANDING_REGENERATIONS_MAX`) y sin gastar pases ni syncs. Si falla, `close_failed` cierra la entrada sin `resolved_at` y el paso siguiente es el `sync_master`; `regeneration_unsettled` detecta el corte entre el push y el cierre.
+
 Desde GH-611, si el producto nombra sus ADR por fecha (`adr_naming: dated`), el paso `renumber` renombra el ADR numerado que choca a `<aaaammdd>-<slug>.md` y regenera los documentos, sin preguntar ni nunca `apply_adr_decision` (ADR-0094, que enmienda el ADR-0049).
 
 **Tramo aterrizado**:

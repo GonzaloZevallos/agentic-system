@@ -648,3 +648,43 @@ nodo, en un hilo, antes de `run_role`.
 Una lectura que falla, vacía o que lanza solo agrega una causa cerrada al prompt (`log no leído: <causa>`); no
 cambia el veredicto, la devolución ni el escalado. Los patrones de Playwright se comprobaron con un log
 sintético hasta que se adjunte un extracto real de un shard.
+
+## Adenda (GH-1249, GH-1229): `regenerate_master`, el conflicto de docs generados sin Developer
+
+**Contexto.** Una Cabeza cuyo único conflicto con master está en los docs generados se traía al día con un
+`sync_master`, un paso de modelo que gastaba el cupo de syncs conflictivos. La parte 2a (GH-1248) construye el
+ejecutor mecánico que regenera esos archivos; esta tarea construye solo el dominio puro del paso, sin
+llamador. Hasta que llegue el despachador, nadie pasa `regenerable=True` y el aterrizaje no cambia.
+
+**Decisión.** Un paso nuevo, `regenerate_master`, sin modelo. Lo elige un solo helper, `_regenerate_or_sync`
+(junto a `_sync` en `domain/landing.py`), solo en las tres filas de conflicto confirmado: `merge_conflict`,
+`checks_failed` con `failed_step == "conflict"` y `ci_blocked_by_conflict` (después de su único sync por par).
+
+- **Solo la Cabeza y solo en modo `commit`.** Un miembro de carril está limpio por `lane_ready` y nunca tiene
+  conflicto; la rama `waiting` sigue devolviendo `wait` antes que cualquier fila. En modo `validate` el
+  `sync_master` de siempre ya resuelve los archivos generados (GH-603).
+- **Un intento por (tarea, sha de upstream), nunca por cabeza.** `LANDING_REGENERATIONS_MAX = 1` sobre
+  `LandingSpent.regenerations_for_upstream`, que cuenta toda entrada `regenerate_master` del upstream actual,
+  abierta o cerrada y con cualquier resultado: el commit de la propia regeneración mueve la cabeza y no devuelve
+  el cupo.
+- **Qué gasta.** Ni `LANDING_PASSES_MAX`, ni `LANDING_SYNCS_MAX`, ni `LANDING_CONFLICT_SYNCS_MAX`, ni
+  `LANDING_UNSYNCED_MAX`. Cuenta en `landing_order.unproductive_steps` cuando se cierra sin resolver, de modo que
+  `HEAD_STEPS_MAX` sigue acotando; `landing_order.py` no cambia.
+- **Qué cae al `sync_master` del rol.** Cualquier regeneración que no resolvió (`generate_failed`, `checks_red`,
+  `mixed`, `unknown`), cerrada con `landing.close_failed` (`closed_at` y `cost_usd`, nunca `lacks` ni
+  `resolved_at`), o el cupo del upstream gastado. Una entrada cerrada sin resolver sobre la cabeza actual
+  (`regeneration_failed_on_head`) lo impide aunque master se haya movido: a lo sumo un fallo por cabeza. El
+  `sync_master` cae con el mismo presupuesto y el mismo agotamiento que tenía antes.
+- **Corte tras el push.** El push precede a llevar la revisión; `landing.regeneration_unsettled` dice que la
+  última entrada es un `regenerate_master` abierto y que la cabeza es el commit `regeneration` de una fila
+  `mechanical` de `reintegrations`, para que el turno siguiente la repare.
+
+**Límites aceptados.**
+- Un master que no deja de moverse permite una regeneración por cada sha nuevo de upstream; lo frena
+  `HEAD_BUDGET`.
+- Una regeneración fallida cuesta un paso de `HEAD_STEPS_MAX`.
+- El nuevo sondeo del ejecutor puede dar `mixed` o `unknown` y gastar el cupo.
+- `docs` se lee de la base de la tarea, no de la rama.
+- La detección es paralela y la resolución, serial: un solo pull request por turno de Cabeza.
+- El despachador que llama al ejecutor de la parte 2a llega en un issue aparte; mientras tanto la rama de la
+  tabla no tiene llamador.
