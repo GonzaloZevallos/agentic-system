@@ -1884,3 +1884,5 @@ tasks:
       item_id: developer-2
       tasks:
       - GH-1262
+  GH-1248@review:
+    cost_usd: 0.056

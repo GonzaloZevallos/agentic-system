@@ -2825,3 +2825,22 @@ candidates:
   - finding
   - return
   added_at: '2026-11-30T17:20:33.033+00:00'
+- slug: developer
+  category: standard-seams
+  lesson: Never relax a cap, allowlist or other enforcement check outside the brief's declared seams to make your change pass. Change your design to fit, or record the failing run for each attempt under Decisions and assumptions.
+  confidence: medium
+  seen_in:
+  - GH-1248
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-30T18:13:53.146+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: After you add a guard or early return, re-check every exit against each invariant in the brief, such as reset on every non-success outcome. If an invariant cannot hold, say which one and show the evidence.
+  confidence: medium
+  seen_in:
+  - GH-1248
+  sources:
+  - finding
+  added_at: '2026-11-30T18:13:53.146+00:00'
