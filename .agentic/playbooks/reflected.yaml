@@ -1891,3 +1891,5 @@ tasks:
     decisions: 1
   GH-1241@review:
     cost_usd: 0.0308
+  GH-1254@review:
+    cost_usd: 0.0589
