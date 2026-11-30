@@ -26,8 +26,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from ..domain.task import TrackerFailure
-from .ports import IssueState, QueueEntry, Tracker
+from .ports import IssueState, QueueEntry, Tracker, TrackerFailure
 
 _CACHED_FAILURES = (ValueError, OSError, KeyError)
 """The failures that stand for the round: `gh`'s own failure shape (`TrackerCallFailed` is a
