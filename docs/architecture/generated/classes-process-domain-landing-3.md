@@ -36,6 +36,7 @@ classDiagram
     class landing_order__Member["Member"]
     class landing_order__Order["Order"]
     class landing_order__Yield["Yield"]
+    class merge_trust__DeltaVerdict["DeltaVerdict"]
     class plan_view__PartEdge["PartEdge"]
     class pull_request__BoundedBody["BoundedBody"]
     class stacking__Absent["Absent"]
