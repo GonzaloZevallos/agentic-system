@@ -78,6 +78,8 @@ files = [
     "agentic/core/process/adapters/filesystem/check_results.py",
     "agentic/core/process/adapters/filesystem/board_sent.py",
     "agentic/core/process/adapters/filesystem/notified.py",
+    "agentic/core/process/adapters/filesystem/issue_cache.py",
+    "agentic/core/process/application/issue_cache.py",
     "agentic/core/process/adapters/smtp/__init__.py",
     "agentic/core/process/adapters/smtp/config.py",
     "agentic/core/process/adapters/smtp/notifier.py",
