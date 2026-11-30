@@ -2844,3 +2844,13 @@ candidates:
   sources:
   - finding
   added_at: '2026-11-30T18:13:53.146+00:00'
+- slug: developer
+  category: spec-scope
+  lesson: Before you deliver a brief, check each brief item's literal wording, such as terms it says to name or cite, against your diff, and fix any item you only paraphrased.
+  confidence: medium
+  seen_in:
+  - GH-1241
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-30T19:54:49.141+00:00'
