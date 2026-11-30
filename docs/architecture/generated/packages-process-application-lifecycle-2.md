@@ -28,6 +28,7 @@ graph TD
     m_application__restore["application.restore"]
     m_application__resume["application.resume"]
     m_application__risk_net["application.risk_net"]
+    m_application__round_reads["application.round_reads"]
     m_application__schedule["application.schedule"]
     m_application__scratch_sweep["application.scratch_sweep"]
     m_application__split_sweep["application.split_sweep"]
@@ -50,6 +51,7 @@ graph TD
     m_application__risk_net --> g_application__support
     m_application__risk_net --> g_pkg__agentic__shared
     m_application__risk_net --> g_pkg__domain
+    m_application__round_reads --> g_application__support
     m_application__schedule --> g_application__support
     m_application__schedule --> g_pkg__agentic__shared
     m_application__schedule --> g_pkg__domain

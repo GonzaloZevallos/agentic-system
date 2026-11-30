@@ -37,6 +37,7 @@ classDiagram
     class notify_message__Message["Message"]
     class notify_message__WindowedSection["WindowedSection"]
     class output_repair__RepairContext["RepairContext"]
+    class rate_limit_wait__RateLimitReading["RateLimitReading"]
     class reaping__ParsedMark["ParsedMark"]
     class reaping__ReapScope["ReapScope"]
     class reaping__ReapedProcess["ReapedProcess"]
@@ -47,6 +48,5 @@ classDiagram
     class scratch__Orphans["Orphans"]
     class scratch__Owner["Owner"]
     class scratch__OwnerEntry["OwnerEntry"]
-    class scratch__OwnerRecord["OwnerRecord"]
     notify_message__DigestView --> notify_message__WindowedSection
 ```

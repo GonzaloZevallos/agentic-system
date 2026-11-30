@@ -514,6 +514,7 @@ class MemoryStack:
         risk_areas: tuple[RiskArea, ...] = (),
         adr_naming: Literal["numbered", "dated"] = "numbered",
         stacking: bool = False,
+        merge_disjoint: bool = False,
         prototype: PrototypeListing | None = None,
     ) -> None:
         self.declared = {"tests": "pytest"} if checks is None else checks
@@ -594,6 +595,7 @@ class MemoryStack:
         # default for one), and each revision asked: a test counts the reads.
         self.declared_adr_naming = adr_naming
         self.declared_stacking = stacking
+        self.declared_merge_disjoint = merge_disjoint
         self.adr_naming_at: dict[str, Literal["numbered", "dated"]] = {}
         self.adr_naming_reads: list[str] = []
         # Empty is a product with no performance budget (GH-318), every product until its own
@@ -678,6 +680,10 @@ class MemoryStack:
     def stacking(self, revision: str) -> bool:
         # Not tracked in `revisions` either, `witness`'s own reason.
         return self.declared_stacking
+
+    def merge_disjoint(self, revision: str) -> bool:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        return self.declared_merge_disjoint
 
     def risk_areas(self, revision: str) -> tuple[RiskArea, ...]:
         # Not tracked in `revisions` either, `witness`'s own reason.

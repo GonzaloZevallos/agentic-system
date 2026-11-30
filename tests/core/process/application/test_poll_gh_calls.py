@@ -9,6 +9,7 @@ fewer `gh` calls, this test is where the number moves and the reviewer sees it."
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -171,7 +172,8 @@ class BlockerRun:
             self.items.append(0)
             return subprocess.CompletedProcess(args, 1, "", "boom")
         self.items.append(len(answer) if isinstance(answer, list) else 1)
-        return subprocess.CompletedProcess(args, 0, json.dumps(answer), "")
+        stdout = answer if isinstance(answer, str) else json.dumps(answer)
+        return subprocess.CompletedProcess(args, 0, stdout, "")
 
     def answer(self, argv: list[str]) -> Any:
         if argv[1:3] == ["issue", "list"]:
@@ -184,8 +186,13 @@ class BlockerRun:
                 {"url": issue_url(n), "title": "t", "body": "", "labels": []}
                 for n in self.open_listing
             ]
-        if argv[1:3] == ["issue", "view"]:
-            return self.issue(int(argv[3]))
+        if argv[1:3] == ["issue", "view"]:  # only the closing-PR lookup stays on `issue view`
+            return {"closedByPullRequestsReferences": [{"url": "https://github.com/o/r/pull/60"}]}
+        path = next((a for a in argv if a.startswith("repos/")), "")
+        found = re.search(r"/issues/(\d+)(/dependencies/blocked_by\?per_page=100)?$", path)
+        if argv[1] == "api" and found:
+            number = int(found.group(1))
+            return self.dependencies(number) if found.group(2) else self.issue(number)
         if argv[1:3] == ["api", "graphql"]:
             return {
                 "data": {
@@ -203,28 +210,21 @@ class BlockerRun:
         return []
 
     def issue(self, number: int) -> dict[str, Any]:
-        if number in CANDIDATES:
-            nodes = [{"number": CLOSED_BLOCKER}, {"number": OPEN_BLOCKER}]
-            return self.view("OPEN", "", nodes, [])
         if number == CLOSED_BLOCKER:
             closed = self.closed_blocker_state == "CLOSED"
-            return self.view(
-                self.closed_blocker_state,
-                "COMPLETED" if closed else "",
-                [],
-                [{"url": "https://github.com/o/r/pull/60"}] if closed else [],
-            )
-        return self.view("OPEN", "", [], [])
+            return self.payload("closed" if closed else "open", "completed" if closed else None)
+        return self.payload("open", None)
+
+    def dependencies(self, number: int) -> str:
+        """The `gh api -i` stdout of the blocked_by list: a 200 with headers and the rows."""
+        rows = (
+            [{"number": CLOSED_BLOCKER}, {"number": OPEN_BLOCKER}] if number in CANDIDATES else []
+        )
+        return "HTTP/2.0 200 OK\r\ncontent-type: application/json\r\n\r\n" + json.dumps(rows)
 
     @staticmethod
-    def view(state: str, reason: str, nodes: list[dict[str, int]], closing: list[dict[str, str]]):
-        return {
-            "state": state,
-            "stateReason": reason,
-            "blockedBy": {"nodes": nodes},
-            "closedByPullRequestsReferences": closing,
-            "labels": [],
-        }
+    def payload(state: str, reason: str | None) -> dict[str, Any]:
+        return {"state": state, "state_reason": reason, "labels": []}
 
 
 class Totals:
@@ -241,7 +241,8 @@ class Totals:
         return sum(estimated_points(a, n) for a, n in zip(self.run.argvs, self.run.items))
 
     def reads_of(self, number: int) -> int:
-        return sum(1 for a in self.run.argvs if a[1:3] == ["issue", "view"] and a[3] == str(number))
+        path = f"repos/{{owner}}/{{repo}}/issues/{number}"
+        return sum(1 for a in self.run.argvs if a[1:3] == ["api", path])
 
 
 def rounds(
@@ -290,7 +291,8 @@ def test_two_candidates_sharing_a_closed_blocker_read_it_once_in_a_round(tmp_pat
     without, _ = rounds(tmp_path, 1, None)
     with_memo, _ = rounds(tmp_path, 1, TerminalMemo())
 
-    assert without.reads_of(CLOSED_BLOCKER) == len(CANDIDATES)
+    # GH-1238: the round's own reader already shares the read between candidates, memo or not.
+    assert without.reads_of(CLOSED_BLOCKER) == 1
     assert with_memo.reads_of(CLOSED_BLOCKER) == 1
 
 
@@ -305,7 +307,7 @@ def test_a_reopened_blocker_in_the_open_listing_is_read_live_and_judged_open(tmp
     totals, lines = rounds(tmp_path, 2, memo, before=reopen)
     expected, expected_lines = rounds(tmp_path, 2, None, before=reopen)
 
-    assert totals.reads_of(CLOSED_BLOCKER) == 1 + len(CANDIDATES)  # round 2: live, per candidate
+    assert totals.reads_of(CLOSED_BLOCKER) == 2  # one live read per round: the memo serves nothing
     assert lines == expected_lines  # the same decision as with no memo
     reopened_view = OpenView(memo, frozenset({CLOSED_BLOCKER}))
     assert served(memo, CLOSED_BLOCKER, reopened_view) is None
@@ -341,8 +343,8 @@ def test_a_closure_kept_by_a_good_round_is_not_served_on_a_round_with_a_failed_l
 
     totals, _ = rounds(tmp_path, 2, TerminalMemo(), before=fails_after_the_first)
 
-    # Round 1 reads it once (the second candidate is served); round 2 reads it for each.
-    assert totals.reads_of(CLOSED_BLOCKER) == 1 + len(CANDIDATES)
+    # One live read per round (GH-1238): the failed listing leaves no closure to serve.
+    assert totals.reads_of(CLOSED_BLOCKER) == 2
 
 
 # --- GH-1223 part 2: every poller issue read charges its own caller -------------------------------
@@ -363,8 +365,9 @@ CALLER_MERGED_PR = {
 
 
 class IssueScript:
-    """A `Run` that answers by argv: `gh issue view N` from `views` (a number absent from it
-    fails), `gh api graphql` with a merged pull request, `gh repo view` with `o/r`."""
+    """A `Run` that answers by argv: the REST read of issue N and its `blocked_by` list from
+    `views` (a number absent from it fails), `gh issue view N` for its closing pull request,
+    `gh api graphql` with a merged pull request, `gh repo view` with `o/r`."""
 
     def __init__(self, views: Mapping[int, dict[str, Any]]) -> None:
         self.views = dict(views)
@@ -373,8 +376,18 @@ class IssueScript:
     def __call__(self, args: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         self.argvs.append(args)
         argv = list(args)
+        path = next((a for a in argv if a.startswith("repos/")), "")
+        found = re.search(r"/issues/(\d+)(/dependencies/blocked_by\?per_page=100)?$", path)
+        if argv[1] == "api" and found and int(found.group(1)) in self.views:
+            if found.group(2):
+                rows = "HTTP/2.0 200 OK\r\ncontent-type: application/json\r\n\r\n[]"
+                return subprocess.CompletedProcess(args, 0, rows, "")
+            return subprocess.CompletedProcess(args, 0, json.dumps(self.views[int(found[1])]), "")
         if argv[1:3] == ["issue", "view"] and int(argv[3]) in self.views:
-            return subprocess.CompletedProcess(args, 0, json.dumps(self.views[int(argv[3])]), "")
+            closing = self.views[int(argv[3])]["closedByPullRequestsReferences"]
+            return subprocess.CompletedProcess(
+                args, 0, json.dumps({"closedByPullRequestsReferences": closing}), ""
+            )
         if argv[1:3] == ["api", "graphql"]:
             return subprocess.CompletedProcess(args, 0, json.dumps(CALLER_MERGED_PR), "")
         if argv[1:3] == ["repo", "view"]:
@@ -383,15 +396,15 @@ class IssueScript:
 
 
 def view(state: str = "OPEN", *, labels: tuple[str, ...] = (), closed_by: int | None = None):
-    """The JSON `gh issue view` prints; `closed_by` is the pull request that closed it."""
+    """The REST payload of an issue; `closedByPullRequestsReferences` is what `gh issue view`
+    answers for its closing pull request (`closed_by`), and REST never reads it."""
     return {
-        "state": state,
-        "stateReason": "COMPLETED" if state == "CLOSED" else "",
-        "blockedBy": {"nodes": []},
+        "state": state.lower(),
+        "state_reason": "completed" if state == "CLOSED" else None,
+        "labels": [{"name": name} for name in labels],
         "closedByPullRequestsReferences": (
             [] if closed_by is None else [{"url": f"https://github.com/o/r/pull/{closed_by}"}]
         ),
-        "labels": [{"name": name} for name in labels],
     }
 
 
@@ -405,6 +418,9 @@ class ReadingTracker(MemoryTracker):
 
     def issue_state(self, number: int) -> IssueState:
         return self.real.issue_state(number)
+
+
+READ = 2  # one live `issue_state` is two REST calls: the issue and its blockers
 
 
 def charged(log: InProcessGhCallLog) -> dict[tuple[GhCallKind, str], int]:
@@ -421,7 +437,7 @@ def test_the_composition_hands_the_adapters_log_to_the_ports(tmp_path) -> None:
         tracker.issue_state(5)
 
     assert ports.gh_calls is log
-    assert charged(log) == {("issue_view", "needs_human"): 1}
+    assert charged(log) == {("api_rest", "needs_human"): READ}
 
 
 def test_a_failed_read_does_not_leave_its_caller_set_for_the_next_read(tmp_path) -> None:
@@ -434,7 +450,10 @@ def test_a_failed_read_does_not_leave_its_caller_set_for_the_next_read(tmp_path)
             ports.tracker.issue_state(5)
     ports.tracker.issue_state(6)
 
-    assert charged(log) == {("issue_view", "landing"): 1, ("issue_view", "other"): 1}
+    assert charged(log) == {
+        ("api_rest", "landing"): 1,
+        ("api_rest", "other"): READ,
+    }  # 5 fails on its first call
 
 
 def test_landing_release_driven_directly_charges_landing(tmp_path) -> None:
@@ -450,7 +469,7 @@ def test_landing_release_driven_directly_charges_landing(tmp_path) -> None:
     release = landing_plan.release(ports, Configuration(product_dir=tmp_path), "GH-5", raw, 5)
 
     assert release.released is True
-    assert charged(log) == {("issue_view", "landing"): 1}
+    assert charged(log) == {("api_rest", "landing"): READ}
 
 
 def run_round(tmp_path: Path, ports: Any, **extra: Any) -> list[str]:
@@ -481,10 +500,10 @@ def test_launch_blockers_and_blocker_verdict_charge_their_own_callers(tmp_path) 
     run_round(tmp_path, ports)
     by_caller = charged(log)
 
-    assert by_caller[("issue_view", "launch_blockers")] == len(CANDIDATES)
-    assert by_caller[("issue_view", "blocker_verdict")] >= 1  # the closed blocker, read live
+    assert by_caller[("api_rest", "launch_blockers")] == len(CANDIDATES) * READ
+    assert by_caller[("api_rest", "blocker_verdict")] >= 1  # the closed blocker, read live
     assert by_caller[("api_graphql", "blocker_verdict")] >= 1  # its closing pull request
-    assert ("issue_view", "other") not in by_caller
+    assert ("api_rest", "other") not in by_caller
 
 
 def test_a_closure_served_by_the_memo_opens_no_blocker_verdict_scope(tmp_path) -> None:
@@ -497,14 +516,14 @@ def test_a_closure_served_by_the_memo_opens_no_blocker_verdict_scope(tmp_path) -
     )
     memo = TerminalMemo()
     run_round(tmp_path, ports, terminal_memo=memo)
-    first = charged(log)[("issue_view", "blocker_verdict")]
+    first = charged(log)[("api_rest", "blocker_verdict")]
 
     run_round(tmp_path, ports, terminal_memo=memo)
 
     by_caller = charged(log)
     # Round 2 serves the closed blocker from the memo: only the open one is read live.
-    assert by_caller[("issue_view", "blocker_verdict")] == first - 1
-    assert by_caller[("issue_view", "launch_blockers")] == len(CANDIDATES)
+    assert by_caller[("api_rest", "blocker_verdict")] == first - READ
+    assert by_caller[("api_rest", "launch_blockers")] == len(CANDIDATES) * READ
 
 
 def test_worktree_sweep_charges_its_own_caller(tmp_path) -> None:
@@ -522,9 +541,9 @@ def test_worktree_sweep_charges_its_own_caller(tmp_path) -> None:
     run_round(tmp_path, ports, sweep_carry=SweepCarry())
 
     by_caller = charged(log)
-    assert by_caller[("issue_view", "worktree_sweep")] == 1
+    assert by_caller[("api_rest", "worktree_sweep")] == READ
     assert by_caller[("api_graphql", "worktree_sweep")] == 1  # the closing pull request
-    assert ("issue_view", "other") not in by_caller
+    assert ("api_rest", "other") not in by_caller
     assert "GH-7" in workspace.removed_checkouts  # the sweep ran, so the read was its own
 
 
@@ -566,15 +585,15 @@ def format_held_round(
 def test_format_release_charges_its_own_caller(tmp_path) -> None:
     by_caller = format_held_round(tmp_path, (19,))
 
-    assert by_caller[("issue_view", "format_release")] == 1
+    assert by_caller[("api_rest", "format_release")] == READ
     assert by_caller[("api_graphql", "format_release")] == 1
-    assert ("issue_view", "other") not in by_caller
+    assert ("api_rest", "other") not in by_caller
 
 
 def test_two_holds_sharing_one_fix_issue_read_it_once_for_format_release(tmp_path) -> None:
     by_caller = format_held_round(tmp_path, (19, 20))
 
-    assert by_caller[("issue_view", "format_release")] == 1
+    assert by_caller[("api_rest", "format_release")] == READ
 
 
 # --- the sites reached through documents rather than the queue ------------------------------------
@@ -606,8 +625,8 @@ def test_an_escalated_document_with_a_closed_issue_charges_the_reflect_read_to_o
     run_round(tmp_path, ports)
 
     by_caller = charged(log)
-    assert by_caller[("issue_view", "other")] >= 1
-    assert not any(kind == "issue_view" and who != "other" for kind, who in by_caller)
+    assert by_caller[("api_rest", "other")] >= 1
+    assert not any(kind == "api_rest" and who != "other" for kind, who in by_caller)
 
 
 def merge_round_ports(tmp_path: Path, views: Mapping[int, dict[str, Any]], log, *numbers: int):
@@ -627,8 +646,8 @@ def test_needs_human_charges_its_own_caller(tmp_path) -> None:
     run_round(tmp_path, ports)
 
     by_caller = charged(log)
-    assert by_caller[("issue_view", "needs_human")] >= 1
-    assert ("issue_view", "other") not in by_caller
+    assert by_caller[("api_rest", "needs_human")] >= 1
+    assert ("api_rest", "other") not in by_caller
 
 
 def escalate_landing(ports: Any, number: int) -> None:
@@ -667,8 +686,8 @@ def test_a_round_that_asks_for_the_release_of_an_escalated_landing_charges_landi
     run_round(tmp_path, ports)
 
     by_caller = charged(log)
-    assert by_caller[("issue_view", "landing")] >= 1
-    assert ("issue_view", "other") not in by_caller
+    assert by_caller[("api_rest", "landing")] >= 1
+    assert ("api_rest", "other") not in by_caller
 
 
 STACK_PARENT = {
@@ -687,10 +706,10 @@ def test_a_stacked_child_in_the_merge_round_charges_stack_facts(tmp_path) -> Non
     run_round(tmp_path, ports)
 
     by_caller = charged(log)
-    assert by_caller[("issue_view", "stack_facts")] >= 1  # the parent, read for the child
-    assert by_caller[("issue_view", "needs_human")] >= 1  # the child's own, from the order
-    assert ("issue_view", "landing") not in by_caller
-    assert ("issue_view", "other") not in by_caller
+    assert by_caller[("api_rest", "stack_facts")] >= 1  # the parent, read for the child
+    assert by_caller[("api_rest", "needs_human")] >= 1  # the child's own, from the order
+    assert ("api_rest", "landing") not in by_caller
+    assert ("api_rest", "other") not in by_caller
 
 
 def test_split_sweep_charges_its_own_caller(tmp_path) -> None:
@@ -704,5 +723,5 @@ def test_split_sweep_charges_its_own_caller(tmp_path) -> None:
     run_round(tmp_path, ports)
 
     by_caller = charged(log)
-    assert by_caller[("issue_view", "split_sweep")] >= 1  # the parts, read once each
-    assert ("issue_view", "other") not in by_caller
+    assert by_caller[("api_rest", "split_sweep")] >= 1  # the parts, read once each
+    assert ("api_rest", "other") not in by_caller
