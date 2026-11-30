@@ -352,6 +352,14 @@ def test_verifier_carry_ok_is_true_on_a_clean_carry_and_false_when_the_remit_is_
     assert landing.verifier_carry_ok(_carried_over_product_docs(), rules.CarryRemit())
 
 
+def test_verifier_carry_ok_compares_a_directory_prefix_not_a_name_that_merely_starts_alike():
+    pm = rules.CarryRemit(("docs/product/",))
+    sibling = landing.ScopeVerdict("carried", "regenerated", "", ("docs/products.md",))
+    inside = landing.ScopeVerdict("carried", "regenerated", "", ("docs/a.md", "docs/product/x.md"))
+    assert landing.verifier_carry_ok(sibling, pm)
+    assert not landing.verifier_carry_ok(inside, pm)
+
+
 @pytest.mark.parametrize(
     "verdict",
     [
