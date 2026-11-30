@@ -84,7 +84,12 @@ def _segments_match(pattern: list[str], path: list[str]) -> bool:
 
 
 def owned(docs: Docs, path: str) -> bool:
-    """Whether `path` (repository-relative, `/`-separated) is under one of `docs.paths`: the
+    """Whether `path` is under one of `docs.paths`: `owned_path` over the block's globs."""
+    return owned_path(docs.paths, path)
+
+
+def owned_path(paths: Sequence[str], path: str) -> bool:
+    """Whether `path` (repository-relative, `/`-separated) is under one of `paths`: the
     one matcher every decision of the system uses, with git's `:(glob)` pathspec semantics.
 
     `*`, `?` and `[...]` never cross a `/`; a whole segment `**` spans any number of
@@ -93,7 +98,7 @@ def owned(docs: Docs, path: str) -> bool:
     entry is matched as git matches it, so the agreement is checked against
     `git ls-files -- ':(glob)<entry>'`; backslash escapes are not supported."""
     segments = path.split("/")
-    for entry in docs.paths:
+    for entry in paths:
         if path == entry or path.startswith(entry.rstrip("/") + "/"):
             return True
         if _segments_match(entry.split("/"), segments):

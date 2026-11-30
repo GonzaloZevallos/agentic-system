@@ -37,6 +37,7 @@ from agentic.core.process.domain.github_access import GithubAccess
 from agentic.core.process.domain.landing import CI_LOG_JOBS
 from agentic.core.process.domain.task import TaskState
 from agentic.shared.configuration import Configuration
+from tests.conftest import zero_calls
 from tests.fakes import MemoryCommands
 
 pytestmark = pytest.mark.anyio
@@ -741,10 +742,8 @@ def fake_gh(tmp_path, monkeypatch):
     launches since it was last called."""
     answers = {
         "issue_state": {
-            "state": "OPEN",
-            "stateReason": None,
-            "blockedBy": {"nodes": [], "totalCount": 0},
-            "closedByPullRequestsReferences": [],
+            "state": "open",
+            "state_reason": None,
             "labels": [],
         },
         "identity": _identity_answer(),
@@ -765,8 +764,10 @@ def fake_gh(tmp_path, monkeypatch):
             answers = json.loads({json.dumps(answers)!r})
             if args[:2] == ["issue", "list"]:
                 print("[]")
-            elif args[:2] == ["issue", "view"]:
+            elif args[:1] == ["api"] and any(a.endswith("/issues/7") for a in args):
                 print(json.dumps(answers["issue_state"]))
+            elif args[:1] == ["api"] and any("/issues/7/dependencies/" in a for a in args):
+                print("HTTP/2.0 200 OK\\r\\ncontent-type: application/json\\r\\n\\r\\n[]")
             elif args[:2] == ["repo", "view"]:
                 print(json.dumps({{"nameWithOwner": "o/r"}}))
             elif args[:2] == ["api", "graphql"] and "--input" in args:
@@ -806,36 +807,26 @@ def test_each_read_of_each_adapter_lands_on_the_log_it_was_built_with(
     ports = composition._ports(_board_cfg(product), NullStopFlag(), calls=log)
 
     ports.tracker.issue_state(7)
-    assert dict(log.drain()) == {
-        "issue_list": 0, "issue_view": 1, "pr_list": 0, "pr_view": 0, "api": 0, "other": 0
-    }  # fmt: skip
-    assert fake_gh() == 1
+    assert dict(log.drain()) == zero_calls(api_rest=2)
+    assert fake_gh() == 2
 
     ports.inbox.open_issues()
-    assert dict(log.drain()) == {
-        "issue_list": 1, "issue_view": 0, "pr_list": 0, "pr_view": 0, "api": 0, "other": 0
-    }  # fmt: skip
+    assert dict(log.drain()) == zero_calls(issue_list=1)
     assert fake_gh() == 1
 
     logs = ports.ci_logs.failed_job_logs(_PULL_REQUEST, _HEAD)
     assert [entry.cause for entry in logs] == ["read"]
-    assert dict(log.drain()) == {
-        "issue_list": 0, "issue_view": 0, "pr_list": 0, "pr_view": 0, "api": 1, "other": 1
-    }  # fmt: skip
+    assert dict(log.drain()) == zero_calls(api_graphql=1, other=1)
     assert fake_gh() == 2
 
     assert ports.board is not None
     assert ports.board.project_id() == "PVT_1"
-    assert dict(log.drain()) == {
-        "issue_list": 0, "issue_view": 0, "pr_list": 0, "pr_view": 0, "api": 1, "other": 0
-    }  # fmt: skip
+    assert dict(log.drain()) == zero_calls(api_graphql=1)
     assert fake_gh() == 1
 
     # The slug read is the one launch: the issue is of another repository than `o/r`.
     assert ports.format_fixes.closing("https://github.com/x/y/issues/9") is None
-    assert dict(log.drain()) == {
-        "issue_list": 0, "issue_view": 0, "pr_list": 0, "pr_view": 0, "api": 0, "other": 1
-    }  # fmt: skip
+    assert dict(log.drain()) == zero_calls(other=1)
     assert fake_gh() == 1
 
 
@@ -850,13 +841,9 @@ def test_a_second_ports_with_its_own_log_leaves_the_first_log_untouched(
     other = composition._ports(cfg, NullStopFlag(), calls=second)
 
     other.tracker.issue_state(7)
-    assert dict(first.drain()) == {
-        "issue_list": 0, "issue_view": 0, "pr_list": 0, "pr_view": 0, "api": 0, "other": 0
-    }  # fmt: skip
-    assert dict(second.drain()) == {
-        "issue_list": 0, "issue_view": 1, "pr_list": 0, "pr_view": 0, "api": 0, "other": 0
-    }  # fmt: skip
-    assert fake_gh() == 1
+    assert dict(first.drain()) == zero_calls()
+    assert dict(second.drain()) == zero_calls(api_rest=2)
+    assert fake_gh() == 2
 
 
 def test_two_default_ports_without_calls_share_the_process_call_log(tmp_path, monkeypatch, fake_gh):
@@ -867,10 +854,8 @@ def test_two_default_ports_without_calls_share_the_process_call_log(tmp_path, mo
 
     one.inbox.open_issues()
     two.tracker.issue_state(7)
-    assert dict(composition.process_call_log().drain()) == {
-        "issue_list": 1, "issue_view": 1, "pr_list": 0, "pr_view": 0, "api": 0, "other": 0
-    }  # fmt: skip
-    assert fake_gh() == 2
+    assert dict(composition.process_call_log().drain()) == zero_calls(issue_list=1, api_rest=2)
+    assert fake_gh() == 3
 
 
 def test_the_activity_read_is_not_wired_while_the_notifier_address_is_unset(tmp_path, monkeypatch):

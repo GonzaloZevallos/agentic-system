@@ -188,6 +188,7 @@ def declared_stack(ports: Ports, revision: str = "HEAD") -> dict[str, str]:
     ports.stack.generated(revision)
     ports.stack.risk_areas(revision)
     ports.stack.adr_naming(revision)
+    ports.stack.merge_disjoint(revision)
     ports.stack.forbidden(revision)
     ports.stack.design(revision)
     ports.stack.ci(revision)
