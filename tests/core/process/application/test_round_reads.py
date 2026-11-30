@@ -391,8 +391,9 @@ def _world(
     is what the queue read says of 7's labels, `live_7` what GitHub holds when it is read live;
     `labelled` False gives every queued issue `None` labels (the round of today). `blocked`
     adds issue 9, blocked by 7, so the launch pass caches `state(7)` first. `write`
-    (`"put"` or `"drop"`) is a label write the round makes through the ports `gather_launches`
-    gets, after that pass and before the landing pass, with GitHub changed to match."""
+    (`"put"`, `"label"`, `"drop"` or `"unlabel"`) is a label write the round makes through
+    the ports `gather_launches` gets, after that pass and before the landing pass, with
+    GitHub changed to match."""
     ports = _delivered_pair()
     ports.tracker._queue = [5, *([7] if in_queue else []), *([BLOCKED] if blocked else [])]
     ports.tracker.states[5] = IssueState("OPEN", "", (), None, ())
@@ -407,12 +408,18 @@ def _world(
 
         def launches(cfg, round_ports, *args, **kwargs):
             found = real(cfg, round_ports, *args, **kwargs)
-            if write == "put":
+            if write in ("put", "label"):
                 ports.tracker.states[7] = IssueState("OPEN", "", (), None, ("needs-human",))
-                round_ports.tracker.put_label("GH-7", "needs-human")
+                if write == "put":
+                    round_ports.tracker.put_label("GH-7", "needs-human")
+                else:
+                    round_ports.tracker.label("GH-7", "needs-human")
             else:
                 ports.tracker.states[7] = IssueState("OPEN", "", (), None, ())
-                round_ports.tracker.drop_label("GH-7", "needs-human")
+                if write == "drop":
+                    round_ports.tracker.drop_label("GH-7", "needs-human")
+                else:
+                    round_ports.tracker.unlabel("GH-7", "needs-human")
             return found
 
         monkeypatch.setattr(poll, "gather_launches", launches)
@@ -452,13 +459,14 @@ def test_a_number_outside_the_queue_reads_live(tmp_path, monkeypatch):
     assert tracker.issue_state_calls[7] == 1
 
 
-@pytest.mark.parametrize("write", ["put", "drop"])
+@pytest.mark.parametrize("write", ["put", "label", "drop", "unlabel"])
 def test_a_state_cached_by_blocked_then_a_label_write_makes_the_landing_read_the_issue_again(
     tmp_path, monkeypatch, write
 ):
-    """Task 9's `_blocked` caches `state(7)`; the round then puts (or drops) `needs-human` on 7
-    through its own tracker. The landing pass must see the new labels: one new live read."""
-    put = write == "put"
+    """Task 9's `_blocked` caches `state(7)`; the round then adds (`put_label`, `label`) or
+    removes (`drop_label`, `unlabel`) `needs-human` on 7 through its own tracker. The landing
+    pass must see the new labels: one new live read, whichever of the four writes it was."""
+    put = write in ("put", "label")
     lines, _, tracker = _world(
         tmp_path,
         monkeypatch,
