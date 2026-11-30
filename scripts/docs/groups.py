@@ -110,6 +110,7 @@ CLUSTERS: Mapping[str, str] = {
     "application.landing_fix": "landing",
     "application.landing_flakes": "landing",
     "application.landing_lane": "landing",
+    "application.conflict_record": "landing",
     "application.landing_plan": "landing",
     "application.landing_slice": "landing",
     "application.landing_sync": "landing",
