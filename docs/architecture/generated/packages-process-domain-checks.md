@@ -38,6 +38,7 @@ graph TD
     m_domain__merge_ci --> g_domain__state
     m_domain__merge_ci --> m_domain__master_gain
     m_domain__merge_conflict --> g_domain__state
+    m_domain__merge_conflict --> m_domain__presubmit
     m_domain__presubmit --> g_domain__state
     m_domain__run_check --> m_domain__presubmit
     m_domain__speculation --> g_domain__state

@@ -19,6 +19,7 @@ graph TD
     g_domain__state["state (grupo)"]
     m_domain__account_reset["domain.account_reset"]
     m_domain__boot["domain.boot"]
+    m_domain__conflict_memo["domain.conflict_memo"]
     m_domain__exempt_queue["domain.exempt_queue"]
     m_domain__gh_calls["domain.gh_calls"]
     m_domain__github_access["domain.github_access"]
