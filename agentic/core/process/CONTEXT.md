@@ -297,7 +297,7 @@ _Avoid_: ítem, fila, entrada
 _Campo_: ítem de GitHub Projects
 
 **Motivo**:
-Por qué una Tarjeta está en su Etapa, como texto corto (por ejemplo `corriendo` o `espera #N`); nunca lo lleva Hecho. Reemplaza al antiguo Bloqueo, que solo cubría las tarjetas trabadas.
+Por qué una Tarjeta está en su Etapa, como texto corto (por ejemplo `corriendo` o `espera #N`); nunca lo lleva Hecho. Reemplaza al antiguo Bloqueo, que solo cubría las tarjetas trabadas. `conflicto con master` aparece en una tarea entregada cuando el conflicto que git registró aplica al par actual (cabeza del pull request, master actual); lo calcula el poller y nunca sale del `mergeable` de GitHub. Solo se muestra: ninguna decisión lo lee.
 _Avoid_: Bloqueo, razón, causa
 _Campo_: sin término de arte
 
