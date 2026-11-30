@@ -18,6 +18,7 @@ from agentic.core.process.application import board_sync, deliver, poll
 from agentic.core.process.application.ports import (
     IssueRow,
     MergeCallFailed,
+    NullGhCallLog,
     TrackerCallFailed,
     TrackerRateLimited,
     TrackerUnreachable,
@@ -96,6 +97,7 @@ def _stack(tmp_path: Path, stderr: str) -> tuple[list[str], stacking.StackFacts]
             fetch_commit=lambda sha: True, is_ancestor=lambda path, sha, ref="HEAD": False
         ),
         tracker=GhTracker(tmp_path, run, log=lambda line: None),
+        gh_calls=NullGhCallLog(),
     )
     record = StackParent(issue=7, task_id="GH-7", head="c" * 40, started_at="2026-11-16T10:00:00")
     unread = stacking.facts_of({"stack_parent": record})

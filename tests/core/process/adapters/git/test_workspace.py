@@ -1188,13 +1188,13 @@ def _two_branches(product: Path, same_line: bool) -> tuple[str, str]:
 
 def test_merge_conflicts_is_false_for_two_branches_that_merge_clean(product):
     head, master = _two_branches(product, same_line=False)
-    assert GitWorkspace(product, IDENTITY).merge_conflicts(head, master) is False
+    assert GitWorkspace(product, IDENTITY).merge_conflicts(head, master).conflicts is False
 
 
 def test_merge_conflicts_is_true_for_two_branches_editing_the_same_line(product):
     head, master = _two_branches(product, same_line=True)
     before = git("status", "--porcelain", cwd=product)
-    assert GitWorkspace(product, IDENTITY).merge_conflicts(head, master) is True
+    assert GitWorkspace(product, IDENTITY).merge_conflicts(head, master).conflicts is True
     # The probe touched neither the worktree nor HEAD.
     assert git("status", "--porcelain", cwd=product) == before
     assert git("rev-parse", "HEAD", cwd=product) == master
@@ -1237,7 +1237,7 @@ def test_every_git_call_merge_conflicts_makes_runs_under_a_timeout(product, monk
     monkeypatch.setattr(workspace_module.subprocess, "run", spy)
     ws = GitWorkspace(product, IDENTITY)
     # The shas are here (existence checks and merge-tree), then one is not (a fetch too).
-    assert ws.merge_conflicts(head, master) is False
+    assert ws.merge_conflicts(head, master).conflicts is False
     assert ws.merge_conflicts(head, "0" * 40) is None
     verbs = {cmd[1] for cmd, _ in calls}
     assert {"cat-file", "merge-tree", "fetch"} <= verbs

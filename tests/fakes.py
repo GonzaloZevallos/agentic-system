@@ -42,6 +42,7 @@ from agentic.core.process.application.ports import (
     FormatFiler,
     FormatFixReads,
     FreeSpace,
+    GhCallLog,
     GitError,
     Grant,
     Inbox,
@@ -59,6 +60,7 @@ from agentic.core.process.application.ports import (
     Notifier,
     NotifyFailed,
     NotifySettings,
+    NullGhCallLog,
     OwnerRuleEntry,
     PendingPaths,
     PerfLock,
@@ -106,6 +108,7 @@ from agentic.core.process.domain.design import Design, NotReady, PrototypeListin
 from agentic.core.process.domain.docs import Ancestry, Docs
 from agentic.core.process.domain.exempt_queue import ExemptAttempt, ExemptCandidate, ExemptWait
 from agentic.core.process.domain.landing import IssueRef
+from agentic.core.process.domain.merge_probe import MergeProbe
 from agentic.core.process.domain.notify import NotifiedRecord
 from agentic.core.process.domain.performance import Run, Scenario
 from agentic.core.process.domain.playbook import Playbook
@@ -1763,9 +1766,10 @@ class MemoryWorkspace:
             raise GitError(self.merge_base_error)
         return self.merge_bases.get((left, right), MERGE_BASE)
 
-    def merge_conflicts(self, head: str, master: str) -> bool | None:
+    def merge_conflicts(self, head: str, master: str) -> MergeProbe | None:
         self.conflict_probes.append((head, master))
-        return self.conflict_answers.get((head, master))
+        answer = self.conflict_answers.get((head, master))
+        return None if answer is None else MergeProbe(answer, None)
 
     def upstream(self) -> Upstream:
         self.upstream_calls += 1
@@ -3120,6 +3124,7 @@ def memory_ports(
     activity: Activity | None = None,
     notify_settings: NotifySettings | None = None,
     origin: RepoOrigin | None = None,
+    gh_calls: GhCallLog | None = None,
 ) -> Ports:
     return Ports(
         runner=runner if runner is not None else ScriptedRunner(),
@@ -3135,6 +3140,7 @@ def memory_ports(
         sample_app=sample_app if sample_app is not None else MemorySampleApp(),
         reaper=reaper if reaper is not None else FakeReaper(),
         check_scheduler=check_scheduler if check_scheduler is not None else FakeCheckScheduler(),
+        gh_calls=gh_calls if gh_calls is not None else NullGhCallLog(),
         limits=limits if limits is not None else RunLimits(),
         now=now if now is not None else stepping_now(),
         perf_runner=perf_runner,

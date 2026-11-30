@@ -100,7 +100,6 @@ from .ports import (
     LockRecord,
     Ports,
     RunLock,
-    RunRegistration,
     RunRegistry,
     StackHint,
     TrackerCallFailed,
@@ -660,7 +659,8 @@ def read_conflicts(
     if recorded:
         return True, "recorded"
     probe = ports.workspace.merge_conflicts(head, master)
-    return rules.merge_conflicts_from(pull_request, head, master, probe, recorded=False), "probe"
+    verdict = None if probe is None else probe.conflicts
+    return rules.merge_conflicts_from(pull_request, head, master, verdict, recorded=False), "probe"
 
 
 def read_criteria(ports: Ports, head: str, master: str) -> tuple[str, ...] | None:
@@ -1043,10 +1043,11 @@ def _needs_human(ports: Ports, number: int, *, reads: RoundReads | None = None) 
     `reads` (GH-1238) serves the round's snapshot, except a failed one: a cached failure reads as
     "not a person's", which fails open, so that number is read live and the answer is not kept."""
     try:
-        if reads is not None and not reads.failed(number):
-            labels = reads.state(number).labels
-        else:
-            labels = ports.tracker.issue_state(number).labels
+        with ports.gh_calls.caller("needs_human"):
+            if reads is not None and not reads.failed(number):
+                labels = reads.state(number).labels
+            else:
+                labels = ports.tracker.issue_state(number).labels
     except (ValueError, OSError):
         return False
     return labels is not None and escalate_module.NEEDS_HUMAN in labels
@@ -2482,7 +2483,8 @@ def gather_retakes(
 def _blocker_numbers(
     ports: Ports, number: int, *, reads: RoundReads | None = None
 ) -> tuple[int, ...]:
-    state = reads.state(number) if reads is not None else ports.tracker.issue_state(number)
+    with ports.gh_calls.caller("launch_blockers"):
+        state = reads.state(number) if reads is not None else ports.tracker.issue_state(number)
     return rules.blocker_numbers(state.blocked_by, lambda: ports.inbox.task(number)["description"])
 
 
@@ -2525,7 +2527,10 @@ def _blocker_verdict(
         state_reason = served_closure.state_reason
         closing_merge_commit = served_closure.closing_merge_commit
     else:
-        state = reads.state(blocker) if reads is not None else ports.tracker.issue_state(blocker)
+        with ports.gh_calls.caller("blocker_verdict"):
+            state = (
+                reads.state(blocker) if reads is not None else ports.tracker.issue_state(blocker)
+            )
         if open_view is not None:
             terminal_states.record(open_view.memo, blocker, state)
         if state.state != "CLOSED":
@@ -3634,19 +3639,25 @@ def _sweep_exempt_attempts(
 
 
 def _exempt_holder(
-    running: Sequence[RunRegistration],
+    mine: Sequence[exempt_queue.ExemptHolder],
     yielding: Sequence[exempt_queue.ExemptWait],
+    holders: Sequence[exempt_queue.ExemptHolder],
     started: str | None,
 ) -> str:
-    """Who holds the exempt slot, in closed fields (GH-500): `yielding to product P` while this
-    product waits for another product's older wait, else the live exempt child (`product P task
-    T kind K`), else the child this very round starts."""
+    """Who holds this product's exempt slot, in closed fields (GH-500, GH-1226): this product's
+    own live exempt child (`mine`, the first by product and task: `product P task T kind K`),
+    else `yielding to product P` while it waits for another product's older wait, else, with
+    the machine cap full, the first live exempt child of another product (`holders`, sorted by
+    product and task), else the child this very round starts."""
+    if mine:
+        who, task_id, kind = mine[0]
+        return f"product {who} task {task_id} kind {kind}"
     if yielding:
         first = min(yielding, key=lambda w: (w.since, w.root_key))
         return f"yielding to product {first.product}"
-    for r in running:
-        if not rules.counts_against_cap(r.kind):
-            return f"product {r.product} task {r.task_id} kind {r.kind}"
+    if holders:
+        who, task_id, kind = holders[0]
+        return f"product {who} task {task_id} kind {kind}"
     return started or "the child started this round"
 
 
@@ -3951,8 +3962,10 @@ def run_once(
         # `rules.counts_against_cap` decides what takes a slot; the children that run no
         # model (`merge`, `land_checks`) are counted apart, for the planning to bound.
         live = sum(1 for r in running if rules.counts_against_cap(r.kind))
-        exempt_live = len(running) - live
         product = ports.stack.product()
+        own_exempt, machine_exempt, exempt_holders, own_holders = exempt_queue.live_exempt(
+            [(r.product, r.task_id, r.kind) for r in running], product
+        )
         busy = frozenset(r.task_id for r in running if r.product == product)
         integrating = {
             r.task_id: r.kind
@@ -4112,7 +4125,9 @@ def run_once(
             *_upstream_notes(upstream.cache_info().currsize > 0, upstream),
         ]
         plan_yielded = exempt_queue.behind(
-            exempt_queue.rank(exempt_head) if exempt_head else None, exempt_others
+            exempt_queue.rank(exempt_head) if exempt_head else None,
+            exempt_others,
+            exempt_queue.EXEMPT_SLOTS_MAX - machine_exempt,
         )
         plan = rules.poll_plan(
             closes=closes,
@@ -4125,7 +4140,7 @@ def run_once(
             merges=merges,
             backed_off_merges=backed_off_merges,
             lands=lands,
-            live_exempt=exempt_live,
+            live_exempt=own_exempt,
             pace=pace,
             land_slots=max(cfg.max_concurrent_runs + rules.LAND_HEADROOM - live, 0),
             closeness=ranks,
@@ -4147,15 +4162,11 @@ def run_once(
         # round that starts it, or that has no such head, removes the record: the child that
         # runs is the claim, and a record of the old `since` would hold the others for nothing.
         started = {(a.issue, a.kind) for a in plan.actions}
-        own_exempt_live = any(
-            r.product == product and not rules.counts_against_cap(r.kind) for r in running
-        )
         could_start = exempt_head is not None and exempt_queue.startable(
             exempt_head,
             backed_off=exempt_head.kind == "merge" and exempt_head.issue in backed_off_merges,
-            busy=exempt_live > 0,
             held=starts_nothing,
-            own_live_exempt=own_exempt_live,
+            own_live_exempt=own_exempt > 0,
         )
         registry.publish_exempt_wait(
             tasks_root,
@@ -4173,8 +4184,11 @@ def run_once(
             exempt_records,
             now,
             lambda: _exempt_holder(
-                running,
-                exempt_others if exempt_head and plan_yielded else [],
+                own_holders,
+                exempt_queue.ahead(exempt_queue.rank(exempt_head), exempt_others)
+                if exempt_head and plan_yielded
+                else [],
+                exempt_holders if plan_yielded else (),
                 f"product {product} task {ports.inbox.task_id(starting.issue)} kind {starting.kind}"
                 if starting
                 else None,
