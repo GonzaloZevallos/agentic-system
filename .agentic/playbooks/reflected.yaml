@@ -1874,3 +1874,13 @@ tasks:
     cost_usd: 0.0
   GH-1247@review:
     cost_usd: 0.0386
+  GH-1262@review:
+    cost_usd: 0.0561
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1262

@@ -2815,3 +2815,13 @@ candidates:
   sources:
   - finding
   added_at: '2026-11-30T12:36:57.629+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: When a plan invariant cannot hold as written, record it under Decisions and assumptions with the invariant, a test showing why, and the version you shipped. A note to the Tech Lead alone is not enough.
+  confidence: medium
+  seen_in:
+  - GH-1262
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-30T17:20:33.033+00:00'
