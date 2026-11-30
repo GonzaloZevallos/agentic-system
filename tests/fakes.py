@@ -682,6 +682,18 @@ class MemoryStack:
         # Not tracked in `revisions` either, `witness`'s own reason.
         return self.declared_stacking
 
+    def hotspots(self, revision: str) -> tuple[str, ...]:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        return ()
+
+    def footprint_ignore(self, revision: str) -> tuple[str, ...]:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        return ()
+
+    def footprint_admission(self, revision: str) -> bool:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        return True
+
     def merge_disjoint(self, revision: str) -> bool:
         # Not tracked in `revisions` either, `witness`'s own reason.
         return self.declared_merge_disjoint

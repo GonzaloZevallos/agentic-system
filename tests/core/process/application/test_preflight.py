@@ -873,6 +873,48 @@ def test_an_invalid_risk_areas_declaration_refuses_before_spending(stage0):
         declared_stack(replace(ports, stack=stack_), "abc123")
 
 
+class RawFootprintStack(MemoryStack):
+    """A fake whose three footprint keys are read from a raw declaration through the domain
+    loaders, as `GitStack` reads them, so a refusal is the real one."""
+
+    def __init__(self, raw: dict[str, object]) -> None:
+        super().__init__()
+        self.raw = {"checks": {"tests": "pytest"}, **raw}
+
+    def hotspots(self, revision: str) -> tuple[str, ...]:
+        return stack.hotspots(self.raw, "stack.yaml")
+
+    def footprint_ignore(self, revision: str) -> tuple[str, ...]:
+        return stack.footprint_ignore(self.raw, "stack.yaml")
+
+    def footprint_admission(self, revision: str) -> bool:
+        return stack.footprint_admission(self.raw, "stack.yaml")
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ({"hotspots": ["src/*.py", "**"]}, r"'\*\*' under `hotspots` is refused: matches_all"),
+        ({"footprint_ignore": ["notes/[a"]}, r"under `footprint_ignore` is refused: unclosed_br"),
+        ({"footprint_admission": "true"}, r"expected `footprint_admission` to be true or false"),
+    ],
+    ids=["hotspots", "footprint_ignore", "footprint_admission"],
+)
+def test_a_broken_footprint_key_refuses_declared_stack(stage0, raw, message):
+    ports = ports_where(**{str(stage0): "/r/.git", str(PRODUCT): "/other/.git"})
+    broken = replace(ports, stack=RawFootprintStack(raw))
+    with pytest.raises(ValueError, match=message):
+        declared_stack(broken, "abc123")
+    with pytest.raises(ValueError, match=message):
+        preflight(Configuration(product_dir=PRODUCT), broken)
+
+
+def test_a_stack_with_valid_footprint_keys_passes_declared_stack(stage0):
+    ports = ports_where(**{str(stage0): "/r/.git", str(PRODUCT): "/other/.git"})
+    valid = RawFootprintStack({"hotspots": ["src/**"], "footprint_ignore": ["notes/**", "*.md"]})
+    assert declared_stack(replace(ports, stack=valid), "abc123") == {}
+
+
 DOCS = Docs(generate="make docs", paths=("docs/architecture/generated/**",))
 DOCS_SLUGS = ("tech_lead", "tech_lead_platform", "tech_lead_review", "tech_lead_review_light")
 
