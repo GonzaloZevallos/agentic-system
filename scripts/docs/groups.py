@@ -191,6 +191,7 @@ CLUSTERS: Mapping[str, str] = {
     "domain.exempt_queue": "machine",
     "domain.experiment": "state",
     "domain.finding_location": "state",
+    "domain.footprint": "machine",
     "domain.format_issue": "state",
     "domain.format_retakes": "roles",
     "domain.forward_base": "roles",
