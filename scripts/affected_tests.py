@@ -84,6 +84,21 @@ TABLE: tuple[Row, ...] = (
         "it lists docs/adr and asserts the ADR of the poller's re-exec exists once, by slug",
     ),
     Row(
+        "agentic/core/process/domain/regenerate.py",
+        ("tests/core/process/domain/test_regenerate.py",),
+        "no module imports it until part 2b of GH-1229 wires `landing_regenerate` into the "
+        "landing table, so the import graph does not reach its test",
+    ),
+    Row(
+        "agentic/core/process/application/landing_regenerate.py",
+        (
+            "tests/core/process/application/test_landing_regenerate.py",
+            "tests/core/process/application/test_landing_regenerate_for_real.py",
+        ),
+        "no module imports it until part 2b of GH-1229 wires it into the landing table, so the "
+        "import graph does not reach its tests",
+    ),
+    Row(
         "agentic/core/process/adapters/filesystem/heartbeats.py",
         (
             "tests/core/process/adapters/filesystem/test_perf_lock.py",
