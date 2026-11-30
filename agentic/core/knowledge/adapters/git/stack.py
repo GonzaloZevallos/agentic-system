@@ -137,6 +137,15 @@ class GitStack:
         data, source = self._declaration(revision)
         return stack.footprint_admission(data, source)
 
+    def merge_disjoint(self, revision: str) -> bool:
+        """The merge_disjoint switch at `revision`. YAML that does not parse raises
+        `ValueError`, as a wrong value does, so a caller reads it as off."""
+        try:
+            data, source = self._declaration(revision)
+        except yaml.YAMLError as error:
+            raise ValueError(f"stack declaration at {revision}: not valid YAML: {error}") from error
+        return stack.merge_disjoint(data, source)
+
     def risk_areas(self, revision: str) -> tuple[RiskArea, ...]:
         data, source = self._declaration(revision)
         return tuple(

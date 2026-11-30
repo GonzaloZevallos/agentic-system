@@ -201,3 +201,58 @@ def test_the_gh320_shape_is_a_diagnose_for_no_clean_slice_until_a_sync_verdict_i
     due = {**document, "landing": [*document["landing"], _diagnose(VERDICT_SYNC, MASTER)]}
     step = landing_plan.step_for(due, "merge_conflict", facts, "no_clean_slice", turn="head")
     assert step.kind == "sync_master"
+
+
+# --- GH-1249: `regenerate_master` is counted by upstream sha and moves no other budget ---
+
+
+def _regen_entry(upstream: str | None = MASTER, head: str = HEAD, **more) -> dict:
+    entry = {"head": head, "step": "regenerate_master", "refusal": "merge_conflict", **more}
+    return {**entry, "upstream": upstream} if upstream is not None else entry
+
+
+def test_two_regenerations_of_one_upstream_count_two_and_move_no_other_budget():
+    spent = _spent([_regen_entry(), _regen_entry(head="d" * 40, resolved_at="t")])
+    assert spent.regenerations_for_upstream == 2
+    assert (spent.passes, spent.syncs, spent.unsynced_for_upstream) == (0, 0, 0)
+    assert spent.conflicting_syncs_for_upstream == 0
+    assert spent.conflict_ci_syncs_on_pair == 0
+
+
+def test_a_regeneration_of_another_upstream_does_not_count_for_this_one():
+    entries = [_regen_entry(OLDER, closed_at="t")]
+    assert _spent(entries, MASTER).regenerations_for_upstream == 0
+    assert _spent(entries, OLDER).regenerations_for_upstream == 1
+    assert landing_plan.spent({"landing": entries}, HEAD, None).regenerations_for_upstream == 0
+
+
+def test_the_quota_is_never_keyed_by_head():
+    entries = [_regen_entry(head="e" * 40, resolved_at="t")]
+    assert _spent(entries).regenerations_for_upstream == landing.LANDING_REGENERATIONS_MAX
+
+
+def test_a_failed_regeneration_of_the_head_is_read_whatever_the_upstream_is_now():
+    entries = [_regen_entry(OLDER, closed_at="t", cost_usd=0.0)]
+    assert _spent(entries, MASTER).regeneration_failed_on_head is True
+    assert _spent(entries, MASTER).regenerations_for_upstream == 0
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        _regen_entry(),
+        _regen_entry(resolved_at="t"),
+        _regen_entry(head="d" * 40, closed_at="t"),
+        _regen_entry(resolved_at="t", closed_at="t"),
+    ],
+    ids=["open", "resolved", "other_head", "resolved_and_closed"],
+)
+def test_only_an_unresolved_close_on_the_head_is_a_failure(entry):
+    assert _spent([entry]).regeneration_failed_on_head is False
+
+
+def test_a_regeneration_close_is_no_unsynced_sync():
+    entries = landing.close_failed([_regen_entry()], "t1", 0.0)
+    spent = _spent([dict(e) for e in entries])
+    assert spent.unsynced_for_upstream == 0
+    assert spent.regeneration_failed_on_head is True

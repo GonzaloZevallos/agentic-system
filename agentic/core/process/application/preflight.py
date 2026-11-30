@@ -192,6 +192,7 @@ def declared_stack(ports: Ports, revision: str = "HEAD") -> dict[str, str]:
     ports.stack.hotspots(revision)
     ports.stack.footprint_ignore(revision)
     ports.stack.footprint_admission(revision)
+    ports.stack.merge_disjoint(revision)
     ports.stack.forbidden(revision)
     ports.stack.design(revision)
     ports.stack.ci(revision)

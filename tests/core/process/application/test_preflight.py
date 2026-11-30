@@ -240,6 +240,22 @@ def test_a_broken_adr_naming_refuses_before_spending(stage0):
         preflight(Configuration(product_dir=PRODUCT), replace(ports, stack=BrokenAdrNamingStack()))
 
 
+class BrokenMergeDisjointStack(MemoryStack):
+    """A stack whose `merge_disjoint` is not a bool: `declared_stack` must surface it at the
+    startup gate, not when a consumer first reads it."""
+
+    def merge_disjoint(self, revision: str) -> bool:
+        raise ValueError("stack.yaml: expected `merge_disjoint` to be true or false, a boolean")
+
+
+def test_a_broken_merge_disjoint_refuses_before_spending(stage0):
+    ports = ports_where(**{str(stage0): "/r/.git", str(PRODUCT): "/other/.git"})
+    with pytest.raises(ValueError, match="expected `merge_disjoint`"):
+        preflight(
+            Configuration(product_dir=PRODUCT), replace(ports, stack=BrokenMergeDisjointStack())
+        )
+
+
 def test_a_stack_without_parallel_checks_passes_and_keeps_its_setup_as_the_answer(stage0):
     """Absent is serial, never an error; and the validation call does not move what
     `declared_stack` returns."""

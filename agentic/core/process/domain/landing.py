@@ -74,6 +74,7 @@ LandingStepKind = Literal[
     "apply_adr_decision",
     "fix_pr_body",
     "escalate_api_break",
+    "regenerate_master",
     "escalate",
     "none",
 ]
@@ -97,7 +98,10 @@ lines it cannot decide, a model step charged to neither `LANDING_PASSES_MAX` nor
 `none` (nothing the system can do: the human's). `fix_pr_body` (GH-610: the product's required
 body line is missing and the task recorded the reason: edit the body, close and reopen the pull
 request so a fresh `pull_request` run reads it; no model, no pass, once per head) and
-`escalate_api_break` (the same failure with no recorded reason: ask the owner once per head)."""
+`escalate_api_break` (the same failure with no recorded reason: ask the owner once per head).
+`regenerate_master` (GH-1249, ADR-0048): a conflict with master that the product's generated docs
+can settle is settled by regenerating them, with no model; chosen only by `_regenerate_or_sync`,
+once per (task, upstream sha) (`LANDING_REGENERATIONS_MAX`), spends no pass and no sync."""
 
 
 RestartWhy = Literal["single_unit", "no_clean_slice", "slice_refused", "unreadable"]
@@ -185,6 +189,7 @@ def run_kind_of(step: LandingStepKind | None, refusal: rules.MergeRefusal | None
             | "escalate_adr"
             | "fix_pr_body"
             | "escalate_api_break"
+            | "regenerate_master"
         ):
             return "land_checks"
         case "apply_adr_decision":
@@ -277,6 +282,13 @@ LANDING_UNSYNCED_MAX = 2
 """`sync_master` passes closed without their upstream (`lacks`) per upstream sha; declared, not
 measured. The second is the `diagnose`: a branch that cannot take master in is not retried."""
 
+LANDING_REGENERATIONS_MAX = 1
+"""`regenerate_master` entries per (task, upstream sha) (GH-1249), counted in
+`LandingSpent.regenerations_for_upstream` over every one of that sha, open or closed, whatever its
+outcome, and never keyed by head: the regeneration commit moves the head and must not hand the
+quota back. Spends none of `LANDING_PASSES_MAX`, `LANDING_SYNCS_MAX`,
+`LANDING_CONFLICT_SYNCS_MAX` or `LANDING_UNSYNCED_MAX`; declared, not measured."""
+
 entry_closed = rules.entry_closed
 """Whether a `landing` entry is finished, re-exported from `rules`, which owns the reading."""
 
@@ -367,6 +379,12 @@ class LandingSpent:
     # GH-611: `renumber` entries of the current head that ended `declined` (a dated rename that
     # cannot be made on this head: final, the owner is asked).
     declined_on_head: int = 0
+    # GH-1249: `regenerate_master` entries of the current upstream sha, open or closed, whatever
+    # their outcome (`LANDING_REGENERATIONS_MAX`); never keyed by head.
+    regenerations_for_upstream: int = 0
+    # GH-1249: a `regenerate_master` entry of the current head was closed without `resolved_at`: the
+    # one attempt that head gets failed, whatever the upstream is now.
+    regeneration_failed_on_head: bool = False
 
     @property
     def unlandable(self) -> bool:
@@ -505,6 +523,7 @@ def landing_step(
     adr_decision_due: bool = False,
     adr_auto_due: bool = False,
     non_code: NonCodeState | None = None,
+    regenerable: bool = False,
 ) -> LandingStep:
     """The step for `refusal`. `ledger_only` (`plan_settlement.ledger_only`), `pending`
     (`plan_settlement.pending`) and `escalated` (an `escalate_ledger` entry for this head and
@@ -623,7 +642,9 @@ def landing_step(
             # a second one for the same pair is the diagnose.
             if spent.conflict_ci_syncs_on_pair >= 1:
                 return exhausted()
-            return _sync(step, exhausted, spent, conflicting=False)
+            return _regenerate_or_sync(
+                step, exhausted, spent, regenerable=regenerable, conflicting=False
+            )
         case "ci_stale_exhausted":
             # GH-463: master overtook the fresh runs of this head; it takes master in instead.
             return _sync(step, exhausted, spent, conflicting=False)
@@ -665,12 +686,16 @@ def landing_step(
             return step("rerun") if spent.reruns_on_head == 0 else pass_("fix", blocking_owners)
         case "checks_failed":
             if facts.failed_step == "conflict":
-                return _sync(step, exhausted, spent, conflicting=True)
+                return _regenerate_or_sync(
+                    step, exhausted, spent, regenerable=regenerable, conflicting=True
+                )
             if spent.checks_rerun_on_head:
                 return pass_("fix", blocking_owners)
             return step("rerun") if spent.reruns_on_head == 0 else pass_("fix", blocking_owners)
         case "merge_conflict":
-            return _sync(step, exhausted, spent, conflicting=True)
+            return _regenerate_or_sync(
+                step, exhausted, spent, regenerable=regenerable, conflicting=True
+            )
         case "attempts_exhausted":
             return _sync(step, exhausted, spent, conflicting=False)
         case "adr_number_taken":
@@ -750,6 +775,28 @@ def _sync(
     ):
         return exhausted()
     return step("sync_master")
+
+
+def _regenerate_or_sync(
+    step: Callable[..., LandingStep],
+    exhausted: Callable[[], LandingStep],
+    spent: LandingSpent,
+    *,
+    regenerable: bool,
+    conflicting: bool,
+) -> LandingStep:
+    """The step of a confirmed conflict (GH-1249): `regenerate_master` while the caller can
+    regenerate, the sha's quota (`LANDING_REGENERATIONS_MAX`) is not spent and the head has no
+    failed regeneration of its own; otherwise exactly the `_sync` it was. The one place that
+    chooses it and lists what falls through (a failed or spent regeneration, whatever the cause:
+    `generate_failed`, `checks_red`, `mixed`, `unknown`). It reads none of the sync budgets."""
+    if (
+        regenerable
+        and spent.regenerations_for_upstream < LANDING_REGENERATIONS_MAX
+        and not spent.regeneration_failed_on_head
+    ):
+        return step("regenerate_master")
+    return _sync(step, exhausted, spent, conflicting=conflicting)
 
 
 def _verdict_sync(
@@ -2643,6 +2690,40 @@ def close_unsynced(
     out[-1]["lacks"] = lacks
     out[-1]["cost_usd"] = _spent_since_base(out[-1], cost_now)
     return out
+
+
+def close_failed(
+    entries: Sequence[Mapping[str, object]], at: str, cost_now: float
+) -> list[LandingEntry]:
+    """`close_unsynced`'s twin for a `regenerate_master` that did not settle the conflict
+    (GH-1249): the last entry, when not closed, gets `closed_at` and its `cost_usd`; never `lacks`
+    (it is no sync that missed its upstream) and never `resolved_at`."""
+    out = [entry_of(entry) for entry in entries]
+    if not out or entry_closed(out[-1]):
+        return out
+    out[-1]["closed_at"] = at
+    out[-1]["cost_usd"] = _spent_since_base(out[-1], cost_now)
+    return out
+
+
+def regeneration_unsettled(
+    entries: Sequence[Mapping[str, object]],
+    reintegrations: Sequence[Mapping[str, object]],
+    head: str | None,
+) -> bool:
+    """Whether a `regenerate_master` was cut after its push (GH-1249): the last `landing` entry
+    is an open `regenerate_master` and `head` is the `regeneration` commit of a `mechanical`
+    reintegration row, so the commit exists and only the entry's close is missing. A row that is
+    not a mapping or whose `regeneration` is not a string is skipped, never a match."""
+    if not entries or entries[-1].get("step") != "regenerate_master" or entry_closed(entries[-1]):
+        return False
+    return any(
+        isinstance(row, Mapping)
+        and row.get("mode") == "mechanical"
+        and isinstance(regeneration := row.get("regeneration"), str)
+        and rules.same_commit(regeneration, head)
+        for row in reintegrations
+    )
 
 
 def restack_row(

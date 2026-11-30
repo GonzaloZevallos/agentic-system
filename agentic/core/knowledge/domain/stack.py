@@ -257,6 +257,7 @@ KEYS = (
     "hotspots",
     "footprint_ignore",
     "footprint_admission",
+    "merge_disjoint",
 )
 # The six risk ids every product has (GH-591). The process side defines its own `BUILTIN_RISKS`
 # and a test pins the two equal: this tuple is only here so `risk_areas` can refuse a repeat.
@@ -705,6 +706,21 @@ def footprint_admission(data: object, source: object) -> bool:
     value = declared["footprint_admission"]
     if not isinstance(value, bool):
         raise ValueError(f"{source}: expected `footprint_admission` to be true or false, a boolean")
+    return value
+
+
+def merge_disjoint(data: object, source: object) -> bool:
+    """Whether a merge may rely on the pull request's green checks when master's delta since
+    that pass is disjoint from the pull request's paths. Opt-in: a key absent is `False`, the
+    merge of today. Present, it must be a real bool -- `isinstance`, so `1` and `"true"` are
+    refused and not coerced: a typo that read as a yes would let a merge skip checks nobody
+    agreed to skip. Not a version pin."""
+    declared = _declared(data, source)
+    if "merge_disjoint" not in declared:
+        return False
+    value = declared["merge_disjoint"]
+    if not isinstance(value, bool):
+        raise ValueError(f"{source}: expected `merge_disjoint` to be true or false, a boolean")
     return value
 
 
@@ -1805,5 +1821,14 @@ KEY_REFERENCE: tuple[KeyReference, ...] = (
         Computed(absent_as="`true`"),
         "boolean: false is the switch that turns footprint-aware admission off; absent means "
         "true; nothing reads it yet",
+    ),
+    KeyReference(
+        "merge_disjoint",
+        merge_disjoint,
+        (),
+        Computed(),
+        "boolean: true lets a merge rely on the pull request's green checks when master's delta "
+        "since that pass is disjoint, once a consumer reads it; absent means false, the merge "
+        "of today",
     ),
 )

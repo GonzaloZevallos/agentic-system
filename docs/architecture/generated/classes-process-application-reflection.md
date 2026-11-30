@@ -8,6 +8,7 @@ Esta página muestra las clases públicas de los módulos del grupo `reflection`
   - [application: landing](classes-process-application-landing.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
+  - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
   - [application: support (parte 3)](classes-process-application-support-3.md)
@@ -25,8 +26,6 @@ classDiagram
     class reflect_run__Known["Known"]
     class reflect_run__Outcome["Outcome"]
     class stack_review__StackReview["StackReview"]
-    class stacked_start__Decision["Decision"]
-    class stacked_start__StackWait["StackWait"]
     class stage0_escalation__Stage0Escalation["Stage0Escalation"]
     class stage0_failure__SmokeFailurePolicy["SmokeFailurePolicy"]
 ```

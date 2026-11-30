@@ -47,6 +47,7 @@ graph TD
     m_application__landing_sync --> g_application__landing__1
     m_application__landing_sync --> g_application__lifecycle
     m_application__landing_sync --> g_application__support
+    m_application__landing_sync --> g_pkg__agentic__shared
     m_application__landing_sync --> g_pkg__domain
     m_application__landing_sync --> m_application__landing_plan
     m_application__merge --> g_application__build

@@ -241,3 +241,11 @@ Generada por `scripts/docs/generate.py` desde `KEY_REFERENCE` en `agentic/core/k
 - **Si falta**: `true`
 - **Qué es**: boolean: false is the switch that turns footprint-aware admission off; absent means true; nothing reads it yet
 - **Lector**: `agentic.core.knowledge.domain.stack.footprint_admission`
+
+## `merge_disjoint`
+
+- **Presencia**: opcional
+- **Se lee como**: `bool`
+- **Si falta**: `false`
+- **Qué es**: boolean: true lets a merge rely on the pull request's green checks when master's delta since that pass is disjoint, once a consumer reads it; absent means false, the merge of today
+- **Lector**: `agentic.core.knowledge.domain.stack.merge_disjoint`

@@ -8,6 +8,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
   - [application: landing](classes-process-application-landing.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
+  - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - [application: reflection](classes-process-application-reflection.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
@@ -20,6 +21,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__ProductKnowledge["ProductKnowledge"]
     class ports__ProductStack["ProductStack"]
     class ports__Prompts["Prompts"]
     class ports__QueueEntry["QueueEntry"]
@@ -34,7 +36,6 @@ classDiagram
     class ports__RunRegistration["RunRegistration"]
     class ports__RunRegistry["RunRegistry"]
     class ports__RunStopped["RunStopped"]
-    class ports__SampleApp["SampleApp"]
 ```
 
 ## Relaciones con otras páginas
@@ -44,7 +45,7 @@ classDiagram
 - [application: support (parte 3)](classes-process-application-support-3.md)
   - `ports.RemergeDiffUnsupported` hereda de `ports.GitError`
 - [application: support (parte 5)](classes-process-application-support-5.md)
+  - `ports.Ports` se asocia con `ports.ProductKnowledge`
   - `ports.Ports` se asocia con `ports.ProductStack`
   - `ports.Ports` se asocia con `ports.Prompts`
   - `ports.Ports` se asocia con `ports.RoleRunner`
-  - `ports.Ports` se asocia con `ports.SampleApp`

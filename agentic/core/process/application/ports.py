@@ -9,7 +9,7 @@ second product arrived and it is this repo (README.md, 8; ADR-0017).
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -22,11 +22,12 @@ from ..domain.ci import CiReport, CiUnreadable, Containment, DispatchedRun, JobL
 from ..domain.design import Design, NotReady, PrototypeListing
 from ..domain.docs import Ancestry, Docs
 from ..domain.exempt_queue import ExemptAttempt, ExemptCandidate, ExemptKind, ExemptWait
-from ..domain.gh_calls import GhCallKind
+from ..domain.gh_calls import GH_CALL_KINDS, DrainedCalls, GhCaller, GhCallKind
 from ..domain.github_access import Turn as Turn
 from ..domain.github_access import WriteGate as WriteGate
 from ..domain.github_budget import Budget
 from ..domain.landing import IssueRef
+from ..domain.merge_probe import MergeProbe
 from ..domain.notify import NotifiedRecord
 from ..domain.performance import Run, Scenario
 from ..domain.playbook import Playbook
@@ -715,6 +716,13 @@ class ProductStack(Protocol):
         reads it. Raises `ValueError` when the key is there but not a boolean."""
         ...
 
+    def merge_disjoint(self, revision: str) -> bool:
+        """Whether a merge may rely on the pull request's green checks when master's delta is
+        disjoint (`core.knowledge`), as the commit `revision` declares it. Opt-in: `False` when
+        the key is absent, the merge of today byte for byte. Raises `ValueError` when the key is
+        there but not a boolean."""
+        ...
+
     def risk_areas(self, revision: str) -> tuple[RiskArea, ...]:
         """The areas of risk the product declares for classification (`core.knowledge`), as the
         commit `revision` declares them, in file order. Empty when the key is absent. Raises
@@ -831,15 +839,42 @@ class GhCallLog(Protocol):
     missing `gh` counts too. It is not a GitHub request: a launch may make none, or several
     (a GraphQL call, a paginated read).
 
-    `drain` returns the counts since the last drain, all six kinds present and zeros
-    included, and resets them. Exactly one consumer drains (the poller round, in a later
-    part): a second would take counts the first never sees.
+    `record` charges the current caller: the innermost open `caller` scope, `other` when
+    none is open. `caller` is a synchronous scope only: it follows the context of the code
+    that runs inside the `with` (including `asyncio.to_thread`), not a thread another
+    executor starts.
+
+    `drain_all` returns the counts since the last drain, every kind present and zeros
+    included, with the non-zero counts per (kind, caller), and resets them; `drain` returns
+    only the totals and resets as well. Exactly one consumer drains per log (the poller
+    round, or the merge, land and run children): a second would take counts the first
+    never sees.
 
     The log is per process: it does not see the `gh` another process launches."""
 
     def record(self, kind: GhCallKind) -> None: ...
 
+    def caller(self, c: GhCaller) -> AbstractContextManager[None]: ...
+
     def drain(self) -> Mapping[GhCallKind, int]: ...
+
+    def drain_all(self) -> DrainedCalls: ...
+
+
+class NullGhCallLog:
+    """The `GhCallLog` of ports that launch no `gh`: it counts nothing and drains zeros."""
+
+    def record(self, kind: GhCallKind) -> None:
+        return None
+
+    def caller(self, c: GhCaller) -> AbstractContextManager[None]:
+        return nullcontext()
+
+    def drain(self) -> Mapping[GhCallKind, int]:
+        return dict.fromkeys(GH_CALL_KINDS, 0)
+
+    def drain_all(self) -> DrainedCalls:
+        return DrainedCalls(totals=self.drain(), by_caller={})
 
 
 class RateLimitWatch(Protocol):
@@ -1724,12 +1759,14 @@ class Workspace(Protocol):
         a caller can tell an unreadable base from a file the base does not hold."""
         ...
 
-    def merge_conflicts(self, head: str, master: str) -> bool | None:
-        """Whether the commit `head` conflicts when merged with the commit `master` (GH-255),
-        after fetching both shas: `True` is a definite conflict, `False` a clean merge, and
-        `None` anything that could not be read -- a sha that cannot be fetched, a git
-        failure, a timeout, a missing git. Never raises, and never writes a worktree, a
-        branch or the index. `None` is never a verdict: the caller treats it as unread."""
+    def merge_conflicts(self, head: str, master: str) -> MergeProbe | None:
+        """What merging the commit `head` with the commit `master` shows (GH-255, GH-1229),
+        after fetching both shas: `conflicts` `True` is a definite conflict, `False` a clean
+        merge, and `paths` the files whose contents conflict, `None` when git's output names
+        something else (`parse_merge_tree`). The whole answer is `None` for anything that
+        could not be read -- a sha that cannot be fetched, a git failure, a timeout, a
+        missing git. Never raises, and never writes a worktree, a branch or the index. `None`
+        is never a verdict: the caller treats it as unread."""
         ...
 
     def overlay(self, checkout: Path, sha: str, paths: Sequence[str]) -> None:
@@ -3008,6 +3045,10 @@ class Ports:
     reaper: ProcessReaper
     # The machine-wide scheduler of check suites (GH-361): the only way a gate gets cores.
     check_scheduler: CheckScheduler
+    # The log every `gh` adapter of these ports counts into (GH-1223): the same object, so a
+    # `caller` scope opened here is the one the adapters' `record` reads. No default: a
+    # construction that forgets it would charge every read to `other`.
+    gh_calls: GhCallLog
     # Not a port: the run as a process, shared by every branch of a fan-out, with
     # nothing outside it to talk to (`limits.py`). It rides here because `Ports` is
     # what a use case receives.

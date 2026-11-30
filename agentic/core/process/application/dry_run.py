@@ -129,7 +129,7 @@ READS = {
     "ProductStack": _names(
         """adr_naming affected_checks affected_fallback api_break_line check_budgets
         check_timeouts checks ci ci_covers ci_dispatch delivery_checks design docs docs_pathspecs
-        footprint_admission footprint_ignore forbidden generated hotspots merge_inert
+        footprint_admission footprint_ignore forbidden generated hotspots merge_disjoint merge_inert
         not_ready_exit parallel_checks performance product prototype_files rerun_checks
         risk_areas setup stacking verifications witness"""
     ),
@@ -205,10 +205,13 @@ UNREACHED = {
 # Ports that are not ports: `Ports` carries the run's limits and its clock beside them. The
 # filing of format refusals (GH-1030) and the reads that release a format hold (GH-1067) are
 # dropped, not wrapped: a dry round files nothing and releases nothing. The notifier's five
-# (GH-1056, GH-1205) are dropped too: a dry round sends no mail and writes no record.
+# (GH-1056, GH-1205) are dropped too: a dry round sends no mail and writes no record. The call
+# log (GH-1223) is a counter, not a port: the dry round keeps the very object the adapters count
+# into.
 _NOT_PORTS = frozenset(
     {
         "limits",
+        "gh_calls",
         "now",
         "format_filing",
         "format_fixes",
