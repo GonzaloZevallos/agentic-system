@@ -104,7 +104,7 @@ def decode(raw: object) -> dict[int, IssueCacheEntry]:
     if not isinstance(raw, dict) or set(raw) != _TOP_KEYS:
         return {}
     version, items = raw["version"], raw["entries"]
-    if isinstance(version, bool) or version != ISSUE_CACHE_VERSION or not isinstance(items, list):
+    if not _is_int(version) or version != ISSUE_CACHE_VERSION or not isinstance(items, list):
         return {}
     entries: dict[int, IssueCacheEntry] = {}
     for item in items:

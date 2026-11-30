@@ -157,6 +157,7 @@ def test_decode_drops_a_non_utc_instant_even_if_aware() -> None:
     [
         {"version": 2, "entries": []},
         {"version": True, "entries": []},
+        {"version": 1.0, "entries": []},
         {"version": "1", "entries": []},
         {"entries": []},
         {"version": ISSUE_CACHE_VERSION, "entries": [], "extra": 1},

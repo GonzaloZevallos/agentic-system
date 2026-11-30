@@ -33,7 +33,7 @@ class FilesystemIssueReadCache:
         except FileNotFoundError:
             self._known = {}
             return {}
-        except (OSError, UnicodeError, ValueError):
+        except (OSError, UnicodeError, ValueError, RecursionError):
             self._known = None  # unreadable or corrupt: the next save replaces it
             return {}
         entries = decode(raw)

@@ -131,3 +131,9 @@ def test_a_file_with_a_dropped_entry_is_replaced_by_the_next_save(tmp_path: Path
     kept = cache.load()
     cache.save(kept)
     assert json.loads(path.read_text(encoding="utf-8")) == encode({2: entry(2)})
+
+
+def test_a_pathologically_nested_file_loads_empty(tmp_path: Path) -> None:
+    path = tmp_path / "cache.json"
+    path.write_text("[" * 100_000, encoding="utf-8")
+    assert FilesystemIssueReadCache(path).load() == {}
