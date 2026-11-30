@@ -2,8 +2,7 @@ Esta página es el índice de los diagramas de clases de `agentic.core.process.a
 
 - Páginas:
   - [application: build](classes-process-application-build.md)
-  - [application: checks (parte 1)](classes-process-application-checks-1.md)
-  - [application: checks (parte 2)](classes-process-application-checks-2.md)
+  - [application: checks](classes-process-application-checks.md)
   - [application: definition](classes-process-application-definition.md)
   - [application: landing](classes-process-application-landing.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)

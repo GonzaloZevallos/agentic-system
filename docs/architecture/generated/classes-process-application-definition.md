@@ -3,8 +3,7 @@ Esta página muestra las clases públicas de los módulos del grupo `definition`
 - Padre: [Clases de application](classes-process-application.md)
 - Hermanas:
   - [application: build](classes-process-application-build.md)
-  - [application: checks (parte 1)](classes-process-application-checks-1.md)
-  - [application: checks (parte 2)](classes-process-application-checks-2.md)
+  - [application: checks](classes-process-application-checks.md)
   - [application: landing](classes-process-application-landing.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
@@ -22,6 +21,14 @@ Esta página muestra las clases públicas de los módulos del grupo `definition`
 
 ```mermaid
 classDiagram
+    class footprint_round__FootprintCarry["FootprintCarry"]
+    class footprint_round__FootprintCause["FootprintCause"]
+    class footprint_round__FootprintDocuments["FootprintDocuments"]
+    class footprint_round__FootprintStack["FootprintStack"]
+    class footprint_round__FootprintWorkspace["FootprintWorkspace"]
+    class footprint_round__RoundFootprints["RoundFootprints"]
+    class footprint_round__StackKeys["StackKeys"]
+    class footprint_round__TaskPaths["TaskPaths"]
     class interview__Transcript["Transcript"]
     class interview_drawing__Collector["Collector"]
     class qa_performance__Row["Row"]
