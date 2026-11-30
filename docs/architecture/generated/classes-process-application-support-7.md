@@ -21,6 +21,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__RunStopped["RunStopped"]
     class ports__SampleApp["SampleApp"]
     class ports__SampleAppHandle["SampleAppHandle"]
     class ports__SchemaGuard["SchemaGuard"]
@@ -35,7 +36,6 @@ classDiagram
     class ports__Stage0Escalation["Stage0Escalation"]
     class ports__Stage0Store["Stage0Store"]
     class ports__Stage0Users["Stage0Users"]
-    class ports__StopFlag["StopFlag"]
 ```
 
 ## Relaciones con otras páginas
