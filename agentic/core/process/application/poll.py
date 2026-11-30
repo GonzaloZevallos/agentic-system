@@ -113,6 +113,7 @@ from .ports import (
 )
 from .refusal_note import POLLER_NOTED, note_refusal, read_comments, said
 from .registration import REGISTER_WAIT_S, await_registration
+from .round_reads import RoundReads
 from .stack_facts import StackMemo, stack_facts
 
 # How the system's own auto-resume comment starts (issue #137): registered into
@@ -1037,11 +1038,16 @@ def _stamp(raw: TaskState) -> datetime | None:
     return _instant(raw.get("landing_queued_at"))
 
 
-def _needs_human(ports: Ports, number: int) -> bool:
+def _needs_human(ports: Ports, number: int, *, reads: RoundReads | None = None) -> bool:
     """Whether the issue carries `needs-human`: the one read of the issue per delivered task. An
-    issue that cannot be read does not make its task a person's: the document says the rest."""
+    issue that cannot be read does not make its task a person's: the document says the rest.
+    `reads` (GH-1238) serves the round's snapshot, except a failed one: a cached failure reads as
+    "not a person's", which fails open, so that number is read live and the answer is not kept."""
     try:
-        labels = ports.tracker.issue_state(number).labels
+        if reads is not None and not reads.failed(number):
+            labels = reads.state(number).labels
+        else:
+            labels = ports.tracker.issue_state(number).labels
     except (ValueError, OSError):
         return False
     return labels is not None and escalate_module.NEEDS_HUMAN in labels
@@ -1116,6 +1122,7 @@ def _member(
     busy: bool = False,
     now: datetime | None = None,
     resumes: Sequence[rules.ResumeCandidate] = (),
+    reads: RoundReads | None = None,
 ) -> landing_order.Member:
     """`task_id`'s place in the order. `assessed` is `None` for a task a child works on: its
     refusal is not known and nothing is read; the document alone says whether it is a person's.
@@ -1137,7 +1144,7 @@ def _member(
         refusal,
         spent=landing_plan.spent(raw, pr_head, None),
         stopped=stopped,
-        needs_human=assessed is not None and _needs_human(ports, number),
+        needs_human=assessed is not None and _needs_human(ports, number, reads=reads),
         stranded=False,
     )
     working = busy or lock.refusal(task_id) is not None
@@ -1200,6 +1207,7 @@ def evaluate_landing_order(
     memo: StackMemo,
     skip: frozenset[int] = frozenset(),
     eval_set_unread: rules.EvalSetUnread | None = None,
+    reads: RoundReads | None = None,
 ) -> LandingRound:
     """The first phase (GH-588): `assess_merge` over every task with a pull request and no
     `closed_at`, and the head of the landing order over them (`landing_order.advance`, the one
@@ -1242,7 +1250,17 @@ def evaluate_landing_order(
         working = task_id in busy
         if working or lock.refusal(task_id) is not None:
             member = _member(
-                ports, cfg, lock, task_id, number, raw, None, busy=True, now=now, resumes=resumes
+                ports,
+                cfg,
+                lock,
+                task_id,
+                number,
+                raw,
+                None,
+                busy=True,
+                now=now,
+                resumes=resumes,
+                reads=reads,
             )
             add(task_id, number, raw, None, member)
             continue
@@ -1262,13 +1280,24 @@ def evaluate_landing_order(
         except StackUnreadable as unreadable:
             # Its pull request is open and recorded: still a member (an unreadable base is
             # no reason to let a younger pull request pass it).
-            member = _member(ports, cfg, lock, task_id, number, raw, None, now=now, resumes=resumes)
+            member = _member(
+                ports, cfg, lock, task_id, number, raw, None, now=now, resumes=resumes, reads=reads
+            )
             add(task_id, number, raw, unreadable, member)
             continue
         member = None
         if not isinstance(assessed, Abandoned):
             member = _member(
-                ports, cfg, lock, task_id, number, raw, assessed, now=now, resumes=resumes
+                ports,
+                cfg,
+                lock,
+                task_id,
+                number,
+                raw,
+                assessed,
+                now=now,
+                resumes=resumes,
+                reads=reads,
             )
         add(task_id, number, raw, assessed, member)
     resumed = landing_order.resumed(members, now)
@@ -1594,6 +1623,7 @@ def gather_merges(
     dry_run: bool,
     skip: frozenset[int] = frozenset(),
     eval_set_unread: rules.EvalSetUnread | None = None,
+    reads: RoundReads | None = None,
 ) -> list[int]:
     """Every delivered, unclosed task `rules.auto_merge_decision` finds worth a merge
     child -- `merge` or `run_checks` -- and a line appended to `lines` for each one it
@@ -1646,6 +1676,7 @@ def gather_merges(
         memo=memo,
         skip=skip,
         eval_set_unread=eval_set_unread,
+        reads=reads,
     )
 
     def at_work(task_id: str) -> bool:
@@ -2449,8 +2480,10 @@ def gather_retakes(
     return retakes, lines
 
 
-def _blocker_numbers(ports: Ports, number: int) -> tuple[int, ...]:
-    state = ports.tracker.issue_state(number)
+def _blocker_numbers(
+    ports: Ports, number: int, *, reads: RoundReads | None = None
+) -> tuple[int, ...]:
+    state = reads.state(number) if reads is not None else ports.tracker.issue_state(number)
     return rules.blocker_numbers(state.blocked_by, lambda: ports.inbox.task(number)["description"])
 
 
@@ -2470,6 +2503,8 @@ def _blocker_verdict(
     blocker: int,
     upstream: Callable[[], Upstream],
     open_view: OpenView | None = None,
+    *,
+    reads: RoundReads | None = None,
 ) -> rules.BlockerVerdict:
     """How one blocker stands. Every resolution path sits behind `state == "CLOSED"`: an
     open issue never resolves. A `COMPLETED` issue resolves on a merge commit in the
@@ -2481,7 +2516,9 @@ def _blocker_verdict(
     `open_view` (GH-992) is the round's proof for the terminal memo: a closure the memo kept
     stands in for the `issue_state` read (`terminal_states.served`), and a live read that
     decides is kept (`terminal_states.record`). The document's merge commit, its status
-    records and the ancestry are judged live either way; without it nothing is kept or served."""
+    records and the ancestry are judged live either way; without it nothing is kept or served.
+    `reads` (GH-1238) is the round's one read of each issue: the memo is asked first, then the
+    reads, then the memo records; without it the read is live, as ever."""
     served_closure = (
         terminal_states.served(open_view.memo, blocker, open_view) if open_view else None
     )
@@ -2489,7 +2526,7 @@ def _blocker_verdict(
         state_reason = served_closure.state_reason
         closing_merge_commit = served_closure.closing_merge_commit
     else:
-        state = ports.tracker.issue_state(blocker)
+        state = reads.state(blocker) if reads is not None else ports.tracker.issue_state(blocker)
         if open_view is not None:
             terminal_states.record(open_view.memo, blocker, state)
         if state.state != "CLOSED":
@@ -2546,6 +2583,8 @@ def _blocked(
     blockers_of: dict[int, tuple[int, ...]] | None = None,
     stacking: stacking_rules.ParentMemo | None = None,
     open_view: OpenView | None = None,
+    *,
+    reads: RoundReads | None = None,
 ) -> rules.BlockerReport:
     """What `number`'s blockers come to; the launch predicate is `bool(report)`. Any
     doubt -- an unknown git object, a `gh` failure, a blocker whose own `stateReason` this
@@ -2561,9 +2600,11 @@ def _blocked(
     `stacking` (GH-858, ADR-0103) is the round's `ParentMemo`; without it the report is the one
     above, byte for byte. With it, the one `open` blocker of a candidate that has no other
     unresolved one may be read as its stacked parent (`_stacked_parent`) and move to
-    `stacked_on`; any doubt leaves it in `open`. `open_view` (GH-992) goes to `_blocker_verdict`."""
+    `stacked_on`; any doubt leaves it in `open`. `open_view` (GH-992) goes to `_blocker_verdict`.
+    `reads` (GH-1238) is the round's reader for every `issue_state` here: a number is read once
+    per round, a failure stays doubt."""
     try:
-        blockers = _blocker_numbers(ports, number)
+        blockers = _blocker_numbers(ports, number, reads=reads)
     except (ValueError, OSError, KeyError, GitError):
         return rules.BlockerReport(unknown=(number,))
     if blockers_of is not None:
@@ -2573,7 +2614,7 @@ def _blocked(
     unknown: list[int] = []
     for blocker in blockers:
         try:
-            verdict = _blocker_verdict(cfg, ports, blocker, upstream, open_view)
+            verdict = _blocker_verdict(cfg, ports, blocker, upstream, open_view, reads=reads)
         except (ValueError, OSError, KeyError, GitError):
             verdict = "unknown"
         match verdict:
@@ -2671,6 +2712,8 @@ def gather_launches(
     memo: stacking_rules.ParentMemo | None = None,
     stack_hints: dict[int, StackHint] | None = None,
     open_view: OpenView | None = None,
+    *,
+    reads: RoundReads | None = None,
 ) -> list[rules.LaunchCandidate]:
     """Every open `agentic`-labelled issue with no document yet (no run, so nothing
     delivered and no pull request either): `rules.poll_plan`'s own launch candidates,
@@ -2705,7 +2748,7 @@ def gather_launches(
         if loaded is not None:
             registry.clear_launch(product, number)
             continue
-        report = _blocked(cfg, ports, number, upstream, blockers_of, None, open_view)
+        report = _blocked(cfg, ports, number, upstream, blockers_of, None, open_view, reads=reads)
         if len(report.open) == 1 and not report.closed_unresolved and not report.unknown:
             # Only a candidate whose one unresolved blocker may be a stacked parent needs the
             # switch, so a round without one never fetches the upstream for it.
@@ -2715,7 +2758,7 @@ def gather_launches(
                     stacking_memo = memo if memo is not None else stacking_rules.ParentMemo()
             if stacking_memo is not None:
                 report = _blocked(
-                    cfg, ports, number, upstream, blockers_of, stacking_memo, open_view
+                    cfg, ports, number, upstream, blockers_of, stacking_memo, open_view, reads=reads
                 )
         hint = None
         if report.stacked_on is not None and stacking_memo is not None:
@@ -2911,6 +2954,8 @@ def gather_orphans(
     spent: dict[int, RetakesSpent] | None = None,
     reported: set[int] | None = None,
     open_view: OpenView | None = None,
+    *,
+    reads: RoundReads | None = None,
 ) -> tuple[dict[int, int], list[str]]:
     """The orphan retakes of this round (GH-403, `rules.orphaned_run`) and the lines for the
     orphans it cannot retake now. `documents` is `queue_documents`' answer, so only an issue in
@@ -2959,7 +3004,7 @@ def gather_orphans(
             # (ADR-0103), not through its blockers (GH-858): no judgement, and no memo ever.
             report = rules.BlockerReport()
         else:
-            report = _blocked(cfg, ports, number, upstream, None, None, open_view)
+            report = _blocked(cfg, ports, number, upstream, None, None, open_view, reads=reads)
         reports.append(report)
         by_issue[number] = report
         if report:
@@ -3937,6 +3982,9 @@ def run_once(
         arm_counts = (
             _arm_counts(declaration, ports, registry, product, queued_all) if declaration else {}
         )
+        # GH-1238: built here, after every tracker write of the round, and used by the three
+        # gatherers below; it ends with the round.
+        reads = RoundReads(ports.tracker)
         launches = gather_launches(
             cfg,
             ports,
@@ -3950,6 +3998,7 @@ def run_once(
             parent_memo,
             stack_hints,
             open_view,
+            reads=reads,
         )
         dependents = launch_order.dependents(launch_edges(open_refs, queued_all, queue_blockers))
         merges: list[int] = []
@@ -3980,6 +4029,7 @@ def run_once(
                 dry_run=dry_run,
                 skip=stack_held,
                 eval_set_unread=eval_set_unread_of(upstream(), eval_set),
+                reads=reads,
             )
         for number in reruns:
             blocker_reports.append(rules.BlockerReport())
@@ -4023,6 +4073,7 @@ def run_once(
                 spent_notices,
                 reported,
                 open_view,
+                reads=reads,
             )
             ranks.update({n: rules.closeness(raw) for n in orphans if (raw := queued[n])})
         tasks_root = (cfg.product_dir / document.TASKS_SUBDIR).resolve()

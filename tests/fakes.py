@@ -147,6 +147,10 @@ from agentic.shared.configuration import Configuration
 MERGE_BASE = "e" * 40
 VOCAB = {"touches_ui": "UI", "touches_copy": "copy"}
 
+# A guard against a hang, not an assertion about speed: under `-n 12` with the machine loaded
+# (GH-979) a run that takes 6 s alone took past the 20 s and 30 s these waits used to carry.
+HANG_GUARD_S = 120
+
 
 class ScriptedRunner:
     """Answers `run_once` from per-role queues and records every call it saw.
@@ -218,7 +222,7 @@ class BlockingRunner(ScriptedRunner):
         for key in keys:
             self._held.setdefault(key, asyncio.Event()).set()
 
-    async def started(self, key: str, timeout: float = 20.0) -> None:
+    async def started(self, key: str, timeout: float = HANG_GUARD_S) -> None:
         await asyncio.wait_for(self._began.setdefault(key, asyncio.Event()).wait(), timeout)
 
     async def run_once(self, role: Role, prompt: str, **kwargs: Any) -> RawResult:
@@ -234,7 +238,7 @@ class BlockingRunner(ScriptedRunner):
             self.peak = max(self.peak, self.running)
         try:
             if key in self._held:
-                await asyncio.wait_for(self._held[key].wait(), 20.0)
+                await asyncio.wait_for(self._held[key].wait(), HANG_GUARD_S)
             else:
                 await asyncio.sleep(0.01)
             result = await super().run_once(role, prompt, **kwargs)
@@ -509,6 +513,7 @@ class MemoryStack:
         risk_areas: tuple[RiskArea, ...] = (),
         adr_naming: Literal["numbered", "dated"] = "numbered",
         stacking: bool = False,
+        merge_disjoint: bool = False,
         prototype: PrototypeListing | None = None,
     ) -> None:
         self.declared = {"tests": "pytest"} if checks is None else checks
@@ -589,6 +594,7 @@ class MemoryStack:
         # default for one), and each revision asked: a test counts the reads.
         self.declared_adr_naming = adr_naming
         self.declared_stacking = stacking
+        self.declared_merge_disjoint = merge_disjoint
         self.adr_naming_at: dict[str, Literal["numbered", "dated"]] = {}
         self.adr_naming_reads: list[str] = []
         # Empty is a product with no performance budget (GH-318), every product until its own
@@ -673,6 +679,10 @@ class MemoryStack:
     def stacking(self, revision: str) -> bool:
         # Not tracked in `revisions` either, `witness`'s own reason.
         return self.declared_stacking
+
+    def merge_disjoint(self, revision: str) -> bool:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        return self.declared_merge_disjoint
 
     def risk_areas(self, revision: str) -> tuple[RiskArea, ...]:
         # Not tracked in `revisions` either, `witness`'s own reason.
