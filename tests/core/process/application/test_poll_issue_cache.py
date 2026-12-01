@@ -258,11 +258,12 @@ def test_the_uncached_round_breakdown_is_the_counted_baseline(tmp_path, monkeypa
     first = play(tmp_path, monkeypatch, ScriptedGh(), None)
 
     assert first.calls == {
-        ("api_graphql", "other"): 72,  # pr_view twice per delivered task
+        ("api_graphql", "closes"): 36,  # gather_closes' pull-request read per delivered task
+        ("api_graphql", "pr_read"): 36,  # assess_merge's pull-request read per delivered task
         ("api_rest", "blocker_verdict"): 6,  # the 3 shared open blockers
         ("api_rest", "launch_blockers"): 328,  # 164 candidates, 2 REST each
         ("api_rest", "needs_human"): 72,  # 36 delivered tasks, 2 REST each, always live
-        ("api_rest", "other"): 36,  # the delivered tasks' comments
+        ("api_rest", "thread"): 36,  # the delivered tasks' comments
         ("issue_list", "other"): 4,
         ("issue_view", "launch_blockers"): 151,  # blank-body fallbacks (GH-1320)
     }

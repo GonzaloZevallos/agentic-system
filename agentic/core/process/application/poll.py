@@ -300,7 +300,8 @@ def gather_closes(ports: Ports) -> list[int]:
         if raw.get("closed_at") or not reference:
             continue
         try:
-            pull_request = ports.tracker.pull_request(reference)
+            with ports.gh_calls.caller("closes"):
+                pull_request = ports.tracker.pull_request(reference)
         except (ValueError, OSError):
             continue
         if pull_request is not None and pull_request.state == "MERGED":
@@ -760,12 +761,14 @@ def _thread(
     failed read (`None`) is returned and stores nothing. Without `threads` it is exactly
     `read_comments`. The caller always gets a fresh list."""
     if threads is None:
-        return read_comments(ports, task_id)
+        with ports.gh_calls.caller("thread"):
+            return read_comments(ports, task_id)
     stamp = threads.stamps.get(number, "")
     hit = thread_memos.served(threads.memo, number, stamp)
     if hit is not None:
         return list(hit)
-    comments = read_comments(ports, task_id)
+    with ports.gh_calls.caller("thread"):
+        comments = read_comments(ports, task_id)
     if comments is not None:
         thread_memos.store(threads.memo, number, stamp, comments, threads.read_at)
     return comments
@@ -799,7 +802,11 @@ def assess_merge(
     thread read may then be served from the round's memo; every other caller reads live."""
     reference = raw.get("pull_request")
     try:
-        pull_request = ports.tracker.pull_request(reference) if reference else None
+        if reference:
+            with ports.gh_calls.caller("pr_read"):
+                pull_request = ports.tracker.pull_request(reference)
+        else:
+            pull_request = None
     except (ValueError, OSError):
         pull_request = None  # reads as not open: refused by the decision, with its line
     if (
@@ -905,7 +912,8 @@ def assess_merge(
     report = None
     if gate.names and decision.kind != "refuse":
         # Every refusal ahead of the CI's is ruled out: only now is the report read.
-        report = ports.tracker.ci_report(str(reference))
+        with ports.gh_calls.caller("pr_ci"):
+            report = ports.tracker.ci_report(str(reference))
         facts = with_red_on_base(ports, with_ci(facts, raw, declared, report), report)
         decision = rules.auto_merge_decision(facts)
         if rules.declares_ci(facts) and decision.kind != "refuse":
