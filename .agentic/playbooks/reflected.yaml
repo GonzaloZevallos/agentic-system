@@ -1938,3 +1938,6 @@ tasks:
   GH-1302@review:
     cost_usd: 0.0478
     decisions: 1
+  GH-1279@review:
+    cost_usd: 0.0
+    attempts: 1
