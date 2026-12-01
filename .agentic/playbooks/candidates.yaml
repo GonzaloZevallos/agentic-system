@@ -2901,3 +2901,13 @@ candidates:
   - finding
   - return
   added_at: '2026-12-01T00:41:28.536+00:00'
+- slug: developer
+  category: standard-seams
+  lesson: When a declared check refuses over a file you touched, do not edit the guard or selector outside your declared seams. Stay inside the seams, and report the refusal and its cause in your delivery.
+  confidence: medium
+  seen_in:
+  - GH-1301
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-01T03:54:17.211+00:00'
