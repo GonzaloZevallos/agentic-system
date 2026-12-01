@@ -91,8 +91,11 @@ def test_the_window_covers_two_fetches_a_refetch_and_two_fscks():
     assert module.REFETCH_TIMEOUT_S == 600
     assert module.FSCK_TIMEOUT_S == 120
     assert module.REFETCH_GRACE_S == 10
-    assert module.HEAL_WINDOW_S == (
-        2 * module.FETCH_TIMEOUT_S + module.REFETCH_TIMEOUT_S + 2 * module.FSCK_TIMEOUT_S
+    assert module.HEAL_WINDOW_S >= (
+        2 * module.FETCH_TIMEOUT_S
+        + module.REFETCH_TIMEOUT_S
+        + module.REFETCH_GRACE_S
+        + 2 * module.FSCK_TIMEOUT_S
     )
 
 

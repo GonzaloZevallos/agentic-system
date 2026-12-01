@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from agentic.core.process.domain.git_objects import (
+    HEAL_CORRUPT_RETRY_S,
     HEAL_RETRY_S,
     HealMarker,
     HealReport,
@@ -17,7 +18,9 @@ from agentic.core.process.domain.git_objects import (
     heal_due,
     loose_object,
     parse_marker,
+    refetch_due,
     refetch_fits,
+    refetch_supported,
     render_marker,
 )
 from agentic.core.process.domain.scratch import INODE_FLOOR, SpaceReading
@@ -117,7 +120,7 @@ def test_report_refuses_a_negative_moved() -> None:
 # --- parse_marker and render_marker ---
 
 
-@pytest.mark.parametrize("state", ["moving", "unreachable", "no_space"])
+@pytest.mark.parametrize("state", ["moving", "unreachable", "no_space", "corrupt"])
 def test_marker_round_trips_for_every_state(state: HealState) -> None:
     marker = _marker(state, 42)
     assert parse_marker(render_marker(marker)) == marker
@@ -231,6 +234,25 @@ def test_future_failure_marker_waits(state: HealState) -> None:
     assert heal_due(_marker(state, -500), NOW, True, WINDOW_S) == "wait"
 
 
+def test_young_corrupt_marker_heals_only_when_something_was_found() -> None:
+    young = _marker("corrupt", HEAL_CORRUPT_RETRY_S - 0.001)
+    assert heal_due(young, NOW, True, WINDOW_S) == "heal"
+    assert heal_due(young, NOW, False, WINDOW_S) == "wait"
+
+
+@pytest.mark.parametrize("found", [True, False])
+def test_old_corrupt_marker_heals_exactly_at_the_corrupt_retry(found: bool) -> None:
+    assert heal_due(_marker("corrupt", HEAL_CORRUPT_RETRY_S), NOW, found, WINDOW_S) == "heal"
+
+
+def test_corrupt_retry_is_six_hours_and_longer_than_the_failure_retry() -> None:
+    assert HEAL_CORRUPT_RETRY_S == 6 * 3600 > HEAL_RETRY_S
+
+
+def test_future_corrupt_marker_is_young() -> None:
+    assert heal_due(_marker("corrupt", -500), NOW, False, WINDOW_S) == "wait"
+
+
 def test_naive_now_raises() -> None:
     with pytest.raises(ValueError, match="now"):
         heal_due(None, datetime(2026, 11, 30, 12, 0, 0), True, WINDOW_S)
@@ -269,3 +291,37 @@ def test_refetch_does_not_fit_one_inode_below_the_floor() -> None:
 def test_refetch_fits_refuses_negative_sizes(floor_bytes: int, pack_bytes: int) -> None:
     with pytest.raises(ValueError, match="bytes"):
         refetch_fits(_reading(10_000), floor_bytes, pack_bytes)
+
+
+# --- refetch_supported and refetch_due ---
+
+
+@pytest.mark.parametrize(
+    ("text", "supported"),
+    [
+        ("git version 2.35.9\n", False),
+        ("git version 2.36.0\n", True),
+        ("git version 2.40.1", True),
+        ("git version 2.53.0.windows.1", True),
+        ("git version 3.0.0", True),
+        ("git version 1.9.0", False),
+        ("git version 2.36", True),
+        ("git version 2.9", False),
+        ("garbage", False),
+        ("", False),
+        ("git version 2", False),
+        ("git version x.y.z", False),
+    ],
+)
+def test_refetch_supported_is_true_only_from_git_2_36(text: str, supported: bool) -> None:
+    assert refetch_supported(text) is supported
+
+
+def test_refetch_is_due_with_no_stamp() -> None:
+    assert refetch_due(None, NOW) is True
+
+
+def test_refetch_is_not_due_with_a_young_stamp_and_due_with_an_old_one() -> None:
+    assert refetch_due(NOW - timedelta(seconds=HEAL_CORRUPT_RETRY_S - 1), NOW) is False
+    assert refetch_due(NOW - timedelta(seconds=HEAL_CORRUPT_RETRY_S), NOW) is True
+    assert refetch_due(NOW + timedelta(hours=1), NOW) is False
