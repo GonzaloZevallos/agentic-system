@@ -2869,6 +2869,26 @@ def final_validation_due(state: TaskState) -> bool:
     return pm_final_approved_version(state) == 0
 
 
+@dataclass(frozen=True)
+class CarryRemit:
+    """The directories a head carried on a `carried` review scope must not touch for the
+    verifiers to be skipped (GH-1229): prefixes ending in `/`; empty means every carry stands."""
+
+    prefixes: tuple[str, ...] = ()
+
+
+def carry_remit(state: TaskState) -> CarryRemit:
+    """The remit of the verifiers that can carry over a carried head, composed from the same
+    predicates as `final_validation_due` and `copy_review_due`: empty on the light path;
+    `CAPABILITY_DIR` when `design_applies` (PM final validation). Tech Writer adds no prefix:
+    what is generated under `docs.paths` is never Tech Writer's (glossary Documentación
+    técnica) and a carried head holds only clean merges and regenerations under `docs.paths`.
+    `full_checks` and `qa_performance` never carry, so they have no remit."""
+    if task_path.path_of(state) == "light":
+        return CarryRemit()
+    return CarryRemit((CAPABILITY_DIR,) if design_applies(state) else ())
+
+
 def copy_review_due(state: TaskState) -> bool:
     """Whether Tech Writer's review of the texts still has to run before `deliver`: the task
     has texts (`copy_applies`), every subtask is approved, and no `Tech Writer: review` run is
