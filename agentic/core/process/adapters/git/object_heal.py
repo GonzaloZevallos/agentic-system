@@ -4,6 +4,7 @@ quarantine directory. It reads no environment variable: git's arrives through `e
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import fcntl
 import hashlib
@@ -68,10 +69,14 @@ def heal(
     if decision != "heal":
         return HealReport(decision, 0, "")
     if state_dir.is_relative_to(common) or state_dir.is_relative_to(product_dir.resolve()):
-        raise RuntimeError(f"quarantine {quarantine} lies inside the repository or its checkout")
-    for directory in (root, state_dir):
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    lock_fd = os.open(state_dir / _LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+        raise RuntimeError("quarantine lies inside the repository or its checkout")
+    try:
+        for directory in (root, state_dir):
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock_fd = os.open(state_dir / _LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        # The error's message names the quarantine: it must not travel with the exception.
+        raise CheckoutCorrupt(common, "", "move_failed") from None
     try:
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -101,17 +106,23 @@ def _heal_locked(
 ) -> HealReport:
     marker_path = state_dir / _MARKER
 
-    def mark(state: HealState) -> None:
+    def mark(state: HealState) -> bool:
+        """Write the marker; False when the volume would not take it (the report stands)."""
         text = render_marker(HealMarker(state, clock()))
         temp = state_dir / f"{_MARKER}.tmp"
-        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as handle:
-            handle.write(text)
-        os.replace(temp, marker_path)
+        try:
+            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as handle:
+                handle.write(text)
+            os.replace(temp, marker_path)
+        except OSError:
+            return False
+        return True
 
     moved = 0
     if empties:
-        mark("moving")
+        if not mark("moving"):
+            raise CheckoutCorrupt(common, "", "move_failed")
         moved, out_of_space = _move_all(empties, state_dir, common)
         if out_of_space:
             mark("no_space")
@@ -126,7 +137,9 @@ def _heal_locked(
         mark("unreachable")
         return HealReport("unreachable", moved, "fsck_timed_out")
     if fsck.returncode == 0:
-        marker_path.unlink(missing_ok=True)
+        # Settled: the marker moves aside, so `heal_due` sees none and nothing is deleted.
+        with contextlib.suppress(OSError):
+            os.replace(marker_path, state_dir / f"heal.healed.{time.time_ns()}")
         return HealReport("healed", moved, "")
     raise CheckoutCorrupt(
         common, _fsck_tail(fsck.stdout + fsck.stderr, root), "refetch_unavailable"
@@ -207,7 +220,7 @@ def _move_all(empties: list[Path], state_dir: Path, common: Path) -> tuple[int, 
                     return moved, True
                 name = errno.errorcode.get(err.errno or 0, "UNKNOWN")
                 sys.stderr.write(f"agentic: git: could not move empty object {sha}: {name}\n")
-                raise CheckoutCorrupt(common, "", "move_failed") from err
+                raise CheckoutCorrupt(common, "", "move_failed") from None
             moved += 1
             if moved <= _LOGGED_MOVES:
                 sys.stderr.write(f"agentic: git: moved empty object {sha} to {dest}\n")

@@ -189,6 +189,7 @@ def test_an_unreachable_remote_waits_and_heals_when_it_is_back(repo, tmp_path, c
     repo.clock.advance(2)
     assert repo.workspace().heal_objects() == HealReport("healed", 0, "")
     assert not (repo.state_dir() / "heal.json").exists()
+    assert len(list(repo.state_dir().glob("heal.healed.*"))) == 1
     (kept,) = _quarantined(repo, sha)
     assert kept.stat().st_size == 0
 
@@ -247,6 +248,7 @@ def test_a_refused_rename_is_checkout_corrupt_move_failed(repo, monkeypatch, cap
 
     assert raised.value.cause == "move_failed"
     assert raised.value.fsck_tail == ""
+    assert raised.value.__cause__ is None and raised.value.__suppress_context__
     assert path.exists()
     err = capsys.readouterr().err
     assert f"agentic: git: could not move empty object {sha}: EACCES" in err
@@ -283,8 +285,10 @@ def test_a_held_lock_is_wait_and_leaves_the_marker_alone(repo, tmp_path):
 def test_a_quarantine_inside_the_repository_or_checkout_is_refused(repo, where):
     _, path = _dangling_blob(repo)
 
-    with pytest.raises(RuntimeError, match="quarantine"):
+    with pytest.raises(RuntimeError, match="quarantine") as raised:
         repo.workspace(quarantine=repo.product / where).heal_objects()
+
+    assert str(repo.product / where) not in str(raised.value)
 
     assert path.exists() and path.stat().st_size == 0
 
@@ -356,3 +360,36 @@ def test_an_ambiguous_dot_git_is_asked_of_git_and_unanswered_is_none(tmp_path):
 
     assert _heal_with(product, tmp_path / "q", git) == HealReport("none", 0, "")
     assert asked == [("rev-parse", "--git-common-dir")]
+
+
+def test_at_most_fifty_moves_are_logged_and_the_total_is_exact(repo, capsys):
+    for n in range(55):
+        _dangling_blob(repo, f"blob {n}\n")
+
+    assert repo.workspace().heal_objects() == HealReport("healed", 55, "")
+
+    err = capsys.readouterr().err
+    assert err.count("agentic: git: moved empty object ") == 50
+    assert "agentic: git: moved 55 empty objects in total" in err
+
+
+def test_a_quarantine_that_cannot_take_the_lock_is_checkout_corrupt_not_an_oserror(
+    repo, monkeypatch
+):
+    _, path = _dangling_blob(repo)
+    real = os.open
+
+    def refuse(file: Any, *args: Any, **kwargs: Any) -> int:
+        if str(file).endswith("heal.lock"):
+            raise OSError(errno.EACCES, os.strerror(errno.EACCES), str(file))
+        return real(file, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", refuse)
+
+    with pytest.raises(CheckoutCorrupt) as raised:
+        repo.workspace().heal_objects()
+
+    assert raised.value.cause == "move_failed"
+    assert raised.value.__cause__ is None and raised.value.__suppress_context__
+    assert str(repo.quarantine) not in str(raised.value)
+    assert path.exists()
