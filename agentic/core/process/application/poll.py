@@ -90,6 +90,7 @@ from . import (
     worktree_sweep,
 )
 from . import escalate as escalate_module
+from . import footprint_round
 from .checkouts import task_base
 from .conflict_record import (
     ConflictCarry,
@@ -1668,6 +1669,7 @@ def gather_merges(
     reads: RoundReads | None = None,
     conflicts_memo: ConflictRound | None = None,
     conflicting: set[int] | None = None,
+    judged: dict[int, bool] | None = None,
 ) -> list[int]:
     """Every delivered, unclosed task `rules.auto_merge_decision` finds worth a merge
     child -- `merge` or `run_checks` -- and a line appended to `lines` for each one it
@@ -1703,7 +1705,10 @@ def gather_merges(
     children the round holds: they never enter the landing order, so none is assessed, noted,
     ordered, charged a turn or made the head. `conflicting` (when given) collects the issues of
     the assessed tasks whose recorded conflict applies to their current pair: the board's
-    Motivo, output only."""
+    Motivo, output only. `judged` (when given, GH-1291) collects, for each task whose pull request
+    the round assessed and that can lead the order, whether it waits on a person
+    (`landing.waits_on_human`, as the order read it): footprint admission's only view of the merge
+    pass."""
     out = lines if lines is not None else []
     now = now or datetime.now(UTC)
     if current_master is None:
@@ -1771,6 +1776,8 @@ def gather_merges(
             continue
         if conflicting is not None and assessed.recorded_conflict:
             conflicting.add(number)
+        if judged is not None and entry.member is not None:
+            judged[number] = entry.member.waits_on_human
         turn = landing_order.turn_of(number, round_.head)
         facts, decision, report, pull_request = (
             assessed.facts,
@@ -3843,6 +3850,139 @@ DRY_RUN_SKIPPED = (
 WORKTREES_HELD_LINE = "agentic: poll: worktrees: not swept while held"
 
 
+FOOTPRINT_OFF_CAUSES = (
+    footprint_round.FootprintCause.STACK_UNREADABLE,
+    footprint_round.FootprintCause.ADMISSION_REFUSED,
+)
+
+
+def _refs_failure(refs_note: str | None) -> tuple[bool, bool]:
+    """`(cut, unread)` of the round's open-issue read, from the note `read_open_refs` wrote: the
+    listing may be cut, or it failed some other way; neither when it was read in full."""
+    if not refs_note:
+        return False, False
+    cut = f"({ListMayBeCut.__name__})" in refs_note
+    return cut, not cut
+
+
+def _read_footprints(
+    ports: Ports,
+    carry: footprint_round.FootprintCarry,
+    upstream_sha: str,
+    open_refs: Sequence[IssueRef],
+    refs_note: str | None,
+    candidates: Collection[int],
+) -> footprint_round.RoundFootprints:
+    """The round's footprint reads (`footprint_round.read_round`), made before the run lock. Any
+    failure turns admission off for the round with the closed cause `stack_unreadable`; the
+    exception's text is never kept."""
+    cut, unread = _refs_failure(refs_note)
+    try:
+        return footprint_round.read_round(
+            carry,
+            ports.workspace,
+            ports.stack,
+            ports.documents,
+            upstream_sha,
+            open_refs,
+            cut,
+            unread,
+            sorted(candidates),
+        )
+    except Exception:
+        return footprint_round.RoundFootprints(
+            admission_off=True,
+            stack=None,
+            in_flight={},
+            candidates={},
+            bodies={},
+            notes=frozenset({footprint_round.FootprintCause.STACK_UNREADABLE}),
+            seen_keys=None,
+        )
+
+
+def _pause_kinds(ports: Ports, issues: Collection[int]) -> dict[int, Literal["human", "external"]]:
+    """The pause kind (`rules.pause_kind`) of each of `issues` whose document says it waits on
+    someone; read before the lock. A document that cannot be read gives no kind."""
+    kinds: dict[int, Literal["human", "external"]] = {}
+    for issue in issues:
+        try:
+            raw = ports.documents.load(f"GH-{issue}")
+            if raw is not None and raw.get("status") == "waiting_on_human":
+                state: TaskState = raw
+                kinds[issue] = rules.pause_kind(rules.current_epoch(state))
+        except Exception:
+            continue
+    return kinds
+
+
+def _holder_facts(
+    ports: Ports,
+    round_footprints: footprint_round.RoundFootprints,
+    busy: Collection[str],
+    judged: Mapping[int, bool],
+    pauses: Mapping[int, Literal["human", "external"]],
+    labels: Mapping[int, tuple[str, ...] | None] | None,
+) -> dict[int, footprint_round.HolderFacts]:
+    """What the round knows of each task in flight, as `HolderFacts`; `footprint_round.holder_of`
+    alone decides the class. `labels` is `None` when they were not read this round."""
+    running = {n for task_id in busy if (n := ports.inbox.issue_of(task_id)) is not None}
+    facts: dict[int, footprint_round.HolderFacts] = {}
+    for issue, held in round_footprints.in_flight.items():
+        known = labels.get(issue) if labels is not None else None
+        facts[issue] = footprint_round.HolderFacts(
+            running=issue in running,
+            forced_live=held.forced_live,
+            delivered_judged=issue in judged,
+            waits_on_human=judged.get(issue, False),
+            pause_kind=pauses.get(issue),
+            labels=frozenset(known) if known is not None else None,
+        )
+    return facts
+
+
+def _stack_parents(
+    queued: Mapping[int, TaskState | None], hints: Mapping[int, StackHint]
+) -> dict[int, int]:
+    """The parent each candidate stacks on: the hint the launch judgement made, else the one
+    readable `stack_parent` of its document (`stacking.stacked_on`)."""
+    parents: dict[int, int] = {}
+    for issue, raw in queued.items():
+        hint = hints.get(issue)
+        parent = hint.parent if hint is not None else None
+        if parent is None and raw is not None:
+            parent = stacking_rules.stacked_on(raw)
+        if parent is not None:
+            parents[issue] = parent
+    return parents
+
+
+def _footprint_notes(
+    round_footprints: footprint_round.RoundFootprints, refused: bool
+) -> list[str]:
+    """The closed `agentic: poll:` lines of the round's footprint reads: what is unknown, and why
+    admission is off (never when the switch is simply off). Words of `FootprintCause` only."""
+    notes = round_footprints.notes
+    lines: list[str] = []
+    unknown = sorted(c.value for c in notes if c not in FOOTPRINT_OFF_CAUSES)
+    if unknown:
+        lines.append(f"agentic: poll: footprints unknown ({', '.join(unknown)})")
+    if footprint_round.FootprintCause.STACK_UNREADABLE in notes:
+        lines.append("agentic: poll: footprints off (stack_unreadable)")
+    elif refused:
+        lines.append("agentic: poll: footprints off (admission_refused)")
+    return lines
+
+
+def _launch_waiting_line(deferred: rules.Deferred) -> str:
+    """`launch #N waiting (<reason>)`; a `footprint_overlap` names the issue that holds it, from
+    the plan's own `Deferred` (no second overlap check here)."""
+    reason = deferred.reason
+    if reason == "footprint_overlap" and deferred.blocker is not None:
+        reason = f"{reason} #{deferred.blocker}"
+    return f"agentic: poll: launch #{deferred.issue} waiting ({reason})"
+
+
 def run_once(
     cfg: Configuration,
     ports: Ports,
@@ -3864,6 +4004,7 @@ def run_once(
     terminal_memo: TerminalMemo | None = None,
     notify_carry: notify.NotifyCarry | None = None,
     conflict_carry: ConflictCarry | None = None,
+    footprint_carry: footprint_round.FootprintCarry | None = None,
 ) -> list[str]:
     """One round: gather, decide (`rules.poll_plan`), carry out. The slot count and the
     launch candidates are read under `registry.exclusive()` together (Tech Lead plan):
@@ -3908,7 +4049,10 @@ def run_once(
     merge-tree probes: with it, the round's reads of a pair's conflict are served from it
     (`read_conflicts`) and `conflict_record.record_conflicts` writes the conflicts found, inside
     the exclusive section after the decision and before `execute`; a held or dry round only
-    prunes it. Without it the round probes and writes as it always did."""
+    prunes it. Without it the round probes and writes as it always did. `footprint_carry` (GH-1291)
+    is the poller's memo of the footprint diffs (`footprint_round`); without it the round reads
+    for itself. Footprint admission reads before the lock, decides inside it
+    (`footprint_round.assemble`) and says its failures in closed words, never the exception's."""
     closes = gather_closes(ports)
     swept: list[str] = []
     dry_skipped = [f"dry-run: skipped {name}" for name in DRY_RUN_SKIPPED] if dry_run else []
@@ -4051,6 +4195,15 @@ def run_once(
     ranks = gather_closeness(ports, [*retakes, *crash_retakes, *(r.issue for r in resumes)])
     # Outside the lock, and only with pacing on: pacing off reads and writes nothing.
     fresh, skipped = _recent_spend(ports, now) if cfg.spend_pacing else ([], 0)
+    # GH-1291: the footprint reads, all before the lock; only a round that can start a launch.
+    carry = footprint_carry if footprint_carry is not None else footprint_round.FootprintCarry()
+    round_footprints: footprint_round.RoundFootprints | None = None
+    pauses: dict[int, Literal["human", "external"]] = {}
+    if not starts_nothing and queued:
+        round_footprints = _read_footprints(
+            ports, carry, upstream().sha, open_refs, refs_note, list(queued)
+        )
+        pauses = _pause_kinds(ports, round_footprints.in_flight)
     with registry.exclusive():
         running = registry.live()
         # `rules.counts_against_cap` decides what takes a slot; the children that run no
@@ -4110,6 +4263,7 @@ def run_once(
         conflict_round = begin_round(conflict_carry, None) if conflict_carry is not None else None
         merges: list[int] = []
         conflicting: set[int] = set()
+        judged: dict[int, bool] = {}
         backed_off_merges: list[int] = []
         backoff_ends: dict[int, datetime] = {}
         merge_lines: list[str] = []
@@ -4140,6 +4294,7 @@ def run_once(
                 reads=reads,
                 conflicts_memo=None if starts_nothing or dry_run else conflict_round,
                 conflicting=conflicting,
+                judged=judged,
             )
         for number in reruns:
             blocker_reports.append(rules.BlockerReport())
@@ -4227,6 +4382,25 @@ def run_once(
             exempt_others,
             exempt_queue.EXEMPT_SLOTS_MAX - machine_exempt,
         )
+        footprints: footprint.Admission | None = None
+        if round_footprints is not None:
+            footprints, cause = footprint_round.assemble(
+                round_footprints,
+                busy,
+                _holder_facts(
+                    ports,
+                    round_footprints,
+                    busy,
+                    judged,
+                    pauses,
+                    None if starts_nothing or dry_run or refs_note else _labels_of(open_refs),
+                ),
+                _stack_parents(queued, stack_hints),
+                round_footprints.stack.docs_globs if round_footprints.stack is not None else (),
+            )
+            notes += _footprint_notes(
+                round_footprints, cause is footprint_round.FootprintCause.ADMISSION_REFUSED
+            )
         plan = rules.poll_plan(
             closes=closes,
             resumes=resumes,
@@ -4252,6 +4426,7 @@ def run_once(
             dependents=dependents,
             held_issues=held_issues,
             holds_unread=holds_unread,
+            footprints=footprints,
         )
         # GH-899: the last word on a held child, whatever a gatherer said: no action on its issue.
         plan = replace(plan, actions=[a for a in plan.actions if a.issue not in stack_held])
@@ -4345,11 +4520,7 @@ def run_once(
         deferral_lines = [
             deferred_line(d) for d in other_deferred if d.kind not in ("orphan", "launch")
         ]
-        deferral_lines += [
-            f"agentic: poll: launch #{d.issue} waiting ({d.reason})"
-            for d in other_deferred
-            if d.kind == "launch"
-        ]
+        deferral_lines += [_launch_waiting_line(d) for d in other_deferred if d.kind == "launch"]
         deferral_lines += [held_line(d) for d in held_deferred]
         deferral_lines += starvation
         orphan_lines += [
@@ -4402,6 +4573,8 @@ def run_once(
     # A held round starts no child at all, and the reflect child is one.
     if not held and not dry_run:
         lines += reflect_lines(cfg, ports, launcher, argv0)
+    if round_footprints is not None and round_footprints.seen_keys is not None:
+        carry.prune(round_footprints.seen_keys)
     lines = [*swept, *hold_lines, *human_lines, *merge_lines, *lines, *deferral_lines]
     blocked = rules.queue_blocked_line(blocker_reports)
     if lines:
