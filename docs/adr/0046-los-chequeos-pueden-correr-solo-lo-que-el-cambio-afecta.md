@@ -181,3 +181,5 @@ sección sobre `affected_fallback`. El cuerpo del ADR no se edita.
   solo compara la plantilla `stack.yaml` con `EMPTY_DECLARATION`.
 - **Lo que no se mueve.** Ninguna señal, etiqueta, atributo de span, llave de documento ni
   prompt cambia, así que `prompts.fingerprint` no se mueve.
+
+Ver también la adenda de ADR-0045 del 2026-11-29 (GH-1241), que usa `affected_fallback` como una de las fuentes de caminos que anulan la confianza del aterrizaje.

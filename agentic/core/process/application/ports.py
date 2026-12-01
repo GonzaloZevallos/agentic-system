@@ -26,6 +26,7 @@ from ..domain.gh_calls import GH_CALL_KINDS, DrainedCalls, GhCaller, GhCallKind
 from ..domain.github_access import Turn as Turn
 from ..domain.github_access import WriteGate as WriteGate
 from ..domain.github_budget import Budget
+from ..domain.issue_cache import IssueCacheEntry
 from ..domain.landing import IssueRef
 from ..domain.merge_probe import MergeProbe
 from ..domain.notify import NotifiedRecord
@@ -696,6 +697,24 @@ class ProductStack(Protocol):
         (`core.knowledge`, GH-858, ADR-0103), as the commit `revision` declares it. Opt-in:
         `False` when the key is absent, the launch of today byte for byte. Raises `ValueError`
         when the key is there but not a boolean."""
+        ...
+
+    def hotspots(self, revision: str) -> tuple[str, ...]:
+        """The globs that group paths for the footprint comparison (`core.knowledge`, GH-1230),
+        as the commit `revision` declares them, in file order. Empty when the key is absent.
+        Nothing reads it yet. Raises `ValueError` when the key is there but broken."""
+        ...
+
+    def footprint_ignore(self, revision: str) -> tuple[str, ...]:
+        """The globs of the paths that never enter a task's footprint (`core.knowledge`,
+        GH-1230), as the commit `revision` declares them, in file order. Empty when the key is
+        absent. Nothing reads it yet. Raises `ValueError` when the key is there but broken."""
+        ...
+
+    def footprint_admission(self, revision: str) -> bool:
+        """The switch of footprint-aware admission (`core.knowledge`, GH-1230), as the commit
+        `revision` declares it: `True` when the key is absent, which holds only while nothing
+        reads it. Raises `ValueError` when the key is there but not a boolean."""
         ...
 
     def merge_disjoint(self, revision: str) -> bool:
@@ -1821,10 +1840,14 @@ class IssueComment:
 class QueueEntry:
     """One queued issue as the queue call returns it (GH-1212): its `number` and the
     `updated_at` stamp GitHub gave in that same call. `updated_at` is `""` when GitHub gave
-    none -- never `None` -- so a reader compares strings only."""
+    none -- never `None` -- so a reader compares strings only. `labels` (GH-1277) are the label
+    names of that same call, in GitHub's order: `None` when it did not say (the field absent,
+    of the wrong type, or an entry without a text name) and never `()` for that, so a reader
+    compares it only with `is None`; `()` is an issue GitHub said has no labels."""
 
     number: int
     updated_at: str
+    labels: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -2066,8 +2089,9 @@ class Tracker(Protocol):
 
     def queue_entries(self) -> list[QueueEntry]:
         """The same pool as `queue()`, from the same single call, each issue with the
-        `updatedAt` stamp that call returned (GH-1212): ascending by number, `updated_at`
-        `""` when GitHub gave none. `queue()` is these numbers."""
+        `updatedAt` stamp and label names that call returned (GH-1212, GH-1277): ascending by
+        number, `updated_at` `""` when GitHub gave none, `labels` `None` when it did not say.
+        `queue()` is these numbers."""
         ...
 
     def held_issues(self) -> frozenset[int]:
@@ -2831,6 +2855,16 @@ class Notified(Protocol):
     def save(self, record: NotifiedRecord) -> None: ...
 
 
+class IssueReadCache(Protocol):
+    """The poller's memory of issue reads, on disk (GH-1239). One writer: the poller."""
+
+    def load(self) -> dict[int, IssueCacheEntry]:
+        """The saved entries; empty when the file is missing, unreadable or of another version."""
+        ...
+
+    def save(self, entries: Mapping[int, IssueCacheEntry]) -> None: ...
+
+
 @dataclass(frozen=True)
 class ActivityPage:
     """What one Activity read returned: `rows` oldest first, ordered by `(instant, number)`,
@@ -3080,6 +3114,9 @@ class Ports:
     # all three, which is how every run goes until a later part wires them (dry-run, evaluation).
     notifier: Notifier | None = None
     notified: Notified | None = None
+    # The poller's issue-read cache (GH-1239). `None` reads every issue live, which no
+    # composition changes yet.
+    issue_cache: IssueReadCache | None = None
     activity: Activity | None = None
     # The digest hour and the kinds to mail, as configured (GH-1057). `None` with the notifier.
     notify_settings: NotifySettings | None = None

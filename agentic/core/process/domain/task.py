@@ -994,8 +994,10 @@ def add_stack_restacks(existing: list[StackRestack], new: list[StackRestack]) ->
 
 
 ReintegrationMode = Literal["mechanical", "session"]
+# `unknown` (GH-1248): the attempt could not tell what to do -- the probe was unread, or a git step
+# failed -- and the checkout was put back at the head. No reader matches on `cause`.
 ReintegrationCause = Literal[
-    "clean", "regenerated", "foreign_conflict", "generate_failed", "checks_red"
+    "clean", "regenerated", "foreign_conflict", "generate_failed", "checks_red", "unknown"
 ]
 
 

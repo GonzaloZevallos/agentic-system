@@ -119,7 +119,7 @@ from .ports import (
 )
 from .refusal_note import POLLER_NOTED, note_refusal, read_comments, said
 from .registration import REGISTER_WAIT_S, await_registration
-from .round_reads import RoundReads
+from .round_reads import LabelWrites, QueueLabels, RoundReads
 from .stack_facts import StackMemo, stack_facts
 
 # How the system's own auto-resume comment starts (issue #137): registered into
@@ -722,6 +722,8 @@ class MergeAssessment:
     conflict_source: ConflictSource | None = None
     # GH-885: `stacking.unfetchable_patch` of this assessment, `None` when it changes nothing.
     unfetchable: dict[str, object] | None = None
+    # The conflict git recorded applies to this exact (head, master) pair; never GitHub's reading.
+    recorded_conflict: bool = False
 
 
 @dataclass(frozen=True)
@@ -880,6 +882,7 @@ def assess_merge(
         unread,
         source if facts.conflicts else None,
         unfetchable=clock or None,
+        recorded_conflict=recorded,
     )
 
 
@@ -1070,12 +1073,15 @@ def _stamp(raw: TaskState) -> datetime | None:
 def _needs_human(ports: Ports, number: int, *, reads: RoundReads | None = None) -> bool:
     """Whether the issue carries `needs-human`: the one read of the issue per delivered task. An
     issue that cannot be read does not make its task a person's: the document says the rest.
-    `reads` (GH-1238) serves the round's snapshot, except a failed one: a cached failure reads as
-    "not a person's", which fails open, so that number is read live and the answer is not kept."""
+    `reads` (GH-1238, GH-1277) serves the round's labels (`RoundReads.labels`: the queue read's
+    when it said them and the round wrote none on the issue since, the round's snapshot
+    otherwise), except a failed read: a cached failure reads as "not a person's", which fails
+    open, so that number is read live and the answer is not kept. Without `reads` the issue is
+    read live. A label another process writes after the queue read is seen next round."""
     try:
         with ports.gh_calls.caller("needs_human"):
             if reads is not None and not reads.failed(number):
-                labels = reads.state(number).labels
+                labels = reads.labels(number)
             else:
                 labels = ports.tracker.issue_state(number).labels
     except (ValueError, OSError):
@@ -1660,6 +1666,7 @@ def gather_merges(
     eval_set_unread: rules.EvalSetUnread | None = None,
     reads: RoundReads | None = None,
     conflicts_memo: ConflictRound | None = None,
+    conflicting: set[int] | None = None,
 ) -> list[int]:
     """Every delivered, unclosed task `rules.auto_merge_decision` finds worth a merge
     child -- `merge` or `run_checks` -- and a line appended to `lines` for each one it
@@ -1693,7 +1700,9 @@ def gather_merges(
     called); it still decides and says its order lines. `memo` (GH-860) is the round's one
     `StackMemo`: the children of one parent share its reads. `skip` (GH-899) are the stacked
     children the round holds: they never enter the landing order, so none is assessed, noted,
-    ordered, charged a turn or made the head."""
+    ordered, charged a turn or made the head. `conflicting` (when given) collects the issues of
+    the assessed tasks whose recorded conflict applies to their current pair: the board's
+    Motivo, output only."""
     out = lines if lines is not None else []
     now = now or datetime.now(UTC)
     if current_master is None:
@@ -1759,6 +1768,8 @@ def gather_merges(
                     reruns,
                 )
             continue
+        if conflicting is not None and assessed.recorded_conflict:
+            conflicting.add(number)
         turn = landing_order.turn_of(number, round_.head)
         facts, decision, report, pull_request = (
             assessed.facts,
@@ -2729,15 +2740,23 @@ def _stacked_parent(
 _NO_RETAKES = retake_rules.Budget(0, None, None)
 
 
-def queue_documents(ports: Ports) -> dict[int, TaskState | None]:
-    """The document of every issue in the bandeja (`Tracker.queue`: open and labelled
-    `agentic`), in queue order, `None` for one with none yet. Loaded once per round and
-    shared by the launch pass (an issue with no document) and the orphan pass (one with a
-    pre-delivery document), so neither reads a file the other already did."""
-    return {
-        number: ports.documents.load(ports.inbox.task_id(number))
-        for number in ports.tracker.queue()
+def queue_snapshot(ports: Ports) -> tuple[dict[int, TaskState | None], QueueLabels]:
+    """The round's one read of the bandeja (`Tracker.queue_entries`: open and labelled
+    `agentic`, GH-1277): the document of every issue, in queue order, `None` for one with none
+    yet, and the labels that same read carried (`QueueLabels`, `None` for an issue GitHub did
+    not say them of). Loaded once per round and shared by the launch pass (an issue with no
+    document) and the orphan pass (one with a pre-delivery document), so neither reads a file
+    the other already did."""
+    entries = ports.tracker.queue_entries()
+    documents = {
+        entry.number: ports.documents.load(ports.inbox.task_id(entry.number)) for entry in entries
     }
+    return documents, QueueLabels(entries, ports.inbox.issue_of)
+
+
+def queue_documents(ports: Ports) -> dict[int, TaskState | None]:
+    """The documents of `queue_snapshot`, for the callers that need no labels."""
+    return queue_snapshot(ports)[0]
 
 
 def gather_launches(
@@ -3907,7 +3926,11 @@ def run_once(
     # read, so a dry round makes it too. GH-899: `queued_all` is the whole queue, for every consumer
     # but the two that start a child (`gather_launches`, `gather_orphans`), which get `queued`,
     # the same without the stacked children the round holds.
-    queued_all = queue_documents(ports)
+    queued_all, queue_labels = queue_snapshot(ports)
+    # GH-1277: from here on the round's tracker raises the generation of an issue before each
+    # label write it makes, so no read of the round serves a label the round may have changed;
+    # nothing built after this line receives the raw tracker.
+    ports = replace(ports, tracker=LabelWrites(ports.tracker, queue_labels))
     # GH-899: the round's one upstream read and one stacking memo, made here so the hold below
     # and the sections under the registry's lock share them; nothing is asked until one is called.
     upstream = functools.cache(ports.workspace.upstream)
@@ -4071,7 +4094,7 @@ def run_once(
         )
         # GH-1238: built here, after every tracker write of the round, and used by the three
         # gatherers below; it ends with the round.
-        reads = RoundReads(ports.tracker)
+        reads = RoundReads(ports.tracker, queue_labels)
         launches = gather_launches(
             cfg,
             ports,
@@ -4090,6 +4113,7 @@ def run_once(
         dependents = launch_order.dependents(launch_edges(open_refs, queued_all, queue_blockers))
         conflict_round = begin_round(conflict_carry, None) if conflict_carry is not None else None
         merges: list[int] = []
+        conflicting: set[int] = set()
         backed_off_merges: list[int] = []
         backoff_ends: dict[int, datetime] = {}
         merge_lines: list[str] = []
@@ -4119,6 +4143,7 @@ def run_once(
                 eval_set_unread=eval_set_unread_of(upstream(), eval_set),
                 reads=reads,
                 conflicts_memo=None if starts_nothing or dry_run else conflict_round,
+                conflicting=conflicting,
             )
         for number in reruns:
             blocker_reports.append(rules.BlockerReport())
@@ -4372,6 +4397,7 @@ def run_once(
             live_issues=_live_issues(ports, registry, plan.actions),
             blockers=blockers_by_issue,
             stack_pauses=_stack_pauses(stack_view),
+            conflicting=frozenset(conflicting),
         )
         if notify_carry is not None:
             notes += notify.poll_round(ports, now, notify_carry)

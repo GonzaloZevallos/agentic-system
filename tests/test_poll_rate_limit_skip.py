@@ -84,7 +84,11 @@ class SpyTracker(MemoryTracker):
 
     def queue(self):
         self.gh.call("queue")
-        return super().queue()
+        return [entry.number for entry in super().queue_entries()]
+
+    def queue_entries(self):
+        self.gh.call("queue")
+        return super().queue_entries()
 
 
 class Scenario:

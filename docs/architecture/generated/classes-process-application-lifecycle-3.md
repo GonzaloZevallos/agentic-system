@@ -24,6 +24,8 @@ classDiagram
     class resume__Resumption["Resumption"]
     class resume__Seed["Seed"]
     class resume__WaitingOnHuman["WaitingOnHuman"]
+    class round_reads__LabelWrites["LabelWrites"]
+    class round_reads__QueueLabels["QueueLabels"]
     class round_reads__RoundReads["RoundReads"]
     class schedule__FoldingDocuments["FoldingDocuments"]
     class split_sweep__RepointResult["RepointResult"]

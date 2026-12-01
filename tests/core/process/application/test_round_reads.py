@@ -4,12 +4,25 @@ from __future__ import annotations
 
 import functools
 from datetime import UTC, datetime
+from typing import get_protocol_members
 
 import pytest
 
 from agentic.core.process.application import poll
-from agentic.core.process.application.ports import IssueState, TrackerRateLimited, Upstream
-from agentic.core.process.application.round_reads import RoundReads
+from agentic.core.process.application.ports import (
+    IssueState,
+    QueueEntry,
+    Tracker,
+    TrackerRateLimited,
+    Upstream,
+)
+from agentic.core.process.application.round_reads import (
+    LABEL_WRITES,
+    NOT_LABELS,
+    LabelWrites,
+    QueueLabels,
+    RoundReads,
+)
 from agentic.core.process.application.stack_facts import StackMemo
 from agentic.core.process.domain import rules
 from agentic.shared.configuration import Configuration
@@ -344,3 +357,216 @@ def test_a_stack_parent_read_by_stack_hold_and_blocking_twenty_issues_is_read_tw
     _round(_cfg(tmp_path), ports, MemoryRunRegistry(), FakeLauncher(), stack_hold.NOW)
 
     assert ports.tracker.issue_state_calls[stack_hold.PARENT] == 2
+
+
+# --- GH-1277: the queue read's labels, and the writes that end them ---
+
+
+def _delivered_pair():
+    """Landing members 7 (stuck behind `needs-human`) and 5, both queued, no issue scripted."""
+    ports = merge_ports(5, 7)
+    for number, at in {7: "2026-11-10T08:00:00+00:00", 5: "2026-11-10T10:00:00+00:00"}.items():
+        ports.documents.record_closure(f"GH-{number}", {"landing_queued_at": at})
+    landing_stuck(ports, 7)
+    ports.tracker._queue = [5, 7]
+    return ports
+
+
+REAL_GATHER_LAUNCHES = poll.gather_launches
+BLOCKED = 9  # a launch candidate whose only blocker is the delivered task 7: `_blocked` reads 7
+
+
+def _world(
+    tmp_path,
+    monkeypatch,
+    *,
+    queue_7,
+    live_7,
+    labelled=True,
+    in_queue=True,
+    blocked=False,
+    write=None,
+):
+    """`poll.run_once` over two delivered tasks, 7 (landing behind its labels) and 5. `queue_7`
+    is what the queue read says of 7's labels, `live_7` what GitHub holds when it is read live;
+    `labelled` False gives every queued issue `None` labels (the round of today). `blocked`
+    adds issue 9, blocked by 7, so the launch pass caches `state(7)` first. `write`
+    (`"put"`, `"label"`, `"drop"` or `"unlabel"`) is a label write the round makes through
+    the ports `gather_launches` gets, after that pass and before the landing pass, with
+    GitHub changed to match."""
+    ports = _delivered_pair()
+    ports.tracker._queue = [5, *([7] if in_queue else []), *([BLOCKED] if blocked else [])]
+    ports.tracker.states[5] = IssueState("OPEN", "", (), None, ())
+    ports.tracker.states[7] = IssueState("OPEN", "", (), None, live_7)
+    if labelled:
+        ports.tracker.queue_labels = {5: ("agentic",), 7: queue_7, BLOCKED: ("agentic",)}
+    if blocked:
+        ports.tracker.states[BLOCKED] = IssueState("OPEN", "", (7,), None, ("agentic",))
+        _seed_body(ports, BLOCKED)
+    if write is not None:
+        real = REAL_GATHER_LAUNCHES
+
+        def launches(cfg, round_ports, *args, **kwargs):
+            found = real(cfg, round_ports, *args, **kwargs)
+            if write in ("put", "label"):
+                ports.tracker.states[7] = IssueState("OPEN", "", (), None, ("needs-human",))
+                if write == "put":
+                    round_ports.tracker.put_label("GH-7", "needs-human")
+                else:
+                    round_ports.tracker.label("GH-7", "needs-human")
+            else:
+                ports.tracker.states[7] = IssueState("OPEN", "", (), None, ())
+                if write == "drop":
+                    round_ports.tracker.drop_label("GH-7", "needs-human")
+                else:
+                    round_ports.tracker.unlabel("GH-7", "needs-human")
+            return found
+
+        monkeypatch.setattr(poll, "gather_launches", launches)
+    launcher = FakeLauncher()
+    lines = _round(_cfg(tmp_path), ports, MemoryRunRegistry(), launcher, NOW)
+    return lines, launcher.spawned, ports.tracker
+
+
+NEEDS_HUMAN = ("needs-human",)
+LANDS = "agentic: poll: land #7 -> pid 4242"  # 7 is the head and lands: nobody waits on a person
+
+
+def test_a_queued_delivered_task_with_needs_human_in_its_queue_labels_waits_with_no_issue_read(
+    tmp_path, monkeypatch
+):
+    lines, spawned, tracker = _world(
+        tmp_path, monkeypatch, queue_7=("agentic", "needs-human"), live_7=()
+    )
+
+    assert LANDS not in lines and spawned and "merge" in spawned[0]  # 7 waits, 5 merges
+    assert sum(tracker.issue_state_calls.values()) == 0  # and GitHub says () if it were read
+
+
+def test_labels_none_read_the_issue_live(tmp_path, monkeypatch):
+    lines, _, tracker = _world(tmp_path, monkeypatch, queue_7=None, live_7=NEEDS_HUMAN)
+
+    assert LANDS not in lines
+    assert tracker.issue_state_calls[7] == 1
+
+
+def test_a_number_outside_the_queue_reads_live(tmp_path, monkeypatch):
+    lines, _, tracker = _world(
+        tmp_path, monkeypatch, queue_7=None, live_7=NEEDS_HUMAN, in_queue=False
+    )
+
+    assert LANDS not in lines
+    assert tracker.issue_state_calls[7] == 1
+
+
+@pytest.mark.parametrize("write", ["put", "label", "drop", "unlabel"])
+def test_a_state_cached_by_blocked_then_a_label_write_makes_the_landing_read_the_issue_again(
+    tmp_path, monkeypatch, write
+):
+    """Task 9's `_blocked` caches `state(7)`; the round then adds (`put_label`, `label`) or
+    removes (`drop_label`, `unlabel`) `needs-human` on 7 through its own tracker. The landing
+    pass must see the new labels: one new live read, whichever of the four writes it was."""
+    put = write in ("put", "label")
+    lines, _, tracker = _world(
+        tmp_path,
+        monkeypatch,
+        queue_7=("agentic",) if put else ("agentic", "needs-human"),
+        live_7=() if put else NEEDS_HUMAN,
+        blocked=True,
+        write=write,
+    )
+
+    assert (LANDS not in lines) is put
+    assert tracker.issue_state_calls[7] == 2
+    assert tracker.labels == ([("GH-7", "needs-human")] if put else [])
+
+
+def test_the_generation_ends_a_cached_failure_too():
+    tracker = _Script({9: [ValueError("down"), OPEN]})
+    queue_labels = QueueLabels([QueueEntry(9, "", ("agentic",))], lambda task_id: 9)
+    reads = RoundReads(tracker, queue_labels)
+    with pytest.raises(ValueError):
+        reads.state(9)
+    assert reads.failed(9)
+
+    LabelWrites(tracker, queue_labels).unlabel("GH-9", "x")
+
+    assert not reads.failed(9)
+    assert reads.state(9) == OPEN and tracker.issue_state_calls[9] == 2
+    assert reads.labels(9) is None  # written on: the snapshot's (unknown), not the queue's
+
+
+def test_the_generation_rises_before_the_write_whatever_its_result():
+    class Failing(MemoryTracker):
+        def put_label(self, task_id, label):
+            raise OSError("gh down")
+
+    queue_labels = QueueLabels([QueueEntry(4, "", ("agentic",))], lambda task_id: 4)
+    with pytest.raises(OSError):
+        LabelWrites(Failing(), queue_labels).put_label("GH-4", "needs-human")
+    assert queue_labels.generation(4) == 1 and queue_labels.generation(5) == 0
+
+
+def test_every_tracker_member_is_a_label_write_or_not_a_label_and_nothing_else_is_forwarded():
+    members = get_protocol_members(Tracker)
+    assert members - LABEL_WRITES - NOT_LABELS == frozenset()
+    assert LABEL_WRITES <= members and NOT_LABELS <= members
+    assert not LABEL_WRITES & NOT_LABELS
+    writes = LabelWrites(MemoryTracker(), QueueLabels([], lambda task_id: None))
+    with pytest.raises(AttributeError):
+        writes.not_on_the_port  # noqa: B018
+    assert writes.queue() == []
+
+
+ROWS = {
+    # name: (queue labels of 7, GitHub's labels of 7 when read, round's write, issue 9 queued,
+    #        7 in the queue)
+    "known_with": (("agentic", "needs-human"), NEEDS_HUMAN, None, False, True),
+    "known_without": (("agentic",), (), None, False, True),
+    "unknown": (None, NEEDS_HUMAN, None, False, True),
+    "outside": (None, NEEDS_HUMAN, None, False, False),
+    "put_in_round": (("agentic",), (), "put", False, True),
+    "drop_in_round": (("agentic", "needs-human"), NEEDS_HUMAN, "drop", False, True),
+    "cached_then_put": (("agentic",), (), "put", True, True),
+    "cached_then_drop": (("agentic", "needs-human"), NEEDS_HUMAN, "drop", True, True),
+}
+
+
+# The rows where 7 carries `needs-human` when the landing pass asks, so it waits on a human.
+WAITING = {"known_with", "unknown", "outside", "put_in_round", "cached_then_put"}
+
+
+@pytest.mark.parametrize("row", sorted(ROWS))
+def test_run_once_lands_and_writes_the_same_with_the_queue_labels_and_with_none_of_them(
+    tmp_path, monkeypatch, row
+):
+    """Differential over `run_once`: each row runs with the queue's labels and with every queue
+    label `None` (every read live, as before GH-1277). The landing outcome (head, members, the
+    merge spawned) and every write (label, unlabel, comment) are the same; the live reads of the
+    two runs are asserted apart."""
+    queue_7, live_7, write, blocked, in_queue = ROWS[row]
+    runs = []
+    for labelled in (True, False):
+        runs.append(
+            _world(
+                tmp_path,
+                monkeypatch,
+                queue_7=queue_7,
+                live_7=live_7,
+                labelled=labelled,
+                in_queue=in_queue,
+                blocked=blocked,
+                write=write,
+            )
+        )
+    (lines, spawned, tracker), (live_lines, live_spawned, live_tracker) = runs
+
+    assert (lines, spawned) == (live_lines, live_spawned)
+    assert (tracker.labels, tracker.unlabeled, tracker.comments) == (
+        live_tracker.labels,
+        live_tracker.unlabeled,
+        live_tracker.comments,
+    )
+    assert (LANDS not in lines) is (row in WAITING)
+    # the live reads, apart: the queue's labels never read more than the round of today
+    assert sum(tracker.issue_state_calls.values()) <= sum(live_tracker.issue_state_calls.values())

@@ -19,27 +19,37 @@ Esta página muestra los módulos del grupo `reflection` de `application` y los 
 ```mermaid
 graph TD
     g_application__definition["definition (grupo)"]
+    g_application__landing["landing (grupo)"]
     g_application__lifecycle["lifecycle (grupo)"]
     g_application__support["support (grupo)"]
-    g_domain__landing["landing (grupo de domain)"]
     g_domain__machine["machine (grupo de domain)"]
+    g_domain__playbook["playbook (grupo de domain)"]
     g_domain__roles["roles (grupo de domain)"]
     g_domain__state["state (grupo de domain)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
+    m_application__reflect["application.reflect"]
+    m_application__reflect_run["application.reflect_run"]
     m_application__stack_review["application.stack_review"]
-    m_application__stacked_start["application.stacked_start"]
     m_application__stage0_escalation["application.stage0_escalation"]
     m_application__stage0_failure["application.stage0_failure"]
     m_application__stage0_prune["application.stage0_prune"]
+    m_application__reflect --> g_application__support
+    m_application__reflect --> g_domain__playbook
+    m_application__reflect --> g_domain__roles
+    m_application__reflect --> g_domain__state
+    m_application__reflect --> g_pkg__agentic__shared
+    m_application__reflect_run --> g_application__landing
+    m_application__reflect_run --> g_application__support
+    m_application__reflect_run --> g_domain__machine
+    m_application__reflect_run --> g_domain__playbook
+    m_application__reflect_run --> g_domain__state
+    m_application__reflect_run --> g_pkg__agentic__shared
+    m_application__reflect_run --> m_application__reflect
     m_application__stack_review --> g_application__definition
     m_application__stack_review --> g_application__support
     m_application__stack_review --> g_domain__roles
     m_application__stack_review --> g_domain__state
     m_application__stack_review --> g_pkg__agentic__shared
-    m_application__stacked_start --> g_application__support
-    m_application__stacked_start --> g_domain__landing
-    m_application__stacked_start --> g_domain__state
-    m_application__stacked_start --> g_pkg__agentic__shared
     m_application__stage0_escalation --> g_application__lifecycle
     m_application__stage0_escalation --> g_application__support
     m_application__stage0_escalation --> g_domain__machine

@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from ...application.ports import (
     BranchPullRequest,
@@ -1072,10 +1072,9 @@ class GhTracker:
             read_rate_limit_document(self._run, self.product_dir, calls=self._calls)
         )
 
-    def queue(self) -> list[int]:
-        return [entry.number for entry in self.queue_entries()]
-
-    def queue_entries(self) -> list[QueueEntry]:
+    def _queue_read(self, fields: str) -> list[dict[str, Any]]:
+        """The one listing of the queue (GH-1277): the filter, the state and the limit live
+        here only; `queue` and `queue_entries` differ in the `fields` they ask for."""
         raw = self._gh_read(
             "issue",
             "list",
@@ -1084,14 +1083,26 @@ class GhTracker:
             "--state",
             "open",
             "--json",
-            "number,updatedAt",
+            fields,
             "--limit",
             "500",
         )
+        return list(json.loads(raw))
+
+    def queue(self) -> list[int]:
+        return sorted(item["number"] for item in self._queue_read("number,updatedAt"))
+
+    def queue_entries(self) -> list[QueueEntry]:
         entries = []
-        for item in json.loads(raw):
+        for item in self._queue_read("number,updatedAt,labels"):
             stamp = item.get("updatedAt")
-            entries.append(QueueEntry(item["number"], stamp if isinstance(stamp, str) else ""))
+            entries.append(
+                QueueEntry(
+                    item["number"],
+                    stamp if isinstance(stamp, str) else "",
+                    _label_names(item.get("labels")),
+                )
+            )
         return sorted(entries, key=lambda entry: entry.number)
 
     def held_issues(self) -> frozenset[int]:

@@ -21,6 +21,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__StopFlag["StopFlag"]
     class ports__SystemRepo["SystemRepo"]
     class ports__TaskDocuments["TaskDocuments"]
     class ports__Tracker["Tracker"]
@@ -35,7 +36,6 @@ classDiagram
     class ports__Upstream["Upstream"]
     class ports__UpstreamMerge["UpstreamMerge"]
     class ports__Workspace["Workspace"]
-    class preflight__RunsOnItsOwnCheckout["RunsOnItsOwnCheckout"]
     ports__SystemRepo --> ports__Tracker
     ports__TrackerRateLimited --|> ports__TrackerCallFailed
     ports__TrackerTimedOut --|> ports__TrackerCallFailed
