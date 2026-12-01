@@ -9,14 +9,16 @@ other read goes live and is stored, an issue that is not OPEN dropping its entry
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
-from ..domain import issue_cache
+from ..domain import hold, issue_cache
 from ..domain.issue_cache import IssueCacheEntry
 from .issue_cache import state_of
-from .ports import IssueState, Tracker
+from .ports import IssueState, Ports, Tracker
+from .round_reads import RoundReads
 
 
 class CachedIssueStates:
@@ -66,3 +68,36 @@ class CachedIssueStates:
     def __getattr__(self, name: str) -> Any:
         """Every other `Tracker` method is the wrapped tracker's own."""
         return getattr(self._tracker, name)
+
+
+@dataclass(frozen=True)
+class ServedRound:
+    """What the round's first `_blocked` judgement reads through: the `ports` whose tracker is the
+    decorator, the `reads` over them, the `states` that know what was served and the round's
+    `held` issues. `rejudged` says whether a judgement must be made again from the live ports."""
+
+    ports: Ports
+    reads: RoundReads
+    states: CachedIssueStates
+    held: frozenset[int]
+
+    def rejudged(self, number: int, blockers: Iterable[int]) -> bool:
+        """True when `number` or one of its blockers was served from an entry and `number` is not
+        held: a held issue cannot launch, so only its weight and its hold line use the entry."""
+        served = self.states.served_numbers
+        return issue_cache.rejudge_due(
+            number in served or any(b in served for b in blockers), hold.held(number, self.held)
+        )
+
+
+def serve_round(
+    ports: Ports,
+    entries: Mapping[int, IssueCacheEntry],
+    stamps: Mapping[int, str],
+    now: datetime,
+    held: frozenset[int],
+) -> ServedRound:
+    """The decorator over `ports.tracker`, with the ports and the reader that carry it."""
+    states = CachedIssueStates(ports.tracker, entries, stamps, now)
+    served_ports = replace(ports, tracker=states)
+    return ServedRound(served_ports, RoundReads(served_ports.tracker), states, held)
