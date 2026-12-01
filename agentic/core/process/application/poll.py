@@ -76,6 +76,7 @@ from . import (
     board_sync,
     ci_ref_sweep,
     close_issues,
+    footprint_round,
     format_hold,
     landing_lane,
     landing_plan,
@@ -90,7 +91,6 @@ from . import (
     worktree_sweep,
 )
 from . import escalate as escalate_module
-from . import footprint_round
 from .checkouts import task_base
 from .conflict_record import (
     ConflictCarry,
@@ -3865,6 +3865,23 @@ def _refs_failure(refs_note: str | None) -> tuple[bool, bool]:
     return cut, not cut
 
 
+def _footprint_matters(
+    queued: Mapping[int, TaskState | None], open_refs: Sequence[IssueRef], refs_note: str | None
+) -> bool:
+    """Whether any candidate can have a footprint at all: its own document (a plan's
+    `required_paths`) or a path in its issue body. With no candidate that has one, every launch is
+    admitted whatever is in flight, so the round reads nothing (and fetches nothing). A body that
+    could not be read counts as one that may name paths."""
+    if refs_note:
+        return bool(queued)
+    if any(raw is not None for raw in queued.values()):
+        return True
+    return any(
+        footprint.issue_number(ref.url) in queued and footprint.parse_body(ref.body) is not None
+        for ref in open_refs
+    )
+
+
 def _read_footprints(
     ports: Ports,
     carry: footprint_round.FootprintCarry,
@@ -3957,9 +3974,7 @@ def _stack_parents(
     return parents
 
 
-def _footprint_notes(
-    round_footprints: footprint_round.RoundFootprints, refused: bool
-) -> list[str]:
+def _footprint_notes(round_footprints: footprint_round.RoundFootprints, refused: bool) -> list[str]:
     """The closed `agentic: poll:` lines of the round's footprint reads: what is unknown, and why
     admission is off (never when the switch is simply off). Words of `FootprintCause` only."""
     notes = round_footprints.notes
@@ -4199,11 +4214,13 @@ def run_once(
     carry = footprint_carry if footprint_carry is not None else footprint_round.FootprintCarry()
     round_footprints: footprint_round.RoundFootprints | None = None
     pauses: dict[int, Literal["human", "external"]] = {}
-    if not starts_nothing and queued:
-        round_footprints = _read_footprints(
-            ports, carry, upstream().sha, open_refs, refs_note, list(queued)
-        )
-        pauses = _pause_kinds(ports, round_footprints.in_flight)
+    if not starts_nothing and _footprint_matters(queued, open_refs, refs_note):
+        tip = upstream().sha
+        if tip is not None:  # without a tip the round's own upstream note says why
+            round_footprints = _read_footprints(
+                ports, carry, tip, open_refs, refs_note, list(queued)
+            )
+            pauses = _pause_kinds(ports, round_footprints.in_flight)
     with registry.exclusive():
         running = registry.live()
         # `rules.counts_against_cap` decides what takes a slot; the children that run no

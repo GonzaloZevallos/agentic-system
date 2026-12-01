@@ -4,16 +4,19 @@ real clock. `run_once` is synchronous: no graph, no role, nothing to await."""
 
 from __future__ import annotations
 
+import contextlib
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
 from agentic.core.process.adapters.github.tracker import pull_request_number
 from agentic.core.process.application import poll
+from agentic.core.process.application.footprint_round import FootprintCarry
 from agentic.core.process.application.ports import (
     IssueComment,
     IssueState,
     LaunchAttempt,
+    ListMayBeCut,
     LockRecord,
     RunRegistration,
     TrackerTimedOut,
@@ -22,6 +25,7 @@ from agentic.core.process.application.ports import (
 )
 from agentic.core.process.application.split import split
 from agentic.core.process.domain import rules
+from agentic.core.process.domain.docs import Docs
 from agentic.core.process.domain.landing import IssueRef
 from agentic.core.process.domain.roles import INTERVIEW_SOLUTION
 from agentic.core.process.domain.task import PullRequest
@@ -31,7 +35,9 @@ from tests.fakes import (
     FakeReaper,
     MemoryInbox,
     MemoryRunRegistry,
+    MemoryStack,
     MemoryTracker,
+    MemoryWorkspace,
     memory_ports,
     unstamped,
 )
@@ -2786,3 +2792,181 @@ def test_gather_launches_hands_back_the_blockers_it_read(tmp_path):
     seen: dict[int, tuple[int, ...]] = {}
     poll.gather_launches(_cfg(tmp_path), ports, MemoryRunRegistry(), blockers_of=seen)
     assert seen == {5: (), 8: (6,)}
+
+
+# --- GH-1291: footprint admission in the poller ---------------------------------------------
+
+_TIP = "f" * 40
+_HEAD = "c" * 40
+_ISSUES = "https://github.com/o/r/issues/"
+
+
+def _ref(number: int, body: str = "", *labels: str) -> IssueRef:
+    return IssueRef(f"{_ISSUES}{number}", "t", body, labels or None)
+
+
+class _Stack(MemoryStack):
+    """The memory stack with the footprint switch and an error, as a stack can declare them."""
+
+    def __init__(self, admission: bool = True, error: Exception | None = None, **kw) -> None:
+        super().__init__(**kw)
+        self.admission = admission
+        self.error = error
+
+    def footprint_admission(self, revision: str) -> bool:
+        if self.error is not None:
+            raise self.error
+        return self.admission
+
+
+class _Workspace(MemoryWorkspace):
+    """Counts the footprint reads and refuses one made while the registry's section is held."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.registry: _Registry | None = None
+        self.reads_under_lock = 0
+
+    def changed_paths(self, base: str, head: str) -> tuple[str, ...]:
+        if self.registry is not None and self.registry.inside:
+            self.reads_under_lock += 1
+        return super().changed_paths(base, head)
+
+
+class _Registry(MemoryRunRegistry):
+    def __init__(self, *args) -> None:
+        super().__init__(*args)
+        self.inside = False
+
+    @contextlib.contextmanager
+    def exclusive(self):
+        with super().exclusive():
+            self.inside = True
+            try:
+                yield
+            finally:
+                self.inside = False
+
+
+def _held_task(ports, number: int, status: str = "developing", **more) -> None:
+    ports.documents.save(
+        {
+            "id": f"GH-{number}",
+            "title": "t",
+            "description": "",
+            "status": status,
+            "subtasks": {"integration": {"reviewed_head": _HEAD}},
+            "required_paths": ["a/b.py"],
+            **more,
+        }
+    )
+
+
+def _world(candidates: dict[int, str], held: int | None = 4, **kw):
+    """A tracker queue of `candidates` (issue -> body), `held` a task in flight on `a/b.py`."""
+    workspace = _Workspace()
+    ports = memory_ports(workspace=workspace, stack=kw.pop("stack", _Stack()))
+    workspace.upstream_answer = Upstream("origin/master", _TIP, None)
+    workspace.diff_paths_by_head = {_HEAD: ("a/b.py",)}
+    ports.tracker._queue = list(candidates)
+    refs = [] if held is None else [_ref(held, "", *kw.pop("labels", ()))]
+    for number, body in candidates.items():
+        ports.tracker.states[number] = IssueState("OPEN", "", (), None)
+        _seed_body(ports, number, body)
+        refs.append(_ref(number, body))
+    ports.inbox.refs = refs
+    if held is not None:
+        _held_task(ports, held, **kw)
+    return ports, workspace
+
+
+def _go(tmp_path, ports, registry=None, **kw):
+    registry = registry if registry is not None else MemoryRunRegistry()
+    launcher = FakeLauncher()
+    lines = _round(_cfg(tmp_path), ports, registry, launcher, ESCALATED_AT, **kw)
+    return lines, launcher
+
+
+OVERLAP = "agentic: poll: launch #5 waiting (footprint_overlap #4)"
+
+
+def test_a_candidate_overlapping_a_task_in_flight_waits_with_the_exact_line_once(tmp_path):
+    ports, _ = _world({5: "`a/b.py`"})
+    lines, launcher = _go(tmp_path, ports)
+    assert lines.count(OVERLAP) == 1
+    assert launcher.spawned == []
+
+
+def test_a_disjoint_candidate_is_admitted_beside_the_task_in_flight(tmp_path):
+    ports, _ = _world({5: "`x/y.py`"})
+    lines, launcher = _go(tmp_path, ports)
+    assert not any("footprint" in line for line in lines)
+    assert len(launcher.spawned) == 1
+
+
+def test_a_candidate_with_an_unknown_footprint_is_admitted(tmp_path):
+    ports, _ = _world({5: "no paths here"})
+    lines, launcher = _go(tmp_path, ports)
+    assert not any("footprint" in line for line in lines)
+    assert len(launcher.spawned) == 1
+
+
+def test_a_cut_listing_says_footprints_unknown_and_the_round_goes_on(tmp_path):
+    ports, _ = _world({5: "`a/b.py`"})
+    ports.inbox.refs_error = ListMayBeCut("cut")
+    lines, launcher = _go(tmp_path, ports)
+    assert "agentic: poll: footprints unknown (refs_cut)" in lines
+    assert len(launcher.spawned) == 1  # a body that was not read gives an unknown footprint
+
+
+def test_an_unestablished_holder_blocks_the_fallback_and_a_needs_human_label_releases_it(tmp_path):
+    ports, _ = _world({5: "`a/b.py`"})
+    lines, launcher = _go(tmp_path, ports)
+    assert OVERLAP in lines and launcher.spawned == []
+    ports, _ = _world({5: "`a/b.py`"}, labels=("needs-human",))
+    lines, launcher = _go(tmp_path, ports)
+    assert OVERLAP not in lines and len(launcher.spawned) == 1
+
+
+def test_a_task_in_flight_waiting_on_a_human_releases_the_fallback(tmp_path):
+    ports, _ = _world({5: "`a/b.py`"}, status="waiting_on_human", pause_log=[])
+    lines, launcher = _go(tmp_path, ports)
+    assert OVERLAP not in lines
+    assert len(launcher.spawned) == 1
+
+
+def test_two_candidates_touching_only_the_docs_paths_are_both_launched(tmp_path):
+    stack = _Stack(docs=Docs("regen", ("docs/**",)))
+    ports, _ = _world({5: "`docs/a.md`", 6: "`docs/a.md`"}, held=None, stack=stack)
+    launcher = FakeLauncher()
+    lines = _round(
+        _cfg(tmp_path, max_concurrent_runs=2), ports, MemoryRunRegistry(), launcher, ESCALATED_AT
+    )
+    assert not any("footprint" in line for line in lines)
+    assert len(launcher.spawned) == 2
+
+
+def test_the_switch_off_gives_todays_plan_with_no_footprint_line_and_no_git_read(tmp_path):
+    ports, workspace = _world({5: "`a/b.py`"}, stack=_Stack(admission=False))
+    lines, launcher = _go(tmp_path, ports)
+    assert not any("footprint" in line for line in lines)
+    assert len(launcher.spawned) == 1
+    assert workspace.diff_reads == []
+
+
+def test_a_stack_that_cannot_be_read_says_footprints_off_and_the_round_completes(tmp_path):
+    ports, _ = _world({5: "`a/b.py`"}, stack=_Stack(error=ValueError("secret text")))
+    lines, launcher = _go(tmp_path, ports)
+    assert "agentic: poll: footprints off (stack_unreadable)" in lines
+    assert not any("secret text" in line for line in lines)
+    assert len(launcher.spawned) == 1
+
+
+def test_no_footprint_read_runs_while_the_registry_section_is_held(tmp_path):
+    ports, workspace = _world({5: "`a/b.py`"})
+    registry = _Registry()
+    workspace.registry = registry
+    carry = FootprintCarry()
+    _go(tmp_path, ports, registry, footprint_carry=carry)
+    assert workspace.diff_reads and workspace.reads_under_lock == 0
+    assert carry.memo == {(_TIP, _HEAD): ("a/b.py",)}
