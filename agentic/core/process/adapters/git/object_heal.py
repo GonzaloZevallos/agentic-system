@@ -17,7 +17,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, NoReturn
 
@@ -269,7 +269,13 @@ def _read_stamp(path: Path) -> datetime | None:
         data = json.loads(path.read_bytes().decode(errors="replace"))
     except (OSError, ValueError, RecursionError):
         return None
-    return parse_instant(data.get("at")) if isinstance(data, dict) else None
+    at = parse_instant(data.get("at")) if isinstance(data, dict) else None
+    if at is None:
+        return None
+    try:
+        return at.astimezone(UTC)
+    except (OverflowError, ValueError):
+        return None
 
 
 def pack_bytes(common: Path, now: datetime, window_s: float) -> int | None:
@@ -458,7 +464,7 @@ def _move_all(empties: list[Path], state_dir: Path, common: Path) -> tuple[int, 
                 raise CheckoutCorrupt(common, "", "move_failed") from None
             moved += 1
             if moved <= _LOGGED_MOVES:
-                sys.stderr.write(f"agentic: git: moved empty object {sha} to {dest}\n")
+                sys.stderr.write(f"agentic: git: moved empty object {sha}\n")
     finally:
         if moved:
             sys.stderr.write(f"agentic: git: moved {moved} empty objects in total\n")

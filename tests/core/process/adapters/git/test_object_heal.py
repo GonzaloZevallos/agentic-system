@@ -10,7 +10,7 @@ import signal
 import subprocess
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -154,7 +154,9 @@ def test_a_local_only_commit_with_an_emptied_blob_is_checkout_corrupt(repo, caps
     assert str(repo.quarantine) not in str(raised.value)
     assert not path.exists()
     assert len(_quarantined(repo, sha)) == 1
-    assert f"agentic: git: moved empty object {sha} to " in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert f"agentic: git: moved empty object {sha}\n" in err
+    assert str(repo.quarantine) not in err
 
 
 def _git_supports_refetch() -> bool:
@@ -714,6 +716,26 @@ def test_an_unreadable_stamp_counts_as_no_stamp(tmp_path, monkeypatch):
 
     assert raised.value.cause == "refetch_incomplete"
     assert len(popen.launched) == 2
+
+
+def test_a_stamp_in_another_offset_is_read_as_the_instant_it_names(tmp_path, monkeypatch):
+    product = _fake_checkout(tmp_path)
+    quarantine = tmp_path / "q"
+    popen = _Popen()
+    monkeypatch.setattr(object_heal, "popen", popen)
+    clock = _Clock()
+    with pytest.raises(CheckoutCorrupt):
+        _heal_fake(product, quarantine, _Git(), clock=clock)
+    young = (clock.now + timedelta(seconds=1)).astimezone(timezone(timedelta(hours=5)))
+    (_state(quarantine) / "refetch.json").write_text(json.dumps({"at": young.isoformat()}))
+    _another_empty(product)
+    clock.advance(10)
+
+    with pytest.raises(CheckoutCorrupt) as raised:
+        _heal_fake(product, quarantine, _Git(), clock=clock)
+
+    assert raised.value.cause == "refetch_deferred"
+    assert len(popen.launched) == 1
 
 
 def test_no_tracked_remote_is_refetch_unavailable_and_git_is_not_asked(tmp_path, monkeypatch):
