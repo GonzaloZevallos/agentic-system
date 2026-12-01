@@ -386,7 +386,8 @@ def _escalate(
     patch: dict[str, object] = dict(rules.escalation(cls, reason))
     if questions:
         patch["questions_for_human"] = list(questions)
-    escalate_document(context.task_id, patch, context.cfg, context.ports, context.log, current)
+    logged = rules.logged(patch, at=context.ports.now())
+    escalate_document(context.task_id, logged, context.cfg, context.ports, context.log, current)
     context.log(f"agentic: land: {context.task_id}: {context.step.kind}: escalated, {reason}")
 
 
@@ -398,9 +399,10 @@ def escalate_document(
     log: Callable[[str], None],
     current: TaskState | None = None,
 ) -> None:
-    """The one way an escalation `patch` reaches the document (GH-1296): stamped in the pause
-    log, saved, `needs-human` when it needs a person, and the escalation comment. Shared by the
-    landing's `_escalate` and by `land`'s objects guard, so no path writes either on its own.
+    """The one way an escalation `patch`, already stamped by `rules.logged`, reaches the
+    document (GH-1296): saved, `needs-human` when it needs a person, and the escalation comment.
+    Shared by the landing's `_escalate` and by `land`'s objects guard, so no path writes either
+    on its own.
     `current` is the document as the caller already read it; read here when it is not."""
     if current is None:
         loaded = ports.documents.load(task_id)
@@ -408,7 +410,7 @@ def escalate_document(
             log(f"agentic: land: {task_id}: escalate: no document")
             return
         current = state_from(loaded)
-    escalated = apply(current, state_from(rules.logged(dict(patch), at=ports.now())))
+    escalated = apply(current, state_from(dict(patch)))
     ports.documents.save(escalated)
     if rules.needs_a_human(escalated):
         ports.tracker.label(task_id, escalate.NEEDS_HUMAN)

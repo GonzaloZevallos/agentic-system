@@ -3856,3 +3856,14 @@ def early_sized(
         },
         cost,
     )
+
+
+def heal_arguments(product: Path) -> dict[str, Any]:
+    """What a real `GitWorkspace` needs to answer `heal_objects` (GH-1296: every checkout request
+    now asks it first): a quarantine beside the product, never inside it, ample fake space and a
+    floor. For a test that builds the real workspace and goes through `task_checkout`."""
+    return {
+        "quarantine": product.parent / f"{product.name}-quarantine",
+        "free_space": FakeFreeSpace(),
+        "floor_bytes": 1024,
+    }

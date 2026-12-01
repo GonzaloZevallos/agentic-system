@@ -114,7 +114,8 @@ def _objects_guard(
         failed = objects_failure(
             rules.task_branch(task_id), str(error.common_dir), error.fsck_tail, now
         )
-        landing_fix.escalate_document(task_id, failed.escalation_patch(), cfg, ports, log)
+        patch = rules.logged(failed.escalation_patch(), at=ports.now())
+        landing_fix.escalate_document(task_id, patch, cfg, ports, log)
         return LandResult("stopped", "objects unhealable: escalated")
     if report.outcome == "none":
         return None

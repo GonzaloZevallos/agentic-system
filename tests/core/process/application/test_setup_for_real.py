@@ -12,7 +12,7 @@ from agentic.core.knowledge.adapters.git import GitStack
 from agentic.core.process.adapters.git.workspace import GitWorkspace
 from agentic.core.process.application.checkouts import SetupFailed, subtask_checkout
 from agentic.shared.configuration import Configuration
-from tests.fakes import memory_ports, real_commands
+from tests.fakes import heal_arguments, memory_ports, real_commands
 
 STACK = "setup:\n  mark: touch prepared.txt\nchecks:\n  tests: pytest\n"
 STATE = {"id": "GH-37", "subtasks": {"api": {"id": "api"}, "domain": {"id": "domain"}}}
@@ -43,7 +43,7 @@ def real(product):
     cfg = Configuration(product_dir=product)
     ports = replace(
         memory_ports(),
-        workspace=GitWorkspace(product, cfg.git_identity),
+        workspace=GitWorkspace(product, cfg.git_identity, **heal_arguments(product)),
         stack=GitStack(product),
         commands=real_commands(),
     )

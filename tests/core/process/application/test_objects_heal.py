@@ -205,7 +205,11 @@ def test_escalate_document_saves_labels_and_comments_once(tmp_path):
     lines: list[str] = []
 
     landing_fix.escalate_document(
-        "GH-5", rules.escalation("failure", "boom"), _cfg(tmp_path), ports, lines.append
+        "GH-5",
+        rules.logged(rules.escalation("failure", "boom"), at=ports.now()),
+        _cfg(tmp_path),
+        ports,
+        lines.append,
     )
 
     doc = ports.documents.load("GH-5")
