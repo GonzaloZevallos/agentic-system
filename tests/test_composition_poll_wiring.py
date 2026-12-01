@@ -133,3 +133,18 @@ def test_the_watch_reads_the_documents_resources(cfg):
     reading = watch.reading()
     assert reading is not None and reading.resources["core"] == (0, 99.0)
     assert watch.take() is False
+
+
+def test_only_the_poller_wiring_carries_the_issue_read_cache(cfg):
+    """GH-1239: `default_ports`, `offline_ports` and `evaluation_ports` leave `issue_cache` unset;
+    `poll_wiring` sets it, and `issue_cache=` is assigned in one place under `agentic/`."""
+    default = composition.default_ports(cfg, NullStopFlag())
+    ports, _ = _wire(cfg, FakeRun())
+
+    assert default.issue_cache is None
+    assert composition.offline_ports(cfg).issue_cache is None
+    assert composition.evaluation_ports(default, default.inbox).issue_cache is None
+    assert ports.issue_cache is not None
+    root = Path(composition.__file__).parent
+    assigned = [p for p in root.rglob("*.py") if "issue_cache=" in p.read_text(encoding="utf-8")]
+    assert [p.name for p in assigned] == ["composition.py"]
