@@ -1931,3 +1931,5 @@ tasks:
     cost_usd: 0.0247
   GH-1300@review:
     cost_usd: 0.0341
+  GH-1220@review:
+    cost_usd: 0.0432
