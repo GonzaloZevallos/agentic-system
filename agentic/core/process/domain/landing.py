@@ -15,9 +15,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from difflib import SequenceMatcher
 from itertools import zip_longest
-from typing import Any, Literal, Protocol, get_args
+from typing import Any, Literal, NamedTuple, Protocol, get_args
 
-from . import ci, merge_ci, presubmit, pull_request, rules, stacking
+from . import ci, conflict_lane, merge_ci, presubmit, pull_request, rules, stacking
 from .adr_numbers import Ambiguous, Renaming
 from .docs import Docs, owned
 from .document import HUMAN
@@ -385,6 +385,11 @@ class LandingSpent:
     # GH-1249: a `regenerate_master` entry of the current head was closed without `resolved_at`: the
     # one attempt that head gets failed, whatever the upstream is now.
     regeneration_failed_on_head: bool = False
+    # GH-1304: the conflict lane's own session counters (`conflict_lane_sessions`): lane
+    # `sync_master` entries of the current upstream sha, and over the whole list. No other counter
+    # of the spent budgets counts a lane entry.
+    conflict_lane_sessions_on_sha: int = 0
+    conflict_lane_sessions: int = 0
 
     @property
     def unlandable(self) -> bool:
@@ -1790,6 +1795,8 @@ def entry_of(raw: Mapping[str, object]) -> LandingEntry:
         out["delivered"] = delivered
     if raw.get("before_pr") is True:
         out["before_pr"] = True
+    if conflict_lane.is_conflict_lane(raw):  # GH-1304: a rewrite never makes a lane entry a head's
+        out["conflict_lane"] = True
     if isinstance(passed := raw.get("checks_passed"), bool):
         out["checks_passed"] = passed
     if isinstance(work := raw.get("integration_work"), bool):
@@ -1969,6 +1976,34 @@ def live_entries(raw: Mapping[str, object]) -> list[Mapping[str, object]]:
     under the landing's own name. What came before a restoration is not among them. The
     readers of a terminal, idempotency or in-flight fact take their entries here."""
     return rules.live_landing(raw)
+
+
+class LaneSessions(NamedTuple):
+    """The lane's `sync_master` sessions: `on_sha` those of one upstream sha, `total` all."""
+
+    on_sha: int
+    total: int
+
+
+def conflict_lane_sessions(
+    entries: Iterable[Mapping[str, object]], upstream: str | None
+) -> LaneSessions:
+    """The conflict lane's sessions in `entries`, the document's whole raw `landing` list: only
+    the lane entries of step `sync_master` count, a `regenerate_master` never does. `total` is
+    over the whole list -- archived runs included, and a restoration never resets it. `on_sha`
+    is those whose `upstream` equals `upstream`, 0 when it is `None`, so with no upstream only
+    `total` caps the lane. The only counter of the lane's sessions."""
+    sessions = [
+        entry
+        for entry in entries
+        if conflict_lane.is_conflict_lane(entry) and entry.get("step") == "sync_master"
+    ]
+    on_sha = (
+        sum(1 for entry in sessions if entry.get(UPSTREAM_KEY) == upstream)
+        if upstream is not None
+        else 0
+    )
+    return LaneSessions(on_sha=on_sha, total=len(sessions))
 
 
 def diagnose_attempts(raw: Mapping[str, object]) -> list[LandingEntry]:
