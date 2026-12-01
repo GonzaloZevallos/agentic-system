@@ -14,4 +14,6 @@ classDiagram
     class stack__Disabled["Disabled"]
     class stack__KeyReference["KeyReference"]
     class stack__NotDeclared["NotDeclared"]
+    class stack__StackUnreadable["StackUnreadable"]
+    stack__NotDeclared --|> stack__StackUnreadable
 ```

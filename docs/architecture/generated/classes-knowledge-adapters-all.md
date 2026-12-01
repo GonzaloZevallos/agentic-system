@@ -7,6 +7,7 @@ classDiagram
     class filesystem__flags__FilesystemFlags["FilesystemFlags"]
     class filesystem__knowledge__FilesystemKnowledge["FilesystemKnowledge"]
     class git__spec_reader__GitSpecReader["GitSpecReader"]
+    class git__stack__Declared["Declared"]
     class git__stack__GitStack["GitStack"]
     class spec_validator__DomainSpecValidator["DomainSpecValidator"]
 ```
