@@ -1121,7 +1121,9 @@ def test_a_round_of_readable_bodies_charges_no_pr_ci_or_thread_read_to_other(tmp
     assert by_caller[("api_graphql", "pr_read")] >= DELIVERED
     assert any(kind in {"api_graphql", "api_rest"} for kind, who in by_caller if who == "pr_ci")
     assert any(who == "thread" for _kind, who in by_caller)
-    assert not any(who == "other" and kind in {"pr_view", "api_graphql", "api_rest"} for kind, who in by_caller)
+    assert not any(
+        who == "other" and kind in {"pr_view", "api_graphql", "api_rest"} for kind, who in by_caller
+    )
     assert ("issue_view", "launch_blockers") not in by_caller
 
 
