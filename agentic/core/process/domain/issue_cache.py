@@ -71,9 +71,7 @@ def entry_of(number: int, stamp: str, read: CachedRead, now: datetime) -> IssueC
     """The entry to keep for `read`; `None` for an empty stamp or a read that is not OPEN."""
     if not stamp or read.state != "OPEN":
         return None
-    return IssueCacheEntry(
-        number, stamp, read.blocked_by, read.labels, read.body_blocked_by, now
-    )
+    return IssueCacheEntry(number, stamp, read.blocked_by, read.labels, read.body_blocked_by, now)
 
 
 def pruned(

@@ -286,9 +286,10 @@ def test_a_payload_body_with_text_makes_no_issue_view_and_a_blank_one_keeps_the_
     assert not any(
         kind == "issue_view" and caller != "launch_blockers" for kind, caller in first.calls
     )
-    assert sorted(
-        int(argv[3]) for argv in script.argvs if argv[1:3] == ["issue", "view"]
-    ) == [20, 21]
+    assert sorted(int(argv[3]) for argv in script.argvs if argv[1:3] == ["issue", "view"]) == [
+        20,
+        21,
+    ]
 
 
 def texts(script: ScriptedGh, text: str, *numbers: int) -> None:
