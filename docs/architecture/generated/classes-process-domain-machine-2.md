@@ -42,12 +42,12 @@ classDiagram
     class github_budget__Start["Start"]
     class github_budget__Unmeasured["Unmeasured"]
     class github_budget__Wait["Wait"]
+    class issue_cache__CachedRead["CachedRead"]
+    class issue_cache__IssueCacheEntry["IssueCacheEntry"]
     class merge_probe__MergeProbe["MergeProbe"]
     class notify__DigestEvent["DigestEvent"]
     class notify__DigestKey["DigestKey"]
     class notify__EventKey["EventKey"]
-    class notify__Judged["Judged"]
-    class notify__NotifiedRecord["NotifiedRecord"]
     notify__DigestEvent --> notify__DigestKey
 ```
 

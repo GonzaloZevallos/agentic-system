@@ -23,4 +23,5 @@ classDiagram
     class filesystem__free_space__StatvfsFreeSpace["StatvfsFreeSpace"]
     class filesystem__heartbeats__FilesystemHeartbeats["FilesystemHeartbeats"]
     class filesystem__installed_products__SystemdUnitInstalledProducts["SystemdUnitInstalledProducts"]
+    class filesystem__issue_cache__FilesystemIssueReadCache["FilesystemIssueReadCache"]
 ```

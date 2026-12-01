@@ -26,6 +26,7 @@ from ..domain.gh_calls import GH_CALL_KINDS, DrainedCalls, GhCaller, GhCallKind
 from ..domain.github_access import Turn as Turn
 from ..domain.github_access import WriteGate as WriteGate
 from ..domain.github_budget import Budget
+from ..domain.issue_cache import IssueCacheEntry
 from ..domain.landing import IssueRef
 from ..domain.merge_probe import MergeProbe
 from ..domain.notify import NotifiedRecord
@@ -2849,6 +2850,16 @@ class Notified(Protocol):
     def save(self, record: NotifiedRecord) -> None: ...
 
 
+class IssueReadCache(Protocol):
+    """The poller's memory of issue reads, on disk (GH-1239). One writer: the poller."""
+
+    def load(self) -> dict[int, IssueCacheEntry]:
+        """The saved entries; empty when the file is missing, unreadable or of another version."""
+        ...
+
+    def save(self, entries: Mapping[int, IssueCacheEntry]) -> None: ...
+
+
 @dataclass(frozen=True)
 class ActivityPage:
     """What one Activity read returned: `rows` oldest first, ordered by `(instant, number)`,
@@ -3098,6 +3109,9 @@ class Ports:
     # all three, which is how every run goes until a later part wires them (dry-run, evaluation).
     notifier: Notifier | None = None
     notified: Notified | None = None
+    # The poller's issue-read cache (GH-1239). `None` reads every issue live, which no
+    # composition changes yet.
+    issue_cache: IssueReadCache | None = None
     activity: Activity | None = None
     # The digest hour and the kinds to mail, as configured (GH-1057). `None` with the notifier.
     notify_settings: NotifySettings | None = None

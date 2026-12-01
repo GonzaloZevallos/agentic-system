@@ -303,6 +303,11 @@ UNCOVERED: dict[str, Uncovered] = {
         _INLINE_UNIMPLEMENTED,
     ),
     "Activity": Uncovered((_NOTIFIER_STAND_IN,), _INLINE_UNIMPLEMENTED),
+    "IssueReadCache": Uncovered(
+        (("agentic/core/process/adapters/filesystem/issue_cache.py", "FilesystemIssueReadCache"),),
+        "nothing reads the port yet (GH-1239 part 3 wires it): the only implementation is the "
+        "filesystem adapter, whose member names are checked",
+    ),
 }
 
 

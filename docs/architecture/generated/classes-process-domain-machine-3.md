@@ -34,6 +34,8 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
+    class notify__Judged["Judged"]
+    class notify__NotifiedRecord["NotifiedRecord"]
     class notify__NotifyKinds["NotifyKinds"]
     class notify__PartFact["PartFact"]
     class notify__ReleaseEvent["ReleaseEvent"]
@@ -46,8 +48,6 @@ classDiagram
     class notify_message__WindowedSection["WindowedSection"]
     class output_repair__RepairContext["RepairContext"]
     class rate_limit_wait__RateLimitReading["RateLimitReading"]
-    class reaping__ParsedMark["ParsedMark"]
-    class reaping__ReapScope["ReapScope"]
     notify_message__DigestView --> notify_message__WindowedSection
 ```
 
