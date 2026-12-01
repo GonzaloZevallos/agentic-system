@@ -21,6 +21,14 @@ Esta página muestra las clases públicas de los módulos del grupo `definition`
 
 ```mermaid
 classDiagram
+    class footprint_round__FootprintCarry["FootprintCarry"]
+    class footprint_round__FootprintCause["FootprintCause"]
+    class footprint_round__FootprintDocuments["FootprintDocuments"]
+    class footprint_round__FootprintStack["FootprintStack"]
+    class footprint_round__FootprintWorkspace["FootprintWorkspace"]
+    class footprint_round__RoundFootprints["RoundFootprints"]
+    class footprint_round__StackKeys["StackKeys"]
+    class footprint_round__TaskPaths["TaskPaths"]
     class interview__Transcript["Transcript"]
     class interview_drawing__Collector["Collector"]
     class qa_performance__Row["Row"]
