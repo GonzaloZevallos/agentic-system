@@ -56,6 +56,7 @@ from .core.process.adapters.filesystem.file_inbox import FileInbox, frozen_input
 from .core.process.adapters.filesystem.free_space import StatvfsFreeSpace
 from .core.process.adapters.filesystem.heartbeats import FilesystemHeartbeats
 from .core.process.adapters.filesystem.installed_products import SystemdUnitInstalledProducts
+from .core.process.adapters.filesystem.issue_cache import FilesystemIssueReadCache
 from .core.process.adapters.filesystem.notified import FilesystemNotified
 from .core.process.adapters.filesystem.perf_lock import FilesystemPerfLock
 from .core.process.adapters.filesystem.scratch import FilesystemScratch
@@ -115,6 +116,7 @@ from .core.process.application.ports import (
     Notifier,
     NotifySettings,
     Ports,
+    ProductStack,
     RateLimitWatch,
     Stage0Store,
     Stage0Users,
@@ -138,6 +140,7 @@ from .core.process.domain.check_schedule import Limits
 from .core.process.domain.ci import CiReport, CiUnreadable
 from .core.process.domain.gh_calls import GH_CALL_KINDS, DrainedCalls, GhCaller, GhCallKind
 from .core.process.domain.github_access import GithubAccess
+from .core.process.domain.issue_cache import IssueCacheEntry
 from .core.process.domain.poller_units import unit_dir
 from .core.process.domain.presubmit import ApiBreakLine
 from .core.process.domain.stage0_rotation import Unreadable
@@ -325,8 +328,35 @@ def poll_wiring(
     latch = RateLimitLatch()
     calls = process_call_log()
     ports = default_ports(cfg, stop_flag, calls=calls, latch=latch, run=run)
+    # GH-1239: the issue-read cache is the poller's alone; no other wiring sets it.
+    ports = replace(ports, issue_cache=_ProductIssueCache(cfg, ports.stack))
     reader = GhTracker(cfg.product_dir, latch=latch, calls=calls, run=run)
     return ports, GhRateLimitWatch(latch, reader)
+
+
+class _ProductIssueCache:
+    """The poller's `IssueReadCache`, at `<registry parent>/issue-cache/<product>.v1.json`. The
+    product's name is read from the repository at the first use, in the round, not when the ports
+    are wired: a checkout with no stack declaration yet must not fail at wiring."""
+
+    def __init__(self, cfg: Configuration, stack: ProductStack) -> None:
+        self._cfg = cfg
+        self._stack = stack
+        self._cache: FilesystemIssueReadCache | None = None
+
+    def _store(self) -> FilesystemIssueReadCache:
+        if self._cache is None:
+            name = f"{_file_name(self._stack.product())}.v1.json"
+            self._cache = FilesystemIssueReadCache(
+                self._cfg.run_registry_dir.parent / "issue-cache" / name
+            )
+        return self._cache
+
+    def load(self) -> dict[int, IssueCacheEntry]:
+        return self._store().load()
+
+    def save(self, entries: Mapping[int, IssueCacheEntry]) -> None:
+        self._store().save(entries)
 
 
 def label_timeline(cfg: Configuration) -> LabelTimeline:
