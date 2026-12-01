@@ -19,6 +19,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from agentic import composition
+from agentic.core.knowledge.domain.stack import NotDeclared, StackUnreadable
 from agentic.core.process.adapters.filesystem.free_space import StatvfsFreeSpace
 from agentic.core.process.adapters.filesystem.write_gate import WRITE_TURN_FILE
 from agentic.core.process.adapters.git import GitWorkspace
@@ -938,3 +939,24 @@ def test_the_stack_of_the_ports_warns_on_stderr_with_the_running_stage0(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err.endswith(f"ignoring unknown key(s) zz_future (stage0 {sha[:8]})\n")
+
+
+@pytest.mark.parametrize(
+    ("error", "cause"),
+    [
+        (StackUnreadable("no commit"), "unreadable"),
+        (NotDeclared("no stack"), "unreadable"),
+        (ValueError("not a stack"), "invalid"),
+        (KeyError("k"), "other"),
+        (RuntimeError("boom"), "other"),
+        (KeyboardInterrupt(), "other"),
+    ],
+    ids=["unreadable", "not-declared", "value-error", "key-error", "runtime", "base-exception"],
+)
+def test_the_stack_read_cause_follows_the_exception_type(error: BaseException, cause: str) -> None:
+    assert composition.stack_read_cause(error) == cause
+
+
+def test_the_stack_read_cause_ignores_the_message() -> None:
+    assert composition.stack_read_cause(RuntimeError("stack unreadable, not valid YAML")) == "other"
+    assert composition.stack_read_cause(ValueError("no commit 'abc'")) == "invalid"

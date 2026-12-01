@@ -33,6 +33,7 @@ from .core.knowledge.adapters.filesystem import FilesystemFlags, FilesystemKnowl
 from .core.knowledge.adapters.git import GitStack
 from .core.knowledge.adapters.git.spec_reader import GitSpecReader
 from .core.knowledge.adapters.spec_validator import DomainSpecValidator
+from .core.knowledge.domain.stack import StackUnreadable
 from .core.measurement.adapters.filesystem.read_cache import FilesystemReadCache
 from .core.measurement.adapters.github.issue_listing import GhIssueListing
 from .core.measurement.adapters.langfuse.scores import LangfuseScores
@@ -141,7 +142,7 @@ from .core.process.domain.gh_calls import GH_CALL_KINDS, DrainedCalls, GhCaller,
 from .core.process.domain.github_access import GithubAccess
 from .core.process.domain.poller_units import unit_dir
 from .core.process.domain.presubmit import ApiBreakLine
-from .core.process.domain.stage0_rotation import Unreadable
+from .core.process.domain.stage0_rotation import StackReadCause, Unreadable
 from .shared import stage0
 from .shared.configuration import (
     STATE_FILE,
@@ -358,6 +359,8 @@ def stage0_master_window(
     stack_ci: Callable[[str], tuple[str, ...]],
     access: GithubAccess,
     calls: GhCallLog,
+    warn: Callable[[str], None] = lambda _line: None,
+    classify: Callable[[BaseException], StackReadCause] = lambda _error: "other",
 ) -> GitMasterWindow:
     """The stage0 rotation's view of master (GH-632, part 2c): a mirror under `root` of
     `remote_url`, each commit's CI read by sha through `gh` run in `product_dir`. Nothing calls it
@@ -373,7 +376,20 @@ def stage0_master_window(
         remote_url,
         ci=GhCommitCi(GhTracker(product_dir, access=access, calls=calls)),
         stack_ci=stack_ci,
+        warn=warn,
+        classify=classify,
     )
+
+
+def stack_read_cause(error: BaseException) -> StackReadCause:
+    """Why a commit's stack read failed, from the exception's type alone, never its message:
+    `StackUnreadable` (and so `NotDeclared`) is `unreadable`, any other `ValueError` is
+    `invalid`, anything else is `other`. Here, not in Process, which does not import Knowledge."""
+    if isinstance(error, StackUnreadable):
+        return "unreadable"
+    if isinstance(error, ValueError):
+        return "invalid"
+    return "other"
 
 
 _GITHUB_URL = re.compile(r"(https://github\.com/|git@github\.com:)[\w.-]+/[\w.-]+?(\.git)?")
@@ -466,10 +482,13 @@ def stage0_rotation(
     cfg = Configuration.from_sources({"product_dir": str(stage0.CHECKOUT)}, environ)
     root = root.resolve()
     store = FilesystemStage0Store(root)
-    stack = GitStack(root / MIRROR, stack_warn())
+    warn = stack_warn()
+    stack = GitStack(root / MIRROR, warn)
     access = write_access(cfg, None, NullStopFlag())
     calls = process_call_log()
-    window = stage0_master_window(root, origin, stage0.CHECKOUT, stack.ci, access, calls)
+    window = stage0_master_window(
+        root, origin, stage0.CHECKOUT, stack.ci, access, calls, warn, stack_read_cause
+    )
     scratch = FilesystemScratch(cfg.scratch_dir, "stage0", stage0.CHECKOUT)
     candidate = ShellStage0Candidate(root, scratch, installed, origin, out=print)
     repo = system_repo(access, calls)
