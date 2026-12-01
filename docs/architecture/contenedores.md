@@ -122,7 +122,7 @@ corridas vivas de este producto (`registry.live()` fresco) y la tarea de toda ac
 cierres incluidos. Una ronda retenida con carry dice una sola vez por proceso
 `agentic: poll: worktrees: not swept while held`.
 
-La admisión por huella (GH-1291, ADR-0114) corre dentro de la misma ronda, en dos tiempos. Antes
+La admisión por huella (GH-1291, ADR-0115) corre dentro de la misma ronda, en dos tiempos. Antes
 de `registry.exclusive()`, `poll.run_once` llama a `footprint_round.read_round` (vía
 `poll._read_footprints`): las lecturas de git (`changed_paths`) y de documentos van todas antes
 del candado, solo en una ronda que puede lanzar y solo si algún candidato puede tener huella
