@@ -2026,6 +2026,9 @@ class LandingEntry(TypedDict, total=False):
     api_break_decided: str
     rejected: str
     reasks: int
+    # GH-1304: True on an entry a conflict lane wrote (`conflict_lane.conflict_lane_entry`, the
+    # only writer; `conflict_lane.is_conflict_lane`, the only reader). Absent on a head's entry.
+    conflict_lane: bool
 
 
 class OutOfBoundsLine(TypedDict):
