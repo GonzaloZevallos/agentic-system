@@ -34,6 +34,8 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
+    class notify__DigestKey["DigestKey"]
+    class notify__EventKey["EventKey"]
     class notify__Judged["Judged"]
     class notify__NotifiedRecord["NotifiedRecord"]
     class notify__NotifyKinds["NotifyKinds"]
@@ -47,12 +49,12 @@ classDiagram
     class notify_message__Message["Message"]
     class notify_message__WindowedSection["WindowedSection"]
     class output_repair__RepairContext["RepairContext"]
-    class rate_limit_wait__RateLimitReading["RateLimitReading"]
+    notify__ReleaseEvent --> notify__EventKey
+    notify__WaitingEvent --> notify__EventKey
     notify_message__DigestView --> notify_message__WindowedSection
 ```
 
 ## Relaciones con otras páginas
 
 - [domain: machine (parte 2)](classes-process-domain-machine-2.md)
-  - `notify.ReleaseEvent` se asocia con `notify.EventKey`
-  - `notify.WaitingEvent` se asocia con `notify.EventKey`
+  - `notify.DigestEvent` se asocia con `notify.DigestKey`

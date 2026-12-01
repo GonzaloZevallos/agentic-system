@@ -1042,6 +1042,8 @@ class MemoryWorkspace:
         # `None`, unread -- and each ask, in order. (`conflicts` is the merge-refusal set.)
         self.conflict_answers: dict[tuple[str, str], bool | None] = {}
         self.conflict_probes: list[tuple[str, str]] = []
+        # GH-1229: the conflicting paths the probe of a pair reads, when it conflicts.
+        self.conflict_probe_paths: dict[tuple[str, str], tuple[str, ...]] = {}
         # GH-334: `merge_base`'s answer per `(left, right)` -- an unscripted pair answers
         # `MERGE_BASE` -- and each ask; `merge_base_error` makes it raise `GitError`.
         self.merge_bases: dict[tuple[str, str], str] = {}
@@ -1782,7 +1784,9 @@ class MemoryWorkspace:
     def merge_conflicts(self, head: str, master: str) -> MergeProbe | None:
         self.conflict_probes.append((head, master))
         answer = self.conflict_answers.get((head, master))
-        return None if answer is None else MergeProbe(answer, None)
+        if answer is None:
+            return None
+        return MergeProbe(answer, self.conflict_probe_paths.get((head, master)))
 
     def upstream(self) -> Upstream:
         self.upstream_calls += 1

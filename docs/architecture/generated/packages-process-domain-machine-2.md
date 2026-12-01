@@ -14,9 +14,11 @@ Esta página muestra los módulos del grupo `machine` de `domain` y los imports 
 ```mermaid
 graph TD
     g_domain__checks["checks (grupo)"]
+    g_domain__landing["landing (grupo)"]
     g_domain__machine__1["machine parte 1 (grupo)"]
     g_domain__roles["roles (grupo)"]
     g_domain__state["state (grupo)"]
+    m_domain__output_repair["domain.output_repair"]
     m_domain__poller_units["domain.poller_units"]
     m_domain__rate_limit["domain.rate_limit"]
     m_domain__rate_limit_wait["domain.rate_limit_wait"]
@@ -30,6 +32,9 @@ graph TD
     m_domain__stage0_window["domain.stage0_window"]
     m_domain__stall["domain.stall"]
     m_domain__terminal_states["domain.terminal_states"]
+    m_domain__output_repair --> g_domain__landing
+    m_domain__output_repair --> g_domain__state
+    m_domain__output_repair --> m_domain__refusal
     m_domain__poller_units --> m_domain__stage0_rotation
     m_domain__rate_limit --> g_domain__machine__1
     m_domain__rate_limit --> g_domain__state
