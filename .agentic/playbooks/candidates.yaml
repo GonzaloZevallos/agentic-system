@@ -2891,3 +2891,13 @@ candidates:
   sources:
   - finding
   added_at: '2026-12-01T00:25:03.345+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: When you rewrite or reparametrize a test, diff its cases against the brief's named variants and keep each one; a dropped row such as label next to put and drop leaves that write path unasserted.
+  confidence: medium
+  seen_in:
+  - GH-1277
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-01T00:41:28.536+00:00'
