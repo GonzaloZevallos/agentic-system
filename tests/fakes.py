@@ -108,6 +108,7 @@ from agentic.core.process.domain.ci import (
 from agentic.core.process.domain.design import Design, NotReady, PrototypeListing
 from agentic.core.process.domain.docs import Ancestry, Docs
 from agentic.core.process.domain.exempt_queue import ExemptAttempt, ExemptCandidate, ExemptWait
+from agentic.core.process.domain.git_objects import HealReport
 from agentic.core.process.domain.landing import IssueRef
 from agentic.core.process.domain.merge_probe import MergeProbe
 from agentic.core.process.domain.notify import NotifiedRecord
@@ -1845,6 +1846,9 @@ class MemoryWorkspace:
     def upstream(self) -> Upstream:
         self.upstream_calls += 1
         return self.upstream_answer
+
+    def heal_objects(self) -> HealReport:
+        return HealReport("none", 0, "")
 
     def fast_forward_view(self, sha: str) -> FastForwardView:
         self.fast_forward_asks.append(sha)

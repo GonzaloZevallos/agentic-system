@@ -100,6 +100,7 @@ from .core.process.application.notify import NotifyCarry
 from .core.process.application.ports import (
     GhCallLog,
     Heartbeats,
+    IssueComment,
     LabelTimeline,
     Launcher,
     LockHeld,
@@ -175,6 +176,7 @@ from .core.process.domain.task import (
     TrackerFailureRecord,
 )
 from .core.process.domain.terminal_states import TerminalMemo
+from .core.process.domain.thread_memo import ThreadMemo
 from .core.process.domain.tracker_refs import issue_number
 from .shared import stage0 as stage0_paths
 from .shared.configuration import (
@@ -1850,6 +1852,7 @@ async def _poll(
         footprint_carry = FootprintCarry()  # GH-1291: the footprint diffs, per process
         notify_carry = NotifyCarry()  # GH-1205: what the notifier said and read, per process
         terminal_memo = TerminalMemo()  # GH-992: determinate blocker closures, per process
+        thread_memo: ThreadMemo[IssueComment] = ThreadMemo()  # GH-1212: ready-task threads
         conflict_carry = ConflictCarry()  # GH-1229: the merge-tree probes of each pair, per process
         release_carry = FormatReleaseCarry()  # GH-1020: what was said and spent, per process
         rate_limited_until: datetime | None = None  # GH-1214: skip rounds until this instant
@@ -1896,6 +1899,7 @@ async def _poll(
                             notify_carry=notify_carry,
                             format_release_carry=release_carry,
                             terminal_memo=terminal_memo,
+                            thread_memo=thread_memo,
                             conflict_carry=conflict_carry,
                         ):
                             print(line, flush=True)

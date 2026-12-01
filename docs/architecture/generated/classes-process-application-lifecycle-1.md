@@ -10,6 +10,7 @@ Esta página muestra las clases públicas de los módulos del grupo `lifecycle` 
   - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - [application: reflection](classes-process-application-reflection.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
+  - [application: support (parte 10)](classes-process-application-support-10.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
   - [application: support (parte 3)](classes-process-application-support-3.md)
   - [application: support (parte 4)](classes-process-application-support-4.md)
@@ -32,9 +33,10 @@ classDiagram
     class notify__NotifyCarry["NotifyCarry"]
     class plan_carve_out__Judged["Judged"]
     class plan_carve_out__PlanSteps["PlanSteps"]
+    class poll__Abandoned["Abandoned"]
 ```
 
 ## Relaciones con otras páginas
 
-- [application: support (parte 9)](classes-process-application-support-9.md)
+- [application: support (parte 10)](classes-process-application-support-10.md)
   - `plan_carve_out.Judged` se asocia con `run_role.Output`
