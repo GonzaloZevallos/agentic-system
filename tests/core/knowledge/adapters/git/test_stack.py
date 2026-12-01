@@ -800,6 +800,19 @@ def test_the_classification_check_rejects_what_is_unclassified():
     ]
 
 
+def test_the_classification_check_rejects_a_new_key_whose_accessor_does_not_exist():
+    """The case the identity map exists for: a key added to the stack with no accessor of that
+    name on `GitStack` is read by nobody."""
+    problems = classification_violations(
+        (*stack.KEYS, "zz_new_key"),
+        public_methods(),
+        FAILS_CLOSED,
+        READS_KNOWN,
+        {**READER_OF, "zz_new_key": "zz_new_key"},
+    )
+    assert problems == ["the key zz_new_key is read by zz_new_key, which is not a public method"]
+
+
 # --- This repository's own stack ---
 
 
