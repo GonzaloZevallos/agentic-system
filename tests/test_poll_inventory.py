@@ -82,7 +82,7 @@ INVENTORY: list[tuple[str, str, str]] = [
     (
         "_poll.footprint_carry",
         "harmless_loss",
-        "the memo of footprint diffs per (tip, head): losing it repeats up to 40 local git reads a round",
+        "the memo of footprint diffs per (tip, head): losing it repeats up to 40 local git reads",
     ),
     (
         "_poll.budget_step",
