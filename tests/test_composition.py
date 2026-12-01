@@ -881,3 +881,60 @@ def test_the_activity_read_is_wired_with_the_notifier_and_offline_ports_drop_it(
     offline = composition.offline_ports(cfg)
     assert offline.activity is None and offline.notifier is None and offline.notified is None
     assert offline.origin is None and offline.notify_settings is None
+
+
+def a_commit(repo: Path) -> str:
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "x",
+        ],
+        cwd=repo,
+        check=True,
+    )
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def test_the_stage0_sha_is_the_first_eight_characters_of_its_head(tmp_path, monkeypatch):
+    system = a_repository(tmp_path / "system")
+    sha = a_commit(system)
+    monkeypatch.setattr(composition.stage0, "CHECKOUT", system)
+    assert composition.stage0_sha8() == sha[:8]
+
+
+def test_a_stage0_that_git_cannot_read_is_unknown(tmp_path, monkeypatch):
+    monkeypatch.setattr(composition.stage0, "CHECKOUT", a_repository(tmp_path / "no_commits"))
+    assert composition.stage0_sha8() == "unknown"
+    monkeypatch.setattr(composition.stage0, "CHECKOUT", tmp_path / "missing")
+    assert composition.stage0_sha8() == "unknown"
+
+
+def test_the_stack_of_the_ports_warns_on_stderr_with_the_running_stage0(
+    tmp_path, monkeypatch, capsys
+):
+    system = a_repository(tmp_path / "system")
+    sha = a_commit(system)
+    monkeypatch.setattr(composition.stage0, "CHECKOUT", system)
+    monkeypatch.setattr(preflight, "CHECKOUT", system)
+    product = a_repository(tmp_path / "product")
+    (product / ".agentic").mkdir()
+    (product / ".agentic/stack.yaml").write_text("checks:\n  tests: pytest\nzz_future: 1\n")
+    subprocess.run(["git", "add", "-A"], cwd=product, check=True)
+    a_commit(product)
+
+    ports = composition.default_ports(Configuration(product_dir=product))
+    assert ports.stack.checks("HEAD") == {"tests": "pytest"}
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.endswith(f"ignoring unknown key(s) zz_future (stage0 {sha[:8]})\n")

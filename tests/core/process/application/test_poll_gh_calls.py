@@ -9,6 +9,7 @@ fewer `gh` calls, this test is where the number moves and the reviewer sees it."
 from __future__ import annotations
 
 import json
+import math
 import re
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
@@ -25,7 +26,8 @@ from agentic.core.process.adapters.github.inbox import GhInbox
 from agentic.core.process.adapters.github.tracker import GhTracker
 from agentic.core.process.application import landing_plan, poll
 from agentic.core.process.application.format_release import FormatReleaseCarry
-from agentic.core.process.application.ports import IssueComment, IssueState, Upstream
+from agentic.core.process.application.ports import IssueComment, IssueState, QueueEntry, Upstream
+from agentic.core.process.application.round_reads import QueueLabels
 from agentic.core.process.application.worktree_sweep import SweepCarry
 from agentic.core.process.domain import playbook_candidates
 from agentic.core.process.domain.gh_calls import GH_CALL_KINDS, GhCallKind, kind_of
@@ -49,6 +51,10 @@ from tests.fakes import (
 
 # The `--json` fields that are connections of their own in GitHub's GraphQL schema.
 NESTED_CONNECTIONS = frozenset({"labels", "comments", "assignees", "reviews", "commits", "files"})
+PAGE_NODES = 100  # the nodes of one page of a connection: the model's page size
+# GH-1277: what asking for `labels` adds to one page of the queue read. A nested `labels(first:100)`
+# connection under a 100-node page is about 101 requests, which GitHub's rule rounds to 1 point.
+LABELS_POINTS_PER_PAGE = 1
 GRAPHQL_KINDS: frozenset[GhCallKind] = frozenset({"issue_list", "issue_view", "pr_list", "pr_view"})
 
 
@@ -61,10 +67,11 @@ def estimated_points(argv: Sequence[str], items_returned: int) -> int:
     which is why the poller's `round C points` is compared with this, never equated."""
     if kind_of(argv[1:]) not in GRAPHQL_KINDS:
         return 0
-    points = 1
+    pages = max(1, math.ceil(items_returned / PAGE_NODES))
+    points = pages
     if items_returned and "--json" in argv:
         fields = argv[argv.index("--json") + 1].split(",")
-        points += sum(1 for field in fields if field in NESTED_CONNECTIONS)
+        points += pages * sum(1 for field in fields if field in NESTED_CONNECTIONS)
     return points
 
 
@@ -127,6 +134,175 @@ def test_the_recorded_argv_say_which_lists_a_round_reads(tmp_path) -> None:
 
     labels = [argv[argv.index("--label") + 1] if "--label" in argv else None for argv in run.argvs]
     assert labels == ["agentic", "agentic", "agentic-hold", None]
+
+
+def test_the_round_asks_for_labels_in_exactly_one_of_its_agentic_lists(tmp_path) -> None:
+    """GH-1277: the count of `issue list --label agentic` calls is the one it was; the round's
+    own queue read is the only one that carries labels."""
+    _, run, _ = one_round(tmp_path)
+
+    agentic = [a for a in run.argvs if "--label" in a and a[a.index("--label") + 1] == "agentic"]
+    fields = [a[a.index("--json") + 1] for a in agentic]
+    assert len(agentic) == 2
+    assert sorted(fields) == ["number,updatedAt", "number,updatedAt,labels"]
+
+
+class _QueueRun(CountingRun):
+    """A `CountingRun` whose listing holds `queued` issues, each with an empty label set."""
+
+    def __init__(self, queued: int) -> None:
+        super().__init__()
+        self.body = json.dumps(
+            [{"number": n, "updatedAt": "", "labels": []} for n in range(1, queued + 1)]
+        )
+
+    def __call__(self, args: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        super().__call__(args, **kwargs)
+        return subprocess.CompletedProcess(args, 0, self.body, "")
+
+
+def _queue_points(tracker_call: str, queued: int) -> int:
+    """The model's points of one `tracker_call` (`queue`, `queue_entries`) over `queued` issues."""
+    run = _QueueRun(queued)
+    getattr(GhTracker(Path("/p"), run), tracker_call)()
+    return sum(estimated_points(argv, queued) for argv in run.argvs)
+
+
+def test_asking_for_labels_costs_at_most_one_point_per_page_in_the_model() -> None:
+    """The test's MODEL of GitHub's rule, not a measurement: the queue read of 200 queued
+    issues, before (`queue`) and after (`queue_entries`) adding `labels`. How many of them are
+    delivered tasks (0 or 20) changes what `_needs_human` reads afterwards, not this read. The
+    model gives 2 -> 4: a delta of 2 points over 2 pages, within `LABELS_POINTS_PER_PAGE` per
+    page. The real figure is `agentic.gh.round_points` of a poller round after the merge."""
+    pages = math.ceil(200 / PAGE_NODES)
+    before = _queue_points("queue", 200)
+    after = _queue_points("queue_entries", 200)
+    assert (before, after) == (2, 4)
+    assert after - before <= LABELS_POINTS_PER_PAGE * pages
+
+
+QUEUED = 200
+HEAD, MASTER = "a" * 40, "b" * 40
+
+
+class _ScaleRun(CountingRun):
+    """A `Run` for a round over `QUEUED` queued issues: the `agentic` listing answers all of
+    them (each labelled `agentic` only), an issue read answers an open issue without labels,
+    its blockers none, everything else an empty list. `items` is what each call returned."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.items: list[int] = []
+
+    def __call__(self, args: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        super().__call__(args, **kwargs)
+        argv = list(args)
+        if argv[1:3] == ["issue", "list"] and argv[argv.index("--label") + 1] == "agentic":
+            rows = [
+                {"number": n, "updatedAt": "", "labels": [{"name": "agentic"}]}
+                for n in range(1, QUEUED + 1)
+            ]
+            self.items.append(len(rows))
+            return subprocess.CompletedProcess(args, 0, json.dumps(rows), "")
+        self.items.append(0)
+        if argv[1:3] == ["api", "graphql"]:
+            pull_request = {
+                "state": "OPEN",
+                "createdAt": "2026-11-10T07:00:00Z",
+                "mergedAt": None,
+                "headRefOid": HEAD,
+                "baseRefOid": MASTER,
+                "mergeable": "MERGEABLE",
+                "commits": {"nodes": []},
+            }
+            answer = {"data": {"repository": {"pullRequest": pull_request}}}
+            return subprocess.CompletedProcess(args, 0, json.dumps(answer), "")
+        if argv[1] == "api" and argv[2].endswith("/dependencies/blocked_by?per_page=100"):
+            return subprocess.CompletedProcess(
+                args, 0, "HTTP/2.0 200 OK\r\ncontent-type: application/json\r\n\r\n[]", ""
+            )
+        if argv[1] == "api" and "/issues/" in argv[2]:
+            body = {"state": "open", "state_reason": None, "labels": []}
+            return subprocess.CompletedProcess(args, 0, json.dumps(body), "")
+        return subprocess.CompletedProcess(args, 0, "[]", "")
+
+    def points(self) -> int:
+        return sum(estimated_points(a, n) for a, n in zip(self.argvs, self.items))
+
+    def issue_reads(self, numbers: range) -> int:
+        paths = {f"repos/{{owner}}/{{repo}}/issues/{n}" for n in numbers}
+        return sum(1 for a in self.argvs if a[1] == "api" and a[2] in paths)
+
+
+def _scale_round(tmp_path: Path, delivered: int, with_labels: bool) -> _ScaleRun:
+    """One `run_once` over the 200 queued issues, the first `delivered` of them delivered tasks
+    awaiting their landing. `with_labels` False is the round of before GH-1277: the queue read
+    is `queue()`'s (no `labels`), so every label reads live."""
+    run = _ScaleRun()
+    log = InProcessGhCallLog()
+    ports = memory_ports(
+        tracker=GhTracker(tmp_path, run, calls=log), inbox=GhInbox(tmp_path, run=run, calls=log)
+    )
+    ports.workspace.upstream_answer = Upstream("origin/master", MASTER, None)
+    ports.workspace.conflict_answers[(HEAD, MASTER)] = False
+    for number in range(1, delivered + 1):
+        ports.documents.save(
+            {
+                "id": f"GH-{number}",
+                "status": "ready_for_review",
+                "pull_request": f"https://github.com/o/r/pull/{number}",
+                "subtasks": {"only": {"id": "only", "status": "approved", "reviewed_head": HEAD}},
+                "merge_checks": {"head": HEAD, "master": MASTER, "passed": True},
+                "landing_queued_at": f"2026-11-10T08:{number:02d}:00+00:00",
+            }
+        )
+
+    def without_labels(round_ports):
+        """The queue read of before: `queue()` (no `labels`), every label unknown."""
+        numbers = round_ports.tracker.queue()
+        documents = {n: round_ports.documents.load(round_ports.inbox.task_id(n)) for n in numbers}
+        entries = [QueueEntry(n, "") for n in numbers]
+        return documents, QueueLabels(entries, round_ports.inbox.issue_of)
+
+    with pytest.MonkeyPatch.context() as patch:
+        if not with_labels:
+            patch.setattr(poll, "queue_snapshot", without_labels)
+        poll.run_once(
+            Configuration(product_dir=tmp_path),
+            ports,
+            MemoryRunRegistry(),
+            FakeLauncher(),
+            datetime(2026, 11, 27, tzinfo=UTC),
+            "agentic",
+            lock=LockDouble(),
+            current_boot=None,
+            register_timeout_s=0,
+            sleep=lambda seconds: None,
+        )
+    return run
+
+
+@pytest.mark.parametrize("delivered", [0, 20])
+def test_a_round_of_200_queued_issues_costs_at_most_one_point_per_page_more_with_labels(
+    tmp_path, delivered
+) -> None:
+    """The test's MODEL of GitHub's rule (`estimated_points`), not a measurement: the same
+    scripted round over 200 queued issues, `delivered` of them delivered tasks, with the labels
+    in the queue read and without (the round of before). The delta is within
+    `LABELS_POINTS_PER_PAGE` per page of the queue read, and the delivered tasks' own issue
+    reads (`gh api`, 0 points in the model) are gone. The real figure is the poller's
+    `agentic.gh.round_points` after the merge."""
+    pages = math.ceil(QUEUED / PAGE_NODES)
+    (tmp_path / "after").mkdir()
+    (tmp_path / "before").mkdir()
+    after = _scale_round(tmp_path / "after", delivered, with_labels=True)
+    before = _scale_round(tmp_path / "before", delivered, with_labels=False)
+
+    assert after.points() - before.points() == LABELS_POINTS_PER_PAGE * pages == 2
+    assert after.points() - before.points() <= LABELS_POINTS_PER_PAGE * pages
+    delivered_numbers = range(1, delivered + 1)
+    assert after.issue_reads(delivered_numbers) == 0
+    assert before.issue_reads(delivered_numbers) == delivered
 
 
 def test_the_estimated_points_of_an_idle_round_are_one_per_empty_list(tmp_path) -> None:

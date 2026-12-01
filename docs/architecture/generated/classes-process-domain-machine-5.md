@@ -48,5 +48,6 @@ classDiagram
     class stage0_rotation__Proceed["Proceed"]
     class stage0_rotation__Red["Red"]
     class stage0_rotation__Stop["Stop"]
+    class stage0_rotation__SwitchRecord["SwitchRecord"]
     stage0_rotation__Proceed --> stage0_rotation__Green
 ```

@@ -378,3 +378,17 @@ def test_admitted_makes_no_matches_calls(monkeypatch: pytest.MonkeyPatch) -> Non
     assert [r.issue for r in after.rows] == [1, 2, 5, 6]
     assert footprint.blockers(after, 1) == (Blocker(5, "live"),)
     assert len(calls) == built
+
+
+# --- issue_number -----------------------------------------------------------------------
+
+
+def test_issue_number_reads_the_last_segment_with_or_without_a_trailing_slash() -> None:
+    assert footprint.issue_number("https://github.com/o/r/issues/12") == 12
+    assert footprint.issue_number("https://github.com/o/r/issues/12/") == 12
+
+
+def test_issue_number_is_none_for_a_non_numeric_tail_or_an_empty_string() -> None:
+    assert footprint.issue_number("https://github.com/o/r/issues/new") is None
+    assert footprint.issue_number("https://github.com/o/r/issues/12x") is None
+    assert footprint.issue_number("") is None

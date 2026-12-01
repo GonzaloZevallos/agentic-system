@@ -1700,3 +1700,49 @@ def test_a_declared_api_break_line_is_a_frozen_triple_and_a_known_key():
 def test_an_invalid_api_break_line_fails_at_load(entry, match):
     with pytest.raises(ValueError, match=match):
         stack.api_break_line(api_break_data(entry), "stack.yaml")
+
+
+@pytest.mark.parametrize(
+    ("data", "known", "unknown"),
+    [
+        ({"checks": {"t": "x"}, "stacking": True}, {"checks": {"t": "x"}, "stacking": True}, ()),
+        (
+            {"checks": {"t": "x"}, "zz_future": 1, "aa_future": 2},
+            {"checks": {"t": "x"}},
+            ("aa_future", "zz_future"),
+        ),
+        ({"checks": {"t": "x"}}, {"checks": {"t": "x"}}, ()),
+        ({"zz_future": 1}, {}, ("zz_future",)),
+    ],
+    ids=["only-known", "mixed", "no-unknown", "only-unknown"],
+)
+def test_split_declared_keeps_the_known_keys_and_names_the_unknown_sorted(data, known, unknown):
+    assert stack.split_declared(data, "x") == (known, unknown)
+
+
+@pytest.mark.parametrize(
+    "data", [None, {}, ["checks"], "checks"], ids=["none", "empty", "list", "str"]
+)
+def test_split_declared_rejects_what_declared_rejects_a_non_empty_mapping(data):
+    with pytest.raises(ValueError, match="x: expected a non-empty mapping"):
+        stack.split_declared(data, "x")
+
+
+def test_declared_stays_strict_about_an_unknown_top_level_key():
+    with pytest.raises(ValueError, match=r"unknown key\(s\) zz_future"):
+        stack.checks({"checks": {"t": "x"}, "zz_future": 1}, "x")
+
+
+def test_a_key_nested_under_a_section_stays_strict_after_a_split():
+    known, _ = stack.split_declared(
+        {"ci_dispatch": {"workflow": "a.yml", "zz": 1}, "ci": ["j"]}, "x"
+    )
+    with pytest.raises(ValueError, match="unknown key"):
+        stack.ci_dispatch(known, "x")
+
+
+def test_not_declared_is_a_stack_unreadable_and_still_a_value_error():
+    refusal = stack.not_declared("x")
+    assert type(refusal) is stack.NotDeclared
+    assert isinstance(refusal, stack.StackUnreadable)
+    assert isinstance(refusal, ValueError)

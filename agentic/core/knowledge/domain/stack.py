@@ -314,7 +314,13 @@ WORKFLOW_FILE = re.compile(r"^[\w-][\w.-]*\.ya?ml$")
 SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 
-class NotDeclared(ValueError):
+class StackUnreadable(ValueError):
+    """The stack cannot be read at the commit that decides: no such commit, or a file that is
+    not YAML. A `ValueError`, so the CLI and the poller refuse with it. Outside the knowledge
+    context it is always named with its module: `poll.py` has its own `StackUnreadable`."""
+
+
+class NotDeclared(StackUnreadable):
     """The product declares no stack at the commit that decides. A `ValueError`, so the
     CLI refuses with it."""
 
@@ -1491,6 +1497,17 @@ def _declared(data: object, source: object) -> dict[str, Any]:
     if unknown := [key for key in declared if key not in KEYS]:
         raise ValueError(f"{source}: unknown key(s) {', '.join(sorted(unknown))}; expected {KEYS}")
     return declared
+
+
+def split_declared(data: object, source: object) -> tuple[dict[str, Any], tuple[str, ...]]:
+    """The declaration split into the keys this system knows and the names of those it does not,
+    sorted. The one place that drops a top-level key, and only the git adapter calls it: a newer
+    system's key must not stop an older one from reading the rest, while `_declared` stays
+    strict. Keys inside a section are not touched. The same non-empty mapping as `_mapping`."""
+    declared = _mapping(data, source)
+    known = {key: value for key, value in declared.items() if key in KEYS}
+    unknown = tuple(sorted(str(key) for key in declared if key not in KEYS))
+    return known, unknown
 
 
 def _declared_nonempty(declared: dict[str, Any], source: object, key: str) -> object:

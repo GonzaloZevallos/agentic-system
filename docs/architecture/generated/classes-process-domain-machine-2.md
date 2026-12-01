@@ -34,6 +34,9 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
+    class git_objects__HealReport["HealReport"]
+    class github_access__ApiCall["ApiCall"]
+    class github_access__GithubAccess["GithubAccess"]
     class github_access__HttpResponse["HttpResponse"]
     class github_access__NotAnHttpResponse["NotAnHttpResponse"]
     class github_access__Turn["Turn"]
@@ -46,11 +49,4 @@ classDiagram
     class github_budget__Wait["Wait"]
     class issue_cache__CachedRead["CachedRead"]
     class issue_cache__IssueCacheEntry["IssueCacheEntry"]
-    class merge_probe__MergeProbe["MergeProbe"]
-    class notify__DigestEvent["DigestEvent"]
 ```
-
-## Relaciones con otras páginas
-
-- [domain: machine (parte 3)](classes-process-domain-machine-3.md)
-  - `notify.DigestEvent` se asocia con `notify.DigestKey`

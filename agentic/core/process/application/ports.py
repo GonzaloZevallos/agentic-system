@@ -1840,10 +1840,14 @@ class IssueComment:
 class QueueEntry:
     """One queued issue as the queue call returns it (GH-1212): its `number` and the
     `updated_at` stamp GitHub gave in that same call. `updated_at` is `""` when GitHub gave
-    none -- never `None` -- so a reader compares strings only."""
+    none -- never `None` -- so a reader compares strings only. `labels` (GH-1277) are the label
+    names of that same call, in GitHub's order: `None` when it did not say (the field absent,
+    of the wrong type, or an entry without a text name) and never `()` for that, so a reader
+    compares it only with `is None`; `()` is an issue GitHub said has no labels."""
 
     number: int
     updated_at: str
+    labels: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -2085,8 +2089,9 @@ class Tracker(Protocol):
 
     def queue_entries(self) -> list[QueueEntry]:
         """The same pool as `queue()`, from the same single call, each issue with the
-        `updatedAt` stamp that call returned (GH-1212): ascending by number, `updated_at`
-        `""` when GitHub gave none. `queue()` is these numbers."""
+        `updatedAt` stamp and label names that call returned (GH-1212, GH-1277): ascending by
+        number, `updated_at` `""` when GitHub gave none, `labels` `None` when it did not say.
+        `queue()` is these numbers."""
         ...
 
     def held_issues(self) -> frozenset[int]:
