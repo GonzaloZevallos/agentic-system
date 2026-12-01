@@ -2911,3 +2911,13 @@ candidates:
   - finding
   - return
   added_at: '2026-12-01T03:54:17.211+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: Before you deliver, walk each plan invariant against every claim you wrote, and cite the exact symbol and file wherever the plan requires it, including claims about tests.
+  confidence: medium
+  seen_in:
+  - GH-1300
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-01T05:10:54.249+00:00'
