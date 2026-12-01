@@ -146,6 +146,7 @@ def ports_of_doubles() -> Ports:
         sample_app=_sample_app,
         reaper=_reaper,
         check_scheduler=_check_scheduler,
+        gh_calls=_gh_call_log,
         limits=RunLimits(),
         check_results=_check_results,
         scratch=_scratch,
@@ -214,8 +215,17 @@ _INLINE_UNIMPLEMENTED = (
 _NOTIFIER_STAND_IN = ("tests/core/process/adapters/langgraph/test_graph_evaluation.py", "_Stub")
 
 UNCOVERED: dict[str, Uncovered] = {
+    "BoardSchema": Uncovered(
+        (("tests/core/process/application/test_board_schema_port.py", "StandInBoardSchema"),),
+        "no adapter yet (GhBoardSchema is #1200): a stand-in beside the port's own test",
+    ),
     "BudgetStore": Uncovered(
         (("agentic/core/process/adapters/filesystem/budget_store.py", "FilesystemBudgetStore"),),
+        "no fake implements it yet: nothing reads the port, and the real adapter is its only "
+        "implementation",
+    ),
+    "RateLimitWatch": Uncovered(
+        (("agentic/core/process/adapters/github/rate_limit_watch.py", "GhRateLimitWatch"),),
         "no fake implements it yet: nothing reads the port, and the real adapter is its only "
         "implementation",
     ),
@@ -293,6 +303,11 @@ UNCOVERED: dict[str, Uncovered] = {
         _INLINE_UNIMPLEMENTED,
     ),
     "Activity": Uncovered((_NOTIFIER_STAND_IN,), _INLINE_UNIMPLEMENTED),
+    "IssueReadCache": Uncovered(
+        (("agentic/core/process/adapters/filesystem/issue_cache.py", "FilesystemIssueReadCache"),),
+        "nothing reads the port yet (GH-1239 part 3 wires it): the only implementation is the "
+        "filesystem adapter, whose member names are checked",
+    ),
 }
 
 

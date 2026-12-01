@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from ...application.ports import (
     BranchPullRequest,
@@ -34,9 +35,15 @@ from ...application.ports import (
     tracker_failure_class,
 )
 from ...domain.ci import CiCheck, CiReport, CiUnreadable, DispatchedRun
-from ...domain.github_access import GithubAccess, NotAnHttpResponse, split_response
+from ...domain.github_access import (
+    GithubAccess,
+    HttpResponse,
+    NotAnHttpResponse,
+    split_response,
+)
 from ...domain.hold import HELD_LIMIT, HOLD_LABEL
 from ...domain.presubmit import ApiBreakLine
+from ...domain.rate_limit_wait import RateLimitReading
 from ...domain.task import (
     PullRequest,
     PullRequestCommit,
@@ -44,7 +51,15 @@ from ...domain.task import (
     TrackerTarget,
 )
 from ...domain.tracker_refs import issue_number, issue_target, pull_request_number
-from .run import GhRetry, RateLimitLatch, bounded_run, print_line, run_gh
+from .run import (
+    GhRetry,
+    RateLimitLatch,
+    bounded_run,
+    parse_rate_limit,
+    print_line,
+    read_rate_limit_document,
+    run_gh,
+)
 
 # The order a merge method is picked in: the first the repository allows.
 _MERGE_METHODS = (
@@ -591,13 +606,59 @@ def _label_names(raw: object) -> tuple[str, ...] | None:
     return tuple(names)
 
 
-def _blocked_by(raw: dict | None) -> tuple[int, ...] | None:
-    """`None` when `gh`'s own `blockedBy` field is absent from the response at all --
-    the signal `IssueState.blocked_by`'s own docstring names -- never read apart from
-    "exposed, with zero blockers", which is `{"nodes": [], "totalCount": 0}`."""
-    if raw is None:
-        return None
-    return tuple(node["number"] for node in raw.get("nodes", []) if "number" in node)
+_REST_STATES: dict[str, Literal["OPEN", "CLOSED"]] = {"open": "OPEN", "closed": "CLOSED"}
+_BLOCKED_BY_PAGE = 100  # the `per_page` asked for; a page this full may be cut
+
+
+def _issue_state_from_rest(
+    issue: object, blocked_by: tuple[int, ...] | None, closing_merge_commit: str | None = None
+) -> IssueState:
+    """The `IssueState` of one `gh api repos/{owner}/{repo}/issues/N` payload, with the strings
+    `gh issue view --json state,stateReason` printed: `open`/`closed` as `OPEN`/`CLOSED`, a
+    reason as its upper case (`completed` as `COMPLETED`, `not_planned` as `NOT_PLANNED`,
+    `reopened` as `REOPENED`, absent or null as `""`, any other value upper-cased too, which
+    the verdict reads as unknown). A payload that is a pull request, or has a state this cannot
+    read, raises `ValueError`: the read is in doubt, never defaulted. The one place that maps."""
+    if not isinstance(issue, dict):
+        raise ValueError("gh api answered an issue that is not an object")
+    if "pull_request" in issue:
+        raise ValueError("gh api answered a pull request where an issue was asked for")
+    state = _REST_STATES.get(issue.get("state"))
+    if state is None:
+        raise ValueError("gh api answered an issue state that is neither open nor closed")
+    reason = issue.get("state_reason")
+    if reason is not None and not isinstance(reason, str):
+        raise ValueError("gh api answered a state_reason that is not text")
+    return IssueState(
+        state=state,
+        state_reason=(reason or "").upper(),
+        blocked_by=blocked_by,
+        closing_merge_commit=closing_merge_commit,
+        labels=_label_names(issue.get("labels")),
+    )
+
+
+def _blocked_by_from_rest(response: HttpResponse) -> tuple[int, ...]:
+    """The numbers of one `dependencies/blocked_by` page. Anything this cannot read to the end
+    raises `ValueError`: a body that is not a list, a row that is not an object with an integer
+    `number`, a page as full as the one asked for or a `Link` header with `rel="next"` (the list
+    may be cut), so a cut list is never read as a short one or as `()`."""
+    try:
+        rows = json.loads(response.body)
+    except ValueError as exc:
+        raise ValueError("gh api answered blocked_by that is not JSON") from exc
+    if not isinstance(rows, list):
+        raise ValueError("gh api answered blocked_by that is not a list")
+    numbers: list[int] = []
+    for row in rows:
+        number = row.get("number") if isinstance(row, dict) else None
+        if not isinstance(number, int) or isinstance(number, bool):
+            raise ValueError("gh api answered a blocked_by row with no integer number")
+        numbers.append(number)
+    link = response.header("link") or ""
+    if len(rows) >= _BLOCKED_BY_PAGE or re.search(r'rel="?next"?', link):
+        raise ValueError("gh api answered a blocked_by page that may be cut")
+    return tuple(numbers)
 
 
 def rest_argv(
@@ -1002,10 +1063,18 @@ class GhTracker:
         created = raw.get("createdAt") if isinstance(raw, dict) else None
         return created if isinstance(created, str) and created else None
 
-    def queue(self) -> list[int]:
-        return [entry.number for entry in self.queue_entries()]
+    def rate_limit(self) -> RateLimitReading | None:
+        """What `gh api rate_limit` says, `None` when the read failed or its answer is not a
+        reading (GH-1157). Not on the `Tracker` port: only the rate-limit watch asks. No policy,
+        no write turn and no retry, whatever this tracker's; it never marks the latch, so a
+        read of the rate limit cannot be the rate limit it reports."""
+        return parse_rate_limit(
+            read_rate_limit_document(self._run, self.product_dir, calls=self._calls)
+        )
 
-    def queue_entries(self) -> list[QueueEntry]:
+    def _queue_read(self, fields: str) -> list[dict[str, Any]]:
+        """The one listing of the queue (GH-1277): the filter, the state and the limit live
+        here only; `queue` and `queue_entries` differ in the `fields` they ask for."""
         raw = self._gh_read(
             "issue",
             "list",
@@ -1014,14 +1083,26 @@ class GhTracker:
             "--state",
             "open",
             "--json",
-            "number,updatedAt",
+            fields,
             "--limit",
             "500",
         )
+        return list(json.loads(raw))
+
+    def queue(self) -> list[int]:
+        return sorted(item["number"] for item in self._queue_read("number,updatedAt"))
+
+    def queue_entries(self) -> list[QueueEntry]:
         entries = []
-        for item in json.loads(raw):
+        for item in self._queue_read("number,updatedAt,labels"):
             stamp = item.get("updatedAt")
-            entries.append(QueueEntry(item["number"], stamp if isinstance(stamp, str) else ""))
+            entries.append(
+                QueueEntry(
+                    item["number"],
+                    stamp if isinstance(stamp, str) else "",
+                    _label_names(item.get("labels")),
+                )
+            )
         return sorted(entries, key=lambda entry: entry.number)
 
     def held_issues(self) -> frozenset[int]:
@@ -1056,37 +1137,65 @@ class GhTracker:
         return frozenset(numbers)
 
     def issue_state(self, number: int) -> IssueState:
-        fields = "state,stateReason,blockedBy,closedByPullRequestsReferences,labels"
+        """The facts of one issue over REST (the `core` quota, not GraphQL): its own payload,
+        then its native blockers. Neither call sends `-X` or a field, so both are reads for the
+        write gate. A 404 on the blockers is `blocked_by=None` (the caller reads the body's
+        `Blocked by:` line) and is decided only by the HTTP status line of that call's own
+        `-i` stdout, and only after the issue read succeeded; every other failure raises. The
+        closing pull request of a `CLOSED`/`COMPLETED` issue stays a GraphQL lookup."""
+        raw = self._gh_read("api", f"repos/{{owner}}/{{repo}}/issues/{number}", call="issue state")
         try:
-            raw = self._gh_read("issue", "view", str(number), "--json", fields)
-        except TrackerCallFailed:
-            # A stall or an unreachable GitHub is not an old `gh`: never fall back, never
-            # `blocked_by=None`.
-            raise
-        except ValueError:
-            # An older `gh` that does not expose the native dependency at all: fall
-            # back to every other field, `blocked_by=None` tells the caller to read
-            # the issue body's own `Blocked by:` line instead.
-            raw = self._gh_read(
-                "issue",
-                "view",
-                str(number),
-                "--json",
-                "state,stateReason,closedByPullRequestsReferences,labels",
-            )
-        data = json.loads(raw)
+            issue = json.loads(raw)
+        except ValueError as exc:
+            raise ValueError("gh api answered an issue that is not JSON") from exc
+        if isinstance(issue, dict) and "pull_request" in issue:
+            _issue_state_from_rest(issue, None)  # raises: the dependencies are never asked for
+        response = self._rest_read(
+            f"repos/{{owner}}/{{repo}}/issues/{number}/dependencies/blocked_by"
+            f"?per_page={_BLOCKED_BY_PAGE}",
+            call="issue blocked_by",
+        )
+        if response.status == 200:
+            blocked_by: tuple[int, ...] | None = _blocked_by_from_rest(response)
+        elif response.status == 404:
+            blocked_by = None
+        else:
+            raise ValueError(f"gh issue blocked_by failed: unexpected HTTP {response.status}")
+        state = _issue_state_from_rest(issue, blocked_by)
+        if (state.state, state.state_reason) != ("CLOSED", "COMPLETED"):
+            return state
+        view = self._gh_read(
+            "issue", "view", str(number), "--json", "closedByPullRequestsReferences"
+        )
         closing_merge_commit = None
-        for reference in data.get("closedByPullRequestsReferences") or []:
+        for reference in json.loads(view).get("closedByPullRequestsReferences") or []:
             pull_request = self.pull_request(reference["url"])
             closing_merge_commit = pull_request.merge_commit if pull_request else None
             break  # the first one is enough: an issue closes once
-        return IssueState(
-            state=data["state"],
-            state_reason=data.get("stateReason") or "",
-            blocked_by=_blocked_by(data.get("blockedBy")),
-            closing_merge_commit=closing_merge_commit,
-            labels=_label_names(data.get("labels")),
-        )
+        return replace(state, closing_merge_commit=closing_merge_commit)
+
+    def _rest_read(self, path: str, *, call: str) -> HttpResponse:
+        """One `gh api -i` read, the response whatever its status: `gh` exits 1 on a 4xx or a
+        5xx but still prints the response, so a failed call's stdout is read when it parses with
+        `split_response`. A stall, an unreachable GitHub or a rate limit (`TrackerCallFailed`)
+        propagates untouched, and so does any failure with no readable status line. The status
+        is read from that line only, never from stderr or an exception's `status`."""
+        try:
+            raw = self._gh_read("api", "-i", path, call=call)
+        except TrackerCallFailed:
+            raise
+        except ValueError as exc:
+            failed = exc.__cause__
+            if isinstance(failed, subprocess.CalledProcessError) and isinstance(failed.stdout, str):
+                try:
+                    return split_response(failed.stdout)
+                except NotAnHttpResponse:
+                    pass
+            raise
+        try:
+            return split_response(raw)
+        except NotAnHttpResponse as exc:
+            raise ValueError(f"gh {call} answered no HTTP response") from exc
 
     def pull_request(self, reference: str) -> PullRequest | None:
         number = pull_request_number(reference)

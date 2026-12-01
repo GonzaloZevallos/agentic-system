@@ -12,7 +12,7 @@ import pytest
 
 from agentic.core.process.adapters.git import GitWorkspace
 from agentic.core.process.application import review_scope
-from agentic.core.process.application.ports import IssueState
+from agentic.core.process.application.ports import IssueState, NullGhCallLog
 from agentic.core.process.application.stack_facts import StackMemo, stack_facts
 from agentic.core.process.domain import stacking
 from agentic.core.process.domain.task import StackParent
@@ -52,6 +52,7 @@ class _Ports:
     workspace: GitWorkspace
     tracker: _Tracker
     stack: MemoryStack = field(default_factory=MemoryStack)
+    gh_calls: NullGhCallLog = field(default_factory=NullGhCallLog)
 
 
 @dataclass

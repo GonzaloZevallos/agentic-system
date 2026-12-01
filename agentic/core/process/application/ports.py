@@ -9,28 +9,32 @@ second product arrived and it is this repo (README.md, 8; ADR-0017).
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from ..domain.board import Field, FieldWrite
+from ..domain.board_schema import FieldNode, Step
 from ..domain.check_schedule import CheckPriority
 from ..domain.ci import CiReport, CiUnreadable, Containment, DispatchedRun, JobLog
 from ..domain.design import Design, NotReady, PrototypeListing
 from ..domain.docs import Ancestry, Docs
 from ..domain.exempt_queue import ExemptAttempt, ExemptCandidate, ExemptKind, ExemptWait
-from ..domain.gh_calls import GhCallKind
+from ..domain.gh_calls import GH_CALL_KINDS, DrainedCalls, GhCaller, GhCallKind
 from ..domain.github_access import Turn as Turn
 from ..domain.github_access import WriteGate as WriteGate
 from ..domain.github_budget import Budget
+from ..domain.issue_cache import IssueCacheEntry
 from ..domain.landing import IssueRef
+from ..domain.merge_probe import MergeProbe
 from ..domain.notify import NotifiedRecord
 from ..domain.performance import Run, Scenario
 from ..domain.playbook import Playbook
 from ..domain.playbook_land import LandAttempt
 from ..domain.presubmit import ApiBreakLine, CheckResult, CiCover, CiDispatch, RerunForm
+from ..domain.rate_limit_wait import RateLimitReading
 from ..domain.reaping import ReapedProcess
 from ..domain.roles import Role
 from ..domain.rules import Commit, LandWait, MergeFailure, RunKind, SpendRun, motive
@@ -695,6 +699,31 @@ class ProductStack(Protocol):
         when the key is there but not a boolean."""
         ...
 
+    def hotspots(self, revision: str) -> tuple[str, ...]:
+        """The globs that group paths for the footprint comparison (`core.knowledge`, GH-1230),
+        as the commit `revision` declares them, in file order. Empty when the key is absent.
+        Nothing reads it yet. Raises `ValueError` when the key is there but broken."""
+        ...
+
+    def footprint_ignore(self, revision: str) -> tuple[str, ...]:
+        """The globs of the paths that never enter a task's footprint (`core.knowledge`,
+        GH-1230), as the commit `revision` declares them, in file order. Empty when the key is
+        absent. Nothing reads it yet. Raises `ValueError` when the key is there but broken."""
+        ...
+
+    def footprint_admission(self, revision: str) -> bool:
+        """The switch of footprint-aware admission (`core.knowledge`, GH-1230), as the commit
+        `revision` declares it: `True` when the key is absent, which holds only while nothing
+        reads it. Raises `ValueError` when the key is there but not a boolean."""
+        ...
+
+    def merge_disjoint(self, revision: str) -> bool:
+        """Whether a merge may rely on the pull request's green checks when master's delta is
+        disjoint (`core.knowledge`), as the commit `revision` declares it. Opt-in: `False` when
+        the key is absent, the merge of today byte for byte. Raises `ValueError` when the key is
+        there but not a boolean."""
+        ...
+
     def risk_areas(self, revision: str) -> tuple[RiskArea, ...]:
         """The areas of risk the product declares for classification (`core.knowledge`), as the
         commit `revision` declares them, in file order. Empty when the key is absent. Raises
@@ -811,15 +840,59 @@ class GhCallLog(Protocol):
     missing `gh` counts too. It is not a GitHub request: a launch may make none, or several
     (a GraphQL call, a paginated read).
 
-    `drain` returns the counts since the last drain, all six kinds present and zeros
-    included, and resets them. Exactly one consumer drains (the poller round, in a later
-    part): a second would take counts the first never sees.
+    `record` charges the current caller: the innermost open `caller` scope, `other` when
+    none is open. `caller` is a synchronous scope only: it follows the context of the code
+    that runs inside the `with` (including `asyncio.to_thread`), not a thread another
+    executor starts.
+
+    `drain_all` returns the counts since the last drain, every kind present and zeros
+    included, with the non-zero counts per (kind, caller), and resets them; `drain` returns
+    only the totals and resets as well. Exactly one consumer drains per log (the poller
+    round, or the merge, land and run children): a second would take counts the first
+    never sees.
 
     The log is per process: it does not see the `gh` another process launches."""
 
     def record(self, kind: GhCallKind) -> None: ...
 
+    def caller(self, c: GhCaller) -> AbstractContextManager[None]: ...
+
     def drain(self) -> Mapping[GhCallKind, int]: ...
+
+    def drain_all(self) -> DrainedCalls: ...
+
+
+class NullGhCallLog:
+    """The `GhCallLog` of ports that launch no `gh`: it counts nothing and drains zeros."""
+
+    def record(self, kind: GhCallKind) -> None:
+        return None
+
+    def caller(self, c: GhCaller) -> AbstractContextManager[None]:
+        return nullcontext()
+
+    def drain(self) -> Mapping[GhCallKind, int]:
+        return dict.fromkeys(GH_CALL_KINDS, 0)
+
+    def drain_all(self) -> DrainedCalls:
+        return DrainedCalls(totals=self.drain(), by_caller={})
+
+
+class RateLimitWatch(Protocol):
+    """What the poller may ask about the GitHub rate limit (GH-1157), apart from the `Tracker`.
+
+    `take` returns whether a `gh` call, or a board request, ended rate-limited since the last
+    `take`, and clears the mark in the same atomic step: two threads never both see it, and a
+    mark set meanwhile is never lost. Until a consumer exists (all of this part) nobody takes,
+    so the mark stays set for the life of the process; the next part is the one that consumes
+    it.
+
+    `reading` asks `gh api rate_limit` and returns what it says, `None` when that failed. It
+    never marks: the read of the rate limit is not a rate-limited call."""
+
+    def take(self) -> bool: ...
+
+    def reading(self) -> RateLimitReading | None: ...
 
 
 class Commands(Protocol):
@@ -1687,12 +1760,14 @@ class Workspace(Protocol):
         a caller can tell an unreadable base from a file the base does not hold."""
         ...
 
-    def merge_conflicts(self, head: str, master: str) -> bool | None:
-        """Whether the commit `head` conflicts when merged with the commit `master` (GH-255),
-        after fetching both shas: `True` is a definite conflict, `False` a clean merge, and
-        `None` anything that could not be read -- a sha that cannot be fetched, a git
-        failure, a timeout, a missing git. Never raises, and never writes a worktree, a
-        branch or the index. `None` is never a verdict: the caller treats it as unread."""
+    def merge_conflicts(self, head: str, master: str) -> MergeProbe | None:
+        """What merging the commit `head` with the commit `master` shows (GH-255, GH-1229),
+        after fetching both shas: `conflicts` `True` is a definite conflict, `False` a clean
+        merge, and `paths` the files whose contents conflict, `None` when git's output names
+        something else (`parse_merge_tree`). The whole answer is `None` for anything that
+        could not be read -- a sha that cannot be fetched, a git failure, a timeout, a
+        missing git. Never raises, and never writes a worktree, a branch or the index. `None`
+        is never a verdict: the caller treats it as unread."""
         ...
 
     def overlay(self, checkout: Path, sha: str, paths: Sequence[str]) -> None:
@@ -1765,10 +1840,14 @@ class IssueComment:
 class QueueEntry:
     """One queued issue as the queue call returns it (GH-1212): its `number` and the
     `updated_at` stamp GitHub gave in that same call. `updated_at` is `""` when GitHub gave
-    none -- never `None` -- so a reader compares strings only."""
+    none -- never `None` -- so a reader compares strings only. `labels` (GH-1277) are the label
+    names of that same call, in GitHub's order: `None` when it did not say (the field absent,
+    of the wrong type, or an entry without a text name) and never `()` for that, so a reader
+    compares it only with `is None`; `()` is an issue GitHub said has no labels."""
 
     number: int
     updated_at: str
+    labels: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -2010,8 +2089,9 @@ class Tracker(Protocol):
 
     def queue_entries(self) -> list[QueueEntry]:
         """The same pool as `queue()`, from the same single call, each issue with the
-        `updatedAt` stamp that call returned (GH-1212): ascending by number, `updated_at`
-        `""` when GitHub gave none. `queue()` is these numbers."""
+        `updatedAt` stamp and label names that call returned (GH-1212, GH-1277): ascending by
+        number, `updated_at` `""` when GitHub gave none, `labels` `None` when it did not say.
+        `queue()` is these numbers."""
         ...
 
     def held_issues(self) -> frozenset[int]:
@@ -2681,6 +2761,24 @@ class Board(Protocol):
         ...
 
 
+class BoardSchemaRejected(Exception):
+    """GitHub refused a schema change: its answer carried GraphQL errors. Plain on purpose,
+    not a `TrackerCallFailed` or `TrackerTransient`: nothing retries a schema write."""
+
+
+class BoardSchema(Protocol):
+    """The GitHub Project's schema (GH-1166): what `board migrate` reads and changes. Apart
+    from `Board`, which the poller holds and which can change nothing here."""
+
+    def fields(self) -> tuple[FieldNode, ...]:
+        """The Project's fields as they are now: one fresh read per call."""
+        ...
+
+    def apply(self, step: Step) -> None:
+        """Makes one step true on the Project. `BoardSchemaRejected` when GitHub refuses."""
+        ...
+
+
 class BoardSent(Protocol):
     """The mirror's memory on disk, one per product."""
 
@@ -2755,6 +2853,16 @@ class Notified(Protocol):
         ...
 
     def save(self, record: NotifiedRecord) -> None: ...
+
+
+class IssueReadCache(Protocol):
+    """The poller's memory of issue reads, on disk (GH-1239). One writer: the poller."""
+
+    def load(self) -> dict[int, IssueCacheEntry]:
+        """The saved entries; empty when the file is missing, unreadable or of another version."""
+        ...
+
+    def save(self, entries: Mapping[int, IssueCacheEntry]) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -2953,6 +3061,10 @@ class Ports:
     reaper: ProcessReaper
     # The machine-wide scheduler of check suites (GH-361): the only way a gate gets cores.
     check_scheduler: CheckScheduler
+    # The log every `gh` adapter of these ports counts into (GH-1223): the same object, so a
+    # `caller` scope opened here is the one the adapters' `record` reads. No default: a
+    # construction that forgets it would charge every read to `other`.
+    gh_calls: GhCallLog
     # Not a port: the run as a process, shared by every branch of a fan-out, with
     # nothing outside it to talk to (`limits.py`). It rides here because `Ports` is
     # what a use case receives.
@@ -3002,6 +3114,9 @@ class Ports:
     # all three, which is how every run goes until a later part wires them (dry-run, evaluation).
     notifier: Notifier | None = None
     notified: Notified | None = None
+    # The poller's issue-read cache (GH-1239). `None` reads every issue live, which no
+    # composition changes yet.
+    issue_cache: IssueReadCache | None = None
     activity: Activity | None = None
     # The digest hour and the kinds to mail, as configured (GH-1057). `None` with the notifier.
     notify_settings: NotifySettings | None = None

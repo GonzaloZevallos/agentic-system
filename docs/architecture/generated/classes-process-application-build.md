@@ -22,4 +22,6 @@ Esta página muestra las clases públicas de los módulos del grupo `build` de `
 ```mermaid
 classDiagram
     class shadow_review__ShadowOutcome["ShadowOutcome"]
+    class stacked_start__Decision["Decision"]
+    class stacked_start__StackWait["StackWait"]
 ```

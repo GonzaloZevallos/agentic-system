@@ -9,7 +9,8 @@ import pytest
 
 from agentic.core.process.adapters.github import GhTracker
 from agentic.core.process.adapters.github import tracker as tracker_module
-from agentic.core.process.adapters.github.run import GhRetry
+from agentic.core.process.adapters.github.gh_call_log import InProcessGhCallLog
+from agentic.core.process.adapters.github.run import GhRetry, RateLimitLatch
 from agentic.core.process.adapters.github.tracker import issue_number
 from agentic.core.process.application.ports import (
     HeldListMayBeCut,
@@ -31,9 +32,10 @@ from agentic.core.process.domain.ci import (
     DispatchedRun,
     current_runs,
 )
-from agentic.core.process.domain.github_access import GithubAccess, Turn
+from agentic.core.process.domain.github_access import GithubAccess, Turn, split_response
 from agentic.core.process.domain.hold import HELD_LIMIT, HOLD_LABEL
 from agentic.core.process.domain.presubmit import ApiBreakLine
+from agentic.core.process.domain.rate_limit_wait import RateLimitReading
 from agentic.core.process.domain.task import PullRequest, PullRequestCommit
 from tests.conformance import tracker_queue_entries_agree_with_queue
 from tests.core.process.adapters.github.gh_fake import (
@@ -985,14 +987,45 @@ QUEUE_ARGV = [
 ]
 
 
-def test_queue_entries_and_queue_each_make_one_call_asking_for_number_and_updated_at():
-    body = json.dumps([{"number": 2, "updatedAt": "2026-11-28T10:00:00Z"}])
+ENTRIES_ARGV = [*QUEUE_ARGV[:-3], "number,updatedAt,labels", *QUEUE_ARGV[-2:]]
+
+
+def test_queue_asks_for_number_and_updated_at_and_queue_entries_add_labels_in_one_call_each():
+    """GH-1277: one listing, one call each; the filter, state and limit are the same and only
+    the fields asked for differ."""
+    body = json.dumps([{"number": 2, "updatedAt": "2026-11-28T10:00:00Z", "labels": []}])
     entries_run = Recorder(stdout=body)
     GhTracker(Path("/p"), entries_run).queue_entries()
-    assert entries_run.calls == [QUEUE_ARGV]
+    assert entries_run.calls == [ENTRIES_ARGV]
     queue_run = Recorder(stdout=body)
     GhTracker(Path("/p"), queue_run).queue()
     assert queue_run.calls == [QUEUE_ARGV]
+    assert [a for a in ENTRIES_ARGV if a not in QUEUE_ARGV] == ["number,updatedAt,labels"]
+
+
+@pytest.mark.parametrize(
+    ("item", "expected"),
+    [
+        ({"number": 3}, None),
+        ({"number": 3, "labels": None}, None),
+        ({"number": 3, "labels": "agentic"}, None),
+        ({"number": 3, "labels": [{"color": "x"}]}, None),
+        ({"number": 3, "labels": [{"name": 5}]}, None),
+        ({"number": 3, "labels": [{"name": "agentic"}, {"name": None}]}, None),
+        ({"number": 3, "labels": [{"name": "agentic"}, "needs-human"]}, None),
+        ({"number": 3, "labels": []}, ()),
+        (
+            {"number": 3, "labels": [{"name": "agentic"}, {"name": "needs-human"}]},
+            ("agentic", "needs-human"),
+        ),
+    ],
+)
+def test_queue_entries_labels_are_none_unless_every_name_is_text(item, expected):
+    """GH-1277: the same parser `issue_state` uses; one malformed element makes the whole
+    field `None`, and `None` is never `()`."""
+    entries = GhTracker(Path("/p"), Recorder(stdout=json.dumps([item]))).queue_entries()
+    assert [e.labels for e in entries] == [expected]
+    assert (entries[0].labels is None) == (expected is None)
 
 
 def test_queue_entries_are_ascending_and_carry_each_updated_at():
@@ -1006,9 +1039,9 @@ def test_queue_entries_are_ascending_and_carry_each_updated_at():
         )
     )
     assert GhTracker(Path("/p"), run).queue_entries() == [
-        QueueEntry(4, "2026-11-28T10:00:00Z"),
-        QueueEntry(9, ""),
-        QueueEntry(20, "2026-11-28T12:00:00Z"),
+        QueueEntry(4, "2026-11-28T10:00:00Z", None),
+        QueueEntry(9, "", None),
+        QueueEntry(20, "2026-11-28T12:00:00Z", None),
     ]
 
 
@@ -1111,78 +1144,310 @@ def test_an_unreadable_or_mis_shaped_answer_raises_tracker_call_failed(stdout):
     assert not isinstance(raised.value, HeldListMayBeCut)
 
 
-def test_issue_state_reads_blocked_by_state_reason_and_the_closing_merge_commit():
-    class Run(Recorder):
-        def __call__(self, args, cwd, capture_output, text, check):
-            self.calls.append(args)
-            if args[:2] == ["gh", "issue"]:
-                return subprocess.CompletedProcess(
-                    args,
-                    0,
-                    json.dumps(
-                        {
-                            "state": "CLOSED",
-                            "stateReason": "COMPLETED",
-                            "blockedBy": {"nodes": [{"number": 3}], "totalCount": 1},
-                            "closedByPullRequestsReferences": [
-                                {"number": 7, "url": "https://github.com/o/r/pull/7"}
-                            ],
-                        }
-                    ),
-                    "",
-                )
-            return subprocess.CompletedProcess(args, 0, self.stdout, "")
+# -- issue_state over REST (GH-1223) -----------------------------------------------------------
 
-    run = Run(stdout=_graphql_pull_request("MERGED", "2026-10-02", "2026-10-01", [], "deadbeef"))
-    state = GhTracker(Path("/p"), run).issue_state(19)
-    assert state.state == "CLOSED"
-    assert state.state_reason == "COMPLETED"
-    assert state.blocked_by == (3,)
-    assert state.closing_merge_commit == "deadbeef"
+_STATE_PAIRS = [
+    ("open", None, "OPEN", ""),
+    ("open", "reopened", "OPEN", "REOPENED"),
+    ("open", "completed", "OPEN", "COMPLETED"),
+    ("open", "not_planned", "OPEN", "NOT_PLANNED"),
+    ("closed", None, "CLOSED", ""),
+    ("closed", "completed", "CLOSED", "COMPLETED"),
+    ("closed", "not_planned", "CLOSED", "NOT_PLANNED"),
+    ("closed", "reopened", "CLOSED", "REOPENED"),
+    ("closed", "duplicate", "CLOSED", "DUPLICATE"),
+    ("open", "weird_one", "OPEN", "WEIRD_ONE"),
+]
 
 
-def test_issue_state_of_an_open_issue_has_no_closing_merge_commit():
-    run = Recorder(
-        stdout=json.dumps(
-            {
-                "state": "OPEN",
-                "stateReason": "",
-                "blockedBy": {"nodes": [], "totalCount": 0},
-                "closedByPullRequestsReferences": [],
-            }
-        )
-    )
-    state = GhTracker(Path("/p"), run).issue_state(20)
-    assert (state.state, state.state_reason) == ("OPEN", "")
-    assert state.blocked_by == ()
-    assert state.closing_merge_commit is None
+@pytest.mark.parametrize(("state", "reason", "want_state", "want_reason"), _STATE_PAIRS)
+def test_issue_state_from_rest_maps_each_state_and_reason_to_the_graphql_strings(
+    state, reason, want_state, want_reason
+):
+    issue = {"state": state, "state_reason": reason, "labels": []}
+    got = tracker_module._issue_state_from_rest(issue, (3,))
+    assert (got.state, got.state_reason) == (want_state, want_reason)
+    assert got.blocked_by == (3,) and got.closing_merge_commit is None
 
 
-def test_issue_state_falls_back_when_gh_does_not_expose_blocked_by():
-    """The rejected input of this predicate's own data source: an older `gh` that
-    errors on the `blockedBy` JSON field must not crash the read -- `blocked_by` comes
-    back `None`, the signal a caller falls back to the issue body's own line for."""
+def test_issue_state_from_rest_reads_a_missing_reason_as_empty_and_carries_the_blockers():
+    got = tracker_module._issue_state_from_rest({"state": "open"}, None)
+    assert (got.state_reason, got.blocked_by, got.labels) == ("", None, None)
 
-    class Run(Recorder):
-        def __call__(self, args, cwd, capture_output, text, check):
-            self.calls.append(args)
-            if "blockedBy" in args:
-                raise subprocess.CalledProcessError(1, args, stderr="Unknown JSON field: blockedBy")
-            return subprocess.CompletedProcess(
-                args,
-                0,
-                json.dumps(
-                    {
-                        "state": "OPEN",
-                        "stateReason": "",
-                        "closedByPullRequestsReferences": [],
-                    }
-                ),
-                "",
+
+def test_issue_state_from_rest_reads_labels_as_names_and_an_unnamed_one_as_unread():
+    named = {"state": "open", "labels": [{"name": "agentic"}, {"name": "needs-human"}]}
+    assert tracker_module._issue_state_from_rest(named, ()).labels == ("agentic", "needs-human")
+    empty = {"state": "open", "labels": []}
+    assert tracker_module._issue_state_from_rest(empty, ()).labels == ()
+    unnamed = {"state": "open", "labels": [{"name": "ok"}, {"id": 3}]}
+    assert tracker_module._issue_state_from_rest(unnamed, ()).labels is None
+
+
+def test_issue_state_from_rest_raises_on_a_pull_request_payload():
+    issue = {"state": "open", "pull_request": {"url": "https://api.github.com/x"}}
+    with pytest.raises(ValueError, match="pull request"):
+        tracker_module._issue_state_from_rest(issue, ())
+
+
+@pytest.mark.parametrize("issue", [{}, {"state": None}, {"state": 3}, {"state": "merged"}, []])
+def test_issue_state_from_rest_raises_on_a_state_it_cannot_read(issue):
+    with pytest.raises(ValueError):
+        tracker_module._issue_state_from_rest(issue, ())
+
+
+def _blocker_rows(*numbers: int) -> str:
+    return json.dumps([{"number": n, "title": "t"} for n in numbers])
+
+
+def test_blocked_by_from_rest_reads_rows_as_numbers_and_an_empty_list_as_none_blocking():
+    assert tracker_module._blocked_by_from_rest(split_response(_http(200, "[]"))) == ()
+    assert tracker_module._blocked_by_from_rest(
+        split_response(_http(200, _blocker_rows(3, 5)))
+    ) == (3, 5)
+    just_short = split_response(_http(200, _blocker_rows(*range(1, 100))))
+    assert tracker_module._blocked_by_from_rest(just_short) == tuple(range(1, 100))
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "not json",
+        "{}",
+        json.dumps({"number": 3}),
+        json.dumps([3]),
+        json.dumps([{"title": "x"}]),
+        json.dumps([{"number": "3"}]),
+        json.dumps([{"number": True}]),
+        json.dumps([{"number": 3}, {"number": None}]),
+        _blocker_rows(*range(1, 101)),
+    ],
+)
+def test_blocked_by_from_rest_raises_on_a_row_it_cannot_read_and_on_a_full_page(body):
+    with pytest.raises(ValueError):
+        tracker_module._blocked_by_from_rest(split_response(_http(200, body)))
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        '<https://api.github.com/x?page=2>; rel="next", <https://x?page=3>; rel="last"',
+        "<https://api.github.com/x?page=2>; rel=next",
+    ],
+)
+def test_blocked_by_from_rest_raises_when_the_link_header_has_a_next_page(link):
+    raw = f"HTTP/2.0 200 OK\r\nlink: {link}\r\n\r\n{_blocker_rows(3)}"
+    with pytest.raises(ValueError):
+        tracker_module._blocked_by_from_rest(split_response(raw))
+
+
+def test_blocked_by_from_rest_accepts_a_link_header_that_only_names_the_first_page():
+    raw = f'HTTP/2.0 200 OK\r\nlink: <https://x?page=1>; rel="prev"\r\n\r\n{_blocker_rows(3)}'
+    assert tracker_module._blocked_by_from_rest(split_response(raw)) == (3,)
+
+
+class _Fails:
+    """What a scripted `gh` call does when it fails: exit 1 with `stdout` and `stderr` (as
+    `run_gh`'s `check=True` raises it) or, `stalls`, run out of time."""
+
+    def __init__(self, stdout: str = "", stderr: str = "", stalls: bool = False) -> None:
+        self.stdout, self.stderr, self.stalls = stdout, stderr, stalls
+
+
+_ISSUE_AT = "repos/{owner}/{repo}/issues/%d"
+_DEPS_AT = _ISSUE_AT + "/dependencies/blocked_by?per_page=100"
+_NO_REFERENCES = json.dumps({"closedByPullRequestsReferences": []})
+
+
+def _issue_rest(**more):
+    return json.dumps({"state": "open", "state_reason": None, "labels": [], **more})
+
+
+def _deps(*numbers: int, headers: str = "") -> str:
+    return f"HTTP/2.0 200 OK\r\n{headers}\r\n" + _blocker_rows(*numbers)
+
+
+class RestGh:
+    """A scripted `gh` for `issue_state`: each endpoint answers its stdout (or a `_Fails`), and
+    every argv is kept in `calls`."""
+
+    def __init__(self, issue=None, deps=None, view=_NO_REFERENCES, graphql="{}"):
+        self.answers = {
+            "issue": _issue_rest() if issue is None else issue,
+            "deps": _deps() if deps is None else deps,
+            "view": view,
+            "graphql": graphql,
+        }
+        self.calls: list[list[str]] = []
+
+    def __call__(self, args, cwd, capture_output, text, check):
+        self.calls.append(args)
+        path = next((arg for arg in args if arg.startswith("repos/")), "")
+        if args[1:3] == ["issue", "view"]:
+            endpoint = "view"
+        elif args[1:3] == ["api", "graphql"]:
+            endpoint = "graphql"
+        elif "/dependencies/" in path:
+            endpoint = "deps"
+        elif path:
+            endpoint = "issue"
+        else:
+            raise AssertionError(f"unscripted gh call {args}")
+        answer = self.answers[endpoint]
+        if isinstance(answer, _Fails):
+            if answer.stalls:
+                raise subprocess.TimeoutExpired(args, 60, output="body", stderr="secret")
+            raise subprocess.CalledProcessError(
+                1, args, output=answer.stdout or None, stderr=answer.stderr
             )
+        return subprocess.CompletedProcess(args, 0, answer, "")
 
-    state = GhTracker(Path("/p"), Run()).issue_state(20)
-    assert state.blocked_by is None
+    def reads(self, endpoint: str) -> list[list[str]]:
+        marks = {"issue": "issues/", "deps": "dependencies", "view": "view", "graphql": "graphql"}
+        return [c for c in self.calls if any(marks[endpoint] in a for a in c)]
+
+
+def _state_of(run, number=19, **kwargs):
+    return GhTracker(Path("/p"), run, log=lambda line: None, **kwargs).issue_state(number)
+
+
+def test_issue_state_of_an_open_issue_makes_two_rest_reads_and_no_graphql_one():
+    run = RestGh(issue=_issue_rest(labels=[{"name": "agentic"}]), deps=_deps(3, 5))
+    state = _state_of(run)
+    assert (state.state, state.state_reason, state.labels) == ("OPEN", "", ("agentic",))
+    assert state.blocked_by == (3, 5) and state.closing_merge_commit is None
+    assert run.calls == [
+        ["gh", "api", _ISSUE_AT % 19],
+        ["gh", "api", "-i", _DEPS_AT % 19],
+    ]
+
+
+def test_both_rest_reads_of_issue_state_are_reads_for_the_write_gate():
+    from agentic.core.process.domain.github_access import is_write
+
+    run = RestGh()
+    _state_of(run)
+    assert [is_write(call[1:]) for call in run.calls] == [False, False]
+    assert all(
+        arg not in ("-X", "-f", "-F", "--field", "--raw-field") for c in run.calls for arg in c
+    )
+
+
+def test_issue_state_of_a_closed_completed_issue_keeps_the_closing_pull_request_lookup():
+    pull = _graphql_pull_request("MERGED", "2026-10-02", "2026-10-01", [], "deadbeef")
+    view = json.dumps(
+        {"closedByPullRequestsReferences": [{"number": 7, "url": "https://github.com/o/r/pull/7"}]}
+    )
+    run = RestGh(
+        issue=_issue_rest(state="closed", state_reason="completed"),
+        deps=_deps(3),
+        view=view,
+        graphql=pull,
+    )
+    state = _state_of(run)
+    assert (state.state, state.state_reason, state.blocked_by) == ("CLOSED", "COMPLETED", (3,))
+    assert state.closing_merge_commit == "deadbeef"
+    assert run.calls[2][1:4] == ["issue", "view", "19"]
+    assert "closedByPullRequestsReferences" in run.calls[2][-1]
+    assert run.calls[3][1:3] == ["api", "graphql"]
+
+
+def test_issue_state_of_a_closed_completed_issue_without_a_closing_pull_request():
+    run = RestGh(issue=_issue_rest(state="closed", state_reason="completed"))
+    state = _state_of(run)
+    assert state.closing_merge_commit is None and len(run.reads("view")) == 1
+
+
+@pytest.mark.parametrize("reason", ["not_planned", None, "reopened"])
+def test_issue_state_looks_for_a_closing_pull_request_only_when_closed_as_completed(reason):
+    run = RestGh(issue=_issue_rest(state="closed", state_reason=reason))
+    _state_of(run)
+    assert run.reads("view") == [] and run.reads("graphql") == []
+
+
+def test_a_404_on_dependencies_after_a_good_issue_read_is_no_native_list():
+    run = RestGh(deps=_Fails(_http(404, '{"message": "Not Found"}'), "gh: Not Found (HTTP 404)"))
+    assert _state_of(run).blocked_by is None
+    assert len(run.calls) == 2
+
+
+def test_the_404_is_the_status_line_and_not_the_stderr_that_says_500():
+    run = RestGh(deps=_Fails(_http(404), "gh: Server Error (HTTP 500)"))
+    assert _state_of(run).blocked_by is None
+
+
+def test_a_500_status_line_raises_even_when_the_stderr_says_404():
+    run = RestGh(deps=_Fails(_http(500), "gh: Not Found (HTTP 404)"))
+    with pytest.raises(ValueError) as raised:
+        _state_of(run)
+    assert not isinstance(raised.value, TrackerCallFailed)
+
+
+@pytest.mark.parametrize("stdout", ["", "no headers at all", _http(500), _http(403), _http(422)])
+def test_any_failure_of_dependencies_but_a_404_raises_a_value_error(stdout):
+    run = RestGh(deps=_Fails(stdout, "gh: failed"))
+    with pytest.raises(ValueError) as raised:
+        _state_of(run)
+    assert type(raised.value) is ValueError
+
+
+def test_a_failed_issue_read_raises_and_never_asks_for_the_dependencies():
+    run = RestGh(issue=_Fails(_http(404), "gh: Not Found (HTTP 404)"))
+    with pytest.raises(ValueError):
+        _state_of(run)
+    assert run.reads("deps") == [] and len(run.calls) == 1
+
+
+def test_a_pull_request_payload_raises_before_any_dependencies_call():
+    run = RestGh(issue=_issue_rest(pull_request={"url": "https://api.github.com/p"}))
+    with pytest.raises(ValueError, match="pull request"):
+        _state_of(run)
+    assert len(run.calls) == 1
+
+
+def test_a_stalled_issue_read_is_tracker_timed_out_with_no_second_call():
+    run = RestGh(issue=_Fails(stalls=True))
+    with pytest.raises(TrackerTimedOut):
+        _state_of(run)
+    assert len(run.calls) == 1
+
+
+def test_a_stalled_dependencies_read_is_tracker_timed_out_never_blocked_by_none():
+    run = RestGh(deps=_Fails(stalls=True))
+    with pytest.raises(TrackerTimedOut):
+        _state_of(run)
+    assert len(run.calls) == 2
+
+
+def test_an_unreachable_github_on_dependencies_is_tracker_unreachable():
+    run = RestGh(deps=_Fails(_http(404), _UNREACHABLE))
+    with pytest.raises(TrackerUnreachable):
+        _state_of(run)
+
+
+def test_a_rate_limit_on_dependencies_is_tracker_rate_limited_whatever_the_status_line():
+    run = RestGh(deps=_Fails(_http(404), "gh: API rate limit exceeded (HTTP 403)"))
+    with pytest.raises(TrackerRateLimited):
+        _state_of(run)
+
+
+def test_a_full_or_cut_dependencies_page_raises_instead_of_a_short_list():
+    with pytest.raises(ValueError):
+        _state_of(RestGh(deps=_deps(*range(1, 101))))
+    cut = _deps(3, headers='link: <https://api.github.com/x?page=2>; rel="next"\r\n')
+    with pytest.raises(ValueError):
+        _state_of(RestGh(deps=cut))
+
+
+def test_a_dependencies_200_with_an_unreadable_row_raises():
+    with pytest.raises(ValueError):
+        _state_of(RestGh(deps=_http(200, json.dumps([{"number": "x"}]))))
+
+
+def test_issue_state_reads_the_labels_and_an_unnamed_label_as_unread():
+    assert _state_of(RestGh(issue=_issue_rest(labels=[{"name": "a"}]))).labels == ("a",)
+    assert _state_of(RestGh(issue=_issue_rest(labels=[]))).labels == ()
+    assert _state_of(RestGh(issue=_issue_rest(labels=[{"id": 3}]))).labels is None
 
 
 class MethodRecorder(Recorder):
@@ -1858,27 +2123,6 @@ def test_every_gh_call_of_the_tracker_that_stalls_raises_tracker_timed_out():
     assert "secret" not in str(raised.value) + lines[0]
 
 
-def test_issue_state_after_a_timeout_makes_no_second_call_and_never_reads_as_an_old_gh():
-    run = _stalls_at("issue", "view")
-    with pytest.raises(TrackerTimedOut):
-        GhTracker(Path("/p"), run, log=lambda line: None).issue_state(229)
-    assert len(run.calls) == 1  # the "older gh" fallback would have been a second call
-
-
-def test_issue_state_still_falls_back_on_a_plain_failure_not_a_timeout():
-    # The rejected input of the narrowed clause: a non-timeout `ValueError` keeps its path.
-    class Run(Recorder):
-        def __call__(self, args, cwd, capture_output, text, check):
-            self.calls.append(args)
-            if "blockedBy" in args[-1]:
-                raise subprocess.CalledProcessError(1, args, stderr="Unknown JSON field")
-            return subprocess.CompletedProcess(args, 0, json.dumps({"state": "OPEN"}), "")
-
-    run = Run()
-    assert GhTracker(Path("/p"), run).issue_state(1).blocked_by is None
-    assert len(run.calls) == 2
-
-
 def test_merge_pr_merge_timeout_is_gh_unreadable_never_gh_rejected():
     run = _stalls_at("pr", "merge")
     with pytest.raises(MergeCallFailed) as raised:
@@ -1934,15 +2178,15 @@ def _unreachable_at(*step):
 
 
 @pytest.mark.parametrize("failure", ["timed_out", "unreachable"])
-def test_issue_state_after_a_transport_failure_never_falls_back_to_an_old_gh(failure):
-    run = (
-        _stalls_at("issue", "view") if failure == "timed_out" else _unreachable_at("issue", "view")
-    )
+@pytest.mark.parametrize("endpoint", ["issue", "deps"])
+def test_issue_state_after_a_transport_failure_is_never_read_as_missing_or_old(failure, endpoint):
+    fails = _Fails(stalls=True) if failure == "timed_out" else _Fails(stderr=_UNREACHABLE)
+    run = RestGh(**{endpoint: fails})
     lines: list[str] = []
     with pytest.raises((TrackerTimedOut, TrackerUnreachable)) as raised:
         GhTracker(Path("/p"), run, log=lines.append).issue_state(229)
     assert type(raised.value) is (TrackerTimedOut if failure == "timed_out" else TrackerUnreachable)
-    assert len(run.calls) == 1  # the fallback would have answered: it is never made
+    assert len(run.calls) == (1 if endpoint == "issue" else 2)
     assert len(lines) == 1
 
 
@@ -2038,53 +2282,6 @@ def test_ensure_label_gh_failure_is_a_value_error_without_create():
     with pytest.raises(ValueError, match="gh label list failed: no auth"):
         GhTracker(Path("/p"), run).ensure_label("needs-triage")
     assert len(run.calls) == 1
-
-
-def _issue_json(**more):
-    return json.dumps(
-        {
-            "state": "OPEN",
-            "stateReason": "",
-            "blockedBy": {"nodes": [], "totalCount": 0},
-            "closedByPullRequestsReferences": [],
-            **more,
-        }
-    )
-
-
-def test_issue_state_reads_the_labels_of_the_issue():
-    run = Recorder(stdout=_issue_json(labels=[{"name": "agentic"}, {"name": "needs-human"}]))
-    state = GhTracker(Path("/p"), run).issue_state(20)
-    assert state.labels == ("agentic", "needs-human")
-    assert "labels" in run.calls[0][run.calls[0].index("--json") + 1].split(",")
-
-
-def test_issue_state_with_no_labels_reads_an_empty_tuple_and_a_missing_field_reads_none():
-    assert (
-        GhTracker(Path("/p"), Recorder(stdout=_issue_json(labels=[]))).issue_state(1).labels == ()
-    )
-    assert GhTracker(Path("/p"), Recorder(stdout=_issue_json())).issue_state(1).labels is None
-    junk = _issue_json(labels=[{"name": "ok"}, {"id": 3}])
-    assert GhTracker(Path("/p"), Recorder(stdout=junk)).issue_state(1).labels is None
-    assert (
-        GhTracker(Path("/p"), Recorder(stdout=_issue_json(labels="x"))).issue_state(1).labels
-        is None
-    )
-
-
-def test_the_fallback_read_of_an_old_gh_still_asks_for_the_labels():
-    class Run(Recorder):
-        def __call__(self, args, cwd, capture_output, text, check):
-            self.calls.append(args)
-            if "blockedBy" in args[args.index("--json") + 1]:
-                raise subprocess.CalledProcessError(1, args, stderr="Unknown JSON field: blockedBy")
-            old = {k: v for k, v in json.loads(_issue_json(labels=[])).items() if k != "blockedBy"}
-            return subprocess.CompletedProcess(args, 0, json.dumps(old), "")
-
-    run = Run()
-    state = GhTracker(Path("/p"), run).issue_state(20)
-    assert state.blocked_by is None and state.labels == ()
-    assert "labels" in run.calls[-1][run.calls[-1].index("--json") + 1].split(",")
 
 
 # --- the retry policy per verb (GH-389) --------------------------------------------------
@@ -3398,3 +3595,67 @@ def test_a_check_run_with_a_null_name_is_unreadable_naming_the_field(wrap, read)
     got = read(GhTracker(Path("/p"), _scripted(wrap, _commit_page([nameless]))))
     assert got == CiUnreadable("gh_unreadable")
     assert isinstance(got, CiUnreadable) and "check field" in got.detail
+
+
+# --- the rate_limit read (GH-1157) ------------------------------------------------------------
+
+_RATE_LIMITED = "gh: API rate limit exceeded for user ID 1. (HTTP 403)"
+
+
+class _CountingGate:
+    cap_s = 30.0
+
+    def __init__(self) -> None:
+        self.taken = 0
+
+    def take(self, remaining_s: float) -> Turn:
+        self.taken += 1
+        return Turn("granted", 0.0)
+
+
+def test_tracker_rate_limit_reads_the_document_into_a_reading():
+    run = _plain('{"resources": {"core": {"remaining": 0, "reset": 90}}}')
+    reading = GhTracker(Path("."), run=run).rate_limit()
+    assert reading == RateLimitReading({"core": (0, 90.0)})
+    assert run.argv == [["gh", "api", "rate_limit"]]
+
+
+def test_tracker_rate_limit_is_none_for_a_failed_or_malformed_read():
+    assert GhTracker(Path("."), run=_plain("not json")).rate_limit() is None
+    assert GhTracker(Path("."), run=_plain('{"resources": {"core": {}}}')).rate_limit() is None
+    failing = RecordingRun("", "gh: Not Found (HTTP 404)", 1)
+    assert GhTracker(Path("."), run=failing).rate_limit() is None
+
+
+def test_tracker_rate_limit_never_marks_the_latch_but_a_rate_limited_read_does():
+    latch = RateLimitLatch()
+    failing = RecordingRun("", _RATE_LIMITED, 1)
+    tracker = GhTracker(Path("."), run=failing, latch=latch, log=lambda line: None)
+    assert tracker.rate_limit() is None
+    assert latch.take() is False
+    # Positive control: the same tracker, the same latch and the same failure through a read.
+    with pytest.raises(TrackerRateLimited):
+        tracker.queue()
+    assert latch.take() is True
+
+
+def test_tracker_rate_limit_never_retries_nor_takes_a_write_turn():
+    gate = _CountingGate()
+    failing = RecordingRun("", _RATE_LIMITED, 1)
+    tracker = GhTracker(
+        Path("."),
+        run=failing,
+        retry=GhRetry(max_wait_s=900, sleep=lambda s: None),
+        access=GithubAccess(gate=gate),
+    )
+    assert tracker.rate_limit() is None
+    assert failing.argv == [["gh", "api", "rate_limit"]]
+    assert gate.taken == 0
+
+
+def test_tracker_rate_limit_counts_one_api_call_and_runs_in_the_trackers_checkout(tmp_path):
+    calls = InProcessGhCallLog()
+    run = _plain('{"resources": {}}')
+    GhTracker(tmp_path, run=run, calls=calls).rate_limit()
+    assert calls.drain()["api"] == 1
+    assert run.kwargs[0]["cwd"] == tmp_path

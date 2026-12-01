@@ -1699,19 +1699,14 @@ def test_a_comment_failing_with_any_other_value_error_still_escapes():
 
 
 class _ReadsStall(MemoryTracker):
-    """The first queue read of a round is the GH-348 sweep's (`queue()`, which reads
-    `queue_entries`); the second is the round's documents (GH-627, `queue_entries` since
-    GH-1212), read before the registry's lock is taken. The stall this scenario is about is
-    that second one."""
+    """`queue()` is the GH-348 sweep's read and answers; the round's documents (GH-627,
+    GH-1277) are read through `queue_entries`, before the registry's lock is taken. The stall
+    this scenario is about is that one."""
 
-    def __init__(self):
-        super().__init__()
-        self.queue_reads = 0
+    def queue(self):
+        return []
 
     def queue_entries(self):
-        self.queue_reads += 1
-        if self.queue_reads == 1:
-            return []
         raise TrackerTimedOut("gh issue list timed out after 60 s")
 
     def list_pull_requests(self):
@@ -2591,8 +2586,8 @@ def test_a_round_without_a_split_document_makes_no_list_read_and_reads_the_queue
     ports.tracker.states[5] = IssueState("OPEN", "", (), None)
     _seed_body(ports, 5)
     reads = []
-    real = poll.queue_documents
-    monkeypatch.setattr(poll, "queue_documents", lambda p: reads.append(1) or real(p))
+    real = poll.queue_snapshot
+    monkeypatch.setattr(poll, "queue_snapshot", lambda p: reads.append(1) or real(p))
 
     _round(_cfg(tmp_path), ports, MemoryRunRegistry(), FakeLauncher(), ESCALATED_AT)
 

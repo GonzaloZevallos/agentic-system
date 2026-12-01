@@ -75,10 +75,22 @@ INVENTORY: list[tuple[str, str, str]] = [
         "determinate blocker closures: losing it repeats one read per blocker, then it refills",
     ),
     (
+        "_poll.conflict_carry",
+        "harmless_loss",
+        "the memo of merge-tree probes per pair: losing it repeats up to 10 local probes a round",
+    ),
+    (
         "_poll.budget_step",
         "harmless_loss",
         "the budget line's step and its carry: losing them prints one `round points: unmeasured`",
     ),
+    (
+        "_poll.rate_limited_until",
+        "harmless_loss",
+        "the instant a GitHub rate limit lets rounds run again: losing it costs one round that "
+        "meets the limit again and sets it anew",
+    ),
+    ("_poll.until", "rebuilt_each_round", "the skip instant `round_skip` gives, per round"),
     ("_poll.upstream", "rebuilt_each_round", "read again by every round"),
     ("_poll.notice", "rebuilt_each_round", "the lines of one round, printed in it"),
     ("_poll.line", "rebuilt_each_round", "the loop variable over one round's lines"),
@@ -108,6 +120,7 @@ INVENTORY: list[tuple[str, str, str]] = [
     ("run_once.terminal_memo", "harmless_loss", "the loop's memo, handed in by `_poll`"),
     ("run_once.thread_memo", "harmless_loss", "the loop's memo, handed in by `_poll`"),
     ("run_once.notify_carry", "harmless_loss", "the loop's carry, handed in by `_poll`"),
+    ("run_once.conflict_carry", "harmless_loss", "the loop's memo, handed in by `_poll`"),
     # the function-local caches of poll.py
     ("poll.read_version", "rebuilt_each_round", "functools.cache built inside one round"),
     ("poll.tray", "rebuilt_each_round", "functools.cache built inside one round"),

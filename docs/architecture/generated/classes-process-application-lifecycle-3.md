@@ -21,11 +21,12 @@ Esta página muestra las clases públicas de los módulos del grupo `lifecycle` 
 
 ```mermaid
 classDiagram
-    class restore__RestoreResult["RestoreResult"]
-    class resume__Increment["Increment"]
     class resume__Resumption["Resumption"]
     class resume__Seed["Seed"]
     class resume__WaitingOnHuman["WaitingOnHuman"]
+    class round_reads__LabelWrites["LabelWrites"]
+    class round_reads__QueueLabels["QueueLabels"]
+    class round_reads__RoundReads["RoundReads"]
     class schedule__FoldingDocuments["FoldingDocuments"]
     class split_sweep__RepointResult["RepointResult"]
     class stage0_rotate__DefaultFailurePolicy["DefaultFailurePolicy"]
