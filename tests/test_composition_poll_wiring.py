@@ -4,8 +4,10 @@ never through a private latch."""
 
 from __future__ import annotations
 
+import inspect
 import json
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, get_args
 
@@ -145,6 +147,11 @@ def test_only_the_poller_wiring_carries_the_issue_read_cache(cfg):
     assert composition.offline_ports(cfg).issue_cache is None
     assert composition.evaluation_ports(default, default.inbox).issue_cache is None
     assert ports.issue_cache is not None
-    root = Path(composition.__file__).parent
-    assigned = [p for p in root.rglob("*.py") if "issue_cache=" in p.read_text(encoding="utf-8")]
-    assert [p.name for p in assigned] == ["composition.py"]
+    sources = {
+        name: inspect.getsource(module)
+        for name, module in sorted(sys.modules.items())
+        if name.startswith("agentic.") and getattr(module, "__file__", None)
+    }
+    assert [name for name, text in sources.items() if "issue_cache=" in text] == [
+        "agentic.composition"
+    ]
