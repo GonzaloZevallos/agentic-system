@@ -61,7 +61,7 @@ def _world(
     )
     ports.tracker.failed_runs = [RUN.format(1)]
     red = dataclasses.replace(_report(_red_docs(step)), runs_completed=None if live else True)
-    ports.tracker.ci_reports = [red] * 6
+    ports.tracker.ci_answers = [red] * 6
     ports.tracker.bodies[URL.format(5)] = BODY
     return ports
 
@@ -114,7 +114,7 @@ def test_the_fix_runs_once_per_head_and_the_next_round_waits_for_the_fresh_run(t
     ports = _world()
     _land(ports, tmp_path, FakeLauncher())
     fresh = dataclasses.replace(_report(_red_docs(conclusion=None)), runs_completed=None)
-    ports.tracker.ci_reports = [fresh] * 3
+    ports.tracker.ci_answers = [fresh] * 3
 
     second, _ = _land(ports, tmp_path, FakeLauncher())
 

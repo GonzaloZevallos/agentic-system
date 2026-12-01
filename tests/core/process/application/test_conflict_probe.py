@@ -104,7 +104,7 @@ def test_a_diagnosed_task_is_not_probed_in_the_poller_or_land(tmp_path):
         "delivered": True,
     }
     ports = _declaring(_ports(5, checks=False, landing=[diagnosed]))
-    ports.tracker.ci_reports = [_red()]
+    ports.tracker.ci_answers = [_red()]
     ports.workspace.conflict_answers[(HEAD, MASTER)] = True
 
     _, lines = _merges(ports)
@@ -116,7 +116,7 @@ def test_a_diagnosed_task_is_not_probed_in_the_poller_or_land(tmp_path):
 
 def test_a_conflicting_head_under_a_red_ci_is_a_conflict_that_never_reads_the_ci(tmp_path):
     ports = _declaring(_ports(5, checks=False))
-    ports.tracker.ci_reports = [_red()]
+    ports.tracker.ci_answers = [_red()]
     ports.workspace.conflict_answers[(HEAD, MASTER)] = True
     ports.workspace.upstream_merges[MASTER] = UpstreamMerge(clean=True, conflicted=(), head=NEW)
 
@@ -142,7 +142,7 @@ def test_a_conflicting_head_under_a_red_ci_is_a_conflict_that_never_reads_the_ci
 
 def test_a_conflict_that_cannot_be_read_says_so_and_leaves_the_decision_as_it_was():
     ports = _declaring(_ports(5, checks=False))
-    ports.tracker.ci_reports = [_red()]
+    ports.tracker.ci_answers = [_red()]
     ports.workspace.conflict_answers[(HEAD, MASTER)] = None
 
     found, lines = _merges(ports)

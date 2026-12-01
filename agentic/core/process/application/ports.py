@@ -2080,6 +2080,14 @@ class Tracker(Protocol):
         what cannot be read is a `CiUnreadable` with its cause class."""
         ...
 
+    def ci_reports(self, references: Sequence[str]) -> Mapping[str, CiReport | CiUnreadable]:
+        """`ci_report` for many pull requests, read in batches: one entry per requested
+        reference, keyed by its exact text, and no other key. A reference that names no pull
+        request is `CiUnreadable('gh_unreadable')`; references naming the same number share one
+        read. A rate limit makes every reference not yet read unreadable and ends the calls.
+        Never raises. Read live on every call, never served from an earlier one."""
+        ...
+
     def branch_ci(self, branch: str) -> CiReport | CiUnreadable:
         """The CI of the latest commit of `branch` (GH-216), the master side of a red
         check's comparison. `base_ref`, `base_sha` and `opened_at` are None. Never raises:

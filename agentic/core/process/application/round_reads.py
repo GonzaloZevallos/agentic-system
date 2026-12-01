@@ -37,6 +37,7 @@ NOT_LABELS = frozenset(
         "branch_ci",
         "changed_files",
         "ci_report",
+        "ci_reports",
         "close_issue",
         "close_pull_request",
         "comment",

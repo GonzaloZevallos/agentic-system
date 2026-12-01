@@ -77,7 +77,7 @@ def _red_ci(tmp_path):
         _ports(5, checks=False), stack=MemoryStack(checks={"tests": "t"}, ci=("web",))
     )
     ports.tracker.failed_runs = ["https://github.com/o/r/actions/runs/1"]
-    ports.tracker.ci_reports = [_report(_check(conclusion="FAILURE"))] * 3
+    ports.tracker.ci_answers = [_report(_check(conclusion="FAILURE"))] * 3
     return ports
 
 

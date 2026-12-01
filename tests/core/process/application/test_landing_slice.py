@@ -204,10 +204,10 @@ def _ci(ports, conclusion: str | None, status: str = "COMPLETED", head: str = SL
     ports.stack.declared_ci_all = ("ci",)
     _stale_pairs(ports)
     checks = (CiCheck("ci", status, conclusion, "link"),)
-    ports.tracker.ci_reports[SLICE_URL] = CiReport(head, None, None, "2026-10-22T00:00:00Z", checks)
+    ports.tracker.ci_answers[SLICE_URL] = CiReport(head, None, None, "2026-10-22T00:00:00Z", checks)
     # the task's own pull request is green on CI, so its budget (the sync attempts) is what ends
     green = (CiCheck("ci", "COMPLETED", "SUCCESS", "link"),)
-    ports.tracker.ci_reports[URL.format(5)] = CiReport(HEAD, "master", MASTER, NOW, green)
+    ports.tracker.ci_answers[URL.format(5)] = CiReport(HEAD, "master", MASTER, NOW, green)
 
 
 def test_a_slice_whose_ci_turns_red_after_opening_is_closed_and_its_entry_refused():
@@ -459,11 +459,11 @@ def _matrix_ci(ports, *, pending=(), completed: bool | None = True):
         )
         for name in names
     )
-    ports.tracker.ci_reports[SLICE_URL] = CiReport(
+    ports.tracker.ci_answers[SLICE_URL] = CiReport(
         SLICE_HEAD, None, None, "2026-10-22T00:00:00Z", checks, runs_completed=completed
     )
     green = tuple(CiCheck(name, "COMPLETED", "SUCCESS", "link") for name in names)
-    ports.tracker.ci_reports[URL.format(5)] = CiReport(HEAD, "master", MASTER, NOW, green)
+    ports.tracker.ci_answers[URL.format(5)] = CiReport(HEAD, "master", MASTER, NOW, green)
 
 
 def test_a_slice_whose_required_matrix_id_has_all_its_expansions_green_merges():
