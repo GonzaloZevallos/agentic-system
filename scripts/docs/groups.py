@@ -199,6 +199,7 @@ CLUSTERS: Mapping[str, str] = {
     "domain.forward_base": "roles",
     "domain.gate_priority": "landing",
     "domain.gh_calls": "machine",
+    "domain.git_objects": "machine",
     "domain.github_access": "machine",
     "domain.github_budget": "machine",
     "domain.hold": "landing",
