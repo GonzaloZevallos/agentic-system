@@ -37,6 +37,7 @@ from ..domain import (
     footprint,
     format_retakes,
     hold,
+    issue_cache,
     landing_order,
     launch_order,
     merge_ci,
@@ -100,6 +101,7 @@ from .conflict_record import (
     record_conflicts,
 )
 from .format_release import FormatReleaseCarry, release_fixed_holds
+from .issue_reads import ServedRound, serve_round
 from .ports import (
     GitError,
     HeldListMayBeCut,
@@ -2460,6 +2462,7 @@ def gather_retakes(
     seen: dict[int, Seen] | None = None,
     reported: set[int] | None = None,
     skip: frozenset[int] = frozenset(),
+    queue: Collection[int] | None = None,
 ) -> tuple[list[int], list[str]]:
     """Every open task in the tray whose run is gone (`rules.interrupted_run`, one budget for
     every shape, GH-466), and the lines for the ones left to the human. A task whose budget is
@@ -2472,8 +2475,9 @@ def gather_retakes(
     the list. `system_version` is read only when some record carries the mark, at most once per
     round, and names the version the crash retake resumes under; the count comes from the
     comments after the reset boundary. The tray (`Tracker.queue`) and the documents written
-    inside `retakes.STALE_AFTER` are read at most once per round, when a record needs them. The
-    lock is
+    inside `retakes.STALE_AFTER` are read at most once per round, when a record needs them;
+    `queue` (GH-1279) is the round's own read of the tray when it made one, and the tray is
+    then never read again. The lock is
     only ever *read* here
     (`RunLock.read`, and `RunLock.refusal` for liveness, which never writes): taking it
     over is the retaken `resume`'s own first act, never the poller's, and a decision made
@@ -2494,7 +2498,7 @@ def gather_retakes(
     said = reported if reported is not None else set()
     read_version = functools.cache(system_version)
     moment = now if now is not None else datetime.now(UTC)
-    tray = functools.cache(lambda: frozenset(ports.tracker.queue()))
+    tray = functools.cache(lambda: frozenset(queue if queue is not None else ports.tracker.queue()))
     fresh = functools.cache(
         lambda: frozenset(ports.documents.ids_touched_since(moment - retake_rules.STALE_AFTER))
     )
@@ -2729,6 +2733,36 @@ def _blocked(
     return rules.BlockerReport(tuple(open_), tuple(closed), tuple(unknown))
 
 
+def _judged(
+    cfg: Configuration,
+    ports: Ports,
+    number: int,
+    upstream: Callable[[], Upstream],
+    blockers_of: dict[int, tuple[int, ...]] | None,
+    open_view: OpenView | None,
+    reads: RoundReads | None,
+    served: ServedRound | None,
+) -> rules.BlockerReport:
+    """The first `_blocked` judgement of a candidate (GH-1279). Without `served` it is `_blocked`
+    over `ports` and `reads`. With it the judgement reads through the issue-read cache's decorator,
+    and when `ServedRound.rejudged` says an entry was served for a candidate that is not held it is
+    made again from `ports` and `reads`, which are the live ones: the live report and its blocker
+    numbers replace the cached ones, so no launch rests on a cached `blocked_by`. A held
+    candidate keeps the cached report, which feeds only its weight and its hold line."""
+    if served is None:
+        return _blocked(cfg, ports, number, upstream, blockers_of, None, open_view, reads=reads)
+    edges: dict[int, tuple[int, ...]] = {}
+    report = _blocked(
+        cfg, served.ports, number, upstream, edges, None, open_view, reads=served.reads
+    )
+    if served.rejudged(number, edges.get(number, ())):
+        edges = {}
+        report = _blocked(cfg, ports, number, upstream, edges, None, open_view, reads=reads)
+    if blockers_of is not None and number in edges:
+        blockers_of[number] = edges[number]
+    return report
+
+
 def _stacked_parent(
     cfg: Configuration, ports: Ports, child: int, parent: int, memo: stacking_rules.ParentMemo
 ) -> bool:
@@ -2836,6 +2870,7 @@ def gather_launches(
     open_view: OpenView | None = None,
     *,
     reads: RoundReads | None = None,
+    served: ServedRound | None = None,
 ) -> list[rules.LaunchCandidate]:
     """Every open `agentic`-labelled issue with no document yet (no run, so nothing
     delivered and no pull request either): `rules.poll_plan`'s own launch candidates,
@@ -2859,7 +2894,10 @@ def gather_launches(
     `memo` (the round's `ParentMemo`) goes to `_blocked`, and a candidate whose only blocker
     is the Ready parent it judged launches, its hint `{parent, approved head}` set in
     `stack_hints` under its issue for the launch record; without the head the judgement saw,
-    it stays blocked."""
+    it stays blocked. `served` (GH-1279) is the issue-read cache's round: the first judgement of a
+    candidate reads through it, and a candidate it served that is not held is judged again from
+    `ports` and `reads` (`_judged`), the live report replacing the cached one everywhere. The
+    judgement that follows (stacking) never reads through it."""
     upstream = upstream or functools.cache(ports.workspace.upstream)
     product = ports.stack.product()
     launches: list[rules.LaunchCandidate] = []
@@ -2870,7 +2908,7 @@ def gather_launches(
         if loaded is not None:
             registry.clear_launch(product, number)
             continue
-        report = _blocked(cfg, ports, number, upstream, blockers_of, None, open_view, reads=reads)
+        report = _judged(cfg, ports, number, upstream, blockers_of, open_view, reads, served)
         if len(report.open) == 1 and not report.closed_unresolved and not report.unknown:
             # Only a candidate whose one unresolved blocker may be a stacked parent needs the
             # switch, so a round without one never fetches the upstream for it.
@@ -3073,6 +3111,7 @@ def gather_orphans(
     open_view: OpenView | None = None,
     *,
     reads: RoundReads | None = None,
+    served: ServedRound | None = None,
 ) -> tuple[dict[int, int], list[str]]:
     """The orphan retakes of this round (GH-403, `rules.orphaned_run`) and the lines for the
     orphans it cannot retake now. `documents` is `queue_documents`' answer, so only an issue in
@@ -3088,7 +3127,9 @@ def gather_orphans(
     Returns `{issue: counted}` in issue order, `counted` being the retakes of the shared budget
     already made (`retakes.budget`). A spent budget is a `RetakesSpent` fact of shape `orphan`
     in `spent` unless the notice is already on the issue; it adds no line here. `reported`
-    (GH-616) gets the issue of every line this function returns."""
+    (GH-616) gets the issue of every line this function returns. `served` (GH-1279)
+    is the issue-read cache's round: the judgement of blockers goes through `_judged`, as a fresh
+    launch's does."""
     orphans: dict[int, int] = {}
     notices = spent if spent is not None else {}
     lines: list[str] = []
@@ -3121,7 +3162,7 @@ def gather_orphans(
             # (ADR-0103), not through its blockers (GH-858): no judgement, and no memo ever.
             report = rules.BlockerReport()
         else:
-            report = _blocked(cfg, ports, number, upstream, None, None, open_view, reads=reads)
+            report = _judged(cfg, ports, number, upstream, None, open_view, reads, served)
         reports.append(report)
         by_issue[number] = report
         if report:
@@ -3996,6 +4037,10 @@ def run_once(
     # GH-1212: the stamps of that same queue read, taken before any thread read; with no
     # `thread_memo` the merge and refusal-note reads stay live.
     threads = ThreadReads(thread_memo, queued_all.stamps, now) if thread_memo is not None else None
+    # GH-1279: with the issue-read cache wired, the queue read above is also the only one the round
+    # needs for the numbers, the stamps (`queued_all.stamps`) and the tray; the sweep above keeps
+    # its own, as it closes issues before this read. A dry round neither wires nor reads the cache.
+    cache_wired = ports.issue_cache is not None and not dry_run
     # GH-899: the round's one upstream read and one stacking memo, made here so the hold below
     # and the sections under the registry's lock share them; nothing is asked until one is called.
     upstream = functools.cache(ports.workspace.upstream)
@@ -4094,6 +4139,7 @@ def run_once(
         seen=seen,
         reported=reported,
         skip=stack_held,
+        queue=list(queued_all) if cache_wired else None,
     )
     human_lines += release_lines
     human_lines += escalate_persisted_limits(cfg, ports, resumes)
@@ -4160,6 +4206,13 @@ def run_once(
         # GH-1238: built here, after every tracker write of the round, and used by the three
         # gatherers below; it ends with the round.
         reads = RoundReads(ports.tracker, queue_labels)
+        served: ServedRound | None = None
+        loaded_entries: dict[int, issue_cache.IssueCacheEntry] = {}
+        if ports.issue_cache is not None and cache_wired and not starts_nothing:
+            loaded_entries = ports.issue_cache.load()
+            served = serve_round(
+                ports, loaded_entries, queued_all.stamps, now, held_issues, queue_labels
+            )
         launches = gather_launches(
             cfg,
             ports,
@@ -4174,6 +4227,7 @@ def run_once(
             stack_hints,
             open_view,
             reads=reads,
+            served=served,
         )
         dependents = launch_order.dependents(launch_edges(open_refs, queued_all, queue_blockers))
         conflict_round = begin_round(conflict_carry, None) if conflict_carry is not None else None
@@ -4254,8 +4308,10 @@ def run_once(
                 reported,
                 open_view,
                 reads=reads,
+                served=served,
             )
             ranks.update({n: rules.closeness(raw) for n in orphans if (raw := queued[n])})
+        cache_notes = _save_issue_cache(ports, served, loaded_entries, queued_all)
         tasks_root = (cfg.product_dir / document.TASKS_SUBDIR).resolve()
         own_key = rules.root_key(str(tasks_root))
         # GH-500: the exempt queue. The records of tasks a fact closed go first; every candidate
@@ -4286,6 +4342,7 @@ def run_once(
         notes = [
             *dry_skipped,
             *experiment_notes,
+            *cache_notes,
             *([refs_note] if refs_note else []),
             *spend_notes,
             *wait_notes,
@@ -4479,3 +4536,26 @@ def run_once(
     if orphan_lines:  # GH-403: never `nothing to do` beside an orphan; the blocked queue stays
         return [*notes, *orphan_lines, *([blocked] if blocked else [])]
     return [*notes, blocked or "agentic: poll: nothing to do this round"]
+
+
+def _save_issue_cache(
+    ports: Ports,
+    served: ServedRound | None,
+    loaded: Mapping[int, issue_cache.IssueCacheEntry],
+    queued: Collection[int],
+) -> list[str]:
+    """The round's end for the issue-read cache (GH-1279): the entries the round left, pruned to
+    the issues still in the queue (the only ones that carry a stamp, so the queued blockers read
+    are among them), saved only when they differ from what was loaded. A failed save is one line
+    and never the round's end; a round that built no decorator (dry, held, no cache) saves
+    nothing."""
+    if ports.issue_cache is None or served is None:
+        return []
+    kept = issue_cache.pruned(served.states.entries, set(queued))
+    if kept == dict(loaded):
+        return []
+    try:
+        ports.issue_cache.save(kept)
+    except OSError as failed:
+        return [f"agentic: poll: issue cache not saved ({type(failed).__name__})"]
+    return []

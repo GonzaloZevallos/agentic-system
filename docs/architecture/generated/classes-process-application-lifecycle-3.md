@@ -34,3 +34,8 @@ classDiagram
     class stage0_rotate__NoEscalation["NoEscalation"]
     class worktree_sweep__SweepCarry["SweepCarry"]
 ```
+
+## Relaciones con otras páginas
+
+- [application: reflection](classes-process-application-reflection.md)
+  - `issue_reads.ServedRound` se asocia con `round_reads.RoundReads`
