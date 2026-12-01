@@ -14,7 +14,7 @@ resolved, and unreviewed work and uncommitted work are never read.
 
 `FootprintStack` copies the signatures of the three keys from the #1254 branch
 (`origin/agentic/GH-1254`, commit 443dc538779016d7f16aad69432ef58168aed091, `ports.py`), and
-`generated` from the `Stack` port on master; no adapter is imported."""
+`generated` and `docs` from the `Stack` port on master; no adapter is imported."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from enum import StrEnum
 from typing import Literal, Protocol, get_args, get_type_hints
 
 from ..domain import footprint
+from ..domain.docs import Docs
 from ..domain.landing import IssueRef
 from ..domain.task import INTEGRATION, FinishedPatch
 from .ports import GitError
@@ -63,6 +64,8 @@ class FootprintStack(Protocol):
 
     def generated(self, revision: str) -> tuple[str, ...]: ...
 
+    def docs(self, revision: str) -> Docs | None: ...
+
 
 class FootprintWorkspace(Protocol):
     """The one git read of the round: `Workspace.changed_paths`. Raises `GitError`."""
@@ -96,11 +99,13 @@ class FootprintCarry:
 
 @dataclass(frozen=True)
 class StackKeys:
-    """The stack's globs as read at the upstream tip."""
+    """The stack's globs as read at the upstream tip; `docs_globs` are the paths of its docs block,
+    which `assemble` treats as generated."""
 
     hotspots: tuple[str, ...]
     footprint_ignore: tuple[str, ...]
     generated: tuple[str, ...]
+    docs_globs: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -225,6 +230,7 @@ def _stack_keys(stack: FootprintStack, revision: str) -> StackKeys | bool | None
             hotspots=tuple(stack.hotspots(revision)),
             footprint_ignore=tuple(stack.footprint_ignore(revision)),
             generated=tuple(stack.generated(revision)),
+            docs_globs=docs.paths if (docs := stack.docs(revision)) is not None else (),
         )
     except Exception:
         return None

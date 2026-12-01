@@ -32,6 +32,7 @@ graph TD
     m_application__landing_regenerate["application.landing_regenerate"]
     m_application__owner_rules["application.owner_rules"]
     m_application__playbook_land["application.playbook_land"]
+    m_application__reflect["application.reflect"]
     m_application__board_sync --> g_application__lifecycle
     m_application__board_sync --> g_application__support
     m_application__board_sync --> g_pkg__domain
@@ -57,4 +58,7 @@ graph TD
     m_application__playbook_land --> g_application__reflection__2
     m_application__playbook_land --> g_application__support
     m_application__playbook_land --> g_pkg__domain
+    m_application__reflect --> g_application__support
+    m_application__reflect --> g_pkg__agentic__shared
+    m_application__reflect --> g_pkg__domain
 ```
