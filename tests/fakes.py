@@ -30,6 +30,7 @@ from agentic.core.process.application.ports import (
     BoardWritten,
     BranchPullRequest,
     Checkout,
+    CheckoutCorrupt,
     CheckRequest,
     CheckResults,
     CheckScheduler,
@@ -1191,6 +1192,11 @@ class MemoryWorkspace:
         # needs it" is a count.
         self.upstream_answer = Upstream("HEAD", None, None)
         self.upstream_calls = 0
+        # GH-1296: what `heal_objects` answers or raises, and the calls it got, in order with
+        # nothing else: a test reads that it is asked before any other workspace call.
+        self.heal_answer = HealReport("none", 0, "")
+        self.heal_error: CheckoutCorrupt | None = None
+        self.journal_heal: list[str] = []
         # GH-420: what `fast_forward_view` answers (a clean checkout by default), the shas it
         # was asked about, and a message that makes it raise `GitError`.
         self.fast_forward_answer = FastForwardView(True, frozenset(), frozenset())
@@ -1848,7 +1854,10 @@ class MemoryWorkspace:
         return self.upstream_answer
 
     def heal_objects(self) -> HealReport:
-        return HealReport("none", 0, "")
+        self.journal_heal.append("heal_objects")
+        if self.heal_error is not None:
+            raise self.heal_error
+        return self.heal_answer
 
     def fast_forward_view(self, sha: str) -> FastForwardView:
         self.fast_forward_asks.append(sha)

@@ -689,6 +689,9 @@ def render(
         # value (even a malformed `{}`) is the record as written, so `stacking.parse_stack_parent`
         # judges the same record after a reload as before it.
         **({"stack_parent": p} if (p := state.get("stack_parent")) is not None else {}),
+        # The objects escalation (GH-1296), raw like the record above: `rules.objects_escalated`
+        # judges the same record after a reload as before it.
+        **({"objects_pause": p} if (p := state.get("objects_pause")) is not None else {}),
         # The split sweep's own record (GH-619), ISO UTC strings, each written only when set.
         **({"split_repointed_at": s} if (s := state.get("split_repointed_at")) else {}),
         **({"split_closed_at": s} if (s := state.get("split_closed_at")) else {}),

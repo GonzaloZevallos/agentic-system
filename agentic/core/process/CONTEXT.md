@@ -910,6 +910,11 @@ En el código se llama `heal_objects` (puerto `Workspace`), `heal`, `pack_bytes`
 _Avoid_: reparación del repositorio, limpieza de objetos, borrado de objetos corruptos (nada se borra)
 _Campo_: sin término de arte
 
+**Cuarentena de objetos**:
+Dónde y cómo la curación de objetos vacíos (ver «Curación de objetos vacíos») pide a una persona (GH-1296). `heal_objects()` devuelve un `HealReport` (`none`, `wait`, `healed`, `unreachable`, `no_space`, `unhealable`) y levanta `CheckoutCorrupt` solo cuando el fetch anduvo y fsck sigue en rojo; `heal_due` decide cuándo toca volver a curar. Se llama antes de cualquier otra llamada al workspace en `task_checkout` y `detached_checkout`: un `CheckoutCorrupt` es el único constructor `checkouts.objects_failure`, un `SetupFailed` con `rules.OBJECTS_STEP` (`git objects`) y la salida `checkout: <directorio común>` más la cola de fsck, y su escalada es de clase `setup`, una pausa humana que nunca es una `MechanicalCause`. `rules.setup_unprepared` la escribe con su propio texto y con `objects_pause` (`{common_dir, at}`); `rules.objects_escalated` la lee solo por esa clave tipada, nunca del texto, y es verdadera mientras no pasen `HEAL_CORRUPT_RETRY_S` desde `at`: dentro de la ventana, una retoma con `wait`, `unreachable` o `no_space` vuelve a escalar sin gastar un rol. `landing.land` hace lo mismo bajo el lock, antes de `_note_order`, por `landing_fix.escalate_document`, sin tocar el estado de una tarea entregada, sin escribir una entrada de aterrizaje y sin gastar pasada ni sync.
+_Avoid_: reparación del repositorio, cuarentena de tareas
+_Campo_: sin término de arte
+
 **Bloque de spec**:
 El texto constante, por grupo de roles, que la tabla `SPEC_BLOCKS` nombra y que se agrega al prompt de sistema después del playbook y de los tiers, cubierto por su hash. Solo entra cuando la tarea tiene spec, la tabla nombra al rol y el llamador no pasa su propio `prompt`; con la tabla vacía no se lee ningún archivo. No es la porción aprobada, que entra solo por `context_for` (ADR-0096, adenda GH-718). Se lee de una instantánea tomada al construir el adaptador, y el preflight rechaza el que tenga nombre inválido, falte, contenga `{{` o una línea de valla.
 En el código se llama `spec_block` y `spec_block_names` (puerto `Prompts`), `block_name_ok` y `block_refusal` (`domain/spec_brief.py`).

@@ -497,6 +497,26 @@ forzado lo supera.
   se retoma desde otra máquina.
 
 
+## Adenda (2026-11-30): un apagón duro que deja objetos vacíos se cura donde el checkout se toca por primera vez (GH-1296)
+
+Tras un corte de luz un checkout del producto puede conservar objetos sueltos de cero bytes, y
+con ellos todo `git fetch` falla o, peor, la corrida sigue con datos viejos sin avisar. Ahora
+`Workspace.heal_objects()` corre donde una corrida, una retoma o un aterrizaje toca el checkout
+por primera vez: es la primera llamada al workspace de `task_checkout` y de `detached_checkout`,
+y el primer paso de `land` bajo el lock. La curación pone en cuarentena los objetos vacíos,
+hace `fetch`, verifica con `git fsck --connectivity-only`, y si fsck sigue en rojo escala a
+`--refetch` solo con espacio libre sobre el piso, con un marcador de reintento que limita el
+refetch a uno cada 6 h.
+
+Lo que no se puede curar escala como `setup`, una pausa humana que el poller nunca retoma por su
+cuenta: un `CheckoutCorrupt` se convierte en el `SetupFailed` del paso `git objects`, con el
+directorio común y la cola de fsck, y la tarea queda con `objects_pause`. Dentro de las 6 h de
+esa pausa, una retoma cuyo resultado es `wait`, `unreachable` o `no_space` vuelve a escalar sin
+gastar un rol; pasada la ventana, la curación vuelve a verificar sola. En `land` el mismo caso
+escala sin tocar el estado de una tarea entregada (`ready_for_review`) y no escribe ninguna
+entrada de aterrizaje; cualquier otro resultado distinto de `none` deja la pasada para la ronda
+siguiente. No se agrega ninguna señal de medición.
+
 ## Adenda (2026-10-06): una segunda corrida lanza solo si el gasto de las últimas 5 h va bajo un ritmo sostenible (#177)
 
 ### Evidencia

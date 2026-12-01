@@ -6235,3 +6235,52 @@ def test_spent_mechanical_retakes_still_read_resumes_itself_known_limit():
     epochs = [_delivery_transient(), {"kind": "resumed"}] * 3 + [_delivery_transient()]
     state = {"pause_log": epochs, "escalated": "delivery failed"}
     assert rules.poller_retakes(cast(Any, state))
+
+
+def test_the_objects_step_is_worded_apart_and_writes_the_typed_pause():
+    from datetime import UTC, datetime, timedelta
+
+    from agentic.core.process.domain import git_objects
+    from agentic.core.process.domain.roles import DEVELOPER
+
+    at = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
+    patch = rules.setup_unprepared(
+        DEVELOPER,
+        "agentic/GH-1",
+        rules.OBJECTS_STEP,
+        "git fsck --connectivity-only",
+        "checkout: /p/.git\nmissing blob",
+        common_dir="/p/.git",
+        at=at,
+    )
+    assert patch["escalation_class"] == "setup" and patch["status"] == "waiting_on_human"
+    assert "power cut" in patch["escalated"] and "Repair it by hand" in patch["escalated"]
+    assert "$ git fsck --connectivity-only\nmissing blob" in patch["escalated"]
+    assert patch["objects_pause"] == {"common_dir": "/p/.git", "at": at.isoformat()}
+    state = {"objects_pause": patch["objects_pause"]}
+    retry = timedelta(seconds=git_objects.HEAL_CORRUPT_RETRY_S)
+    assert rules.objects_escalated(state, at + retry - timedelta(seconds=1))
+    assert not rules.objects_escalated(state, at + retry)
+
+
+def test_another_setup_step_keeps_its_text_and_writes_no_pause():
+    from agentic.core.process.domain.roles import DEVELOPER
+
+    patch = rules.setup_unprepared(DEVELOPER, "b", "deps", "uv sync", "boom")
+    assert patch["escalated"].startswith("the product's setup step 'deps' failed on 'b'")
+    assert "objects_pause" not in patch
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        {},
+        {"objects_pause": "x"},
+        {"objects_pause": {"common_dir": "/p", "at": "nope"}},
+        {"objects_pause": {"common_dir": 3, "at": "2026-11-30T12:00:00+00:00"}},
+    ],
+)
+def test_objects_escalated_is_false_without_a_readable_pause(state):
+    from datetime import UTC, datetime
+
+    assert not rules.objects_escalated(state, datetime(2026, 11, 30, 12, 0, tzinfo=UTC))

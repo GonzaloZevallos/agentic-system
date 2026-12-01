@@ -26,6 +26,7 @@ from . import (
     exempt_queue,
     footprint,
     format_retakes,
+    git_objects,
     hold,
     instant,
     launch_order,
@@ -1202,8 +1203,94 @@ def resumed_after_unmergeable(state: TaskState, subtask_id: str, branch: str, he
     )
 
 
+# The step a checkout whose git object store could not be healed fails at (GH-1296): not a
+# product's `setup` step but the system's own, so `setup_unprepared` words it differently.
+OBJECTS_STEP = "git objects"
+
+
+def objects_reason(common_dir: str, command: str, tail: str, retry_at: datetime) -> str:
+    """The one text of the objects escalation (GH-1296), for the human: the checkout's git
+    object store has objects the remote could not restore after a power cut, repair it by hand
+    and resume, and from `retry_at` on the heal looks again by itself. Ends with the fenced
+    `command` (the caller's: the checkout module alone spells it) and the fsck tail."""
+    return (
+        f"the checkout's git object store at {common_dir} has objects the remote could not "
+        f"restore after a power cut, so no role starts. Repair it by hand and resume; an "
+        f"answer alone changes nothing here. From {retry_at.isoformat(timespec='seconds')} on "
+        f"the heal checks again by itself."
+        f"\n\n```text\n$ {command}\n{presubmit.tail(tail)}\n```"
+    )
+
+
+def objects_retry_at(at: datetime) -> datetime:
+    """When the heal verifies again an escalation stamped at `at`."""
+    return at + timedelta(seconds=git_objects.HEAL_CORRUPT_RETRY_S)
+
+
+def objects_paused(state: TaskState) -> tuple[str, datetime] | None:
+    """The `(common_dir, at)` of the document's `objects_pause` (GH-1296), read with `get` and
+    nothing else: `None` when the key is missing, malformed or its instant unreadable."""
+    pause = state.get("objects_pause")
+    if not isinstance(pause, dict):
+        return None
+    common_dir = pause.get("common_dir")
+    at = instant.parse_instant(pause.get("at"))
+    if not isinstance(common_dir, str) or at is None:
+        return None
+    return common_dir, at
+
+
+def objects_escalated(state: TaskState, now: datetime) -> bool:
+    """Whether the objects escalation still holds at `now`: true only while `now` is before the
+    pause's `at` plus `HEAL_CORRUPT_RETRY_S`. False for a document with no readable pause: one
+    older than the key never holds a heal back."""
+    paused = objects_paused(state)
+    return paused is not None and now < objects_retry_at(paused[1])
+
+
+def setup_escalation(
+    branch: str,
+    step: str,
+    command: str,
+    output: str,
+    *,
+    common_dir: str | None = None,
+    at: datetime | None = None,
+) -> dict[str, Any]:
+    """The escalation half of `setup_unprepared`: the `setup` class and its text, with no status
+    and no role, for the caller whose task is not at the start of its road (`land`, GH-1296).
+
+    `OBJECTS_STEP` is worded by `objects_reason` and also writes `objects_pause`, the typed
+    record `objects_escalated` reads; no other step writes the key."""
+    if step == OBJECTS_STEP and common_dir is not None and at is not None:
+        text = objects_reason(common_dir, command, output.partition("\n")[2], objects_retry_at(at))
+        return {
+            **escalation("setup", text),
+            "objects_pause": {"common_dir": common_dir, "at": at.isoformat(timespec="seconds")},
+        }
+    return dict(
+        escalation(
+            "setup",
+            (
+                f"the product's setup step {step!r} failed on {branch!r}: the checkout "
+                f"has no environment to work in, so no role starts. Fix the step, or "
+                f"the product's `setup` in `.agentic/stack.yaml`, and resume; an answer "
+                f"alone changes nothing here."
+                f"\n\n```text\n$ {command}\n{presubmit.tail(output)}\n```"
+            ),
+        )
+    )
+
+
 def setup_unprepared(
-    role: Role, branch: str, step: str, command: str, output: str
+    role: Role,
+    branch: str,
+    step: str,
+    command: str,
+    output: str,
+    *,
+    common_dir: str | None = None,
+    at: datetime | None = None,
 ) -> dict[str, Any]:
     """The patch when the product's setup does not prepare a checkout the system just
     made. Not a role failure and not a return: no role has run, and an environment that
@@ -1214,16 +1301,7 @@ def setup_unprepared(
         # about to start, not whoever wrote last.
         "current_role": role.name,
         "status": WAITING_ON_HUMAN,
-        **escalation(
-            "setup",
-            (
-                f"the product's setup step {step!r} failed on {branch!r}: the checkout "
-                f"has no environment to work in, so no role starts. Fix the step, or "
-                f"the product's `setup` in `.agentic/stack.yaml`, and resume; an answer "
-                f"alone changes nothing here."
-                f"\n\n```text\n$ {command}\n{presubmit.tail(output)}\n```"
-            ),
-        ),
+        **setup_escalation(branch, step, command, output, common_dir=common_dir, at=at),
     }
 
 
