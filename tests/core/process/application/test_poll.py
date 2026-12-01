@@ -2936,8 +2936,8 @@ def test_a_task_in_flight_waiting_on_a_human_releases_the_fallback(tmp_path):
 
 
 def test_two_candidates_touching_only_the_docs_paths_are_both_launched(tmp_path):
-    stack = _Stack(docs=Docs("regen", ("docs/**",)))
-    ports, _ = _world({5: "`docs/a.md`", 6: "`docs/a.md`"}, held=None, stack=stack)
+    stack = _Stack(docs=Docs("regen", ("gen/**",)))
+    ports, _ = _world({5: "`gen/a.md`", 6: "`gen/a.md`"}, held=None, stack=stack)
     launcher = FakeLauncher()
     lines = _round(
         _cfg(tmp_path, max_concurrent_runs=2), ports, MemoryRunRegistry(), launcher, ESCALATED_AT
