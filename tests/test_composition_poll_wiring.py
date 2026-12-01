@@ -4,15 +4,18 @@ never through a private latch."""
 
 from __future__ import annotations
 
+import ast
+import importlib
 import inspect
 import json
+import pkgutil
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any, get_args
 
 import pytest
 
+import agentic
 from agentic import composition
 from agentic.core.process.adapters.github.board import GhBoard
 from agentic.core.process.adapters.shell import NullStopFlag
@@ -147,11 +150,34 @@ def test_only_the_poller_wiring_carries_the_issue_read_cache(cfg):
     assert composition.offline_ports(cfg).issue_cache is None
     assert composition.evaluation_ports(default, default.inbox).issue_cache is None
     assert ports.issue_cache is not None
-    sources = {
-        name: inspect.getsource(module)
-        for name, module in sorted(sys.modules.items())
-        if name.startswith("agentic.") and getattr(module, "__file__", None)
+    assert assigning_modules(every_agentic_source()) == ["agentic.composition"]
+
+
+def every_agentic_source() -> dict[str, str]:
+    """The source of every module under `agentic/`, imported by name."""
+    return {
+        info.name: inspect.getsource(importlib.import_module(info.name))
+        for info in pkgutil.walk_packages(agentic.__path__, "agentic.")
     }
-    assert [name for name, text in sources.items() if "issue_cache=" in text] == [
-        "agentic.composition"
+
+
+def assigning_modules(sources: dict[str, str]) -> list[str]:
+    """The modules that pass `issue_cache=` to any call; only `composition` may."""
+    return [
+        name
+        for name, text in sorted(sources.items())
+        if any(
+            isinstance(node, ast.keyword) and node.arg == "issue_cache"
+            for node in ast.walk(ast.parse(text))
+        )
     ]
+
+
+def test_the_single_assignment_guard_names_a_second_site_and_ignores_a_mention():
+    sources = {
+        "agentic.composition": "ports = replace(ports, issue_cache=cache)",
+        "agentic.core.other": "def f(ports):\n    return Ports(issue_cache=None)",
+        "agentic.core.mention": "# issue_cache=1 in a comment\nx = 'issue_cache='",
+    }
+
+    assert assigning_modules(sources) == ["agentic.composition", "agentic.core.other"]
