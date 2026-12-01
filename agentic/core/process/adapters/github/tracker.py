@@ -1255,6 +1255,15 @@ class GhTracker:
         answer, commit = read
         try:
             pull_request = answer["data"]["repository"]["pullRequest"]
+        except (KeyError, TypeError) as exc:
+            return CiUnreadable.of("gh_unreadable", _why(exc))
+        return self._pull_request_report(pull_request, commit)
+
+    def _pull_request_report(self, pull_request: Any, commit: object) -> CiReport | CiUnreadable:
+        """The report of one pull request from its GraphQL node and its head commit: the one
+        builder `ci_report` and `ci_reports` share. `base_sha` is always None, as in `ci_report`;
+        what cannot be read is a `CiUnreadable`, never an exception."""
+        try:
             head_sha, checks = _commit_ci(commit)
             checks = self._with_failed_step(checks, commit)
             cancelled_runs, running_runs = _suite_run_ids(commit)
