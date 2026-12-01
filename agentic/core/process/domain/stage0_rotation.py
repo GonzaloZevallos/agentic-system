@@ -20,6 +20,13 @@ CiState = Literal["green", "red", "pending", "cancelled", "unknown"]
 """The CI state of one commit of the window. Translating `ci.CiVerdict` into `CiState`
 belongs to the later part that reads CI; this module does not import `domain/ci.py`."""
 
+StackReadCause = Literal["invalid", "unreadable", "other"]
+"""Why reading the stack at one commit of the window failed: `invalid` (a `ValueError` that is
+not an unreadable stack), `unreadable` (no such commit, not YAML, or no stack declared) or
+`other` (any other exception). The closed set is Process's; the adapter that reads the window
+is handed the function that classifies an exception, because the exception types are
+Knowledge's."""
+
 KeepCause = Literal[
     "pinned",
     "up_to_date",

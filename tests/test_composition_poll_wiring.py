@@ -4,13 +4,18 @@ never through a private latch."""
 
 from __future__ import annotations
 
+import ast
+import importlib
+import inspect
 import json
+import pkgutil
 import subprocess
 from pathlib import Path
 from typing import Any, get_args
 
 import pytest
 
+import agentic
 from agentic import composition
 from agentic.core.process.adapters.github.board import GhBoard
 from agentic.core.process.adapters.shell import NullStopFlag
@@ -133,3 +138,46 @@ def test_the_watch_reads_the_documents_resources(cfg):
     reading = watch.reading()
     assert reading is not None and reading.resources["core"] == (0, 99.0)
     assert watch.take() is False
+
+
+def test_only_the_poller_wiring_carries_the_issue_read_cache(cfg):
+    """GH-1239: `default_ports`, `offline_ports` and `evaluation_ports` leave `issue_cache` unset;
+    `poll_wiring` sets it, and `issue_cache=` is assigned in one place under `agentic/`."""
+    default = composition.default_ports(cfg, NullStopFlag())
+    ports, _ = _wire(cfg, FakeRun())
+
+    assert default.issue_cache is None
+    assert composition.offline_ports(cfg).issue_cache is None
+    assert composition.evaluation_ports(default, default.inbox).issue_cache is None
+    assert ports.issue_cache is not None
+    assert assigning_modules(every_agentic_source()) == ["agentic.composition"]
+
+
+def every_agentic_source() -> dict[str, str]:
+    """The source of every module under `agentic/`, imported by name."""
+    return {
+        info.name: inspect.getsource(importlib.import_module(info.name))
+        for info in pkgutil.walk_packages(agentic.__path__, "agentic.")
+    }
+
+
+def assigning_modules(sources: dict[str, str]) -> list[str]:
+    """The modules that pass `issue_cache=` to any call; only `composition` may."""
+    return [
+        name
+        for name, text in sorted(sources.items())
+        if any(
+            isinstance(node, ast.keyword) and node.arg == "issue_cache"
+            for node in ast.walk(ast.parse(text))
+        )
+    ]
+
+
+def test_the_single_assignment_guard_names_a_second_site_and_ignores_a_mention():
+    sources = {
+        "agentic.composition": "ports = replace(ports, issue_cache=cache)",
+        "agentic.core.other": "def f(ports):\n    return Ports(issue_cache=None)",
+        "agentic.core.mention": "# issue_cache=1 in a comment\nx = 'issue_cache='",
+    }
+
+    assert assigning_modules(sources) == ["agentic.composition", "agentic.core.other"]

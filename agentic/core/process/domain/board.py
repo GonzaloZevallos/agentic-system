@@ -45,6 +45,7 @@ UNREAD_MAX = 3
 MOTIVO_MAX = 200
 RUNNING = "corriendo"
 IN_PR = "en PR: espera CI y merge"
+CONFLICT_MOTIVO = "conflicto con master"
 RETAKES_ITSELF = "se retoma sola"
 WAITING_ANSWER = "esperando tu respuesta"
 NEEDS_ATTENTION = "necesita tu atención"
@@ -87,7 +88,9 @@ class IssueFacts:
     meaningful for an issue without a document; `resumes_itself` says the poller retakes this
     pause on its own (`rules.poller_retakes`). `stack_pause` is why the round holds this stacked
     child, as the cause and the issue of the chain link that caused it (`None` for none): a
-    fact about this issue the round already computed, never a scheduling result."""
+    fact about this issue the round already computed, never a scheduling result.
+    `conflicts_with_master` is the poller's reading of the conflict git recorded for the current
+    (pull request head, master) pair: output only, never GitHub's `mergeable`."""
 
     number: int
     closed: bool
@@ -99,6 +102,7 @@ class IssueFacts:
     today: date
     resumes_itself: bool
     stack_pause: tuple[PauseCause, int | None] | None = None
+    conflicts_with_master: bool = False
 
 
 @dataclass(frozen=True)
@@ -232,7 +236,7 @@ def _stage(facts: IssueFacts) -> tuple[Etapa | None, str | None]:
     if facts.live:
         return "En curso", RUNNING
     if status == "ready_for_review":
-        return "En curso", IN_PR
+        return "En curso", CONFLICT_MOTIVO if facts.conflicts_with_master else IN_PR
     if (attention := _attention(facts, status)) is not None:
         return "Te necesita", attention
     if _paused(facts) is None and (row := _stack_paused(facts, status)) is not None:

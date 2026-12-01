@@ -10,6 +10,7 @@ Esta página muestra las clases públicas de los módulos del grupo `lifecycle` 
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
   - [application: reflection](classes-process-application-reflection.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
+  - [application: support (parte 10)](classes-process-application-support-10.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
   - [application: support (parte 3)](classes-process-application-support-3.md)
   - [application: support (parte 4)](classes-process-application-support-4.md)
@@ -24,6 +25,8 @@ classDiagram
     class resume__Resumption["Resumption"]
     class resume__Seed["Seed"]
     class resume__WaitingOnHuman["WaitingOnHuman"]
+    class round_reads__LabelWrites["LabelWrites"]
+    class round_reads__QueueLabels["QueueLabels"]
     class round_reads__RoundReads["RoundReads"]
     class schedule__FoldingDocuments["FoldingDocuments"]
     class split_sweep__RepointResult["RepointResult"]
@@ -31,3 +34,8 @@ classDiagram
     class stage0_rotate__NoEscalation["NoEscalation"]
     class worktree_sweep__SweepCarry["SweepCarry"]
 ```
+
+## Relaciones con otras páginas
+
+- [application: reflection](classes-process-application-reflection.md)
+  - `issue_reads.ServedRound` se asocia con `round_reads.RoundReads`

@@ -19,6 +19,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from agentic import composition
+from agentic.core.knowledge.domain.stack import NotDeclared, StackUnreadable
 from agentic.core.process.adapters.filesystem.free_space import StatvfsFreeSpace
 from agentic.core.process.adapters.filesystem.write_gate import WRITE_TURN_FILE
 from agentic.core.process.adapters.git import GitWorkspace
@@ -33,6 +34,7 @@ from agentic.core.process.domain import reaping
 from agentic.core.process.domain.board import Etapa
 from agentic.core.process.domain.board_schema import MOTIVO_FIELD
 from agentic.core.process.domain.ci import CiCheck, CiReport, red_checks
+from agentic.core.process.domain.git_objects import HealReport
 from agentic.core.process.domain.github_access import GithubAccess
 from agentic.core.process.domain.landing import CI_LOG_JOBS
 from agentic.core.process.domain.task import TaskState
@@ -356,6 +358,55 @@ def test_the_composition_builds_the_scratch_and_free_space_adapters(tmp_path, mo
         assert not directory.is_relative_to(product.resolve())
     assert ports.scratch.ensure_kept("GH-1") == product.resolve() / ".agentic/kept/GH-1"
     assert isinstance(ports.free_space, StatvfsFreeSpace)
+
+
+def test_git_workspace_is_built_in_one_place_with_the_quarantine_free_space_and_floor(tmp_path):
+    source = Path(composition.__file__).read_text()
+    assert source.count("GitWorkspace(") == 1
+
+    product = a_repository(tmp_path / "product")
+    cfg = Configuration(product_dir=product, quarantine_dir=tmp_path / "quarantine")
+    key = reaping.product_key(str(product.resolve()))
+
+    workspace = composition._git_workspace(cfg, key)
+
+    assert workspace._quarantine == cfg.quarantine_dir / key
+    assert isinstance(workspace._free_space, StatvfsFreeSpace)
+    assert workspace._floor_bytes == cfg.scratch_floor_bytes
+    assert workspace.heal_objects() == HealReport("none", 0, "")
+    assert not cfg.quarantine_dir.exists()
+
+
+def test_the_ports_and_the_checkpointer_share_the_scratchs_key_for_the_quarantine(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(preflight, "CHECKOUT", a_repository(tmp_path / "system"))
+    product = a_repository(tmp_path / "product")
+    cfg = Configuration(product_dir=product, quarantine_dir=tmp_path / "quarantine")
+    key = reaping.product_key(str(product.resolve()))
+
+    ports = composition.default_ports(cfg, NullStopFlag())
+
+    assert isinstance(ports.workspace, GitWorkspace)
+    assert ports.workspace._quarantine == cfg.quarantine_dir / key
+    assert ports.workspace._floor_bytes == cfg.scratch_floor_bytes
+
+
+async def test_the_checkpointer_builds_its_workspace_through_the_same_helper(tmp_path, monkeypatch):
+    cfg = Configuration(product_dir=a_repository(tmp_path / "product"))
+    seen: list[tuple[Configuration, str]] = []
+    real = composition._git_workspace
+
+    def spy(cfg: Configuration, product_key: str) -> GitWorkspace:
+        seen.append((cfg, product_key))
+        return real(cfg, product_key)
+
+    monkeypatch.setattr(composition, "_git_workspace", spy)
+
+    async with composition.checkpointer(cfg, "GH-1"):
+        pass
+
+    assert seen == [(cfg, reaping.product_key(str(cfg.product_dir.resolve())))]
 
 
 def test_the_checks_of_a_task_bound_to_it_file_their_scratch_under_its_root_key(
@@ -881,3 +932,81 @@ def test_the_activity_read_is_wired_with_the_notifier_and_offline_ports_drop_it(
     offline = composition.offline_ports(cfg)
     assert offline.activity is None and offline.notifier is None and offline.notified is None
     assert offline.origin is None and offline.notify_settings is None
+
+
+def a_commit(repo: Path) -> str:
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "x",
+        ],
+        cwd=repo,
+        check=True,
+    )
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def test_the_stage0_sha_is_the_first_eight_characters_of_its_head(tmp_path, monkeypatch):
+    system = a_repository(tmp_path / "system")
+    sha = a_commit(system)
+    monkeypatch.setattr(composition.stage0, "CHECKOUT", system)
+    assert composition.stage0_sha8() == sha[:8]
+
+
+def test_a_stage0_that_git_cannot_read_is_unknown(tmp_path, monkeypatch):
+    monkeypatch.setattr(composition.stage0, "CHECKOUT", a_repository(tmp_path / "no_commits"))
+    assert composition.stage0_sha8() == "unknown"
+    monkeypatch.setattr(composition.stage0, "CHECKOUT", tmp_path / "missing")
+    assert composition.stage0_sha8() == "unknown"
+
+
+def test_the_stack_of_the_ports_warns_on_stderr_with_the_running_stage0(
+    tmp_path, monkeypatch, capsys
+):
+    system = a_repository(tmp_path / "system")
+    sha = a_commit(system)
+    monkeypatch.setattr(composition.stage0, "CHECKOUT", system)
+    monkeypatch.setattr(preflight, "CHECKOUT", system)
+    product = a_repository(tmp_path / "product")
+    (product / ".agentic").mkdir()
+    (product / ".agentic/stack.yaml").write_text("checks:\n  tests: pytest\nzz_future: 1\n")
+    subprocess.run(["git", "add", "-A"], cwd=product, check=True)
+    a_commit(product)
+
+    ports = composition.default_ports(Configuration(product_dir=product))
+    assert ports.stack.checks("HEAD") == {"tests": "pytest"}
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.endswith(f"ignoring unknown key(s) zz_future (stage0 {sha[:8]})\n")
+
+
+@pytest.mark.parametrize(
+    ("error", "cause"),
+    [
+        (StackUnreadable("no commit"), "unreadable"),
+        (NotDeclared("no stack"), "unreadable"),
+        (ValueError("not a stack"), "invalid"),
+        (KeyError("k"), "other"),
+        (RuntimeError("boom"), "other"),
+        (KeyboardInterrupt(), "other"),
+    ],
+    ids=["unreadable", "not-declared", "value-error", "key-error", "runtime", "base-exception"],
+)
+def test_the_stack_read_cause_follows_the_exception_type(error: BaseException, cause: str) -> None:
+    assert composition.stack_read_cause(error) == cause
+
+
+def test_the_stack_read_cause_ignores_the_message() -> None:
+    assert composition.stack_read_cause(RuntimeError("stack unreadable, not valid YAML")) == "other"
+    assert composition.stack_read_cause(ValueError("no commit 'abc'")) == "invalid"

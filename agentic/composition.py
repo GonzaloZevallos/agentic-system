@@ -17,6 +17,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import AbstractContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, replace
@@ -32,6 +33,7 @@ from .core.knowledge.adapters.filesystem import FilesystemFlags, FilesystemKnowl
 from .core.knowledge.adapters.git import GitStack
 from .core.knowledge.adapters.git.spec_reader import GitSpecReader
 from .core.knowledge.adapters.spec_validator import DomainSpecValidator
+from .core.knowledge.domain.stack import StackUnreadable
 from .core.measurement.adapters.filesystem.read_cache import FilesystemReadCache
 from .core.measurement.adapters.github.issue_listing import GhIssueListing
 from .core.measurement.adapters.langfuse.scores import LangfuseScores
@@ -56,6 +58,7 @@ from .core.process.adapters.filesystem.file_inbox import FileInbox, frozen_input
 from .core.process.adapters.filesystem.free_space import StatvfsFreeSpace
 from .core.process.adapters.filesystem.heartbeats import FilesystemHeartbeats
 from .core.process.adapters.filesystem.installed_products import SystemdUnitInstalledProducts
+from .core.process.adapters.filesystem.issue_cache import FilesystemIssueReadCache
 from .core.process.adapters.filesystem.notified import FilesystemNotified
 from .core.process.adapters.filesystem.perf_lock import FilesystemPerfLock
 from .core.process.adapters.filesystem.scratch import FilesystemScratch
@@ -115,6 +118,7 @@ from .core.process.application.ports import (
     Notifier,
     NotifySettings,
     Ports,
+    ProductStack,
     RateLimitWatch,
     Stage0Store,
     Stage0Users,
@@ -138,9 +142,10 @@ from .core.process.domain.check_schedule import Limits
 from .core.process.domain.ci import CiReport, CiUnreadable
 from .core.process.domain.gh_calls import GH_CALL_KINDS, DrainedCalls, GhCaller, GhCallKind
 from .core.process.domain.github_access import GithubAccess
+from .core.process.domain.issue_cache import IssueCacheEntry
 from .core.process.domain.poller_units import unit_dir
 from .core.process.domain.presubmit import ApiBreakLine
-from .core.process.domain.stage0_rotation import Unreadable
+from .core.process.domain.stage0_rotation import StackReadCause, Unreadable
 from .shared import stage0
 from .shared.configuration import (
     STATE_FILE,
@@ -325,8 +330,35 @@ def poll_wiring(
     latch = RateLimitLatch()
     calls = process_call_log()
     ports = default_ports(cfg, stop_flag, calls=calls, latch=latch, run=run)
+    # GH-1239: the issue-read cache is the poller's alone; no other wiring sets it.
+    ports = replace(ports, issue_cache=_ProductIssueCache(cfg, ports.stack))
     reader = GhTracker(cfg.product_dir, latch=latch, calls=calls, run=run)
     return ports, GhRateLimitWatch(latch, reader)
+
+
+class _ProductIssueCache:
+    """The poller's `IssueReadCache`, at `<registry parent>/issue-cache/<product>.v1.json`. The
+    product's name is read from the repository at the first use, in the round, not when the ports
+    are wired: a checkout with no stack declaration yet must not fail at wiring."""
+
+    def __init__(self, cfg: Configuration, stack: ProductStack) -> None:
+        self._cfg = cfg
+        self._stack = stack
+        self._cache: FilesystemIssueReadCache | None = None
+
+    def _store(self) -> FilesystemIssueReadCache:
+        if self._cache is None:
+            name = f"{_file_name(self._stack.product())}.v1.json"
+            self._cache = FilesystemIssueReadCache(
+                self._cfg.run_registry_dir.parent / "issue-cache" / name
+            )
+        return self._cache
+
+    def load(self) -> dict[int, IssueCacheEntry]:
+        return self._store().load()
+
+    def save(self, entries: Mapping[int, IssueCacheEntry]) -> None:
+        self._store().save(entries)
 
 
 def label_timeline(cfg: Configuration) -> LabelTimeline:
@@ -357,6 +389,8 @@ def stage0_master_window(
     stack_ci: Callable[[str], tuple[str, ...]],
     access: GithubAccess,
     calls: GhCallLog,
+    warn: Callable[[str], None] = lambda _line: None,
+    classify: Callable[[BaseException], StackReadCause] = lambda _error: "other",
 ) -> GitMasterWindow:
     """The stage0 rotation's view of master (GH-632, part 2c): a mirror under `root` of
     `remote_url`, each commit's CI read by sha through `gh` run in `product_dir`. Nothing calls it
@@ -372,7 +406,20 @@ def stage0_master_window(
         remote_url,
         ci=GhCommitCi(GhTracker(product_dir, access=access, calls=calls)),
         stack_ci=stack_ci,
+        warn=warn,
+        classify=classify,
     )
+
+
+def stack_read_cause(error: BaseException) -> StackReadCause:
+    """Why a commit's stack read failed, from the exception's type alone, never its message:
+    `StackUnreadable` (and so `NotDeclared`) is `unreadable`, any other `ValueError` is
+    `invalid`, anything else is `other`. Here, not in Process, which does not import Knowledge."""
+    if isinstance(error, StackUnreadable):
+        return "unreadable"
+    if isinstance(error, ValueError):
+        return "invalid"
+    return "other"
 
 
 _GITHUB_URL = re.compile(r"(https://github\.com/|git@github\.com:)[\w.-]+/[\w.-]+?(\.git)?")
@@ -413,6 +460,35 @@ def _origin_of(checkout: Path) -> str | None:
     return url if done.returncode == 0 and _GITHUB_URL.fullmatch(url) else None
 
 
+def stage0_sha8() -> str:
+    """The first 8 hex characters of the commit the stage0 checkout is at, or `unknown` when
+    git cannot say. Never `+dirty` and never the product's: it names the system that is reading."""
+    try:
+        done = subprocess.run(
+            ["git", "rev-parse", "--verify", "HEAD"],
+            cwd=stage0.CHECKOUT,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    sha = done.stdout.strip()
+    return sha[:8] if done.returncode == 0 and re.fullmatch(r"[0-9a-f]{40,64}", sha) else "unknown"
+
+
+def stack_warn() -> Callable[[str], None]:
+    """The `warn` of every `GitStack` this composition builds: the line to stderr, with the
+    short sha of the running stage0 read once, here, so the reader says who ignored the key."""
+    sha = stage0_sha8()
+
+    def warn(line: str) -> None:
+        print(f"{line} (stage0 {sha})", file=sys.stderr)
+
+    return warn
+
+
 def stage0_rotation(
     root: Path, environ: Mapping[str, str], products: InstalledProducts | None = None
 ) -> Stage0Rotation | Unreadable:
@@ -436,10 +512,13 @@ def stage0_rotation(
     cfg = Configuration.from_sources({"product_dir": str(stage0.CHECKOUT)}, environ)
     root = root.resolve()
     store = FilesystemStage0Store(root)
-    stack = GitStack(root / MIRROR)
+    warn = stack_warn()
+    stack = GitStack(root / MIRROR, warn)
     access = write_access(cfg, None, NullStopFlag())
     calls = process_call_log()
-    window = stage0_master_window(root, origin, stage0.CHECKOUT, stack.ci, access, calls)
+    window = stage0_master_window(
+        root, origin, stage0.CHECKOUT, stack.ci, access, calls, warn, stack_read_cause
+    )
     scratch = FilesystemScratch(cfg.scratch_dir, "stage0", stage0.CHECKOUT)
     candidate = ShellStage0Candidate(root, scratch, installed, origin, out=print)
     repo = system_repo(access, calls)
@@ -550,7 +629,7 @@ def _ports(
     product_key = reaping.product_key(str(cfg.product_dir.resolve()))
     reaper = ShellReaper(product_key, cfg.product_dir / WORKTREES)
     project = cfg.board_owner_and_number
-    stack = GitStack(cfg.product_dir)
+    stack = GitStack(cfg.product_dir, stack_warn())
     load_reader = ShellLoadReader()
     limits = Limits(
         cores=cfg.check_cores,
@@ -594,7 +673,7 @@ def _ports(
             calls=calls,
         )
     )
-    git_workspace = GitWorkspace(cfg.product_dir, cfg.git_identity)
+    git_workspace = _git_workspace(cfg, product_key)
     # `stack.product()` reads the repository's HEAD, so the record's path is built only when the
     # notifier is on; off, nothing is read and `notify_members` ignores the placeholder.
     notify_path = (
@@ -666,6 +745,7 @@ def _ports(
         sample_app=ShellSampleApp(load_reader),
         reaper=reaper,
         check_scheduler=FilesystemCheckLedger(cfg.check_ledger_dir, product_key, reaper, limits),
+        gh_calls=calls,
         perf_runner=PerfShellRunner(product_key, reaper, stop_flag, load_reader),
         load_reader=load_reader,
         perf_lock=FilesystemPerfLock(cfg.perf_lock_path, stop_flag),
@@ -787,6 +867,19 @@ def notify_members(
     )
 
 
+def _git_workspace(cfg: Configuration, product_key: str) -> GitWorkspace:
+    """The one construction of `GitWorkspace`: with the quarantine of this product's
+    partition (the scratch's key), the reader of free space and the floor the heal's refetch
+    must leave free."""
+    return GitWorkspace(
+        cfg.product_dir,
+        cfg.git_identity,
+        quarantine=cfg.quarantine_dir / product_key,
+        free_space=StatvfsFreeSpace(),
+        floor_bytes=cfg.scratch_floor_bytes,
+    )
+
+
 def _file_name(product: str) -> str:
     """A product name as a file name: nothing but letters, digits, `-`, `_` and `.`."""
     return "".join(c if c.isalnum() or c in "-_." else "_" for c in product)
@@ -799,7 +892,7 @@ async def checkpointer(cfg: Configuration, task_id: str) -> AsyncIterator[BaseCh
     connection to the checkpoint store or builds an `AsyncSqliteSaver` (ADR-0003,
     addendum 2026-10-04): a task gets its own file unless it already has rows in the
     legacy shared one, `_route`'s own three cases."""
-    GitWorkspace(cfg.product_dir, cfg.git_identity).exclude_system_files()
+    _git_workspace(cfg, reaping.product_key(str(cfg.product_dir.resolve()))).exclude_system_files()
     path = _route(cfg, task_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     async with AsyncSqliteSaver.from_conn_string(str(path)) as saver:

@@ -3,7 +3,8 @@ Esta página muestra los módulos del grupo `build` de `application` y los impor
 - Padre: [application](packages-process-application.md)
 - Hermanas:
   - [application: build (parte 1)](packages-process-application-build-1.md)
-  - [application: checks](packages-process-application-checks.md)
+  - [application: checks (parte 1)](packages-process-application-checks-1.md)
+  - [application: checks (parte 2)](packages-process-application-checks-2.md)
   - [application: definition (parte 1)](packages-process-application-definition-1.md)
   - [application: definition (parte 2)](packages-process-application-definition-2.md)
   - [application: landing (parte 1)](packages-process-application-landing-1.md)
@@ -28,6 +29,7 @@ graph TD
     m_application__review_scope["application.review_scope"]
     m_application__shadow_review["application.shadow_review"]
     m_application__split["application.split"]
+    m_application__stacked_start["application.stacked_start"]
     m_application__tracker_only["application.tracker_only"]
     m_application__pre_pr_fix --> g_application__landing
     m_application__pre_pr_fix --> g_application__support
@@ -51,6 +53,9 @@ graph TD
     m_application__split --> g_pkg__agentic__shared
     m_application__split --> g_pkg__domain
     m_application__split --> m_application__tracker_only
+    m_application__stacked_start --> g_application__support
+    m_application__stacked_start --> g_pkg__agentic__shared
+    m_application__stacked_start --> g_pkg__domain
     m_application__tracker_only --> g_application__landing
     m_application__tracker_only --> g_application__support
     m_application__tracker_only --> g_pkg__agentic__shared

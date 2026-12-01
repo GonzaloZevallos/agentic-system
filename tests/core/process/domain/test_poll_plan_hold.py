@@ -140,6 +140,11 @@ LEGAL = [(k, r) for k, r in product(KINDS, REASONS) if r in rules.DEFERRED_REASO
 ILLEGAL = [(k, r) for k, r in product(KINDS, REASONS) if r not in rules.DEFERRED_REASONS[k]]
 
 
+def _built(kind: rules.DeferredKind, reason: rules.DeferredReason) -> rules.Deferred:
+    """A Deferred of issue 7, with the blocker only footprint_overlap carries."""
+    return rules.Deferred(kind, 7, reason, blocker=3 if reason == "footprint_overlap" else None)
+
+
 def _line(deferred: rules.Deferred) -> str:
     """The line the poller prints for it, by the builder its path uses."""
     if deferred.reason == "held":
@@ -153,7 +158,7 @@ def _line(deferred: rules.Deferred) -> str:
 
 @pytest.mark.parametrize(("kind", "reason"), LEGAL)
 def test_every_legal_pair_builds_answers_holds_launches_and_names_its_reason(kind, reason):
-    deferred = rules.Deferred(kind, 7, reason)
+    deferred = _built(kind, reason)
     expected = kind == "land" and reason in ("no_slot", "land_queued")
     assert rules.holds_launches(deferred) is expected
     line = _line(deferred)
@@ -168,6 +173,13 @@ def test_every_legal_pair_builds_answers_holds_launches_and_names_its_reason(kin
 def test_every_illegal_pair_is_refused_at_construction(kind, reason):
     with pytest.raises(ValueError, match="no deferral"):
         rules.Deferred(kind, 7, reason)
+
+
+def test_a_blocker_belongs_to_footprint_overlap_alone():
+    with pytest.raises(ValueError, match="no blocker"):
+        rules.Deferred("launch", 7, "held", blocker=3)
+    with pytest.raises(ValueError, match="blocker"):
+        rules.Deferred("launch", 7, "footprint_overlap")
 
 
 def test_land_and_merge_never_carry_held():
