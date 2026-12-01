@@ -23,6 +23,8 @@ from ..domain.design import Design, NotReady, PrototypeListing
 from ..domain.docs import Ancestry, Docs
 from ..domain.exempt_queue import ExemptAttempt, ExemptCandidate, ExemptKind, ExemptWait
 from ..domain.gh_calls import GH_CALL_KINDS, DrainedCalls, GhCaller, GhCallKind
+from ..domain.git_objects import HealNote
+from ..domain.git_objects import HealReport as HealReport  # re-exported: dry_run builds one
 from ..domain.github_access import Turn as Turn
 from ..domain.github_access import WriteGate as WriteGate
 from ..domain.github_budget import Budget
@@ -1131,6 +1133,19 @@ class UnstageablePath(GitError):
         super().__init__(f"paths the system never stages: {', '.join(self.paths)}")
 
 
+class CheckoutCorrupt(RuntimeError):
+    """`Workspace.heal_objects` could not heal the checkout (GH-1295): a person has to look.
+    Carries exactly what may leave the adapter -- the repository's `common_dir`, the capped
+    `fsck_tail` (never a quarantine path) and the `cause` -- and `str()` spells those three
+    and nothing else."""
+
+    def __init__(self, common_dir: Path, fsck_tail: str, cause: HealNote):
+        super().__init__(f"checkout corrupt at {common_dir} ({cause}): {fsck_tail}")
+        self.common_dir = common_dir
+        self.fsck_tail = fsck_tail
+        self.cause = cause
+
+
 @dataclass(frozen=True)
 class Upstream:
     """Where new work starts from and what the poller judges a merge against (GH-180):
@@ -1784,6 +1799,21 @@ class Workspace(Protocol):
         one that picks a fallback when the fetch fails."""
         ...
 
+    def heal_objects(self) -> HealReport:
+        """Heal the product checkout's empty loose objects (GH-1295): move each zero-byte
+        one aside, fetch, and check connectivity with `git fsck --connectivity-only`. A
+        healthy checkout answers `none` at the cost of one stat per loose object: no
+        subprocess, no lock, no write.
+
+        The contract for the caller. Raises `CheckoutCorrupt` only for a repository that
+        cannot be healed, and that is the only thing that asks for a person; no other
+        exception escapes (a `RuntimeError` only for a misconfigured workspace). `wait`,
+        `no_space` and `unreachable` are quiet results: the report says why and nothing
+        was lost; counting repeats and escalating belong to the caller. `healed` means
+        fsck found the connectivity sound, not that the content of any object was
+        verified."""
+        ...
+
 
 @dataclass(frozen=True)
 class IssueState:
@@ -1840,10 +1870,14 @@ class IssueComment:
 class QueueEntry:
     """One queued issue as the queue call returns it (GH-1212): its `number` and the
     `updated_at` stamp GitHub gave in that same call. `updated_at` is `""` when GitHub gave
-    none -- never `None` -- so a reader compares strings only."""
+    none -- never `None` -- so a reader compares strings only. `labels` (GH-1277) are the label
+    names of that same call, in GitHub's order: `None` when it did not say (the field absent,
+    of the wrong type, or an entry without a text name) and never `()` for that, so a reader
+    compares it only with `is None`; `()` is an issue GitHub said has no labels."""
 
     number: int
     updated_at: str
+    labels: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -2085,8 +2119,9 @@ class Tracker(Protocol):
 
     def queue_entries(self) -> list[QueueEntry]:
         """The same pool as `queue()`, from the same single call, each issue with the
-        `updatedAt` stamp that call returned (GH-1212): ascending by number, `updated_at`
-        `""` when GitHub gave none. `queue()` is these numbers."""
+        `updatedAt` stamp and label names that call returned (GH-1212, GH-1277): ascending by
+        number, `updated_at` `""` when GitHub gave none, `labels` `None` when it did not say.
+        `queue()` is these numbers."""
         ...
 
     def held_issues(self) -> frozenset[int]:

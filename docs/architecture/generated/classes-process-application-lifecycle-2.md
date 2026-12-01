@@ -10,6 +10,7 @@ Esta página muestra las clases públicas de los módulos del grupo `lifecycle` 
   - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - [application: reflection](classes-process-application-reflection.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
+  - [application: support (parte 10)](classes-process-application-support-10.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
   - [application: support (parte 3)](classes-process-application-support-3.md)
   - [application: support (parte 4)](classes-process-application-support-4.md)
@@ -21,15 +22,16 @@ Esta página muestra las clases públicas de los módulos del grupo `lifecycle` 
 
 ```mermaid
 classDiagram
-    class poll__Abandoned["Abandoned"]
     class poll__CrashRetake["CrashRetake"]
     class poll__LandingRound["LandingRound"]
     class poll__MergeAssessment["MergeAssessment"]
     class poll__OrderEntry["OrderEntry"]
     class poll__OrderLock["OrderLock"]
+    class poll__QueueDocuments["QueueDocuments"]
     class poll__RetakesSpent["RetakesSpent"]
     class poll__Seen["Seen"]
     class poll__StackUnreadable["StackUnreadable"]
+    class poll__ThreadReads["ThreadReads"]
     class restore__RestoreResult["RestoreResult"]
     class resume__Increment["Increment"]
 ```

@@ -34,6 +34,10 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
+    class conflict_memo__Clean["Clean"]
+    class conflict_memo__Conflict["Conflict"]
+    class conflict_memo__ConflictMemo["ConflictMemo"]
+    class conflict_memo__Unread["Unread"]
     class exempt_queue__ExemptAttempt["ExemptAttempt"]
     class exempt_queue__ExemptCandidate["ExemptCandidate"]
     class exempt_queue__ExemptFacts["ExemptFacts"]
@@ -44,8 +48,5 @@ classDiagram
     class footprint__Candidate["Candidate"]
     class footprint__Row["Row"]
     class gh_calls__DrainedCalls["DrainedCalls"]
-    class github_access__ApiCall["ApiCall"]
-    class github_access__GithubAccess["GithubAccess"]
-    class github_access__HttpResponse["HttpResponse"]
-    class github_access__NotAnHttpResponse["NotAnHttpResponse"]
+    class git_objects__HealMarker["HealMarker"]
 ```

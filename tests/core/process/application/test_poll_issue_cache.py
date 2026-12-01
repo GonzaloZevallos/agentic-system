@@ -372,24 +372,6 @@ def test_a_stale_native_edge_of_a_held_issue_only_picks_the_slot_inside_the_ttl(
     )
 
 
-class FailingSave(FilesystemIssueReadCache):
-    def save(self, entries: Any) -> None:
-        raise PermissionError("read-only")
-
-
-def test_a_failed_save_prints_one_line_and_the_round_goes_on(tmp_path, monkeypatch) -> None:
-    script = ScriptedGh()
-
-    failed = play(tmp_path, monkeypatch, script, FailingSave(tmp_path / "cache.json"))
-    plain = play(tmp_path, monkeypatch, script, None)
-
-    note = "agentic: poll: issue cache not saved (PermissionError)"
-    assert failed.lines.count(note) == 1
-    assert [line for line in failed.lines if line != note] == plain.lines
-    assert launched(failed) == launched(plain) != []
-    assert not (tmp_path / "cache.json").exists()
-
-
 def breakdown_text(label: str, calls: Breakdown) -> str:
     return f"{label}: total {sum(calls.values())}; " + ", ".join(
         f"{kind}[{caller}]={count}" for (kind, caller), count in sorted(calls.items())

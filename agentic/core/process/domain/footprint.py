@@ -123,6 +123,13 @@ def parse_body(body: str) -> tuple[str, ...] | None:
     return tuple(seen)
 
 
+def issue_number(url: str) -> int | None:
+    """The number an issue URL ends in, or None when its last segment is not all digits (a
+    trailing slash is ignored). The one parser of tracker URLs the footprint reads share."""
+    tail = url.rstrip("/").rsplit("/", 1)[-1]
+    return int(tail) if tail.isdigit() else None
+
+
 def overlaps(a: Footprint, b: Footprint, hotspots: Sequence[str]) -> bool:
     """Whether two footprints share a path, or each holds a path matched by one hotspot glob.
     Both are meant to be `normalise` output: paths are compared as given, not cleaned here."""

@@ -29,6 +29,7 @@ from typing import Any
 
 from agentic.core.process.application.ports import (
     GitError,
+    HealReport,
     Launcher,
     Ports,
     RunLock,
@@ -186,6 +187,8 @@ WRITES_VALUED: dict[str, dict[str, Factory]] = {
         "contains": lambda inner, args: "unknown",
         "merge_conflicts": lambda inner, args: None,
         "fetch_commit": lambda inner, args: False,
+        # Moves files and takes a lock, so a write; a dry round heals nothing.
+        "heal_objects": lambda inner, args: HealReport("none", 0, ""),
         "merge_base": _unreadable_base,  # its Protocol answer is a sha or a `GitError`
     },
     "Launcher": {"spawn": lambda inner, args: 0},

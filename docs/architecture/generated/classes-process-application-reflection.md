@@ -10,6 +10,7 @@ Esta página muestra las clases públicas de los módulos del grupo `reflection`
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
   - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
+  - [application: support (parte 10)](classes-process-application-support-10.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
   - [application: support (parte 3)](classes-process-application-support-3.md)
   - [application: support (parte 4)](classes-process-application-support-4.md)
@@ -37,5 +38,5 @@ classDiagram
 
 - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - `issue_reads.ServedRound` se asocia con `round_reads.RoundReads`
-- [application: support (parte 5)](classes-process-application-support-5.md)
+- [application: support (parte 6)](classes-process-application-support-6.md)
   - `issue_reads.ServedRound` se asocia con `ports.Ports`

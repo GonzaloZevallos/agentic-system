@@ -9,15 +9,29 @@ other read goes live and is stored, an issue that is not OPEN dropping its entry
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from typing import Literal
 
 from ..domain import hold, issue_cache
 from ..domain.issue_cache import IssueCacheEntry
 from .issue_cache import state_of
-from .ports import IssueState, Ports, Tracker
-from .round_reads import RoundReads
+from .ports import (
+    BranchPullRequest,
+    CiReport,
+    CiUnreadable,
+    DispatchedRun,
+    IssueComment,
+    IssueState,
+    ListedPullRequest,
+    Ports,
+    PullRequest,
+    QueueEntry,
+    Tracker,
+    TrackerFailure,
+)
+from .round_reads import QueueLabels, RoundReads
 
 
 class CachedIssueStates:
@@ -64,10 +78,119 @@ class CachedIssueStates:
         self._memo[number] = state
         return state
 
-    def __getattr__(self, name: str) -> Callable[..., object]:
-        """Every other `Tracker` method is the wrapped tracker's own (a method, never data); a
-        test over the `Tracker` protocol's members keeps the list of them honest."""
-        return getattr(self._tracker, name)
+    # Every other `Tracker` member is the wrapped tracker's own, one explicit method each so that
+    # mypy checks the signatures; a test over the protocol keeps the list complete.
+    def open_pull_request(
+        self, task_id: str, branch: str, title: str, body: str, *, closes_issue: bool = True
+    ) -> str:
+        return self._tracker.open_pull_request(
+            task_id, branch, title, body, closes_issue=closes_issue
+        )
+
+    def close_issue(self, task_id: str, *, comment: str | None = None) -> None:
+        return self._tracker.close_issue(task_id, comment=comment)
+
+    def open_issue(
+        self, title: str, body: str, *, label: str | None = None, labels: Sequence[str] = ()
+    ) -> str:
+        return self._tracker.open_issue(title, body, label=label, labels=labels)
+
+    def comment_on_issue(self, reference: str, text: str) -> None:
+        return self._tracker.comment_on_issue(reference, text)
+
+    def update_issue_body(self, number: int, body: str) -> None:
+        return self._tracker.update_issue_body(number, body)
+
+    def rerun_failed_ci(self, reference: str, head: str) -> list[str]:
+        return self._tracker.rerun_failed_ci(reference, head)
+
+    def rerun_ci_run(self, run_id: str) -> CiUnreadable | None:
+        return self._tracker.rerun_ci_run(run_id)
+
+    def close_pull_request(self, reference: str) -> None:
+        return self._tracker.close_pull_request(reference)
+
+    def reopen_pull_request(self, number: int) -> None:
+        return self._tracker.reopen_pull_request(number)
+
+    def changed_files(self, pull_request: str) -> int:
+        return self._tracker.changed_files(pull_request)
+
+    def comment(self, task_id: str, text: str) -> None:
+        return self._tracker.comment(task_id, text)
+
+    def label(self, task_id: str, label: str) -> None:
+        return self._tracker.label(task_id, label)
+
+    def unlabel(self, task_id: str, label: str) -> None:
+        return self._tracker.unlabel(task_id, label)
+
+    def note(self, task_id: str, text: str) -> TrackerFailure | None:
+        return self._tracker.note(task_id, text)
+
+    def drop_label(self, task_id: str, label: str) -> TrackerFailure | None:
+        return self._tracker.drop_label(task_id, label)
+
+    def put_label(self, task_id: str, label: str) -> TrackerFailure | None:
+        return self._tracker.put_label(task_id, label)
+
+    def ensure_label(self, name: str) -> None:
+        return self._tracker.ensure_label(name)
+
+    def list_pull_requests(self) -> list[ListedPullRequest]:
+        return self._tracker.list_pull_requests()
+
+    def pull_requests_on(self, branch: str) -> list[BranchPullRequest]:
+        return self._tracker.pull_requests_on(branch)
+
+    def update_pull_request_body(self, number: int, body: str) -> None:
+        return self._tracker.update_pull_request_body(number, body)
+
+    def pull_request_body(self, reference: str) -> str:
+        return self._tracker.pull_request_body(reference)
+
+    def issue_comments(self, task_id: str) -> list[str]:
+        return self._tracker.issue_comments(task_id)
+
+    def pull_request(self, reference: str) -> PullRequest | None:
+        return self._tracker.pull_request(reference)
+
+    def ci_report(self, reference: str) -> CiReport | CiUnreadable:
+        return self._tracker.ci_report(reference)
+
+    def branch_ci(self, branch: str) -> CiReport | CiUnreadable:
+        return self._tracker.branch_ci(branch)
+
+    def watched_branch_ci(self, branch: str) -> CiReport | CiUnreadable:
+        return self._tracker.watched_branch_ci(branch)
+
+    def dispatch_ci(
+        self, workflow: str, ref: str, inputs: Mapping[str, str]
+    ) -> CiUnreadable | None:
+        return self._tracker.dispatch_ci(workflow, ref, inputs)
+
+    def dispatched_ci(self, workflow: str, since: str) -> tuple[DispatchedRun, ...] | CiUnreadable:
+        return self._tracker.dispatched_ci(workflow, since)
+
+    def queue(self) -> list[int]:
+        return self._tracker.queue()
+
+    def queue_entries(self) -> list[QueueEntry]:
+        return self._tracker.queue_entries()
+
+    def held_issues(self) -> frozenset[int]:
+        return self._tracker.held_issues()
+
+    def timestamped_comments(self, task_id: str) -> list[IssueComment]:
+        return self._tracker.timestamped_comments(task_id)
+
+    def issue_created_at(self, task_id: str) -> str | None:
+        return self._tracker.issue_created_at(task_id)
+
+    def merge(
+        self, reference: str, head_sha: str, *, method: Literal["merge"] | None = None
+    ) -> str:
+        return self._tracker.merge(reference, head_sha, method=method)
 
 
 @dataclass(frozen=True)
@@ -96,8 +219,9 @@ def serve_round(
     stamps: Mapping[int, str],
     now: datetime,
     held: frozenset[int],
+    queue_labels: QueueLabels | None = None,
 ) -> ServedRound:
     """The decorator over `ports.tracker`, with the ports and the reader that carry it."""
     states = CachedIssueStates(ports.tracker, entries, stamps, now)
     served_ports = replace(ports, tracker=states)
-    return ServedRound(served_ports, RoundReads(served_ports.tracker), states, held)
+    return ServedRound(served_ports, RoundReads(served_ports.tracker, queue_labels), states, held)

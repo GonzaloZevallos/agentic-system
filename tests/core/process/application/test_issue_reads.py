@@ -88,18 +88,17 @@ def test_every_other_tracker_method_is_the_wrapped_trackers() -> None:
     assert cached.queue() == [4, 5]
 
 
-def test_every_method_of_the_tracker_protocol_but_issue_state_is_delegated() -> None:
-    tracker = CountingTracker(open_state())
-    cached = CachedIssueStates(tracker, {}, {}, NOW)
+def test_every_method_of_the_tracker_protocol_but_issue_state_is_delegated_explicitly() -> None:
+    """A `Tracker` method the decorator does not define would be missing here, not silently
+    forwarded: the list is explicit so that mypy checks every signature."""
     methods = {
         name
-        for name, member in inspect.getmembers(Tracker, callable)
+        for name, _ in inspect.getmembers(Tracker, callable)
         if not name.startswith("_") and name != "issue_state"
     }
 
     assert len(methods) > 20
-    for name in methods:
-        assert getattr(cached, name) == getattr(tracker, name), name
+    assert methods - set(vars(CachedIssueStates)) == set()
 
 
 def test_a_name_the_wrapped_tracker_lacks_is_refused() -> None:
