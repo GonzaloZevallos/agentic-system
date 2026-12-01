@@ -2,8 +2,9 @@
 
 Only OPEN issues are cached, so an entry holds no state: a CLOSED can never come from the file.
 `served` and `rejudge_due` are the only places that decide whether a cached read is used.
-`labels` is covered by the `updatedAt` stamp; `blocked_by` (the native dependency) only by the
-staggered TTL, so a launch is never decided on a cached `blocked_by` (see `rejudge_due`).
+`labels` and `body_blocked_by` (the numbers parsed off the issue body, never its text) are
+covered by the `updatedAt` stamp; `blocked_by` (the native dependency) only by the staggered TTL,
+so a launch is never decided on a cached `blocked_by` (see `rejudge_due`).
 Any change to `IssueCacheEntry` bumps `ISSUE_CACHE_VERSION`."""
 
 from __future__ import annotations
@@ -13,11 +14,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Protocol
 
-ISSUE_CACHE_VERSION: Final = 1
+ISSUE_CACHE_VERSION: Final = 2
 ISSUE_CACHE_TTL: Final = timedelta(minutes=30)
 
 _TOP_KEYS: Final = frozenset({"version", "entries"})
-_ENTRY_KEYS: Final = frozenset({"number", "updated_at", "blocked_by", "labels", "read_at"})
+_ENTRY_KEYS: Final = frozenset(
+    {"number", "updated_at", "blocked_by", "labels", "body_blocked_by", "read_at"}
+)
 
 
 @dataclass(frozen=True)
@@ -29,6 +32,7 @@ class IssueCacheEntry:
     updated_at: str
     blocked_by: tuple[int, ...] | None
     labels: tuple[str, ...] | None
+    body_blocked_by: tuple[int, ...] | None
     read_at: datetime
 
 
@@ -44,6 +48,9 @@ class CachedRead(Protocol):
 
     @property
     def labels(self) -> tuple[str, ...] | None: ...
+
+    @property
+    def body_blocked_by(self) -> tuple[int, ...] | None: ...
 
 
 def ttl_for(number: int) -> timedelta:
@@ -64,7 +71,9 @@ def entry_of(number: int, stamp: str, read: CachedRead, now: datetime) -> IssueC
     """The entry to keep for `read`; `None` for an empty stamp or a read that is not OPEN."""
     if not stamp or read.state != "OPEN":
         return None
-    return IssueCacheEntry(number, stamp, read.blocked_by, read.labels, now)
+    return IssueCacheEntry(
+        number, stamp, read.blocked_by, read.labels, read.body_blocked_by, now
+    )
 
 
 def pruned(
@@ -91,6 +100,9 @@ def encode(entries: Mapping[int, IssueCacheEntry]) -> dict[str, Any]:
                 "updated_at": entry.updated_at,
                 "blocked_by": None if entry.blocked_by is None else list(entry.blocked_by),
                 "labels": None if entry.labels is None else list(entry.labels),
+                "body_blocked_by": (
+                    None if entry.body_blocked_by is None else list(entry.body_blocked_by)
+                ),
                 "read_at": entry.read_at.astimezone(UTC).isoformat(),
             }
             for entry in entries.values()
@@ -121,9 +133,8 @@ def _entry(raw: object) -> IssueCacheEntry | None:
     if not _is_int(number) or number <= 0 or not isinstance(stamp, str) or not stamp:
         return None
     blocked_by, labels = raw["blocked_by"], raw["labels"]
-    if blocked_by is not None and not (
-        isinstance(blocked_by, list) and all(_is_int(item) for item in blocked_by)
-    ):
+    body_blocked_by = raw["body_blocked_by"]
+    if not _int_list_or_none(blocked_by) or not _int_list_or_none(body_blocked_by):
         return None
     if labels is not None and not (
         isinstance(labels, list) and all(isinstance(item, str) for item in labels)
@@ -137,8 +148,13 @@ def _entry(raw: object) -> IssueCacheEntry | None:
         stamp,
         None if blocked_by is None else tuple(blocked_by),
         None if labels is None else tuple(labels),
+        None if body_blocked_by is None else tuple(body_blocked_by),
         read_at,
     )
+
+
+def _int_list_or_none(value: object) -> bool:
+    return value is None or (isinstance(value, list) and all(_is_int(item) for item in value))
 
 
 def _is_int(value: object) -> bool:
