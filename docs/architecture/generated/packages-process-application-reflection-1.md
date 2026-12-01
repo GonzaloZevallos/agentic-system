@@ -40,6 +40,7 @@ graph TD
     m_application__early_size --> g_pkg__domain
     m_application__issue_cache --> g_application__support
     m_application__issue_cache --> g_pkg__domain
+    m_application__issue_reads --> g_application__lifecycle
     m_application__issue_reads --> g_application__support
     m_application__issue_reads --> g_pkg__domain
     m_application__issue_reads --> m_application__issue_cache
