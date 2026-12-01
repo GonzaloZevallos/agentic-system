@@ -1967,3 +1967,13 @@ tasks:
       item_id: developer-2
       tasks:
       - GH-1326
+  GH-1320@review:
+    cost_usd: 0.0306
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1320

@@ -2980,3 +2980,12 @@ candidates:
   sources:
   - finding
   added_at: '2026-12-01T10:29:01.641+00:00'
+- slug: developer_integrator
+  category: spec-missing-test
+  lesson: When the brief names several channels or callers an assertion must cover, check that the test asserts every one of them, and assert each one on its own, not through an or-joined condition.
+  confidence: medium
+  seen_in:
+  - GH-1320
+  sources:
+  - finding
+  added_at: '2026-12-01T11:15:53.018+00:00'
