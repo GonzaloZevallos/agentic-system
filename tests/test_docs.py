@@ -1195,7 +1195,8 @@ def test_every_process_module_has_a_cluster_and_the_pages_fit_the_caps_and_the_b
     # 33 once adapters.smtp (GH-1057) is a package of its own: one page more.
     # 34 once domain.merge_trust (GH-1228 1) joins the landing cluster: it splits in two.
     # 35 once application.conflict_record (GH-1229 1b-ii) joins the checks cluster: one page more.
-    assert len(pages) <= 35
+    # 36 once adapters.github gets open_pull_requests.py (GH-1321 1): its page splits in three.
+    assert len(pages) <= 36
     texts = render.package_pages(pages)
     for path, text in texts.items():
         assert render.diagram_budget(text) == [], path
