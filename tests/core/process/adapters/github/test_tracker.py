@@ -987,14 +987,45 @@ QUEUE_ARGV = [
 ]
 
 
-def test_queue_entries_and_queue_each_make_one_call_asking_for_number_and_updated_at():
-    body = json.dumps([{"number": 2, "updatedAt": "2026-11-28T10:00:00Z"}])
+ENTRIES_ARGV = [*QUEUE_ARGV[:-3], "number,updatedAt,labels", *QUEUE_ARGV[-2:]]
+
+
+def test_queue_asks_for_number_and_updated_at_and_queue_entries_add_labels_in_one_call_each():
+    """GH-1277: one listing, one call each; the filter, state and limit are the same and only
+    the fields asked for differ."""
+    body = json.dumps([{"number": 2, "updatedAt": "2026-11-28T10:00:00Z", "labels": []}])
     entries_run = Recorder(stdout=body)
     GhTracker(Path("/p"), entries_run).queue_entries()
-    assert entries_run.calls == [QUEUE_ARGV]
+    assert entries_run.calls == [ENTRIES_ARGV]
     queue_run = Recorder(stdout=body)
     GhTracker(Path("/p"), queue_run).queue()
     assert queue_run.calls == [QUEUE_ARGV]
+    assert [a for a in ENTRIES_ARGV if a not in QUEUE_ARGV] == ["number,updatedAt,labels"]
+
+
+@pytest.mark.parametrize(
+    ("item", "expected"),
+    [
+        ({"number": 3}, None),
+        ({"number": 3, "labels": None}, None),
+        ({"number": 3, "labels": "agentic"}, None),
+        ({"number": 3, "labels": [{"color": "x"}]}, None),
+        ({"number": 3, "labels": [{"name": 5}]}, None),
+        ({"number": 3, "labels": [{"name": "agentic"}, {"name": None}]}, None),
+        ({"number": 3, "labels": [{"name": "agentic"}, "needs-human"]}, None),
+        ({"number": 3, "labels": []}, ()),
+        (
+            {"number": 3, "labels": [{"name": "agentic"}, {"name": "needs-human"}]},
+            ("agentic", "needs-human"),
+        ),
+    ],
+)
+def test_queue_entries_labels_are_none_unless_every_name_is_text(item, expected):
+    """GH-1277: the same parser `issue_state` uses; one malformed element makes the whole
+    field `None`, and `None` is never `()`."""
+    entries = GhTracker(Path("/p"), Recorder(stdout=json.dumps([item]))).queue_entries()
+    assert [e.labels for e in entries] == [expected]
+    assert (entries[0].labels is None) == (expected is None)
 
 
 def test_queue_entries_are_ascending_and_carry_each_updated_at():
@@ -1008,9 +1039,9 @@ def test_queue_entries_are_ascending_and_carry_each_updated_at():
         )
     )
     assert GhTracker(Path("/p"), run).queue_entries() == [
-        QueueEntry(4, "2026-11-28T10:00:00Z"),
-        QueueEntry(9, ""),
-        QueueEntry(20, "2026-11-28T12:00:00Z"),
+        QueueEntry(4, "2026-11-28T10:00:00Z", None),
+        QueueEntry(9, "", None),
+        QueueEntry(20, "2026-11-28T12:00:00Z", None),
     ]
 
 
