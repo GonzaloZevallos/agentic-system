@@ -105,6 +105,7 @@ CLUSTERS: Mapping[str, str] = {
     "application.interview": "definition",
     "application.interview_drawing": "definition",
     "application.issue_cache": "reflection",
+    "application.issue_reads": "reflection",
     "application.landing": "landing",
     "application.landing_adr": "landing",
     "application.landing_body": "support",

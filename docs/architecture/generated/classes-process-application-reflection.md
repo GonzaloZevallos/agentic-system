@@ -21,6 +21,7 @@ Esta página muestra las clases públicas de los módulos del grupo `reflection`
 
 ```mermaid
 classDiagram
+    class issue_reads__CachedIssueStates["CachedIssueStates"]
     class reflect__Fact["Fact"]
     class reflect__Reflected["Reflected"]
     class reflect_run__Known["Known"]
