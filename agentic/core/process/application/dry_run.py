@@ -29,12 +29,12 @@ from typing import Any
 
 from agentic.core.process.application.ports import (
     GitError,
+    HealReport,
     Launcher,
     Ports,
     RunLock,
     RunRegistry,
 )
-from agentic.core.process.domain.git_objects import HealReport
 
 Factory = Callable[[object, tuple[object, ...]], object]
 # `replace` is checked field by field against the keywords it is given; the wrapped ports are

@@ -23,7 +23,8 @@ from ..domain.design import Design, NotReady, PrototypeListing
 from ..domain.docs import Ancestry, Docs
 from ..domain.exempt_queue import ExemptAttempt, ExemptCandidate, ExemptKind, ExemptWait
 from ..domain.gh_calls import GH_CALL_KINDS, DrainedCalls, GhCaller, GhCallKind
-from ..domain.git_objects import HealNote, HealReport
+from ..domain.git_objects import HealNote
+from ..domain.git_objects import HealReport as HealReport  # re-exported: dry_run builds one
 from ..domain.github_access import Turn as Turn
 from ..domain.github_access import WriteGate as WriteGate
 from ..domain.github_budget import Budget
