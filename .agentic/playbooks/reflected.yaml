@@ -1914,3 +1914,14 @@ tasks:
   GH-1290@review:
     cost_usd: 0.0305
     decisions: 1
+  GH-1299@review:
+    cost_usd: 0.0305
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1299
+    decisions: 1
