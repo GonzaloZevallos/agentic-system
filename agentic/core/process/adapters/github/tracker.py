@@ -13,7 +13,7 @@ import re
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -55,6 +55,7 @@ from .run import (
     GhRetry,
     RateLimitLatch,
     bounded_run,
+    graphql_rate_limited,
     parse_rate_limit,
     print_line,
     read_rate_limit_document,
@@ -259,6 +260,49 @@ query($id: ID!) {
 """
 
 _RED = frozenset({"FAILURE", "TIMED_OUT", "STARTUP_FAILURE"})
+
+# `ci_reports` asks for at most this many pull requests in one aliased query.
+_CI_GROUP = 10
+# The alias `ci_reports` gives a pull request; an error whose path has such a segment blames it
+# (the rule of `board._blamed`).
+_CI_ALIAS = re.compile(r"pr\d+")
+
+
+def _batched_ci_query(numbers: Sequence[int]) -> str:
+    """One query for the first page of each pull request of `numbers`, aliased `pr<i>` by position,
+    with the same fields as `_PULL_REQUEST_CI_QUERY` (the fragment is composed here, that query is
+    not edited)."""
+    aliases = "\n".join(
+        f"pr{i}: pullRequest(number: {number}) {{ createdAt baseRefName headRefOid "
+        "commits(last: 1) { nodes { commit { oid " + _PAGED_ROLLUP + _PAGED_SUITES + " } } } }"
+        for i, number in enumerate(numbers)
+    )
+    return (
+        "query($owner: String!, $repo: String!) {\n"
+        "  repository(owner: $owner, name: $repo) {\n" + aliases + "\n  }\n}\n"
+    )
+
+
+@dataclass(frozen=True)
+class _RateLimited(CiUnreadable):
+    """Inside this module only: a read that met the GitHub rate limit, told by the exception or by
+    the `RATE_LIMITED` code of the body, never by text. A `CiUnreadable`, so the readers it passes
+    through keep their types; `ci_reports` turns it into a plain `gh_unreadable` and stops."""
+
+
+def _group_repository(body: object) -> dict | None:
+    """`data.repository` of a batched answer, `None` when it is not an object."""
+    data = body.get("data") if isinstance(body, dict) else None
+    repository = data.get("repository") if isinstance(data, dict) else None
+    return repository if isinstance(repository, dict) else None
+
+
+def _blamed_aliases(error: object) -> set[str]:
+    """The `pr<i>` aliases an error's path names, none when it names none."""
+    path = error.get("path") if isinstance(error, dict) else None
+    if not isinstance(path, list):
+        return set()
+    return {part for part in map(str, path) if _CI_ALIAS.fullmatch(part)}
 
 
 def _held_numbers(rows: object) -> list[int] | None:
@@ -1243,16 +1287,24 @@ class GhTracker:
             number = pull_request_number(reference)
         except ValueError:
             return CiUnreadable("gh_unreadable")
-        read = self._paged_commit(
+        return self._live_report(number, self.graphql)
+
+    def _live_report(
+        self, number: int, read: Callable[[str, tuple[str, ...]], dict | CiUnreadable]
+    ) -> CiReport | CiUnreadable:
+        """The one read of a pull request's CI, with its pages, through `read`: the body of
+        `ci_report`, and the fallback of `ci_reports`."""
+        got = self._paged_commit(
             _PULL_REQUEST_CI_QUERY,
             ("-F", "owner={owner}", "-F", "repo={repo}", "-F", f"number={number}"),
             lambda answer: answer["data"]["repository"]["pullRequest"]["commits"]["nodes"][0][
                 "commit"
             ],
+            read,
         )
-        if isinstance(read, CiUnreadable):
-            return read
-        answer, commit = read
+        if isinstance(got, CiUnreadable):
+            return got
+        answer, commit = got
         try:
             pull_request = answer["data"]["repository"]["pullRequest"]
         except (KeyError, TypeError) as exc:
@@ -1279,6 +1331,85 @@ class GhTracker:
             )
         except (_Unreadable, KeyError, IndexError, TypeError) as exc:
             return CiUnreadable.of("gh_unreadable", _why(exc))
+
+    def ci_reports(self, references: Sequence[str]) -> Mapping[str, CiReport | CiUnreadable]:
+        """See `Tracker.ci_reports`. One aliased query per group of `_CI_GROUP` distinct pull
+        requests, in first-appearance order. A rate limit, told by the exception or by the body's
+        `RATE_LIMITED` code and never by text (ADR-0029), makes every reference not yet read
+        unreadable and ends the calls: it is one account failure. Any other failure falls back to
+        `_live_report` for the numbers it touches, no further. Never raises."""
+        parsed: dict[str, int | None] = {}
+        for reference in references:
+            try:
+                parsed[reference] = pull_request_number(reference)
+            except ValueError:
+                parsed[reference] = None
+        numbers = list(dict.fromkeys(n for n in parsed.values() if n is not None))
+        results: dict[int, CiReport | CiUnreadable] = {}
+        for start in range(0, len(numbers), _CI_GROUP):
+            if self._read_group(numbers[start : start + _CI_GROUP], results):
+                break
+        return {
+            reference: (
+                CiUnreadable("gh_unreadable")
+                if number is None
+                else results.get(number, CiUnreadable("gh_unreadable"))
+            )
+            for reference, number in parsed.items()
+        }
+
+    def _read_group(self, group: list[int], results: dict[int, CiReport | CiUnreadable]) -> bool:
+        """Reads `group` into `results` and says whether the rate limit ended it: the numbers
+        left out of `results` are then unresolved. A number goes live when the batch cannot answer
+        for it (`_read_live`)."""
+        body = self._graphql_group(
+            _batched_ci_query(group), ("-F", "owner={owner}", "-F", "repo={repo}")
+        )
+        if isinstance(body, _RateLimited):
+            return True
+        repository = _group_repository(body)
+        errors = body.get("errors") if isinstance(body, dict) else None
+        blamed: set[str] = set()
+        whole_group_live = repository is None
+        for error in errors if isinstance(errors, list) else ([errors] if errors else []):
+            named = _blamed_aliases(error)
+            whole_group_live = whole_group_live or not named
+            blamed |= named
+        aliases = {f"pr{i}" for i in range(len(group))}
+        if errors and not blamed & aliases:
+            whole_group_live = True
+        if repository is None or whole_group_live:
+            return self._read_live(group, results)
+        live: list[int] = []
+        for i, number in enumerate(group):
+            alias = f"pr{i}"
+            report = None if alias in blamed else self._alias_report(repository.get(alias))
+            if report is None or isinstance(report, CiUnreadable):
+                live.append(number)
+            else:
+                results[number] = report
+        return self._read_live(live, results)
+
+    def _alias_report(self, node: Any) -> CiReport | CiUnreadable | None:
+        """The report of a batched alias, `None` when the batch cannot answer for it: a null or
+        mistyped node, or a first page of checks or suites that says more follows."""
+        try:
+            commit = node["commits"]["nodes"][0]["commit"]
+        except (KeyError, IndexError, TypeError):
+            return None
+        if any(_says_more(_connection(commit, name)) for name in ("contexts", "checkSuites")):
+            return None
+        return self._pull_request_report(node, commit)
+
+    def _read_live(self, numbers: list[int], results: dict[int, CiReport | CiUnreadable]) -> bool:
+        """Each of `numbers` alone through `_live_report`, into `results`; True at the first rate
+        limit, which is not recorded: the rest stay unresolved."""
+        for number in numbers:
+            report = self._live_report(number, self._graphql_group)
+            if isinstance(report, _RateLimited):
+                return True
+            results[number] = report
+        return False
 
     def _with_failed_step(self, checks: tuple[CiCheck, ...], commit: object) -> tuple[CiCheck, ...]:
         """`checks` with `failed_step` filled on the red runs of the product's `api_break_line`
@@ -1331,7 +1462,11 @@ class GhTracker:
         return report, target
 
     def _paged_commit(
-        self, query: str, fields: tuple[str, ...], locate: Callable[[dict], object]
+        self,
+        query: str,
+        fields: tuple[str, ...],
+        locate: Callable[[dict], object],
+        read: Callable[[str, tuple[str, ...]], dict | CiUnreadable] | None = None,
     ) -> tuple[dict, object] | CiUnreadable:
         """One commit's CI read page by page (GH-1151): the first answer, and the commit `locate`
         finds in it with the `contexts` and `checkSuites` pages merged and marked whole. Each
@@ -1340,8 +1475,10 @@ class GhTracker:
         still open. Past a bound, or when a page is of another commit, cannot be read or gives no
         cursor, the read is unreadable: never the pages read so far. A whole first page is the
         one call it always was and its commit is returned untouched. Every poll starts at page one.
+        `read` is the reader of each call (`self.graphql` unless a caller says otherwise).
         """
-        answer = self.graphql(query, fields)
+        fetch = read if read is not None else self.graphql
+        answer = fetch(query, fields)
         if isinstance(answer, CiUnreadable):
             return answer
         try:
@@ -1367,7 +1504,7 @@ class GhTracker:
                     if cursors[name] is not None
                     for part in ("-f", f"{variable}={cursors[name]}")
                 )
-                page = self.graphql(_page_after(query), fields + after)
+                page = fetch(_page_after(query), fields + after)
                 if isinstance(page, CiUnreadable):
                     return page
                 fetched = locate(page)
@@ -1504,6 +1641,32 @@ class GhTracker:
         if isinstance(answer, dict | CiUnreadable):
             return answer
         return CiUnreadable.of("gh_unreadable", f"not a JSON object: {type(answer).__name__}")
+
+    def _graphql_group(self, query: str, fields: tuple[str, ...]) -> dict | CiUnreadable:
+        """`graphql` for `ci_reports`, the one reader that tells a rate limit: `TrackerRateLimited`
+        (caught before any other `ValueError`) or a body whose `errors` carry `RATE_LIMITED` is a
+        `_RateLimited`. Any other failure maps as `_read_json` maps it. It never reads or takes the
+        `RateLimitLatch`."""
+        try:
+            raw = self._gh_read("api", "graphql", "-f", f"query={query}", *fields)
+        except TrackerRateLimited:
+            return _RateLimited("gh_unreadable")
+        except ValueError as exc:
+            missing = isinstance(exc.__cause__, FileNotFoundError)
+            first_line = next(iter(str(exc).splitlines()), "")
+            return CiUnreadable.of("gh_unavailable" if missing else "gh_unreadable", first_line)
+        except OSError as exc:
+            return CiUnreadable.of("gh_unavailable", str(exc))
+        try:
+            body = json.loads(raw)
+        except json.JSONDecodeError:
+            return CiUnreadable.of("gh_unreadable", raw)
+        if not isinstance(body, dict):
+            return CiUnreadable.of("gh_unreadable", f"not a JSON object: {type(body).__name__}")
+        errors = body.get("errors")
+        if isinstance(errors, list) and graphql_rate_limited(errors):
+            return _RateLimited("gh_unreadable")
+        return body
 
     def merge(
         self, reference: str, head_sha: str, *, method: Literal["merge"] | None = None

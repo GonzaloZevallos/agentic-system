@@ -73,7 +73,7 @@ def report(*checks):
 def ports_for(*, ci=(), touched=(), head=None, workspace=None):
     tracker = MemoryTracker()
     if head is not None:
-        tracker.ci_reports[PR] = head
+        tracker.ci_answers[PR] = head
     workspace = workspace or FullIdWorkspace()
     workspace.diff_paths = tuple(touched)
     runner = ScriptedRunner(tech_lead_review=[reviewed("approved")])

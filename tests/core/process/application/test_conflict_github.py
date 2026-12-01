@@ -45,7 +45,7 @@ def test_a_conflicting_pull_request_with_no_ci_is_refused_on_the_first_poll(tmp_
     ports = _declaring(_ports(5, checks=False, landing=EARLIER))
     _conflicting(ports)
     ports.workspace.conflict_answers[(HEAD, MASTER)] = False  # git says clean: GitHub decides
-    ports.tracker.ci_reports = []  # no check run ever reports
+    ports.tracker.ci_answers = []  # no check run ever reports
 
     lands: list = []
     lines: list[str] = []
@@ -82,7 +82,7 @@ def test_unknown_is_not_a_conflict_and_the_next_poll_that_reads_mergeable_waits_
     unknown = dataclasses.replace(ports.tracker.prs[url], mergeable="UNKNOWN", base_oid=MASTER)
     mergeable = dataclasses.replace(unknown, mergeable="MERGEABLE")
     no_check_yet = CiReport(HEAD, "master", MASTER, datetime.now(UTC).isoformat(), ())
-    ports.tracker.ci_reports = [no_check_yet]
+    ports.tracker.ci_answers = [no_check_yet]
 
     ports.tracker.prs[url] = unknown
     ports.workspace.conflict_answers[(HEAD, MASTER)] = None  # git could not say either

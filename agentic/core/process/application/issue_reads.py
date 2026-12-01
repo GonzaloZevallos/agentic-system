@@ -158,6 +158,9 @@ class CachedIssueStates:
     def ci_report(self, reference: str) -> CiReport | CiUnreadable:
         return self._tracker.ci_report(reference)
 
+    def ci_reports(self, references: Sequence[str]) -> Mapping[str, CiReport | CiUnreadable]:
+        return self._tracker.ci_reports(references)
+
     def branch_ci(self, branch: str) -> CiReport | CiUnreadable:
         return self._tracker.branch_ci(branch)
 
