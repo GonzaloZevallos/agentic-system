@@ -547,11 +547,11 @@ def test_a_forced_live_task_with_a_body_holds_it_as_live() -> None:
 def test_paths_under_docs_generated_or_lockfiles_give_a_row_that_blocks_nobody() -> None:
     admission = built(
         rnd(
-            in_flight={1: TaskPaths(("docs/a.md", "gen/x.py", "uv.lock"), ("docs/b.md",), False)},
-            bodies={2: ("docs/a.md", "gen/x.py", "uv.lock", "ok.py")},
+            in_flight={1: TaskPaths(("site/a.md", "gen/x.py", "uv.lock"), ("site/b.md",), False)},
+            bodies={2: ("site/a.md", "gen/x.py", "uv.lock", "ok.py")},
             stack=keys(generated=("gen/**",)),
         ),
-        docs=("docs/**",),
+        docs=("site/**",),
     )
     assert admission.rows == ()
     assert admission.candidates[0].paths == frozenset({"ok.py"})
