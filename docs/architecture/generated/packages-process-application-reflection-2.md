@@ -19,13 +19,17 @@ Esta página muestra los módulos del grupo `reflection` de `application` y los 
 ```mermaid
 graph TD
     g_application__definition["definition (grupo)"]
+    g_application__landing["landing (grupo)"]
     g_application__lifecycle["lifecycle (grupo)"]
+    g_application__reflection__1["reflection parte 1 (grupo)"]
     g_application__support["support (grupo)"]
     g_domain__landing["landing (grupo de domain)"]
     g_domain__machine["machine (grupo de domain)"]
+    g_domain__playbook["playbook (grupo de domain)"]
     g_domain__roles["roles (grupo de domain)"]
     g_domain__state["state (grupo de domain)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
+    m_application__reflect_run["application.reflect_run"]
     m_application__scratch_sweep["application.scratch_sweep"]
     m_application__split_sweep["application.split_sweep"]
     m_application__stack_review["application.stack_review"]
@@ -33,6 +37,13 @@ graph TD
     m_application__stage0_failure["application.stage0_failure"]
     m_application__stage0_prune["application.stage0_prune"]
     m_application__worktree_sweep["application.worktree_sweep"]
+    m_application__reflect_run --> g_application__landing
+    m_application__reflect_run --> g_application__reflection__1
+    m_application__reflect_run --> g_application__support
+    m_application__reflect_run --> g_domain__machine
+    m_application__reflect_run --> g_domain__playbook
+    m_application__reflect_run --> g_domain__state
+    m_application__reflect_run --> g_pkg__agentic__shared
     m_application__scratch_sweep --> g_application__support
     m_application__scratch_sweep --> g_domain__machine
     m_application__scratch_sweep --> g_domain__state

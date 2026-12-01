@@ -22,6 +22,8 @@ Esta página muestra las clases públicas de los módulos del grupo `reflection`
 
 ```mermaid
 classDiagram
+    class issue_reads__CachedIssueStates["CachedIssueStates"]
+    class issue_reads__ServedRound["ServedRound"]
     class reflect__Fact["Fact"]
     class reflect__Reflected["Reflected"]
     class reflect_run__Known["Known"]
@@ -31,4 +33,12 @@ classDiagram
     class stage0_escalation__Stage0Escalation["Stage0Escalation"]
     class stage0_failure__SmokeFailurePolicy["SmokeFailurePolicy"]
     class worktree_sweep__SweepCarry["SweepCarry"]
+    issue_reads__ServedRound --> issue_reads__CachedIssueStates
 ```
+
+## Relaciones con otras páginas
+
+- [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
+  - `issue_reads.ServedRound` se asocia con `round_reads.RoundReads`
+- [application: support (parte 6)](classes-process-application-support-6.md)
+  - `issue_reads.ServedRound` se asocia con `ports.Ports`

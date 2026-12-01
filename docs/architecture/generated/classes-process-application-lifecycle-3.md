@@ -34,3 +34,8 @@ classDiagram
     class stage0_rotate__DefaultFailurePolicy["DefaultFailurePolicy"]
     class stage0_rotate__NoEscalation["NoEscalation"]
 ```
+
+## Relaciones con otras páginas
+
+- [application: reflection](classes-process-application-reflection.md)
+  - `issue_reads.ServedRound` se asocia con `round_reads.RoundReads`
