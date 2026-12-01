@@ -1957,3 +1957,13 @@ tasks:
       item_id: developer-2
       tasks:
       - GH-1291
+  GH-1326@review:
+    cost_usd: 0.0265
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1326
