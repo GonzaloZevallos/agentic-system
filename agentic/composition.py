@@ -17,6 +17,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import AbstractContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, replace
@@ -413,6 +414,35 @@ def _origin_of(checkout: Path) -> str | None:
     return url if done.returncode == 0 and _GITHUB_URL.fullmatch(url) else None
 
 
+def stage0_sha8() -> str:
+    """The first 8 hex characters of the commit the stage0 checkout is at, or `unknown` when
+    git cannot say. Never `+dirty` and never the product's: it names the system that is reading."""
+    try:
+        done = subprocess.run(
+            ["git", "rev-parse", "--verify", "HEAD"],
+            cwd=stage0.CHECKOUT,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    sha = done.stdout.strip()
+    return sha[:8] if done.returncode == 0 and re.fullmatch(r"[0-9a-f]{40,64}", sha) else "unknown"
+
+
+def stack_warn() -> Callable[[str], None]:
+    """The `warn` of every `GitStack` this composition builds: the line to stderr, with the
+    short sha of the running stage0 read once, here, so the reader says who ignored the key."""
+    sha = stage0_sha8()
+
+    def warn(line: str) -> None:
+        print(f"{line} (stage0 {sha})", file=sys.stderr)
+
+    return warn
+
+
 def stage0_rotation(
     root: Path, environ: Mapping[str, str], products: InstalledProducts | None = None
 ) -> Stage0Rotation | Unreadable:
@@ -436,7 +466,7 @@ def stage0_rotation(
     cfg = Configuration.from_sources({"product_dir": str(stage0.CHECKOUT)}, environ)
     root = root.resolve()
     store = FilesystemStage0Store(root)
-    stack = GitStack(root / MIRROR)
+    stack = GitStack(root / MIRROR, stack_warn())
     access = write_access(cfg, None, NullStopFlag())
     calls = process_call_log()
     window = stage0_master_window(root, origin, stage0.CHECKOUT, stack.ci, access, calls)
@@ -550,7 +580,7 @@ def _ports(
     product_key = reaping.product_key(str(cfg.product_dir.resolve()))
     reaper = ShellReaper(product_key, cfg.product_dir / WORKTREES)
     project = cfg.board_owner_and_number
-    stack = GitStack(cfg.product_dir)
+    stack = GitStack(cfg.product_dir, stack_warn())
     load_reader = ShellLoadReader()
     limits = Limits(
         cores=cfg.check_cores,
