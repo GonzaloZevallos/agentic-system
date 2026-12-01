@@ -3890,7 +3890,9 @@ def run_once(
     queue_read = (
         ports.tracker.queue_entries() if ports.issue_cache is not None and not dry_run else None
     )
-    queued_all = queue_documents(ports, queue_read)
+    queued_all = (
+        queue_documents(ports) if queue_read is None else queue_documents(ports, queue_read)
+    )
     # GH-899: the round's one upstream read and one stacking memo, made here so the hold below
     # and the sections under the registry's lock share them; nothing is asked until one is called.
     upstream = functools.cache(ports.workspace.upstream)
