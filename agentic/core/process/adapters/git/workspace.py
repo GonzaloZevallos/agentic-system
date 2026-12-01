@@ -46,6 +46,7 @@ from ...application.ports import (
     AddedLine,
     Checkout,
     FastForwardView,
+    FreeSpace,
     MergeConflict,
     MergeFailed,
     MergeRefusal,
@@ -58,11 +59,13 @@ from ...application.ports import UnstageablePath as UnstageablePath
 from ...domain import rules
 from ...domain.ci import Containment
 from ...domain.docs import Ancestry
+from ...domain.git_objects import HealReport
 from ...domain.merge_probe import MergeProbe, parse_merge_tree
 from ...domain.scratch import KEPT_DIR, LEGACY_SCRATCH_DIR, kept_path_for
 from ...domain.size_budget import NumstatRow
 from ...domain.task import DependencyState, MergeOutcome
 from ...domain.worktree_sweep import task_of
+from . import object_heal
 from .guard import ForeignCheckout, require_checkout
 
 WORKTREES = Path(".agentic/worktrees")
@@ -101,6 +104,15 @@ EXCLUDES = (
 # How long `git fetch` may take before its whole process group is killed (GH-180): the
 # network blinking must cost a run a fallback and a note, never a hang.
 FETCH_TIMEOUT_S: float = 30
+# The empty-object heal's own bounds (GH-1295): one `git fetch --refetch` may take
+# `REFETCH_TIMEOUT_S`, then gets `REFETCH_GRACE_S` between SIGTERM and SIGKILL; one
+# `fsck --connectivity-only` may take `FSCK_TIMEOUT_S`. Declared, not measured.
+REFETCH_TIMEOUT_S: float = 600
+FSCK_TIMEOUT_S: float = 120
+REFETCH_GRACE_S: float = 10
+# How long a `moving` marker is trusted to belong to a heal still running: the longest one
+# takes (two fetches, a refetch, two fscks), computed here and nowhere else.
+HEAL_WINDOW_S: float = 2 * FETCH_TIMEOUT_S + REFETCH_TIMEOUT_S + 2 * FSCK_TIMEOUT_S
 # Where the stacking judgement fetches a parent's task branch (GH-858): a namespace of its own,
 # apart from the `refs/agentic/remote-tips/` ref `deliver` reads, and never under `refs/heads/`.
 STACKING_TIPS_REF = "refs/agentic/stacking-tips/"
@@ -197,11 +209,25 @@ class GitRepoOrigin:
 
 
 class GitWorkspace:
-    def __init__(self, product_dir: Path, identity: Mapping[str, str]):
+    def __init__(
+        self,
+        product_dir: Path,
+        identity: Mapping[str, str],
+        *,
+        quarantine: Path | None = None,
+        free_space: FreeSpace | None = None,
+        floor_bytes: int | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ):
         # `identity` is `Configuration.git_identity`, handed in by the composition root:
         # the one place that decides how the system signs, no default of its own here.
         self.product_dir = product_dir
         self.identity = dict(identity)
+        # What `heal_objects` needs (GH-1295); a workspace built without them cannot heal.
+        self._quarantine = quarantine
+        self._free_space = free_space
+        self._floor_bytes = floor_bytes
+        self._clock = clock or (lambda: datetime.now(UTC))
 
     # -- the repository ---------------------------------------------------------
 
@@ -1273,6 +1299,58 @@ class GitWorkspace:
                 fetch_failed=True,
             )
         return Upstream("HEAD", head, f"fetch failed ({reason}): starting from HEAD")
+
+    def heal_objects(self) -> HealReport:
+        """See `Workspace.heal_objects`; the walk, the marker and the moves are
+        `object_heal.heal`'s. Refused before anything is touched when the workspace was
+        built without what a heal needs."""
+        for name, value in (
+            ("quarantine", self._quarantine),
+            ("free_space", self._free_space),
+            ("floor_bytes", self._floor_bytes),
+        ):
+            if value is None:
+                raise RuntimeError(f"GitWorkspace.heal_objects needs {name}, built without it")
+        assert self._quarantine is not None
+        assert self._free_space is not None
+        assert self._floor_bytes is not None
+        return object_heal.heal(
+            self.product_dir,
+            quarantine=self._quarantine,
+            free_space=self._free_space,
+            floor_bytes=self._floor_bytes,
+            window_s=HEAL_WINDOW_S,
+            env=self._git_env,
+            remote=self._tracked_remote,
+            fetch=self._fetch,
+            git=self._git_timed,
+            clock=self._clock,
+        )
+
+    def _git_timed(self, *args: str, timeout: float) -> subprocess.CompletedProcess[str]:
+        """`git <args>` in the product checkout under `timeout`: no stdin, `_git_env`, and a
+        timeout raises `subprocess.TimeoutExpired`."""
+        return subprocess.run(
+            ["git", *args],
+            cwd=self.product_dir,
+            env=self._git_env(),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+
+    def _tracked_remote(self) -> str | None:
+        """The remote the current branch tracks; None with none (detached, no upstream, or a
+        local one), or when git cannot say."""
+        try:
+            branch = self._run("symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
+            if not branch:
+                return None
+            _, remote = self._tracking(branch)
+        except (GitError, OSError, subprocess.SubprocessError):
+            return None
+        return remote if remote and remote != "." else None
 
     def _tracking(self, branch: str) -> tuple[str, str]:
         """The upstream ref `branch` tracks and the remote it comes from; empty when none."""
