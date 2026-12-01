@@ -67,6 +67,7 @@ from ...domain.task import DependencyState, MergeOutcome
 from ...domain.worktree_sweep import task_of
 from . import object_heal
 from .guard import ForeignCheckout, require_checkout
+from .object_heal import FSCK_TIMEOUT_S as FSCK_TIMEOUT_S
 
 WORKTREES = Path(".agentic/worktrees")
 # The glob covers SQLite's journal next to the file. `LOGS_DIR`: every invocation's log
@@ -106,9 +107,9 @@ EXCLUDES = (
 FETCH_TIMEOUT_S: float = 30
 # The empty-object heal's own bounds (GH-1295): one `git fetch --refetch` may take
 # `REFETCH_TIMEOUT_S`, then gets `REFETCH_GRACE_S` between SIGTERM and SIGKILL; one
-# `fsck --connectivity-only` may take `FSCK_TIMEOUT_S`. Declared, not measured.
+# `fsck --connectivity-only` may take `FSCK_TIMEOUT_S` (defined in `object_heal`, which
+# uses it). Declared, not measured.
 REFETCH_TIMEOUT_S: float = 600
-FSCK_TIMEOUT_S: float = 120
 REFETCH_GRACE_S: float = 10
 # How long a `moving` marker is trusted to belong to a heal still running: the longest one
 # takes (two fetches, a refetch, two fscks), computed here and nowhere else.
