@@ -48,5 +48,5 @@ classDiagram
     class footprint__Candidate["Candidate"]
     class footprint__Row["Row"]
     class gh_calls__DrainedCalls["DrainedCalls"]
-    class github_access__ApiCall["ApiCall"]
+    class git_objects__HealMarker["HealMarker"]
 ```
