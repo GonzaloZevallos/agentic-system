@@ -1895,3 +1895,5 @@ tasks:
     cost_usd: 0.0589
   GH-1252@review:
     cost_usd: 0.0
+  GH-1278@review:
+    cost_usd: 0.0409
