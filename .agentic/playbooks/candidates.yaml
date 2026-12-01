@@ -2941,3 +2941,23 @@ candidates:
   - finding
   - return
   added_at: '2026-12-01T07:02:22.145+00:00'
+- slug: developer
+  category: process-suite-red
+  lesson: When a new test reads repo files (tree scans, globs), run the repo's coverage and guard tests, such as the affected-tests guard, before you deliver, and scope the reads or register them.
+  confidence: medium
+  seen_in:
+  - GH-1310
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-01T09:52:46.796+00:00'
+- slug: developer_integrator
+  category: spec-missing-test
+  lesson: For each case the brief lists, assert every outcome it names, including each function it says reads or returns something, before you deliver. Do not stop at the first two views.
+  confidence: medium
+  seen_in:
+  - GH-1310
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-01T09:52:46.796+00:00'
