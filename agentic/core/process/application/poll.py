@@ -50,6 +50,7 @@ from ..domain import (
 from ..domain import landing as landing_rules
 from ..domain import retakes as retake_rules
 from ..domain import stacking as stacking_rules
+from ..domain import thread_memo as thread_memos
 from ..domain.adr_dated import Undated
 from ..domain.adr_numbers import Ambiguous, Renaming
 from ..domain.boot import boot_verdict
@@ -71,6 +72,7 @@ from ..domain.task import (
     refusal_noted_record,
 )
 from ..domain.terminal_states import OpenView, TerminalMemo
+from ..domain.thread_memo import ThreadMemo
 from . import (
     adr_collision,
     board_sync,
@@ -735,6 +737,38 @@ class Abandoned:
     pull_request: PullRequest
 
 
+@dataclass(frozen=True)
+class ThreadReads:
+    """What the poller round hands the two thread reads that may be served from the round's
+    `ThreadMemo` (GH-1212): the memo, the `updatedAt` stamp each queued issue had in the round's
+    queue read (taken BEFORE any thread read) and the round's instant. Only `run_once` builds
+    one; a caller without it (landing, resume, the merge verb) reads the thread live."""
+
+    memo: ThreadMemo[IssueComment]
+    stamps: Mapping[int, str]
+    read_at: datetime
+
+
+def _thread(
+    ports: Ports, task_id: str, number: int, threads: ThreadReads | None
+) -> list[IssueComment] | None:
+    """The issue's comments for the merge decision and the poller's refusal note: served from
+    the memo when the round's stamp equals the stored one, else `read_comments`. A list read is
+    stored under the round's stamp (`thread_memos.store` refuses one too recent to trust); a
+    failed read (`None`) is returned and stores nothing. Without `threads` it is exactly
+    `read_comments`. The caller always gets a fresh list."""
+    if threads is None:
+        return read_comments(ports, task_id)
+    stamp = threads.stamps.get(number, "")
+    hit = thread_memos.served(threads.memo, number, stamp)
+    if hit is not None:
+        return list(hit)
+    comments = read_comments(ports, task_id)
+    if comments is not None:
+        thread_memos.store(threads.memo, number, stamp, comments, threads.read_at)
+    return comments
+
+
 def assess_merge(
     ports: Ports,
     task_id: str,
@@ -747,6 +781,7 @@ def assess_merge(
     memo: StackMemo,
     now: datetime | None = None,
     eval_set_unread: rules.EvalSetUnread | None = None,
+    threads: ThreadReads | None = None,
     conflicts_memo: ConflictRound | None = None,
 ) -> MergeAssessment | Abandoned:
     """`rules.auto_merge_decision` over the facts the poller has, shared by `gather_merges`
@@ -758,7 +793,8 @@ def assess_merge(
     read through `stack_facts` (GH-860), once the pair is landable, memoised in `memo`: the
     caller owns the memo's window (a round, or one call). Without `cfg` there is no checkout to
     ask, so the facts stay unread and the child is refused; a document without the record makes
-    no stacking read at all."""
+    no stacking read at all. Only the poller round passes `threads` (GH-1212): the merge-decision
+    thread read may then be served from the round's memo; every other caller reads live."""
     reference = raw.get("pull_request")
     try:
         pull_request = ports.tracker.pull_request(reference) if reference else None
@@ -781,7 +817,7 @@ def assess_merge(
         eval_set,
         number,
         current_master,
-        comments=read_comments(ports, task_id) if thread_needed(raw) else [],
+        comments=_thread(ports, task_id, number, threads) if thread_needed(raw) else [],
         eval_set_unread=eval_set_unread,
     )
     # GH-492: the base reading of the conflict is GitHub's and the one git recorded for this
@@ -1244,6 +1280,7 @@ def evaluate_landing_order(
     memo: StackMemo,
     skip: frozenset[int] = frozenset(),
     eval_set_unread: rules.EvalSetUnread | None = None,
+    threads: ThreadReads | None = None,
     reads: RoundReads | None = None,
     conflicts_memo: ConflictRound | None = None,
 ) -> LandingRound:
@@ -1262,7 +1299,8 @@ def evaluate_landing_order(
     touching `member` or `turned`. `memo` is the window of the stacking reads (GH-860): the
     caller's.
     An issue in `skip` (GH-899, a stacked child the round holds) is no member and no entry: it is
-    never assessed, never the head and never ordered."""
+    never assessed, never the head and never ordered. `threads` (GH-1212) is the poller round's
+    thread memo, passed on to `assess_merge`; `agentic land` passes none."""
     now = now or datetime.now(UTC)
     entries: list[OrderEntry] = []
     members: list[landing_order.Member] = []
@@ -1314,6 +1352,7 @@ def evaluate_landing_order(
                 memo=memo,
                 now=now,
                 eval_set_unread=eval_set_unread,
+                threads=threads,
                 conflicts_memo=conflicts_memo,
             )
         except StackUnreadable as unreadable:
@@ -1601,6 +1640,7 @@ def _note_refusal(
     *,
     acts: bool,
     dry_run: bool,
+    threads: ThreadReads | None = None,
 ) -> None:
     """GH-885: comments one of the four `POLLER_NOTED` refusals on the issue once per
     (head, reason) and records it in `refusal_noted`. `acts` is the round's: not held and the
@@ -1615,7 +1655,7 @@ def _note_refusal(
         return
     if _already_noted(raw, head, reason):
         return
-    comments = read_comments(ports, task_id)
+    comments = _thread(ports, task_id, number, threads)
     if comments is None:
         out.append(f"agentic: poll: auto-merge #{number} -> refusal note unread")
         return
@@ -1665,6 +1705,7 @@ def gather_merges(
     dry_run: bool,
     skip: frozenset[int] = frozenset(),
     eval_set_unread: rules.EvalSetUnread | None = None,
+    threads: ThreadReads | None = None,
     reads: RoundReads | None = None,
     conflicts_memo: ConflictRound | None = None,
     conflicting: set[int] | None = None,
@@ -1703,7 +1744,8 @@ def gather_merges(
     children the round holds: they never enter the landing order, so none is assessed, noted,
     ordered, charged a turn or made the head. `conflicting` (when given) collects the issues of
     the assessed tasks whose recorded conflict applies to their current pair: the board's
-    Motivo, output only."""
+    Motivo, output only. `threads` (GH-1212) is the round's thread memo for the merge-decision
+    read and the refusal note."""
     out = lines if lines is not None else []
     now = now or datetime.now(UTC)
     if current_master is None:
@@ -1722,6 +1764,7 @@ def gather_merges(
         memo=memo,
         skip=skip,
         eval_set_unread=eval_set_unread,
+        threads=threads,
         reads=reads,
         conflicts_memo=conflicts_memo,
     )
@@ -1829,6 +1872,7 @@ def gather_merges(
                 out,
                 acts=not held and not at_work(task_id),
                 dry_run=dry_run,
+                threads=threads,
             )
             if lands is not None and decision.reason is not None and turn == "head":
                 # Every refusal logged above asks `landing_step` what to do instead; only a
@@ -2741,21 +2785,38 @@ def _stacked_parent(
 _NO_RETAKES = retake_rules.Budget(0, None, None)
 
 
-def queue_snapshot(ports: Ports) -> tuple[dict[int, TaskState | None], QueueLabels]:
+class QueueDocuments(dict[int, TaskState | None]):
+    """`queue_snapshot`'s documents: the document of every queued issue, as a plain dict to every
+    reader, plus `stamps`, the `updatedAt` each queued number had in the round's one queue read
+    (GH-1212; `""` when GitHub gave none). The stamps are taken before any thread read."""
+
+    stamps: dict[int, str]
+
+    def __init__(self, documents: Mapping[int, TaskState | None], stamps: dict[int, str]) -> None:
+        super().__init__(documents)
+        self.stamps = stamps
+
+
+def queue_snapshot(ports: Ports) -> tuple[QueueDocuments, QueueLabels]:
     """The round's one read of the bandeja (`Tracker.queue_entries`: open and labelled
     `agentic`, GH-1277): the document of every issue, in queue order, `None` for one with none
-    yet, and the labels that same read carried (`QueueLabels`, `None` for an issue GitHub did
-    not say them of). Loaded once per round and shared by the launch pass (an issue with no
-    document) and the orphan pass (one with a pre-delivery document), so neither reads a file
-    the other already did."""
+    yet (with the `updatedAt` stamps of that same read in `.stamps`, GH-1212), and the labels
+    that same read carried (`QueueLabels`, `None` for an issue GitHub did not say them of).
+    Loaded once per round and shared by the launch pass (an issue with no document) and the
+    orphan pass (one with a pre-delivery document), so neither reads a file the other already
+    did."""
     entries = ports.tracker.queue_entries()
-    documents = {
-        entry.number: ports.documents.load(ports.inbox.task_id(entry.number)) for entry in entries
-    }
+    documents = QueueDocuments(
+        {
+            entry.number: ports.documents.load(ports.inbox.task_id(entry.number))
+            for entry in entries
+        },
+        {entry.number: entry.updated_at for entry in entries},
+    )
     return documents, QueueLabels(entries, ports.inbox.issue_of)
 
 
-def queue_documents(ports: Ports) -> dict[int, TaskState | None]:
+def queue_documents(ports: Ports) -> QueueDocuments:
     """The documents of `queue_snapshot`, for the callers that need no labels."""
     return queue_snapshot(ports)[0]
 
@@ -3863,6 +3924,7 @@ def run_once(
     format_release_carry: FormatReleaseCarry | None = None,
     terminal_memo: TerminalMemo | None = None,
     notify_carry: notify.NotifyCarry | None = None,
+    thread_memo: ThreadMemo[IssueComment] | None = None,
     conflict_carry: ConflictCarry | None = None,
 ) -> list[str]:
     """One round: gather, decide (`rules.poll_plan`), carry out. The slot count and the
@@ -3908,7 +3970,11 @@ def run_once(
     merge-tree probes: with it, the round's reads of a pair's conflict are served from it
     (`read_conflicts`) and `conflict_record.record_conflicts` writes the conflicts found, inside
     the exclusive section after the decision and before `execute`; a held or dry round only
-    prunes it. Without it the round probes and writes as it always did."""
+    prunes it. Without it the round probes and writes as it always did.
+    `thread_memo` (GH-1212) is the poller's memo of issue threads: with it, the merge-decision
+    thread read and the refusal-note read of a ready task are served while the issue's
+    `updatedAt` from the round's queue read is unchanged (and was at least 60 s old when read);
+    every other thread reader stays live, and without it the round reads exactly as before."""
     closes = gather_closes(ports)
     swept: list[str] = []
     dry_skipped = [f"dry-run: skipped {name}" for name in DRY_RUN_SKIPPED] if dry_run else []
@@ -3927,6 +3993,9 @@ def run_once(
     # label write it makes, so no read of the round serves a label the round may have changed;
     # nothing built after this line receives the raw tracker.
     ports = replace(ports, tracker=LabelWrites(ports.tracker, queue_labels))
+    # GH-1212: the stamps of that same queue read, taken before any thread read; with no
+    # `thread_memo` the merge and refusal-note reads stay live.
+    threads = ThreadReads(thread_memo, queued_all.stamps, now) if thread_memo is not None else None
     # GH-899: the round's one upstream read and one stacking memo, made here so the hold below
     # and the sections under the registry's lock share them; nothing is asked until one is called.
     upstream = functools.cache(ports.workspace.upstream)
@@ -4137,6 +4206,7 @@ def run_once(
                 dry_run=dry_run,
                 skip=stack_held,
                 eval_set_unread=eval_set_unread_of(upstream(), eval_set),
+                threads=threads,
                 reads=reads,
                 conflicts_memo=None if starts_nothing or dry_run else conflict_round,
                 conflicting=conflicting,

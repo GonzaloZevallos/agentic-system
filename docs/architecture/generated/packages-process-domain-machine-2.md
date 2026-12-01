@@ -32,6 +32,7 @@ graph TD
     m_domain__stage0_window["domain.stage0_window"]
     m_domain__stall["domain.stall"]
     m_domain__terminal_states["domain.terminal_states"]
+    m_domain__thread_memo["domain.thread_memo"]
     m_domain__output_repair --> g_domain__landing
     m_domain__output_repair --> g_domain__state
     m_domain__output_repair --> m_domain__refusal
@@ -44,4 +45,5 @@ graph TD
     m_domain__stage0_rotation --> g_domain__state
     m_domain__stage0_window --> g_domain__checks
     m_domain__stage0_window --> m_domain__stage0_rotation
+    m_domain__thread_memo --> g_domain__machine__1
 ```
