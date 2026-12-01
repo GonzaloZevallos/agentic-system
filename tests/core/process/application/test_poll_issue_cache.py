@@ -355,6 +355,15 @@ def test_a_stale_native_edge_of_a_held_issue_only_picks_the_slot_inside_the_ttl(
     assert launched(cached) == [UNBLOCKED] and launched(uncached) == [BLOCKED_BY_QUEUED]
     assert set(launched(cached)) <= {BLOCKED_BY_QUEUED, UNBLOCKED}
     assert not set(launched(cached)) & set(HELD)
+    # The rest of the round is the uncached one's: the stale edge is held issue 7's own report
+    # (its hold line), every other report matches, and only lines about 7 or a candidate differ.
+    assert {n: r for n, r in cached.by_issue.items() if n != 7} == {
+        n: r for n, r in uncached.by_issue.items() if n != 7
+    }
+    assert cached.by_issue[7].open == (UNBLOCKED,) and uncached.by_issue[7].open == ()
+    differing = set(cached.lines) ^ set(uncached.lines)
+    about = (7, BLOCKED_BY_QUEUED, UNBLOCKED)  # 7: the stale edge feeds its own hold line
+    assert all(any(f"#{n} " in line for n in about) for line in differing), differing
 
     after = NOW + timedelta(minutes=31)
     assert (
@@ -437,3 +446,19 @@ def test_a_round_that_starts_nothing_leaves_the_cache_file_byte_identical(
 def launched(round_: Round) -> list[int]:
     """The issues a round started a run for (`agentic run --issue N`)."""
     return [int(argv[3]) for argv in round_.spawned if argv[1:3] == ["run", "--issue"]]
+
+
+class UnwritableCache(FilesystemIssueReadCache):
+    def save(self, entries: Any) -> None:
+        raise PermissionError("read-only volume")
+
+
+def test_a_cache_that_cannot_be_saved_says_so_and_the_round_goes_on(tmp_path, monkeypatch) -> None:
+    script = ScriptedGh()
+
+    unsaved = play(tmp_path, monkeypatch, script, UnwritableCache(tmp_path / "cache.json"))
+    uncached = play(tmp_path, monkeypatch, script, None)
+
+    assert "agentic: poll: issue cache not saved (PermissionError)" in unsaved.lines
+    assert [line for line in unsaved.lines if "not saved" not in line] == uncached.lines
+    assert unsaved.spawned == uncached.spawned
