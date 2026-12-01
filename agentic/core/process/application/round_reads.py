@@ -53,6 +53,7 @@ NOT_LABELS = frozenset(
         "note",
         "open_issue",
         "open_pull_request",
+        "open_pull_requests",
         "pull_request",
         "pull_request_body",
         "pull_requests_on",

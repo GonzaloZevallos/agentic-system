@@ -62,6 +62,7 @@ from agentic.core.process.application.ports import (
     NotifyFailed,
     NotifySettings,
     NullGhCallLog,
+    OpenPullRequests,
     OwnerRuleEntry,
     PendingPaths,
     PerfLock,
@@ -1939,6 +1940,7 @@ class MemoryTracker:
         # The playbook delivery's reads and writes: every PR `pull_requests` lists, and
         # `(number, body)` of each body update.
         self.listed: list[ListedPullRequest] = []
+        self.open_pull_requests_result: OpenPullRequests | None = None
         self.updated_bodies: list[tuple[int, str]] = []
         # GH-619: the issue numbers whose `update_issue_body` raises, and the inbox it
         # writes through to (none: it only records).
@@ -2192,6 +2194,9 @@ class MemoryTracker:
 
     def list_pull_requests(self) -> list[ListedPullRequest]:
         return list(self.listed)
+
+    def open_pull_requests(self) -> OpenPullRequests | None:
+        return self.open_pull_requests_result
 
     def pull_requests_on(self, branch: str) -> list[BranchPullRequest]:
         self.lookups.append(branch)
