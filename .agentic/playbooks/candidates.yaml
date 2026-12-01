@@ -2961,3 +2961,13 @@ candidates:
   - finding
   - return
   added_at: '2026-12-01T09:52:46.796+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: For each invariant in the plan, list every output path it covers (exceptions, stderr, logs, report fields) and check each one in the code. Add a test that asserts the forbidden value is absent.
+  confidence: medium
+  seen_in:
+  - GH-1313
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-01T10:14:24.652+00:00'

@@ -1945,3 +1945,5 @@ tasks:
     attempts: 3
   GH-1310@review:
     cost_usd: 0.0588
+  GH-1313@review:
+    cost_usd: 0.0344
