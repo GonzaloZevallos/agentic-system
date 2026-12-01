@@ -1935,3 +1935,6 @@ tasks:
     cost_usd: 0.0432
   GH-1298@review:
     cost_usd: 0.0248
+  GH-1302@review:
+    cost_usd: 0.0478
+    decisions: 1

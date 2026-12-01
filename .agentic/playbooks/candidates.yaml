@@ -2921,3 +2921,23 @@ candidates:
   - finding
   - return
   added_at: '2026-12-01T05:10:54.249+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: Before you deliver, list each invariant in the plan and check the code against it, error messages and chained exceptions included. Add a test that asserts the forbidden thing is absent, not only a keyword.
+  confidence: medium
+  seen_in:
+  - GH-1302
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-01T07:02:22.145+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: Never depart from a plan invariant silently. Record the command or test output that shows it cannot hold, and the version you shipped instead. If it can hold, make the code obey it.
+  confidence: medium
+  seen_in:
+  - GH-1302
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-01T07:02:22.145+00:00'
