@@ -190,12 +190,13 @@ def test_the_query_pins_the_order_the_state_and_the_page_size() -> None:
     assert "first: 100" in OPEN_PULL_REQUESTS_QUERY
 
 
-FORWARD = "application/issue_reads.py"
+FORWARD = "core/process/application/issue_reads.py"
 
 
 def _wiring_violations(root: Path) -> list[str]:
     """The `.open_pull_requests(...)` calls under `root` that are not the one forward in
-    `application/issue_reads.py`, as `path:line`; a second call in that file is one too."""
+    `core/process/application/issue_reads.py`, as `path:line`; a second call in that file is one
+    too, and a tree without the forward reports `missing forward`."""
     found: list[str] = []
     forwards = 0
     for path in sorted(root.rglob("*.py")):
@@ -206,11 +207,11 @@ def _wiring_violations(root: Path) -> list[str]:
                 and isinstance(node.func, ast.Attribute)
                 and node.func.attr == "open_pull_requests"
             ):
-                if relative.endswith(FORWARD) and forwards == 0:
+                if relative == FORWARD and forwards == 0:
                     forwards += 1
                 else:
                     found.append(f"{relative}:{node.lineno}")
-    return found
+    return found if forwards else ["missing forward", *found]
 
 
 def test_only_the_decorators_forward_calls_open_pull_requests_under_agentic() -> None:
@@ -225,6 +226,9 @@ def test_the_guard_rejects_a_caller_outside_the_forward_and_a_second_forward(
     forward.parent.mkdir(parents=True)
     forward.write_text("def f(t):\n    return t.open_pull_requests()\n", encoding="utf-8")
     assert _wiring_violations(tmp_path) == []
+    forward.write_text("def f(t):\n    return None\n", encoding="utf-8")
+    assert _wiring_violations(tmp_path) == ["missing forward"]
+    forward.write_text("def f(t):\n    return t.open_pull_requests()\n", encoding="utf-8")
     (tmp_path / "poller.py").write_text("x = tracker.open_pull_requests()\n", encoding="utf-8")
     assert _wiring_violations(tmp_path) == ["poller.py:1"]
     forward.write_text(
