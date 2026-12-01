@@ -41,7 +41,10 @@ es la fuente; este ADR no la copia.
 ## Dónde sigue la estrictez
 
 - El dominio: `_declared` sigue rechazando una clave desconocida.
-- El test del stack real lee el de `HEAD` con `git show` y exige que no haya claves desconocidas.
+- El test del stack real,
+  `test_this_repositorys_stack_at_head_declares_no_key_the_system_does_not_know` en
+  `tests/core/knowledge/adapters/git/test_stack.py`, lee el de `HEAD` con `git show` y exige que no
+  haya claves desconocidas.
 - `agentic stage0 smoke` sigue tolerante: no exige un stack sin claves nuevas.
 
 ## Límites
