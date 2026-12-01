@@ -27,6 +27,7 @@ from agentic.core.process.application.footprint_round import (
     holder_of,
     read_round,
 )
+from agentic.core.process.domain.docs import Docs as ProductDocs
 from agentic.core.process.domain.footprint import Admission, blockers
 from agentic.core.process.domain.landing import IssueRef
 from tests.fakes import FakeFootprintStack, MemoryWorkspace
@@ -405,7 +406,7 @@ def keys(
     ignore: tuple[str, ...] = (),
     generated: tuple[str, ...] = (),
 ) -> StackKeys:
-    return StackKeys(hotspots, ignore, generated)
+    return StackKeys(hotspots, ignore, generated, ())
 
 
 def rnd(
@@ -667,3 +668,26 @@ def test_a_round_with_no_stack_keys_gives_no_admission_and_no_cause() -> None:
         seen_keys=None,
     )
     assert assemble(round_footprints, ("GH-1",), {}, {}, ()) == (None, None)
+
+
+def test_the_docs_globs_are_read_with_the_other_keys_at_the_upstream_sha() -> None:
+    stack = FakeFootprintStack(docs=ProductDocs("regen", ("docs/ref/**", "docs/gen/**")))
+    result = run(Docs(), upstream=UP2, stack=stack)
+    assert result.stack is not None
+    assert result.stack.docs_globs == ("docs/ref/**", "docs/gen/**")
+    assert set(stack.revisions) == {UP2}
+
+
+def test_a_product_with_no_docs_block_has_no_docs_globs() -> None:
+    result = run(Docs(), stack=FakeFootprintStack(docs=None))
+    assert result.stack is not None and result.stack.docs_globs == ()
+
+
+def test_a_docs_read_that_raises_makes_the_stack_unreadable() -> None:
+    class BrokenDocs(FakeFootprintStack):
+        def docs(self, revision: str) -> ProductDocs | None:
+            raise ValueError("broken docs block")
+
+    result = run(Docs(), refs=(ref(1),), candidates=(1,), stack=BrokenDocs())
+    assert result.admission_off and result.stack is None
+    assert result.notes == {FootprintCause.STACK_UNREADABLE}

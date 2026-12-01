@@ -500,7 +500,9 @@ class FakeFootprintStack:
         generated: tuple[str, ...] = (),
         admission: bool = True,
         error: Exception | None = None,
+        docs: Docs | None = None,
     ) -> None:
+        self._docs = docs
         self._hotspots = hotspots
         self._ignore = footprint_ignore
         self._generated = generated
@@ -528,6 +530,10 @@ class FakeFootprintStack:
     def generated(self, revision: str) -> tuple[str, ...]:
         self._asked(revision)
         return self._generated
+
+    def docs(self, revision: str) -> Docs | None:
+        self._asked(revision)
+        return self._docs
 
 
 class MemoryStack:
