@@ -216,6 +216,20 @@ def test_the_cut_is_applied_to_the_raw_list_before_the_lane_entries_are_dropped(
     assert rules.live_lane_landing(state) == []
 
 
+def test_landing_pass_reads_the_head_entry_behind_an_archived_lane_entry_and_the_cut():
+    plain = killed()
+    archived_lane = conflict_lane_entry({"head": "b" * 40, "step": "sync_master"})
+    state = {
+        **plain,
+        "landing": [archived_lane, *plain["landing"]],
+        "restorations": [{"at": "t", "landing_cut": 1}],
+    }
+    assert rules.live_landing(state) == plain["landing"]
+    assert rules.live_lane_landing(state) == []
+    assert rules.landing_pass(plain) == "unfinished"
+    assert rules.landing_pass(state) == "unfinished"  # the same state with no lane entry reads
+
+
 def test_a_cut_does_not_count_the_lane_entries_it_hides_twice():
     """With a lane entry inside the live window the cut still falls at its raw position."""
     lane = conflict_lane_entry({"head": "b" * 40, "step": "sync_master"})
