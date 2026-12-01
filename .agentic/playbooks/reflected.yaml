@@ -1933,3 +1933,5 @@ tasks:
     cost_usd: 0.0341
   GH-1220@review:
     cost_usd: 0.0432
+  GH-1298@review:
+    cost_usd: 0.0248
