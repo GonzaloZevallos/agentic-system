@@ -34,6 +34,7 @@ from agentic.core.process.application.ports import (
     RunLock,
     RunRegistry,
 )
+from agentic.core.process.domain.git_objects import HealReport
 
 Factory = Callable[[object, tuple[object, ...]], object]
 # `replace` is checked field by field against the keywords it is given; the wrapped ports are
@@ -186,6 +187,8 @@ WRITES_VALUED: dict[str, dict[str, Factory]] = {
         "contains": lambda inner, args: "unknown",
         "merge_conflicts": lambda inner, args: None,
         "fetch_commit": lambda inner, args: False,
+        # Moves files and takes a lock, so a write; a dry round heals nothing.
+        "heal_objects": lambda inner, args: HealReport("none", 0, ""),
         "merge_base": _unreadable_base,  # its Protocol answer is a sha or a `GitError`
     },
     "Launcher": {"spawn": lambda inner, args: 0},
