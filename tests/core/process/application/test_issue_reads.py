@@ -33,7 +33,7 @@ def open_state(blocked_by: tuple[int, ...] | None = (3,)) -> IssueState:
 
 
 def entry(number: int = 5, stamp: str = "t1", age: timedelta = timedelta(minutes=1)):
-    return IssueCacheEntry(number, stamp, (9,), ("agentic",), NOW - age)
+    return IssueCacheEntry(number, stamp, (9,), ("agentic",), (6,), NOW - age)
 
 
 def test_a_matching_stamp_serves_the_entry_and_reads_nothing() -> None:
@@ -57,7 +57,7 @@ def test_a_changed_stamp_reads_live_and_stores_the_stamp_known_before_the_read()
     assert state.blocked_by == (3,)
     assert tracker.reads == [5]
     assert cached.served_numbers == frozenset()
-    assert cached.entries == {5: IssueCacheEntry(5, "new", (3,), ("agentic",), NOW)}
+    assert cached.entries == {5: IssueCacheEntry(5, "new", (3,), ("agentic",), None, NOW)}
 
 
 def test_an_expired_entry_and_an_unstamped_number_read_live() -> None:

@@ -4980,8 +4980,8 @@ def blocker_resolved(state_reason: str | None, merged_into_checkout: bool) -> bo
 # for an issue with no native dependency at all -- the same shape as one that
 # genuinely has none, so the two are not told apart; both fall back to the body,
 # exactly like a native field GitHub never exposed (`None`). `blocker_numbers` is the
-# one place this product branches on `blocked_by` being `None` or `()`: no other site
-# does, `poll._blocker_numbers` included.
+# one place this product branches on `blocked_by` being `None` or `()` (through
+# `blocker_numbers_from`): no other site does, `poll._blocker_numbers` included.
 
 _BLOCKED_BY_LINE = re.compile(r"^Blocked by:\s*(#\d+(?:\s*,\s*#\d+)*)\s*$", re.IGNORECASE)
 _FENCE_OPENER = re.compile(r"^(`{3,}|~{3,})")
@@ -5107,9 +5107,18 @@ def blocker_numbers(native: tuple[int, ...] | None, body: Callable[[], str]) -> 
     extra `gh` call `poll._blocker_numbers` would otherwise always make -- and the
     read itself stays the caller's own I/O, never this function's (this module has
     none, by design)."""
+    return blocker_numbers_from(native, lambda: blockers_from_body(body()))
+
+
+def blocker_numbers_from(
+    native: tuple[int, ...] | None, body: Callable[[], tuple[int, ...]]
+) -> tuple[int, ...]:
+    """`blocker_numbers` over blockers the caller already parsed (GH-1320): `native` wins
+    whenever it is non-empty and `body` is never called; otherwise `body()` is the answer.
+    The one place that tests `native` for emptiness to choose between the two."""
     if native:
         return native
-    return blockers_from_body(body())
+    return body()
 
 
 @dataclass(frozen=True)

@@ -2336,6 +2336,28 @@ def test_blocker_numbers_reads_a_blocked_by_line_below_other_text():
     assert rules.blocker_numbers((), lambda: "intro\n\nBlocked by: #7") == (7,)
 
 
+@pytest.mark.parametrize(
+    ("native", "body"),
+    [
+        (None, "Blocked by: #7"),
+        ((), "Blocked by: #7, #9"),
+        ((3,), "Blocked by: #7"),
+        ((), "no blockers here"),
+        (None, "```\nBlocked by: #7\n```"),
+    ],
+)
+def test_blocker_numbers_from_agrees_with_blocker_numbers_on_parsed_numbers(native, body):
+    parsed = rules.blockers_from_body(body)
+    calls = []
+
+    def _thunk() -> tuple[int, ...]:
+        calls.append(1)
+        return parsed
+
+    assert rules.blocker_numbers_from(native, _thunk) == rules.blocker_numbers(native, lambda: body)
+    assert bool(calls) is not bool(native)
+
+
 def _line_22(line: str) -> str:
     return "\n".join([f"text {n}" for n in range(1, 22)] + [line, "tail"])
 

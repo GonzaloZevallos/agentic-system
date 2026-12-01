@@ -1322,6 +1322,42 @@ def test_issue_state_of_an_open_issue_makes_two_rest_reads_and_no_graphql_one():
     ]
 
 
+_FENCED = "text\n```\nBlocked by: #5\n```\n"
+
+
+@pytest.mark.parametrize(
+    ("body", "want"),
+    [
+        (None, None),
+        ("", None),
+        ("  \n\t \r\n", None),
+        ("no line at all", ()),
+        ("intro\r\nBlocked by: #7, #9\r\nrest", (7, 9)),
+        (_FENCED, ()),
+        (_FENCED + "Blocked by: #3", (3,)),
+    ],
+)
+def test_issue_state_body_blocked_by_comes_from_the_payload_body(body, want):
+    from agentic.core.process.adapters.github import GhInbox
+
+    payload = _issue_rest(body=body)
+    state = _state_of(RestGh(issue=payload))
+    assert state.body_blocked_by == want
+    if want is not None:
+        view = json.dumps({"title": "t", "body": body})
+        task = GhInbox(Path("/p"), run=RestGh(issue=payload, view=view)).task(19)
+        assert state.body_blocked_by == rules.blockers_from_body(task["description"])
+
+
+def test_issue_state_without_a_body_key_has_no_body_blockers():
+    assert _state_of(RestGh()).body_blocked_by is None
+
+
+def test_issue_state_of_a_closed_completed_issue_keeps_its_body_blockers():
+    payload = _issue_rest(state="closed", state_reason="completed", body="Blocked by: #4")
+    assert _state_of(RestGh(issue=payload)).body_blocked_by == (4,)
+
+
 def test_both_rest_reads_of_issue_state_are_reads_for_the_write_gate():
     from agentic.core.process.domain.github_access import is_write
 

@@ -153,6 +153,29 @@ def test_only_the_poller_wiring_carries_the_issue_read_cache(cfg):
     assert assigning_modules(every_agentic_source()) == ["agentic.composition"]
 
 
+def test_the_issue_cache_file_name_carries_the_cache_version(cfg, monkeypatch):
+    """GH-1320: the file is `<product>.v<ISSUE_CACHE_VERSION>.json`; an older version's file is
+    never touched."""
+    from datetime import UTC, datetime
+
+    from agentic.core.process.domain.issue_cache import ISSUE_CACHE_VERSION, IssueCacheEntry
+
+    ports, _ = _wire(cfg, FakeRun())
+    monkeypatch.setattr(ports.stack, "product", lambda: "acme")
+    cache = composition._ProductIssueCache(cfg, ports.stack)
+    folder = cfg.run_registry_dir.parent / "issue-cache"
+    folder.mkdir(parents=True)
+    product = "acme"
+    old = folder / f"{composition._file_name(product)}.v1.json"
+    old.write_text("old")
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    cache.save({3: IssueCacheEntry(3, "t", None, None, None, now)})
+    written = sorted(path.name for path in folder.iterdir() if path != old)
+    assert len(written) == 1 and written[0].endswith(f".v{ISSUE_CACHE_VERSION}.json")
+    assert written[0].startswith(composition._file_name(product))
+    assert old.read_text() == "old"
+
+
 def every_agentic_source() -> dict[str, str]:
     """The source of every module under `agentic/`, imported by name."""
     return {

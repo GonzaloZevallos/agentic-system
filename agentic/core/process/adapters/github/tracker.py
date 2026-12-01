@@ -34,6 +34,7 @@ from ...application.ports import (
     TrackerUnreachable,
     tracker_failure_class,
 )
+from ...domain import rules
 from ...domain.ci import CiCheck, CiReport, CiUnreadable, DispatchedRun
 from ...domain.github_access import (
     GithubAccess,
@@ -679,7 +680,16 @@ def _issue_state_from_rest(
         blocked_by=blocked_by,
         closing_merge_commit=closing_merge_commit,
         labels=_label_names(issue.get("labels")),
+        body_blocked_by=_body_blockers(issue.get("body")),
     )
+
+
+def _body_blockers(body: object) -> tuple[int, ...] | None:
+    """The `Blocked by:` numbers of the payload's own body (GH-1320); `None` for a body that is
+    absent, null, not text or blank, which the reader takes as a live read, never as no blockers."""
+    if not isinstance(body, str) or not body.strip():
+        return None
+    return rules.blockers_from_body(body)
 
 
 def _blocked_by_from_rest(response: HttpResponse) -> tuple[int, ...]:

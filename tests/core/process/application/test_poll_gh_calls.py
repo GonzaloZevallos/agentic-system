@@ -1037,3 +1037,116 @@ def test_a_served_cycle_decides_like_a_live_one_and_a_new_decision_follows_a_new
     escalated, escalated_reads = thread.cycle(tmp_path, memo)
 
     assert escalated_reads == 1 and escalated != first
+
+
+# --- GH-1320: the poller's PR, CI and thread reads charge their own callers --------------------
+# Seam: `poll.run_once` over the #1279 fixture (`_ScaleRun`: 200 queued issues, the first
+# `DELIVERED` of them delivered tasks), real `GhTracker` and `GhInbox`, a scripted `Run`, a real
+# log.
+
+DELIVERED = 5
+BLANK = 150  # a candidate (not a delivered task) whose body the control blanks
+
+
+class _BodyRun(_ScaleRun):
+    """The #1279 `Run` with every issue's REST payload carrying a body with no `Blocked by:` line,
+    except `blank`'s, whose body is empty: that issue's body blockers are unknown."""
+
+    def __init__(self, blank: int | None = None) -> None:
+        super().__init__()
+        self.blank = blank
+
+    def __call__(self, args: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        done = super().__call__(args, **kwargs)
+        argv = list(args)
+        if argv[1] == "api" and "/dependencies/blocked_by" in argv[-1]:
+            # `_ScaleRun` reads the path at `argv[2]`, which `-i` takes here: answer the 200 here.
+            empty = "HTTP/2.0 200 OK\r\ncontent-type: application/json\r\n\r\n[]"
+            return subprocess.CompletedProcess(args, 0, empty, "")
+        if argv[1:3] == ["issue", "view"]:  # the live fallback: an issue with a title, no body
+            return subprocess.CompletedProcess(args, 0, json.dumps({"title": "t", "body": ""}), "")
+        if argv[1] == "api" and re.search(r"/issues/\d+$", argv[2]):
+            body = json.loads(done.stdout)
+            number = int(argv[2].rsplit("/", 1)[1])
+            body["body"] = "" if number == self.blank else "A plain description."
+            return subprocess.CompletedProcess(args, 0, json.dumps(body), "")
+        return done
+
+
+def _caller_round(tmp_path: Path, blank: int | None = None) -> InProcessGhCallLog:
+    """One `run_once` over the fixture with a declared CI gate, and the log of what it launched."""
+    run = _BodyRun(blank)
+    log = InProcessGhCallLog()
+    ports = memory_ports(
+        tracker=GhTracker(tmp_path, run, calls=log),
+        inbox=GhInbox(tmp_path, run=run, calls=log),
+        stack=MemoryStack(ci=("web",)),
+        gh_calls=log,
+    )
+    ports.workspace.upstream_answer = Upstream("origin/master", MASTER, None)
+    ports.workspace.conflict_answers[(HEAD, MASTER)] = False
+    for number in range(1, DELIVERED + 1):
+        ports.documents.save(
+            {
+                "id": f"GH-{number}",
+                "status": "ready_for_review",
+                "pull_request": f"https://github.com/o/r/pull/{number}",
+                "subtasks": {"only": {"id": "only", "status": "approved", "reviewed_head": HEAD}},
+                "merge_checks": {"head": HEAD, "master": MASTER, "passed": True},
+                "landing_queued_at": f"2026-11-10T08:{number:02d}:00+00:00",
+            }
+        )
+    poll.run_once(
+        Configuration(product_dir=tmp_path),
+        ports,
+        MemoryRunRegistry(),
+        FakeLauncher(),
+        datetime(2026, 11, 27, tzinfo=UTC),
+        "agentic",
+        lock=LockDouble(),
+        current_boot=None,
+        register_timeout_s=0,
+        sleep=lambda seconds: None,
+    )
+    return log
+
+
+def test_a_round_of_readable_bodies_charges_no_pr_ci_or_thread_read_to_other(tmp_path) -> None:
+    by_caller = charged(_caller_round(tmp_path))
+
+    breakdown = {f"{kind}[{who}]": n for (kind, who), n in sorted(by_caller.items())}
+    print("GhCallKind[GhCaller] of one round:", breakdown)  # noqa: T201 - the breakdown asked for
+    assert ("issue_view", "other") not in by_caller
+    assert by_caller[("api_graphql", "closes")] >= 1
+    assert by_caller[("api_graphql", "pr_read")] >= DELIVERED
+    assert any(kind in {"api_graphql", "api_rest"} for kind, who in by_caller if who == "pr_ci")
+    assert any(who == "thread" for _kind, who in by_caller)
+    assert not any(
+        who == "other" and kind in {"pr_view", "api_graphql", "api_rest"} for kind, who in by_caller
+    )
+    assert ("issue_view", "launch_blockers") not in by_caller
+
+
+def test_a_blank_body_candidate_reads_the_issue_live_under_launch_blockers(tmp_path) -> None:
+    """The control: with one blank body (and native `()`), the zero above is not vacuous."""
+    by_caller = charged(_caller_round(tmp_path, blank=BLANK))
+
+    assert by_caller[("issue_view", "launch_blockers")] == 1
+    assert ("issue_view", "other") not in by_caller
+
+
+def test_a_thread_read_inside_an_outer_caller_is_charged_to_thread(tmp_path) -> None:
+    """The innermost scope wins: `_thread` opens `thread` under a surrounding `landing`."""
+    log = InProcessGhCallLog()
+    run = _BodyRun()
+    ports = memory_ports(
+        tracker=GhTracker(tmp_path, run, calls=log),
+        inbox=GhInbox(tmp_path, run=run, calls=log),
+        gh_calls=log,
+    )
+
+    with ports.gh_calls.caller("landing"):
+        poll._thread(ports, "GH-5", 5, None)
+
+    by_caller = charged(log)
+    assert by_caller and {who for _kind, who in by_caller} == {"thread"}
