@@ -142,7 +142,7 @@ from .core.process.domain.check_schedule import Limits
 from .core.process.domain.ci import CiReport, CiUnreadable
 from .core.process.domain.gh_calls import GH_CALL_KINDS, DrainedCalls, GhCaller, GhCallKind
 from .core.process.domain.github_access import GithubAccess
-from .core.process.domain.issue_cache import IssueCacheEntry
+from .core.process.domain.issue_cache import ISSUE_CACHE_VERSION, IssueCacheEntry
 from .core.process.domain.poller_units import unit_dir
 from .core.process.domain.presubmit import ApiBreakLine
 from .core.process.domain.stage0_rotation import StackReadCause, Unreadable
@@ -337,9 +337,11 @@ def poll_wiring(
 
 
 class _ProductIssueCache:
-    """The poller's `IssueReadCache`, at `<registry parent>/issue-cache/<product>.v1.json`. The
-    product's name is read from the repository at the first use, in the round, not when the ports
-    are wired: a checkout with no stack declaration yet must not fail at wiring."""
+    """The poller's `IssueReadCache`, at `<registry parent>/issue-cache/<product>.v<N>.json` with
+    `N` the `ISSUE_CACHE_VERSION`; an older version's file is left where it is, never read nor
+    deleted (GH-1320). The product's name is read from the repository at the first use, in the
+    round, not when the ports are wired: a checkout with no stack declaration yet must not fail
+    at wiring."""
 
     def __init__(self, cfg: Configuration, stack: ProductStack) -> None:
         self._cfg = cfg
@@ -348,7 +350,7 @@ class _ProductIssueCache:
 
     def _store(self) -> FilesystemIssueReadCache:
         if self._cache is None:
-            name = f"{_file_name(self._stack.product())}.v1.json"
+            name = f"{_file_name(self._stack.product())}.v{ISSUE_CACHE_VERSION}.json"
             self._cache = FilesystemIssueReadCache(
                 self._cfg.run_registry_dir.parent / "issue-cache" / name
             )

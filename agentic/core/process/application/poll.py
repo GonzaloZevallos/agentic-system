@@ -2580,9 +2580,17 @@ def gather_retakes(
 def _blocker_numbers(
     ports: Ports, number: int, *, reads: RoundReads | None = None
 ) -> tuple[int, ...]:
+    """The numbers blocking issue `number`, every read under `launch_blockers` (GH-1320): the
+    payload's own parsed body when `issue_state` had a body with text, the live `Inbox.task`
+    read only when it had none (`body_blocked_by is None`, never "no blockers")."""
     with ports.gh_calls.caller("launch_blockers"):
         state = reads.state(number) if reads is not None else ports.tracker.issue_state(number)
-    return rules.blocker_numbers(state.blocked_by, lambda: ports.inbox.task(number)["description"])
+        body_numbers = state.body_blocked_by
+        if body_numbers is not None:
+            return rules.blocker_numbers_from(state.blocked_by, lambda: body_numbers)
+        return rules.blocker_numbers(
+            state.blocked_by, lambda: ports.inbox.task(number)["description"]
+        )
 
 
 def _merge_commit_for(ports: Ports, blocker: int, closing_merge_commit: str | None) -> str | None:
