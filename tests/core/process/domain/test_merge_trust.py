@@ -578,6 +578,15 @@ def test_fix_issue_body_of_an_empty_ledger_and_a_checked_merge() -> None:
     assert checked is not None and f"- {C1} issue #10 PR #20 (checked)" in checked
 
 
+def test_fix_issue_body_labels_an_ambiguous_untrusted_commit_manual_without_a_number() -> None:
+    # Known limit (review observation): `Culprit` does not tell an ambiguous commit from an
+    # unmatched one, so both read "manual" and neither carries an issue or PR number.
+    built = _ledger([C1], [_entry(C1, 1, 2), _entry(C1[:9], 3, 4)])
+    body = merge_trust.fix_issue_body(built, _health("red"), PRODUCT)
+    assert body is not None and f"- {C1} (manual)" in body
+    assert "#1" not in body and "#3" not in body
+
+
 def test_fix_issue_body_refuses_a_health_that_is_not_red() -> None:
     assert merge_trust.fix_issue_body(_ledger([], []), _health("green"), PRODUCT) is None
     assert merge_trust.fix_issue_body(_ledger([], []), _health("pending"), PRODUCT) is None
