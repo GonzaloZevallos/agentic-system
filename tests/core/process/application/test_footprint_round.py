@@ -654,3 +654,16 @@ def test_no_parameter_of_the_two_functions_is_a_port() -> None:
         assert hints
         for name in inspect.signature(function).parameters:
             assert hints[name] not in forbidden, (function.__name__, name)
+
+
+def test_a_round_with_no_stack_keys_gives_no_admission_and_no_cause() -> None:
+    round_footprints = RoundFootprints(
+        admission_off=False,
+        stack=None,
+        in_flight={},
+        candidates={},
+        bodies={2: ("a.py",)},
+        notes=frozenset(),
+        seen_keys=None,
+    )
+    assert assemble(round_footprints, ("GH-1",), {}, {}, ()) == (None, None)
