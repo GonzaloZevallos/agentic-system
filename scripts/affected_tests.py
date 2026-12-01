@@ -384,12 +384,6 @@ TABLE: tuple[Row, ...] = (
         "that test loads the generator and runs it as a process over a temporary root",
     ),
     Row(
-        "scripts/docs/groups.py",
-        ("tests/test_docs.py", "tests/test_docs_classes.py", "tests/test_docs_layers.py"),
-        "the cluster of every process module: the generator refuses a module in no cluster and "
-        "these tests read the groups it renders",
-    ),
-    Row(
         "scripts/gate_concurrency.py",
         ("tests/test_gate_concurrency.py",),
         "that test loads the script by path and runs it over recorded transcripts",
