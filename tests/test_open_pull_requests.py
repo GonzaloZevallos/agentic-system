@@ -190,18 +190,51 @@ def test_the_query_pins_the_order_the_state_and_the_page_size() -> None:
     assert "first: 100" in OPEN_PULL_REQUESTS_QUERY
 
 
-def test_only_the_decorators_forward_calls_open_pull_requests_under_agentic() -> None:
-    """GH-1321 part 1's Guard: the port is unwired. Part 2 loosens this in its own diff."""
-    calls = []
-    for path in sorted((ROOT / "agentic").rglob("*.py")):
+FORWARD = "application/issue_reads.py"
+
+
+def _wiring_violations(root: Path) -> list[str]:
+    """The `.open_pull_requests(...)` calls under `root` that are not the one forward in
+    `application/issue_reads.py`, as `path:line`; a second call in that file is one too."""
+    found: list[str] = []
+    forwards = 0
+    for path in sorted(root.rglob("*.py")):
+        relative = path.relative_to(root).as_posix()
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if (
                 isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Attribute)
                 and node.func.attr == "open_pull_requests"
             ):
-                calls.append(path.relative_to(ROOT).as_posix())
-    assert calls == ["agentic/core/process/application/issue_reads.py"]
+                if relative.endswith(FORWARD) and forwards == 0:
+                    forwards += 1
+                else:
+                    found.append(f"{relative}:{node.lineno}")
+    return found
+
+
+def test_only_the_decorators_forward_calls_open_pull_requests_under_agentic() -> None:
+    """GH-1321 part 1's Guard: the port is unwired. Part 2 loosens this in its own diff."""
+    assert _wiring_violations(ROOT / "agentic") == []
+
+
+def test_the_guard_rejects_a_caller_outside_the_forward_and_a_second_forward(
+    tmp_path: Path,
+) -> None:
+    forward = tmp_path / "core/process/application/issue_reads.py"
+    forward.parent.mkdir(parents=True)
+    forward.write_text("def f(t):\n    return t.open_pull_requests()\n", encoding="utf-8")
+    assert _wiring_violations(tmp_path) == []
+    (tmp_path / "poller.py").write_text("x = tracker.open_pull_requests()\n", encoding="utf-8")
+    assert _wiring_violations(tmp_path) == ["poller.py:1"]
+    forward.write_text(
+        "def f(t):\n    t.open_pull_requests()\n    return t.open_pull_requests()\n",
+        encoding="utf-8",
+    )
+    assert _wiring_violations(tmp_path) == [
+        "core/process/application/issue_reads.py:3",
+        "poller.py:1",
+    ]
 
 
 @pytest.mark.parametrize(
