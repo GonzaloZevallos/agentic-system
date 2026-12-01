@@ -112,8 +112,9 @@ items:
   - GH-1262
   - GH-1277
   - GH-1299
+  - GH-1291
   added_at: '2026-10-26T06:06:02.292+00:00'
-  last_applied: '2026-12-01T02:16:50.991+00:00'
+  last_applied: '2026-12-01T10:29:01.641+00:00'
   in_prompt_since: '2026-10-27T03:49:56.000+00:00'
 - id: developer-3
   lesson: Never use cast, a bare ignore or an override to satisfy the type checker. Give the data a precise type at its source, and do not widen a shared signature, which only moves the silencing to every caller.

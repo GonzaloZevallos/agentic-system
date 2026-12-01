@@ -2971,3 +2971,12 @@ candidates:
   - finding
   - return
   added_at: '2026-12-01T10:14:24.652+00:00'
+- slug: developer
+  category: spec-scope
+  lesson: 'Treat every deliverable the brief names as a checklist item: tests listed by name in your section, and hand-written docs updated when the flow they describe changes. Tick each off before you deliver.'
+  confidence: medium
+  seen_in:
+  - GH-1291
+  sources:
+  - finding
+  added_at: '2026-12-01T10:29:01.641+00:00'
