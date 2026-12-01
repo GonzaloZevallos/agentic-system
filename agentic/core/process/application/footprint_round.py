@@ -19,9 +19,9 @@ resolved, and unreviewed work and uncommitted work are never read.
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import Protocol, get_args, get_type_hints
+from typing import Literal, Protocol, get_args, get_type_hints
 
 from ..domain import footprint
 from ..domain.landing import IssueRef
@@ -126,6 +126,20 @@ class RoundFootprints:
     bodies: Mapping[int, tuple[str, ...] | None]
     notes: frozenset[FootprintCause]
     seen_keys: frozenset[DiffKey] | None
+
+
+@dataclass(frozen=True)
+class HolderFacts:
+    """What the poller knows of one task in flight, to decide how it holds its footprint.
+    `waits_on_human` and `pause_kind` are computed by the caller (`landing.waits_on_human`,
+    `rules.pause_kind`); `labels` is None when the labels were not read (not established)."""
+
+    running: bool = False
+    forced_live: bool = False
+    delivered_judged: bool = False
+    waits_on_human: bool = False
+    pause_kind: Literal["human", "external"] | None = None
+    labels: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -346,3 +360,75 @@ def _candidate_required(
         except Exception:
             notes.add(FootprintCause.DOC_UNREADABLE)
     return found
+
+
+def holder_of(facts: HolderFacts) -> footprint.Holder | None:
+    """How a task in flight holds its footprint, the first of these that applies: `live` when
+    it is running or forced live; `landing` when a delivered PR was judged by the merge pass and
+    does not wait on a human; `human` when it waits on a human, is paused for a human or carries
+    `needs-human` among labels already read; `external` when paused for an external cause;
+    otherwise None, which `assemble` reads as `live`. An unestablished fact (labels None, no
+    pause kind) can only strengthen a hold, never make a task `human` or drop its row."""
+    if facts.running or facts.forced_live:
+        return "live"
+    if facts.delivered_judged and not facts.waits_on_human:
+        return "landing"
+    if (
+        facts.waits_on_human
+        or facts.pause_kind == "human"
+        or (facts.labels is not None and "needs-human" in facts.labels)
+    ):
+        return "human"
+    if facts.pause_kind == "external":
+        return "external"
+    return None
+
+
+def assemble(
+    round_footprints: RoundFootprints,
+    running_task_ids: Collection[str],
+    holder_facts: Mapping[int, HolderFacts],
+    stack_parents: Mapping[int, int],
+    docs_globs: Sequence[str],
+) -> tuple[footprint.Admission | None, FootprintCause | None]:
+    """The round's `Admission`: the documents read pre-lock united with the running tasks of
+    this product, and the candidates. Pure: no port, no I/O, no gh call; the cost is linear in
+    the tasks in flight plus the candidates. Every row reaches Admission, including a running
+    task that is also a candidate. Any `ValueError` from `normalise` or `Admission` gives
+    `(None, ADMISSION_REFUSED)`, never an exception."""
+    keys = round_footprints.stack
+    if round_footprints.admission_off or keys is None:
+        unreadable = FootprintCause.STACK_UNREADABLE in round_footprints.notes
+        return None, FootprintCause.STACK_UNREADABLE if unreadable else None
+    generated = (*keys.generated, *docs_globs)
+    ignore = keys.footprint_ignore
+    running = {issue for task_id in running_task_ids if (issue := _issue_of(task_id)) is not None}
+    in_flight = round_footprints.in_flight
+    bodies = round_footprints.bodies
+    queued = round_footprints.candidates
+    try:
+        rows: list[tuple[int, footprint.Holder, footprint.Footprint]] = []
+        for issue in sorted({*in_flight, *running}):
+            held = in_flight.get(issue) or TaskPaths((), queued.get(issue, ()), False)
+            paths = footprint.normalise(
+                (*held.diff_paths, *held.required_paths, *(bodies.get(issue) or ())),
+                generated,
+                ignore,
+            )
+            facts = holder_facts.get(issue, HolderFacts())
+            if issue in running and not facts.running:
+                facts = replace(facts, running=True)
+            rows.append((issue, holder_of(facts) or "live", paths))
+        candidates = {
+            issue: footprint.normalise(
+                (*(bodies.get(issue) or ()), *queued.get(issue, ())), generated, ignore
+            )
+            for issue in sorted({*(bodies.keys() - in_flight.keys()), *queued})
+        }
+        parents = {issue: parent for issue, parent in stack_parents.items() if issue in candidates}
+        admission = footprint.Admission(
+            rows=rows, candidates=candidates, parents=parents, hotspots=keys.hotspots
+        )
+    except ValueError:
+        return None, FootprintCause.ADMISSION_REFUSED
+    return admission, None
