@@ -44,8 +44,8 @@ classDiagram
     class footprint__Candidate["Candidate"]
     class footprint__Row["Row"]
     class gh_calls__DrainedCalls["DrainedCalls"]
+    class git_objects__HealMarker["HealMarker"]
+    class git_objects__HealReport["HealReport"]
     class github_access__ApiCall["ApiCall"]
     class github_access__GithubAccess["GithubAccess"]
-    class github_access__HttpResponse["HttpResponse"]
-    class github_access__NotAnHttpResponse["NotAnHttpResponse"]
 ```
