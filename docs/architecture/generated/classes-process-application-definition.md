@@ -26,6 +26,7 @@ classDiagram
     class footprint_round__FootprintDocuments["FootprintDocuments"]
     class footprint_round__FootprintStack["FootprintStack"]
     class footprint_round__FootprintWorkspace["FootprintWorkspace"]
+    class footprint_round__HolderFacts["HolderFacts"]
     class footprint_round__RoundFootprints["RoundFootprints"]
     class footprint_round__StackKeys["StackKeys"]
     class footprint_round__TaskPaths["TaskPaths"]
