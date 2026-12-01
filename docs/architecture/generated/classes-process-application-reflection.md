@@ -25,7 +25,9 @@ classDiagram
     class reflect__Reflected["Reflected"]
     class reflect_run__Known["Known"]
     class reflect_run__Outcome["Outcome"]
+    class split_sweep__RepointResult["RepointResult"]
     class stack_review__StackReview["StackReview"]
     class stage0_escalation__Stage0Escalation["Stage0Escalation"]
     class stage0_failure__SmokeFailurePolicy["SmokeFailurePolicy"]
+    class worktree_sweep__SweepCarry["SweepCarry"]
 ```

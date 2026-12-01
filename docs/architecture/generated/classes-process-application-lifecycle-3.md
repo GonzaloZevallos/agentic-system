@@ -28,8 +28,6 @@ classDiagram
     class round_reads__QueueLabels["QueueLabels"]
     class round_reads__RoundReads["RoundReads"]
     class schedule__FoldingDocuments["FoldingDocuments"]
-    class split_sweep__RepointResult["RepointResult"]
     class stage0_rotate__DefaultFailurePolicy["DefaultFailurePolicy"]
     class stage0_rotate__NoEscalation["NoEscalation"]
-    class worktree_sweep__SweepCarry["SweepCarry"]
 ```

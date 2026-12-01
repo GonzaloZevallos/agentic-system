@@ -18,7 +18,7 @@ Esta página muestra los módulos del grupo `checks` de `application` y los impo
 
 ```mermaid
 graph TD
-    g_application__lifecycle["lifecycle (grupo)"]
+    g_application__reflection["reflection (grupo)"]
     g_application__support["support (grupo)"]
     g_domain__checks["checks (grupo de domain)"]
     g_domain__landing["landing (grupo de domain)"]
@@ -35,7 +35,7 @@ graph TD
     m_application__ci_flakes --> g_application__support
     m_application__ci_flakes --> g_domain__checks
     m_application__ci_flakes --> g_domain__state
-    m_application__ci_ref_sweep --> g_application__lifecycle
+    m_application__ci_ref_sweep --> g_application__reflection
     m_application__ci_ref_sweep --> g_application__support
     m_application__ci_ref_sweep --> g_domain__state
     m_application__ci_review --> g_application__support
