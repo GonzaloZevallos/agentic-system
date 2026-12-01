@@ -68,6 +68,8 @@ from ...domain.worktree_sweep import task_of
 from . import object_heal
 from .guard import ForeignCheckout, require_checkout
 from .object_heal import FSCK_TIMEOUT_S as FSCK_TIMEOUT_S
+from .object_heal import REFETCH_GRACE_S as REFETCH_GRACE_S
+from .object_heal import REFETCH_TIMEOUT_S as REFETCH_TIMEOUT_S
 
 WORKTREES = Path(".agentic/worktrees")
 # The glob covers SQLite's journal next to the file. `LOGS_DIR`: every invocation's log
@@ -105,15 +107,15 @@ EXCLUDES = (
 # How long `git fetch` may take before its whole process group is killed (GH-180): the
 # network blinking must cost a run a fallback and a note, never a hang.
 FETCH_TIMEOUT_S: float = 30
-# The empty-object heal's own bounds (GH-1295): one `git fetch --refetch` may take
-# `REFETCH_TIMEOUT_S`, then gets `REFETCH_GRACE_S` between SIGTERM and SIGKILL; one
-# `fsck --connectivity-only` may take `FSCK_TIMEOUT_S` (defined in `object_heal`, which
-# uses it). Declared, not measured.
-REFETCH_TIMEOUT_S: float = 600
-REFETCH_GRACE_S: float = 10
+# The empty-object heal's own bounds (GH-1295): `REFETCH_TIMEOUT_S` and `REFETCH_GRACE_S`
+# (one `git fetch --refetch` and the wait between its SIGTERM and SIGKILL) and
+# `FSCK_TIMEOUT_S` (one `fsck --connectivity-only`) are defined in `object_heal`, which uses
+# them. Declared, not measured.
 # How long a `moving` marker is trusted to belong to a heal still running: the longest one
-# takes (two fetches, a refetch, two fscks), computed here and nowhere else.
-HEAL_WINDOW_S: float = 2 * FETCH_TIMEOUT_S + REFETCH_TIMEOUT_S + 2 * FSCK_TIMEOUT_S
+# takes (two fetches, a refetch and its grace, two fscks), computed here and nowhere else.
+HEAL_WINDOW_S: float = (
+    2 * FETCH_TIMEOUT_S + REFETCH_TIMEOUT_S + REFETCH_GRACE_S + 2 * FSCK_TIMEOUT_S
+)
 # Where the stacking judgement fetches a parent's task branch (GH-858): a namespace of its own,
 # apart from the `refs/agentic/remote-tips/` ref `deliver` reads, and never under `refs/heads/`.
 STACKING_TIPS_REF = "refs/agentic/stacking-tips/"
