@@ -9,10 +9,9 @@ other read goes live and is stored, an issue that is not OPEN dropping its entry
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any
 
 from ..domain import hold, issue_cache
 from ..domain.issue_cache import IssueCacheEntry
@@ -65,8 +64,9 @@ class CachedIssueStates:
         self._memo[number] = state
         return state
 
-    def __getattr__(self, name: str) -> Any:
-        """Every other `Tracker` method is the wrapped tracker's own."""
+    def __getattr__(self, name: str) -> Callable[..., object]:
+        """Every other `Tracker` method is the wrapped tracker's own (a method, never data); a
+        test over the `Tracker` protocol's members keeps the list of them honest."""
         return getattr(self._tracker, name)
 
 

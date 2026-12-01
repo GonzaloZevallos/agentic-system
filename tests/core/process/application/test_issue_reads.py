@@ -4,10 +4,13 @@ Seam: `CachedIssueStates.issue_state` over a counting tracker."""
 
 from __future__ import annotations
 
+import inspect
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from agentic.core.process.application.issue_reads import CachedIssueStates
-from agentic.core.process.application.ports import IssueState
+from agentic.core.process.application.ports import IssueState, Tracker
 from agentic.core.process.domain.issue_cache import IssueCacheEntry
 from tests.fakes import MemoryTracker
 
@@ -83,3 +86,24 @@ def test_every_other_tracker_method_is_the_wrapped_trackers() -> None:
     cached = CachedIssueStates(tracker, {}, {}, NOW)
 
     assert cached.queue() == [4, 5]
+
+
+def test_every_method_of_the_tracker_protocol_but_issue_state_is_delegated() -> None:
+    tracker = CountingTracker(open_state())
+    cached = CachedIssueStates(tracker, {}, {}, NOW)
+    methods = {
+        name
+        for name, member in inspect.getmembers(Tracker, callable)
+        if not name.startswith("_") and name != "issue_state"
+    }
+
+    assert len(methods) > 20
+    for name in methods:
+        assert getattr(cached, name) == getattr(tracker, name), name
+
+
+def test_a_name_the_wrapped_tracker_lacks_is_refused() -> None:
+    cached = CachedIssueStates(CountingTracker(open_state()), {}, {}, NOW)
+
+    with pytest.raises(AttributeError):
+        cached.not_a_tracker_method  # noqa: B018

@@ -330,6 +330,28 @@ def test_a_stale_native_edge_of_a_held_issue_only_picks_the_slot_inside_the_ttl(
     uncached = play(tmp_path, monkeypatch, script, None, inside)
 
     assert cached.edges[7] == (UNBLOCKED,) and uncached.edges[7] == ()
+    # Every other line of the round is the same: only the two candidates' launch lines and held
+    # #7's own hold line (the stale edge feeds its own weight and line, which is declared) differ.
+    slot_lines = tuple(f"launch #{n} " for n in (BLOCKED_BY_QUEUED, UNBLOCKED, 7))
+
+    def rest(lines: list[str]) -> list[str]:
+        return [
+            x for x in lines if not x.startswith(tuple(f"agentic: poll: {t}" for t in slot_lines))
+        ]
+
+    assert rest(cached.lines) == rest(uncached.lines)
+    # The reports differ in one place: held #7's own stale report (its cached blocked_by).
+    assert len(cached.reports) == len(uncached.reports)
+    assert [r for r, u in zip(cached.reports, uncached.reports, strict=True) if r != u] == [
+        rules.BlockerReport(open=(UNBLOCKED,))
+    ]
+    assert {k: v for k, v in cached.by_issue.items() if k != 7} == {
+        k: v for k, v in uncached.by_issue.items() if k != 7
+    }
+    assert cached.by_issue[7] == rules.BlockerReport(open=(UNBLOCKED,))
+    assert {k: v for k, v in cached.edges.items() if k != 7} == {
+        k: v for k, v in uncached.edges.items() if k != 7
+    }
     assert launched(cached) == [UNBLOCKED] and launched(uncached) == [BLOCKED_BY_QUEUED]
     assert set(launched(cached)) <= {BLOCKED_BY_QUEUED, UNBLOCKED}
     assert not set(launched(cached)) & set(HELD)
@@ -339,6 +361,24 @@ def test_a_stale_native_edge_of_a_held_issue_only_picks_the_slot_inside_the_ttl(
         play(tmp_path, monkeypatch, script, FilesystemIssueReadCache(path), after).decided()
         == play(tmp_path, monkeypatch, script, None, after).decided()
     )
+
+
+class FailingSave(FilesystemIssueReadCache):
+    def save(self, entries: Any) -> None:
+        raise PermissionError("read-only")
+
+
+def test_a_failed_save_prints_one_line_and_the_round_goes_on(tmp_path, monkeypatch) -> None:
+    script = ScriptedGh()
+
+    failed = play(tmp_path, monkeypatch, script, FailingSave(tmp_path / "cache.json"))
+    plain = play(tmp_path, monkeypatch, script, None)
+
+    note = "agentic: poll: issue cache not saved (PermissionError)"
+    assert failed.lines.count(note) == 1
+    assert [line for line in failed.lines if line != note] == plain.lines
+    assert launched(failed) == launched(plain) != []
+    assert not (tmp_path / "cache.json").exists()
 
 
 def breakdown_text(label: str, calls: Breakdown) -> str:

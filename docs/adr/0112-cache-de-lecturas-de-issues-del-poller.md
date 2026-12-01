@@ -82,10 +82,11 @@ bloqueo, 12 retenidos con 3 bloqueadores abiertos fuera de la cola).
   dependencias 200; 676 y 354 con 404): `api_rest[launch_blockers]` baja de 328 a 4 (las lecturas vivas de los
   candidatos no retenidos juzgados de nuevo). La diferencia, 321 y 322, es mayor que los 162
   retenidos que el test exige como mínimo.
-- Con 200 queda sin tocar `api_graphql[other]` 72, `api_rest[needs_human]` 72 y `api_rest
-  [other]` 36 (los PR y comentarios de los 36 entregados, siempre vivos) y `issue_view[other]`
-  152 (con 404: 166), que son lecturas del cuerpo de respaldo. Ninguna es una lectura de
-  `issue_state`.
+- Con 200 casi no cambian `api_graphql[other]` 72, `api_rest[needs_human]` 72 y `api_rest
+  [other]` 36 (los PR y comentarios de los 36 entregados, siempre vivos); suben `issue_view[other]`
+  de 151 a 152 (con 404: de 164 a 166) y `api_rest[blocker_verdict]` de 6 a 8 (del desglose
+  contado; no es una lectura de `issue_state` servida). `issue_view[other]` son lecturas del
+  cuerpo de respaldo.
 
 **Límite del 404**: cuando la lectura de dependencias da 404, el respaldo lee el cuerpo del
 issue por `Inbox` (`issue_view`), fuera de esta caché; el desglose de arriba lo cuenta. Una
