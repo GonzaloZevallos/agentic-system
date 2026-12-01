@@ -10,6 +10,7 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
   - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - [application: reflection](classes-process-application-reflection.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
+  - [application: support (parte 10)](classes-process-application-support-10.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
   - [application: support (parte 3)](classes-process-application-support-3.md)
   - [application: support (parte 4)](classes-process-application-support-4.md)
@@ -39,7 +40,7 @@ classDiagram
 
 ## Relaciones con otras páginas
 
-- [application: support (parte 5)](classes-process-application-support-5.md)
+- [application: support (parte 6)](classes-process-application-support-6.md)
   - `landing_plan.LandingContext` se asocia con `ports.Ports`
-- [application: support (parte 8)](classes-process-application-support-8.md)
+- [application: support (parte 9)](classes-process-application-support-9.md)
   - `landing_plan.LandingContext` se asocia con `ports.Upstream`

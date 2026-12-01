@@ -10,6 +10,7 @@ Esta página muestra las clases públicas de los módulos del grupo `lifecycle` 
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
   - [application: reflection](classes-process-application-reflection.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
+  - [application: support (parte 10)](classes-process-application-support-10.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
   - [application: support (parte 3)](classes-process-application-support-3.md)
   - [application: support (parte 4)](classes-process-application-support-4.md)
