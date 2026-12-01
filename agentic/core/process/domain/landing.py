@@ -104,6 +104,9 @@ can settle is settled by regenerating them, with no model; chosen only by `_rege
 once per (task, upstream sha) (`LANDING_REGENERATIONS_MAX`), spends no pass and no sync."""
 
 
+LaneTurn = Turn | Literal["conflict_lane"]
+"""`Turn` plus the conflict-lane turn (GH-1304), until `Turn` itself carries it."""
+
 RestartWhy = Literal["single_unit", "no_clean_slice", "slice_refused", "unreadable"]
 """Why a landing that exhausted its budgets restarts instead of landing a slice (GH-297):
 `single_unit` (fewer than two approved units still to land, nothing to split), `no_clean_slice`
@@ -517,7 +520,7 @@ def landing_step(
     spent: LandingSpent,
     blocking_owners: tuple[str, ...],
     *,
-    turn: Turn,
+    turn: LaneTurn,
     important_units: tuple[str, ...] = (),
     slicing: Slice | RestartWhy | Callable[[], SliceInputs] | None = None,
     ledger_only: bool = False,
@@ -559,7 +562,15 @@ def landing_step(
     for every other refusal, so it never reaches a budget, a pass, a slice or a restart.
     `non_code` (GH-610) is the failure that is not code (`non_code_failure`) and the facts its
     step reads: while its `cause` is not `None`, `exhausted()` never ends in a `diagnose` or a
-    `land_slice`, and `ci_failed` takes the step that fixes `pr_body` before any `rerun`."""
+    `land_slice`, and `ci_failed` takes the step that fixes `pr_body` before any `rerun`.
+    The `conflict_lane` turn (GH-1304) is a non-head member of the landing order resolving its
+    own conflict with master in parallel. Its branch answers only `none`, `wait` or
+    `sync_master`, never a `diagnose`, `restart`, `land_slice`, `re_review`, `fix`, `escalate`
+    or `regenerate_master`. It reads the lane caps first (`conflict_lane_sessions_on_sha`,
+    `conflict_lane_sessions`: spent is `none`), then only what `_sync` reads; so the task's own
+    head sync budgets (`syncs`, `unsynced_for_upstream`, `conflicting_syncs_for_upstream`) and
+    `unlandable` also freeze the lane, by decision: stricter, never looser. A conflict refusal
+    is the `sync_master`; every other refusal is exactly the `waiting` answer."""
 
     # Whatever the caller computed, only this refusal is ledger state (invariant: every other
     # refusal keeps its output).
@@ -615,12 +626,33 @@ def landing_step(
     def pass_(kind: LandingStepKind, units: tuple[str, ...] = ()) -> LandingStep:
         return step(kind, units) if spent.passes < LANDING_PASSES_MAX else exhausted()
 
+    def waiting_answer() -> LandingStep:
+        return step("none") if refusal in HUMAN_OWNED_REFUSALS | {"not_ready"} else step("wait")
+
     if spent.unlandable:
         return step("none")
+    if turn == "conflict_lane":
+        # GH-1304: a lane resolves its conflict with master and nothing else; the caps first.
+        if (
+            spent.conflict_lane_sessions_on_sha >= conflict_lane.CONFLICT_LANE_SESSIONS_PER_SHA
+            or spent.conflict_lane_sessions >= conflict_lane.CONFLICT_LANE_SESSIONS_MAX
+        ):
+            return step("none")
+        if refusal in ("merge_conflict", "ci_blocked_by_conflict") or (
+            refusal == "checks_failed" and facts.failed_step == "conflict"
+        ):
+            return _regenerate_or_sync(
+                step,
+                lambda: step("none"),
+                spent,
+                regenerable=False,
+                conflicting=refusal != "ci_blocked_by_conflict",
+            )
+        return waiting_answer()
     if turn == "waiting":
         # GH-588: only the head of the order is integrated and landed. Placed before the
         # planning defect below, which escalates, and a waiting task escalates nothing.
-        return step("none") if refusal in HUMAN_OWNED_REFUSALS | {"not_ready"} else step("wait")
+        return waiting_answer()
     if refusal == "ci_unknown_names":
         # GH-485: a planning defect, never a failed check. One `escalate` per (head, names)
         # (`names_escalated`), then nothing; it spends no budget and never goes to
@@ -2681,63 +2713,85 @@ def resume_owed(raw: Mapping[str, object], now: datetime) -> bool:
     return True
 
 
+def _last_index(entries: Sequence[Mapping[str, object]], lane: bool) -> int | None:
+    """The index of the last entry of `entries` of the kind `lane` (a conflict-lane entry when
+    true, a head entry when false), or `None` when there is none. The one place the five
+    last-entry functions below pick their index."""
+    for index in range(len(entries) - 1, -1, -1):
+        if conflict_lane.is_conflict_lane(entries[index]) == lane:
+            return index
+    return None
+
+
 def with_cost_base(
     entries: Sequence[Mapping[str, object]],
     head: str,
     step: str,
     cost_base: float,
     runs_base: int,
+    *,
+    lane: bool = False,
 ) -> list[LandingEntry]:
     """`entries` with `cost_base` and `runs_base` (the task's `len(runs)` read with the same
     state as the cost, GH-897) set on the last entry, when it is keyed `(head, step)`; an earlier
-    entry is never written to (GH-267)."""
+    entry is never written to (GH-267). `lane` picks the last entry of that kind (the last lane
+    entry, or the last head entry); the other kind is never written to."""
     out = [entry_of(entry) for entry in entries]
-    if out and out[-1].get("head") == head and out[-1].get("step") == step:
-        out[-1]["cost_base"] = cost_base
-        out[-1]["runs_base"] = runs_base
+    index = _last_index(out, lane)
+    if index is not None and out[index].get("head") == head and out[index].get("step") == step:
+        out[index]["cost_base"] = cost_base
+        out[index]["runs_base"] = runs_base
     return out
 
 
 def resolve_open(
-    entries: Sequence[Mapping[str, object]], at: str, cost_now: float
+    entries: Sequence[Mapping[str, object]], at: str, cost_now: float, *, lane: bool = False
 ) -> list[LandingEntry]:
-    """`entries` with the last one, when unresolved, closed at `at`: its `cost_usd` is
-    `cost_now` less the `cost_base` it was written with. An already closed last entry,
-    or none, leaves the list as it was."""
+    """`entries` with the last one of the kind `lane`, when unresolved, closed at `at`: its
+    `cost_usd` is `cost_now` less the `cost_base` it was written with. An already closed last
+    entry, or none, leaves the list as it was."""
     out = [entry_of(entry) for entry in entries]
-    if not out or entry_closed(out[-1]):
+    index = _last_index(out, lane)
+    if index is None or entry_closed(out[index]):
         return out
-    out[-1]["resolved_at"] = at
-    out[-1]["cost_usd"] = _spent_since_base(out[-1], cost_now)
+    out[index]["resolved_at"] = at
+    out[index]["cost_usd"] = _spent_since_base(out[index], cost_now)
     return out
 
 
 def close_unsynced(
-    entries: Sequence[Mapping[str, object]], at: str, cost_now: float, lacks: str
+    entries: Sequence[Mapping[str, object]],
+    at: str,
+    cost_now: float,
+    lacks: str,
+    *,
+    lane: bool = False,
 ) -> list[LandingEntry]:
     """`resolve_open`'s twin for a sync whose delivered head lacks its upstream (GH-267): the
-    last entry, when not closed, gets `closed_at`, `lacks` and its `cost_usd`; never
-    `resolved_at`."""
+    last entry of the kind `lane`, when not closed, gets `closed_at`, `lacks` and its `cost_usd`;
+    never `resolved_at`."""
     out = [entry_of(entry) for entry in entries]
-    if not out or entry_closed(out[-1]):
+    index = _last_index(out, lane)
+    if index is None or entry_closed(out[index]):
         return out
-    out[-1]["closed_at"] = at
-    out[-1]["lacks"] = lacks
-    out[-1]["cost_usd"] = _spent_since_base(out[-1], cost_now)
+    out[index]["closed_at"] = at
+    out[index]["lacks"] = lacks
+    out[index]["cost_usd"] = _spent_since_base(out[index], cost_now)
     return out
 
 
 def close_failed(
-    entries: Sequence[Mapping[str, object]], at: str, cost_now: float
+    entries: Sequence[Mapping[str, object]], at: str, cost_now: float, *, lane: bool = False
 ) -> list[LandingEntry]:
     """`close_unsynced`'s twin for a `regenerate_master` that did not settle the conflict
-    (GH-1249): the last entry, when not closed, gets `closed_at` and its `cost_usd`; never `lacks`
-    (it is no sync that missed its upstream) and never `resolved_at`."""
+    (GH-1249): the last entry of the kind `lane`, when not closed, gets `closed_at` and its
+    `cost_usd`; never `lacks` (it is no sync that missed its upstream) and never `resolved_at`."""
     out = [entry_of(entry) for entry in entries]
-    if not out or entry_closed(out[-1]):
+    index = _last_index(out, lane)
+    if index is None or entry_closed(out[index]):
         return out
-    out[-1]["closed_at"] = at
-    out[-1]["cost_usd"] = _spent_since_base(out[-1], cost_now)
+    out[index]["closed_at"] = at
+    out[index]["cost_usd"] = _spent_since_base(out[index], cost_now)
     return out
 
 
@@ -2745,12 +2799,19 @@ def regeneration_unsettled(
     entries: Sequence[Mapping[str, object]],
     reintegrations: Sequence[Mapping[str, object]],
     head: str | None,
+    *,
+    lane: bool = False,
 ) -> bool:
     """Whether a `regenerate_master` was cut after its push (GH-1249): the last `landing` entry
-    is an open `regenerate_master` and `head` is the `regeneration` commit of a `mechanical`
-    reintegration row, so the commit exists and only the entry's close is missing. A row that is
-    not a mapping or whose `regeneration` is not a string is skipped, never a match."""
-    if not entries or entries[-1].get("step") != "regenerate_master" or entry_closed(entries[-1]):
+    of the kind `lane` is an open `regenerate_master` and `head` is the `regeneration` commit of
+    a `mechanical` reintegration row, so the commit exists and only the entry's close is missing.
+    A row that is not a mapping or whose `regeneration` is not a string is skipped, never a
+    match."""
+    index = _last_index(entries, lane)
+    if index is None:
+        return False
+    last = entries[index]
+    if last.get("step") != "regenerate_master" or entry_closed(last):
         return False
     return any(
         isinstance(row, Mapping)

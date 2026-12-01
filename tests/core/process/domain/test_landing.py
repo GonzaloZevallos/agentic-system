@@ -8,7 +8,7 @@ from typing import get_args, get_type_hints
 
 import pytest
 
-from agentic.core.process.domain import ci, document, landing, rules, stacking
+from agentic.core.process.domain import ci, conflict_lane, document, landing, rules, stacking
 from agentic.core.process.domain.conflict_lane import conflict_lane_entry
 from agentic.core.process.domain.landing import LandingSpent, LandingStep
 from agentic.core.process.domain.presubmit import RedCheck
@@ -1962,3 +1962,158 @@ def test_a_lane_entry_before_the_landing_cut_still_counts_in_total():
     assert rules.live_lane_landing(state) == []
     raw = state["landing"]
     assert landing.conflict_lane_sessions(raw, "s1") == landing.LaneSessions(1, 1)
+
+
+# --- GH-1304: the five last-entry functions pick their entry by kind ---
+
+
+def _kind_entry(lane: bool, **over: object) -> dict:
+    entry: dict[str, object] = {
+        "head": HEAD,
+        "step": "regenerate_master",
+        "refusal": "merge_conflict",
+        "upstream": UPSTREAM,
+        "cost_base": 1.0,
+        "at": "t0",
+        **over,
+    }
+    return conflict_lane_entry(entry) if lane else entry
+
+
+def _with_cost_base(entries, lane):
+    return landing.with_cost_base(entries, HEAD, "regenerate_master", 7.0, 3, lane=lane)
+
+
+def _resolve_open(entries, lane):
+    return landing.resolve_open(entries, "t1", 4.0, lane=lane)
+
+
+def _close_unsynced(entries, lane):
+    return landing.close_unsynced(entries, "t1", 4.0, UPSTREAM, lane=lane)
+
+
+def _close_failed(entries, lane):
+    return landing.close_failed(entries, "t1", 4.0, lane=lane)
+
+
+WRITERS = [_with_cost_base, _resolve_open, _close_unsynced, _close_failed]
+WRITER_IDS = ["with_cost_base", "resolve_open", "close_unsynced", "close_failed"]
+ORDERS = [(False, True), (True, False)]
+ORDER_IDS = ["head_then_lane", "lane_then_head"]
+
+
+@pytest.mark.parametrize("writer", WRITERS, ids=WRITER_IDS)
+@pytest.mark.parametrize("order", ORDERS, ids=ORDER_IDS)
+@pytest.mark.parametrize("lane", [False, True], ids=["lane_false", "lane_true"])
+def test_each_last_entry_writer_touches_only_the_last_entry_of_its_kind(writer, order, lane):
+    entries = [_kind_entry(kind) for kind in order]
+    out = writer(entries, lane)
+    target = order.index(lane)
+    other = 1 - target
+    assert out[other] == landing.entry_of(entries[other])
+    assert out[target] != landing.entry_of(entries[target])
+    assert [conflict_lane.is_conflict_lane(entry) for entry in out] == list(order)
+
+
+@pytest.mark.parametrize("writer", WRITERS, ids=WRITER_IDS)
+@pytest.mark.parametrize("lane", [False, True], ids=["lane_false", "lane_true"])
+def test_a_writer_with_no_entry_of_its_kind_returns_the_list_as_it_was(writer, lane):
+    entries = [_kind_entry(not lane), _kind_entry(not lane, head="d" * 40)]
+    assert writer(entries, lane) == [landing.entry_of(entry) for entry in entries]
+    assert writer([], lane) == []
+
+
+@pytest.mark.parametrize("writer", WRITERS, ids=WRITER_IDS)
+def test_a_writer_reaches_back_past_entries_of_the_other_kind(writer):
+    entries = [_kind_entry(True), _kind_entry(False), _kind_entry(False, head="d" * 40)]
+    out = writer(entries, True)
+    assert out[0] != landing.entry_of(entries[0])
+    assert out[1:] == [landing.entry_of(entry) for entry in entries[1:]]
+
+
+def test_the_lane_close_never_reaches_a_closed_lane_entry_through_an_open_head_one():
+    entries = [_kind_entry(True, closed_at="c"), _kind_entry(False)]
+    assert landing.close_failed(entries, "t1", 9.0, lane=True) == [
+        landing.entry_of(entry) for entry in entries
+    ]
+
+
+@pytest.mark.parametrize("order", ORDERS, ids=ORDER_IDS)
+@pytest.mark.parametrize("lane", [False, True], ids=["lane_false", "lane_true"])
+def test_regeneration_unsettled_reads_only_the_last_entry_of_its_kind(order, lane):
+    entries = [_kind_entry(kind) for kind in order]
+    rows = [{"mode": "mechanical", "regeneration": REGENERATED}]
+    assert landing.regeneration_unsettled(entries, rows, REGENERATED, lane=lane) is True
+    closed = [
+        _kind_entry(kind, closed_at="c") if kind == lane else _kind_entry(kind) for kind in order
+    ]
+    assert landing.regeneration_unsettled(closed, rows, REGENERATED, lane=lane) is False
+    assert landing.regeneration_unsettled(closed, rows, REGENERATED, lane=not lane) is True
+
+
+@pytest.mark.parametrize("lane", [False, True], ids=["lane_false", "lane_true"])
+def test_regeneration_unsettled_without_an_entry_of_its_kind_is_false(lane):
+    entries = [_kind_entry(not lane)]
+    rows = [{"mode": "mechanical", "regeneration": REGENERATED}]
+    assert landing.regeneration_unsettled(entries, rows, REGENERATED, lane=lane) is False
+
+
+def _old_with_cost_base(entries, head, step, cost_base, runs_base):
+    out = [landing.entry_of(entry) for entry in entries]
+    if out and out[-1].get("head") == head and out[-1].get("step") == step:
+        out[-1]["cost_base"] = cost_base
+        out[-1]["runs_base"] = runs_base
+    return out
+
+
+def _old_close(entries, keys):
+    out = [landing.entry_of(entry) for entry in entries]
+    if not out or rules.entry_closed(out[-1]):
+        return out
+    out[-1].update(keys)
+    out[-1]["cost_usd"] = landing._spent_since_base(out[-1], 4.0)
+    return out
+
+
+def _old_regeneration_unsettled(entries, reintegrations, head):
+    if (
+        not entries
+        or entries[-1].get("step") != "regenerate_master"
+        or rules.entry_closed(entries[-1])
+    ):
+        return False
+    return any(
+        isinstance(row, dict)
+        and row.get("mode") == "mechanical"
+        and isinstance(row.get("regeneration"), str)
+        and rules.same_commit(row["regeneration"], head)
+        for row in reintegrations
+    )
+
+
+LANE_FREE_LISTS = {
+    "empty": [],
+    "closed_last": [_kind_entry(False), _kind_entry(False, closed_at="c")],
+    "open_last": [_kind_entry(False, closed_at="c"), _kind_entry(False)],
+    "mismatched_head": [_kind_entry(False, head="d" * 40)],
+    "mismatched_step": [_kind_entry(False, step="sync_master")],
+    "open_regeneration": [_kind_entry(False)],
+}
+
+
+@pytest.mark.parametrize("name", list(LANE_FREE_LISTS))
+def test_the_default_lane_functions_equal_the_old_last_entry_bodies_on_lane_free_lists(name):
+    entries = LANE_FREE_LISTS[name]
+    assert landing.with_cost_base(entries, HEAD, "regenerate_master", 7.0, 3) == (
+        _old_with_cost_base(entries, HEAD, "regenerate_master", 7.0, 3)
+    )
+    assert landing.resolve_open(entries, "t1", 4.0) == _old_close(entries, {"resolved_at": "t1"})
+    assert landing.close_unsynced(entries, "t1", 4.0, UPSTREAM) == _old_close(
+        entries, {"closed_at": "t1", "lacks": UPSTREAM}
+    )
+    assert landing.close_failed(entries, "t1", 4.0) == _old_close(entries, {"closed_at": "t1"})
+    for rows in ([], [{"mode": "mechanical", "regeneration": REGENERATED}], ["junk", {"mode": 1}]):
+        for head in (REGENERATED, HEAD, None):
+            assert landing.regeneration_unsettled(entries, rows, head) == (
+                _old_regeneration_unsettled(entries, rows, head)
+            )

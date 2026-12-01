@@ -5,7 +5,7 @@ syncs and verdict syncs per upstream sha inside the `sync_epoch`, `passes` from 
 import pytest
 
 from agentic.core.process.application import landing_plan
-from agentic.core.process.domain import ci, landing, rules
+from agentic.core.process.domain import ci, conflict_lane, landing, rules
 from agentic.core.process.domain.conflict_lane import conflict_lane_entry
 from agentic.core.process.domain.task import VERDICT_SYNC, VERDICT_UNLANDABLE
 from tests.core.process.landing_fixtures import (
@@ -326,3 +326,13 @@ def test_the_cut_order_holds_through_spent():
     assert spent.syncs == 1
     assert spent.conflicting_syncs_for_upstream == 1
     assert (spent.conflict_lane_sessions_on_sha, spent.conflict_lane_sessions) == (1, 1)
+
+
+def test_an_open_lane_regeneration_closed_failed_as_a_lane_entry_sets_no_head_counter():
+    entries = [conflict_lane_entry(_regen_entry(cost_base=1.0))]
+    closed = landing.close_failed(entries, "t", 3.0, lane=True)
+    assert conflict_lane.is_conflict_lane(closed[0]) and closed[0]["closed_at"] == "t"
+    spent = _spent([dict(entry) for entry in closed])
+    assert spent.regenerations_for_upstream == 0
+    assert spent.regeneration_failed_on_head is False
+    assert (spent.conflict_lane_sessions_on_sha, spent.conflict_lane_sessions) == (0, 0)
