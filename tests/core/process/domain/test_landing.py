@@ -9,6 +9,7 @@ from typing import get_args, get_type_hints
 import pytest
 
 from agentic.core.process.domain import ci, document, landing, rules, stacking
+from agentic.core.process.domain.conflict_lane import conflict_lane_entry
 from agentic.core.process.domain.landing import LandingSpent, LandingStep
 from agentic.core.process.domain.presubmit import RedCheck
 from agentic.core.process.domain.rules import MergeFacts
@@ -1925,3 +1926,39 @@ def test_regeneration_unsettled_finds_the_row_among_others():
 def test_regenerate_master_is_a_no_model_step_that_a_checks_child_may_carry():
     assert landing.run_kind_of("regenerate_master", "merge_conflict") == "land_checks"
     assert landing.run_kind_admits("land_checks", "regenerate_master", "merge_conflict")
+
+
+# --- GH-1304: the conflict lane's session counter ---
+
+
+def _lane(step: str = "sync_master", upstream: str | None = None, **more: object):
+    entry: dict[str, object] = {"head": "a" * 40, "step": step, **more}
+    if upstream is not None:
+        entry["upstream"] = upstream
+    return conflict_lane_entry(entry)
+
+
+def test_the_lane_sessions_count_on_the_sha_and_in_total():
+    entries = [_lane(upstream="s1"), _lane(upstream="s2"), _lane(upstream="s2")]
+    assert landing.conflict_lane_sessions(entries, "s2") == landing.LaneSessions(2, 3)
+    assert landing.conflict_lane_sessions(entries, "s1") == landing.LaneSessions(1, 3)
+    assert landing.conflict_lane_sessions(entries, "s3") == landing.LaneSessions(0, 3)
+
+
+def test_a_head_entry_and_a_lane_regeneration_are_not_lane_sessions():
+    head_sync = {"head": "a" * 40, "step": "sync_master", "upstream": "s1"}
+    entries = [head_sync, _lane("regenerate_master", "s1"), _lane("fix", "s1")]
+    assert landing.conflict_lane_sessions(entries, "s1") == landing.LaneSessions(0, 0)
+
+
+def test_without_an_upstream_only_the_total_counts():
+    entries = [_lane(upstream="s1"), _lane()]
+    assert landing.conflict_lane_sessions(entries, None) == landing.LaneSessions(0, 2)
+
+
+def test_a_lane_entry_before_the_landing_cut_still_counts_in_total():
+    """The counter reads the raw list: a restoration never resets it."""
+    state = {"landing": [_lane(upstream="s1")], "restorations": [{"at": "t", "landing_cut": 1}]}
+    assert rules.live_lane_landing(state) == []
+    raw = state["landing"]
+    assert landing.conflict_lane_sessions(raw, "s1") == landing.LaneSessions(1, 1)

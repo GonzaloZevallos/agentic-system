@@ -6,6 +6,7 @@ import pytest
 
 from agentic.core.process.application import landing_plan
 from agentic.core.process.domain import ci, landing, rules
+from agentic.core.process.domain.conflict_lane import conflict_lane_entry
 from agentic.core.process.domain.task import VERDICT_SYNC, VERDICT_UNLANDABLE
 from tests.core.process.landing_fixtures import (
     gh320_conflicting_facts,
@@ -256,3 +257,72 @@ def test_a_regeneration_close_is_no_unsynced_sync():
     spent = _spent([dict(e) for e in entries])
     assert spent.unsynced_for_upstream == 0
     assert spent.regeneration_failed_on_head is True
+
+
+# --- GH-1304: a conflict lane's entries move no head budget ---
+
+LANE_FIELDS = ("conflict_lane_sessions_on_sha", "conflict_lane_sessions")
+
+
+def _without_lane_fields(spent: landing.LandingSpent) -> dict:
+    return {k: v for k, v in vars(spent).items() if k not in LANE_FIELDS}
+
+
+def test_a_head_with_a_closed_lane_entry_has_untouched_budgets_and_no_resume():
+    head = [_sync(MASTER, resolved_at="t")]
+    lane = conflict_lane_entry({**_sync(MASTER), "closed_at": "t", "lacks": MASTER})
+    with_lane = _spent([*head, lane])
+    assert _without_lane_fields(with_lane) == _without_lane_fields(_spent(head))
+    assert (with_lane.conflict_lane_sessions_on_sha, with_lane.conflict_lane_sessions) == (1, 1)
+    assert rules.landing_pass({"landing": [*head, lane], "pull_request": "1"}) is None
+    assert rules.conflict_lane_live({"landing": [*head, lane]}) is False
+
+
+def test_a_head_refused_not_ready_with_an_open_lane_entry_gets_none_and_spent_is_unchanged():
+    facts, state = gh320_conflicting_facts()
+    lane = conflict_lane_entry(_sync(MASTER))
+    plain = {**state, "landing": [e for e in state["landing"]]}
+    laned = {**state, "landing": [*state["landing"], lane]}
+    step = landing_plan.step_for(laned, "not_ready", facts, turn="head")
+    assert step.kind == "none"
+    assert step == landing_plan.step_for(plain, "not_ready", facts, turn="head")
+    before = landing_plan.spent(plain, facts.pr_head, facts.ci_waited_s, facts.current_master)
+    after = landing_plan.spent(laned, facts.pr_head, facts.ci_waited_s, facts.current_master)
+    assert _without_lane_fields(after) == _without_lane_fields(before)
+    assert after.conflict_lane_sessions == before.conflict_lane_sessions + 1
+
+
+def test_a_closed_unresolved_lane_regeneration_never_sets_the_heads_regeneration_counters():
+    lane = conflict_lane_entry({**_regen_entry(), "closed_at": "t"})
+    spent = _spent([lane])
+    assert spent.regenerations_for_upstream == 0
+    assert spent.regeneration_failed_on_head is False
+    assert (spent.conflict_lane_sessions_on_sha, spent.conflict_lane_sessions) == (0, 0)
+
+
+def test_closed_lane_conflict_syncs_move_no_head_budget_and_only_the_lane_fields():
+    lanes = [
+        conflict_lane_entry({**_sync(MASTER, refusal), "closed_at": "t", "lacks": MASTER})
+        for refusal in landing.CONFLICTING_SYNC_REFUSALS
+    ][:3]
+    lanes += [conflict_lane_entry({**_sync(MASTER), "closed_at": "t", "lacks": MASTER})] * (
+        3 - len(lanes)
+    )
+    spent = _spent(lanes)
+    for name in ("syncs", "unsynced_for_upstream", "conflicting_syncs_for_upstream"):
+        assert getattr(spent, name) == 0
+    assert spent.conflict_ci_syncs_on_pair == 0
+    assert (spent.conflict_lane_sessions_on_sha, spent.conflict_lane_sessions) == (3, 3)
+    assert _without_lane_fields(spent) == _without_lane_fields(_spent([]))
+
+
+def test_the_cut_order_holds_through_spent():
+    """An archived lane entry, the restoration's cut at the raw length, then a head entry: the
+    head's counters read the head entry, the lane total still counts the archived one."""
+    archived = conflict_lane_entry({**_sync(MASTER), "closed_at": "t"})
+    head = _sync(MASTER)
+    state = {"landing": [archived, head], "restorations": [{"at": "t", "landing_cut": 1}]}
+    spent = landing_plan.spent(state, HEAD, None, MASTER)
+    assert spent.syncs == 1
+    assert spent.conflicting_syncs_for_upstream == 1
+    assert (spent.conflict_lane_sessions_on_sha, spent.conflict_lane_sessions) == (1, 1)
