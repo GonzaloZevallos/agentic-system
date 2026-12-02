@@ -36,8 +36,9 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
 
 ```mermaid
 classDiagram
-    class merge_trust__TrustRecord["TrustRecord"]
-    class plan_view__PartEdge["PartEdge"]
+    class pull_memo__Listing["Listing"]
+    class pull_memo__ListingRow["ListingRow"]
+    class pull_memo__PullMemo["PullMemo"]
     class pull_request__BoundedBody["BoundedBody"]
     class stacking__Absent["Absent"]
     class stacking__Parent["Parent"]

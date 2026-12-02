@@ -154,6 +154,7 @@ from .core.process.domain import stack_review as stack_review_texts
 from .core.process.domain.gh_calls import GhConsumer
 from .core.process.domain.github_budget import Unmeasured
 from .core.process.domain.playbook import Delta, Playbook
+from .core.process.domain.pull_memo import PullMemo
 from .core.process.domain.rate_limit import round_skip, skip_until
 from .core.process.domain.roles import LANDING_DIAGNOSER, ROLES
 from .core.process.domain.stage0_rotation import (
@@ -1856,6 +1857,7 @@ async def _poll(
         thread_memo: ThreadMemo[IssueComment] = ThreadMemo()  # GH-1212: ready-task threads
         conflict_carry = ConflictCarry()  # GH-1229: the merge-tree probes of each pair, per process
         master_red_carry = MasterRedCarry()  # GH-1244: the red shas handled, per process
+        pull_memo = PullMemo()  # GH-1322: delivered PR reads, validated per round, per process
         heal_carry = pollmod.HealCarry()  # GH-1296: the git object heal, per process
         release_carry = FormatReleaseCarry()  # GH-1020: what was said and spent, per process
         rate_limited_until: datetime | None = None  # GH-1214: skip rounds until this instant
@@ -1905,6 +1907,7 @@ async def _poll(
                             thread_memo=thread_memo,
                             conflict_carry=conflict_carry,
                             master_red_carry=master_red_carry,
+                            pull_memo=pull_memo,
                             heal_carry=heal_carry,
                         ):
                             print(line, flush=True)

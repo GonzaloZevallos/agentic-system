@@ -80,6 +80,11 @@ INVENTORY: list[tuple[str, str, str]] = [
         "the red shas handled: losing it repeats one fresh list read, never a second issue",
     ),
     (
+        "_poll.pull_memo",
+        "harmless_loss",
+        "delivered PR reads: losing the memo repeats one read per delivered PR, then it refills",
+    ),
+    (
         "_poll.conflict_carry",
         "harmless_loss",
         "the memo of merge-tree probes per pair: losing it repeats up to 10 local probes a round",
@@ -137,6 +142,7 @@ INVENTORY: list[tuple[str, str, str]] = [
     ("run_once.notify_carry", "harmless_loss", "the loop's carry, handed in by `_poll`"),
     ("run_once.conflict_carry", "harmless_loss", "the loop's memo, handed in by `_poll`"),
     ("run_once.master_red_carry", "harmless_loss", "the loop's carry, handed in by `_poll`"),
+    ("run_once.pull_memo", "harmless_loss", "the loop's memo, handed in by `_poll`"),
     ("run_once.footprint_carry", "harmless_loss", "the loop's memo, handed in by `_poll`"),
     ("run_once.heal_carry", "harmless_loss", "the loop's carry, handed in by `_poll`"),
     # the function-local caches of poll.py

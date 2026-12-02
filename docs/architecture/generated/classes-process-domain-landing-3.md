@@ -36,8 +36,6 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
 
 ```mermaid
 classDiagram
-    class landing__ScopeStep["ScopeStep"]
-    class landing__ScopeVerdict["ScopeVerdict"]
     class landing__Slice["Slice"]
     class landing__SliceInputs["SliceInputs"]
     class landing__SliceUnit["SliceUnit"]
@@ -49,5 +47,8 @@ classDiagram
     class merge_trust__Ledger["Ledger"]
     class merge_trust__LedgerEntry["LedgerEntry"]
     class merge_trust__MasterHealth["MasterHealth"]
+    class merge_trust__TrustRecord["TrustRecord"]
+    class plan_view__PartEdge["PartEdge"]
+    class pull_memo__Entry["Entry"]
     landing_order__Yield --> landing_order__Member
 ```

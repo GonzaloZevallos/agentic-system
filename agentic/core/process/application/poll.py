@@ -50,6 +50,7 @@ from ..domain import (
     terminal_states,
 )
 from ..domain import landing as landing_rules
+from ..domain import pull_memo as pull_memos
 from ..domain import retakes as retake_rules
 from ..domain import stacking as stacking_rules
 from ..domain import thread_memo as thread_memos
@@ -59,6 +60,7 @@ from ..domain.boot import boot_verdict
 from ..domain.conflict_memo import ConflictMemo
 from ..domain.landing import IssueRef, LandingStep, LandingStepKind
 from ..domain.landing_order import Turn
+from ..domain.pull_memo import PullMemo
 from ..domain.retakes import RESUMED_BY_POLLER, RETAKEN, RETAKEN_AFTER_CRASH, RETAKEN_ORPHANED
 from ..domain.task import (
     INTEGRATION,
@@ -115,6 +117,7 @@ from .ports import (
     Launcher,
     ListMayBeCut,
     LockRecord,
+    OpenPullRequests,
     Ports,
     RunLock,
     RunRegistry,
@@ -290,12 +293,58 @@ def _human_spoke_after_the_system(comments: Sequence[IssueComment]) -> bool:
     return any(not c.body.startswith(SYSTEM_COMMENTS) for c in comments[last_system + 1 :])
 
 
-def gather_closes(ports: Ports) -> list[int]:
+class PullRound:
+    """The poller round's view of its pull request reads (GH-1322): the `PullMemo` and the round's
+    one listing of the open pull requests, read lazily at the first need, at most once, under
+    caller `pr_list`. A listing that cannot be read (`None`, an error included) is `None` for the
+    whole round and every read goes live. Only `run_once` builds one; `land`, `merge`, `resume`
+    and `restore` never receive it and read live. The three declared differences from reading
+    live are in `domain/pull_memo.py`."""
+
+    def __init__(self, memo: PullMemo, ports: Ports) -> None:
+        self.memo = memo
+        self._ports = ports
+        self._listing: OpenPullRequests | None = None
+        self._read = False
+
+    def listing(self) -> OpenPullRequests | None:
+        if not self._read:
+            self._read = True
+            try:
+                with self._ports.gh_calls.caller("pr_list"):
+                    self._listing = self._ports.tracker.open_pull_requests()
+            except (ValueError, OSError):
+                self._listing = None
+        return self._listing
+
+    def listed_open(self, reference: str) -> bool:
+        """Whether the complete listing has a row at exactly this URL: the pull request is open."""
+        return pull_memos.row_of(self.listing(), reference) is not None
+
+    def read(
+        self, ports: Ports, reference: str, caller: Literal["closes", "pr_read"]
+    ) -> PullRequest | None:
+        """The pull request, from the memo when it is served, else live under `caller` (raising
+        what the tracker raises) and then stored. A live read is never replaced by absence."""
+        listing = self.listing()
+        hit = pull_memos.served(self.memo, reference, listing)
+        if hit is not None:
+            return hit
+        with ports.gh_calls.caller(caller):
+            live = ports.tracker.pull_request(reference)
+        pull_memos.store(self.memo, reference, live, pull_memos.row_of(listing, reference))
+        return live
+
+
+def gather_closes(ports: Ports, pulls: PullRound | None = None) -> list[int]:
     """Every task whose pull request already merged and whose document has not
     recorded a closure yet (`agentic close`'s own candidates, read the same facts
     `cli._close_all` already does): closed once, since the next round no longer finds
-    a document without `closed_at`."""
+    a document without `closed_at`. With the round's `pulls` (GH-1322) a reference listed open
+    in a complete listing is not merged and is not read; any other reads through the memo, live
+    under `closes`; the memo then keeps only the references seen here."""
     closes: list[int] = []
+    seen: list[str] = []
     for task_id in ports.documents.ids():
         number = ports.inbox.issue_of(task_id)
         if number is None:
@@ -304,13 +353,21 @@ def gather_closes(ports: Ports) -> list[int]:
         reference = raw.get("pull_request")
         if raw.get("closed_at") or not reference:
             continue
+        seen.append(reference)
         try:
-            with ports.gh_calls.caller("closes"):
-                pull_request = ports.tracker.pull_request(reference)
+            if pulls is not None:
+                if pulls.listed_open(reference):
+                    continue
+                pull_request = pulls.read(ports, reference, "closes")
+            else:
+                with ports.gh_calls.caller("closes"):
+                    pull_request = ports.tracker.pull_request(reference)
         except (ValueError, OSError):
             continue
         if pull_request is not None and pull_request.state == "MERGED":
             closes.append(number)
+    if pulls is not None:
+        pull_memos.prune(pulls.memo, seen)
     return closes
 
 
@@ -793,6 +850,7 @@ def assess_merge(
     eval_set_unread: rules.EvalSetUnread | None = None,
     threads: ThreadReads | None = None,
     conflicts_memo: ConflictRound | None = None,
+    pulls: PullRound | None = None,
 ) -> MergeAssessment | Abandoned:
     """`rules.auto_merge_decision` over the facts the poller has, shared by `gather_merges`
     and `landing.land` so both decide the same way. `Abandoned` for a pull request closed
@@ -804,10 +862,14 @@ def assess_merge(
     caller owns the memo's window (a round, or one call). Without `cfg` there is no checkout to
     ask, so the facts stay unread and the child is refused; a document without the record makes
     no stacking read at all. Only the poller round passes `threads` (GH-1212): the merge-decision
-    thread read may then be served from the round's memo; every other caller reads live."""
+    thread read may then be served from the round's memo; every other caller reads live. Only the
+    poller round passes `pulls` (GH-1322): the pull request is then read through its memo, under
+    `pr_read` when it reads live."""
     reference = raw.get("pull_request")
     try:
-        if reference:
+        if reference and pulls is not None:
+            pull_request = pulls.read(ports, reference, "pr_read")
+        elif reference:
             with ports.gh_calls.caller("pr_read"):
                 pull_request = ports.tracker.pull_request(reference)
         else:
@@ -1305,6 +1367,7 @@ def evaluate_landing_order(
     threads: ThreadReads | None = None,
     reads: RoundReads | None = None,
     conflicts_memo: ConflictRound | None = None,
+    pulls: PullRound | None = None,
 ) -> LandingRound:
     """The first phase (GH-588): `assess_merge` over every task with a pull request and no
     `closed_at`, and the head of the landing order over them (`landing_order.advance`, the one
@@ -1376,6 +1439,7 @@ def evaluate_landing_order(
                 eval_set_unread=eval_set_unread,
                 threads=threads,
                 conflicts_memo=conflicts_memo,
+                pulls=pulls,
             )
         except StackUnreadable as unreadable:
             # Its pull request is open and recorded: still a member (an unreadable base is
@@ -1732,6 +1796,7 @@ def gather_merges(
     conflicts_memo: ConflictRound | None = None,
     conflicting: set[int] | None = None,
     judged: dict[int, bool] | None = None,
+    pulls: PullRound | None = None,
 ) -> list[int]:
     """Every delivered, unclosed task `rules.auto_merge_decision` finds worth a merge
     child -- `merge` or `run_checks` -- and a line appended to `lines` for each one it
@@ -1793,6 +1858,7 @@ def gather_merges(
         threads=threads,
         reads=reads,
         conflicts_memo=conflicts_memo,
+        pulls=pulls,
     )
 
     def at_work(task_id: str) -> bool:
@@ -4206,6 +4272,7 @@ def run_once(
     conflict_carry: ConflictCarry | None = None,
     master_red_carry: MasterRedCarry | None = None,
     footprint_carry: footprint_round.FootprintCarry | None = None,
+    pull_memo: PullMemo | None = None,
     heal_carry: HealCarry | None = None,
 ) -> list[str]:
     """One round: gather, decide (`rules.poll_plan`), carry out. The slot count and the
@@ -4259,11 +4326,18 @@ def run_once(
     `footprint_carry` (GH-1291) is the poller's memo of the footprint diffs (`footprint_round`);
     without it the round reads for itself. Footprint admission reads before the lock, decides
     inside it (`footprint_round.assemble`) and says its failures in closed words, never the
-    exception's. `heal_carry` (GH-1296) is the poller's memory of the git object heal: with it, and
+    exception's. `pull_memo` (GH-1322) is the poller's memo of pull request reads: with it the round
+    reads the open-PR listing once, under `pr_list`, at its first need (a round with no delivered
+    pull request makes no call), and `gather_closes` and the merge assessment read through it;
+    land, merge, resume and restore never receive it. Without it every read is live.
+    `heal_carry` (GH-1296) is the poller's memory of the git object heal: with it, and
     never in a dry round, `heal_objects` runs at the end of the round (outside the exclusive
     section) when it is due, the first round of the process and the round after the failing of one
     of the round's three remote reads (`round_failed`); it never escalates (`_heal_checkout`)."""
-    closes = gather_closes(ports)
+    pulls = PullRound(pull_memo, ports) if pull_memo is not None else None
+    if pull_memo is not None:
+        pull_memos.advanced(pull_memo)
+    closes = gather_closes(ports, pulls)
     swept: list[str] = []
     dry_skipped = [f"dry-run: skipped {name}" for name in DRY_RUN_SKIPPED] if dry_run else []
     if not dry_run:
@@ -4543,6 +4617,7 @@ def run_once(
                 conflicts_memo=None if starts_nothing or dry_run else conflict_round,
                 conflicting=conflicting,
                 judged=judged,
+                pulls=pulls,
             )
         for number in reruns:
             blocker_reports.append(rules.BlockerReport())
