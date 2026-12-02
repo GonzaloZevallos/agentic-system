@@ -366,6 +366,7 @@ def test_parsers_do_not_mutate_their_input() -> None:
 C1, C2, C3 = "1" * 40, "2" * 40, "3" * 40
 PRODUCT = "apostrophe"
 NASTY = ("{{x}}", "http://evil.example/x", "@someone", "line\nbreak")
+_MARKER = f"<!-- agentic-master-red: {PRODUCT} {MASTER} -->"
 
 
 def _trust_record(mode: str = "trust") -> merge_trust.TrustRecord:
@@ -550,6 +551,31 @@ def test_marker_rejects_a_bad_sha() -> None:
         with pytest.raises(ValueError, match="40-hex"):
             merge_trust.master_red_marker(PRODUCT, sha)
         assert not merge_trust.marker_matches("x", PRODUCT, sha)
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (f"text\r\n\r\n{_MARKER}\r\n", True),
+        (f"text\n{_MARKER}\n\n   \n\t\n", True),
+        (f"{_MARKER}\r\n   \r\n", True),
+        (f"{_MARKER}\nother text", False),
+        (f"before\n{_MARKER}\nafter\n", False),
+        (f"{_MARKER} ", False),
+        (f"{_MARKER}  \nmore", False),
+        ("", False),
+        ("  \n\r\n", False),
+    ],
+)
+def test_marker_matches_decides_on_the_last_non_empty_line(body: str, expected: bool) -> None:
+    assert merge_trust.marker_matches(body, PRODUCT, MASTER) is expected
+
+
+def test_marker_matches_refuses_a_non_slug_product_and_a_short_sha() -> None:
+    forged = f"<!-- agentic-master-red: Bad {MASTER} -->"
+    assert not merge_trust.marker_matches(forged, "Bad", MASTER)
+    short = f"<!-- agentic-master-red: {PRODUCT} {MASTER[:7]} -->"
+    assert not merge_trust.marker_matches(short, PRODUCT, MASTER[:7])
 
 
 def test_fix_issue_body_is_fixed_phrases_shas_and_integers() -> None:
