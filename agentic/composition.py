@@ -59,6 +59,7 @@ from .core.process.adapters.filesystem.free_space import StatvfsFreeSpace
 from .core.process.adapters.filesystem.heartbeats import FilesystemHeartbeats
 from .core.process.adapters.filesystem.installed_products import SystemdUnitInstalledProducts
 from .core.process.adapters.filesystem.issue_cache import FilesystemIssueReadCache
+from .core.process.adapters.filesystem.master_health import FilesystemMasterHealth
 from .core.process.adapters.filesystem.notified import FilesystemNotified
 from .core.process.adapters.filesystem.perf_lock import FilesystemPerfLock
 from .core.process.adapters.filesystem.scratch import FilesystemScratch
@@ -143,6 +144,7 @@ from .core.process.domain.ci import CiReport, CiUnreadable
 from .core.process.domain.gh_calls import GH_CALL_KINDS, DrainedCalls, GhCaller, GhCallKind
 from .core.process.domain.github_access import GithubAccess
 from .core.process.domain.issue_cache import ISSUE_CACHE_VERSION, IssueCacheEntry
+from .core.process.domain.merge_trust import MasterHealth
 from .core.process.domain.poller_units import unit_dir
 from .core.process.domain.presubmit import ApiBreakLine
 from .core.process.domain.stage0_rotation import StackReadCause, Unreadable
@@ -361,6 +363,32 @@ class _ProductIssueCache:
 
     def save(self, entries: Mapping[int, IssueCacheEntry]) -> None:
         self._store().save(entries)
+
+
+class _ProductMasterHealth:
+    """The `MasterHealthStore` of the product, at `<run registry>/master_health/<product>.json`.
+    Like `_ProductIssueCache`, the product's name is read from the repository at the first use,
+    not when the ports are wired: a checkout with no stack declaration yet must not fail at
+    wiring. `store()` is the one `FilesystemMasterHealth` it delegates to."""
+
+    def __init__(self, cfg: Configuration, stack: ProductStack) -> None:
+        self._cfg = cfg
+        self._stack = stack
+        self._store: FilesystemMasterHealth | None = None
+
+    def store(self) -> FilesystemMasterHealth:
+        if self._store is None:
+            name = f"{_file_name(self._stack.product())}.json"
+            self._store = FilesystemMasterHealth(
+                self._cfg.run_registry_dir / "master_health" / name
+            )
+        return self._store
+
+    def load(self) -> MasterHealth | None:
+        return self.store().load()
+
+    def save(self, health: MasterHealth) -> None:
+        self.store().save(health)
 
 
 def label_timeline(cfg: Configuration) -> LabelTimeline:
@@ -780,6 +808,7 @@ def _ports(
         notifier=notifier,
         notified=notified,
         activity=activity,
+        master_health=_ProductMasterHealth(cfg, stack),
         origin=origin,
         notify_settings=notify_settings,
         scratch=scratch,
