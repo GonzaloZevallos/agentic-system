@@ -83,8 +83,14 @@ def _spellers(paths: list[Path]) -> list[Path]:
 
 def test_the_key_is_spelled_only_where_the_plan_names_it():
     """The quoted key lives in `conflict_lane.py`, in the `LandingEntry` field of `task.py` and
-    in `entry_of`'s carry in `landing.py`; no other module of the package spells it."""
-    allowed = {DOMAIN / "conflict_lane.py", DOMAIN / "task.py", DOMAIN / "landing.py"}
+    in `entry_of`'s carry in `landing.py`; no other module of the package spells it, but
+    `landing_order.py`, whose `Turn` value of the same spelling is not the mark."""
+    allowed = {
+        DOMAIN / "conflict_lane.py",
+        DOMAIN / "task.py",
+        DOMAIN / "landing.py",
+        DOMAIN / "landing_order.py",
+    }
     offenders = _spellers([p for p in sorted(PACKAGE.rglob("*.py")) if p not in allowed])
     assert [p.relative_to(ROOT).as_posix() for p in offenders] == []
 

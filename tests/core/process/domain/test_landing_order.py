@@ -10,6 +10,11 @@ from typing import get_args
 import pytest
 
 from agentic.core.process.domain import rules
+from agentic.core.process.domain.conflict_lane import (
+    CONFLICT_LANE_SESSIONS_MAX,
+    CONFLICT_LANE_SESSIONS_PER_SHA,
+    conflict_lane_entry,
+)
 from agentic.core.process.domain.landing import LANDING_SYNCS_MAX
 from agentic.core.process.domain.landing_order import (
     GAP_MAX,
@@ -24,6 +29,7 @@ from agentic.core.process.domain.landing_order import (
     LaneReason,
     Member,
     advance,
+    conflict_lanes,
     head,
     head_time,
     holds_turn,
@@ -1064,6 +1070,12 @@ LANE_FIELD_VALUES = {
     "paths": frozenset(),
     "head_syncs_left": 0,
     "stack_held": True,
+    "conflicts": True,
+    "conflict_refusal": True,
+    "lane_sessions_on_sha": 1,
+    "lane_sessions": 1,
+    "backed_off": True,
+    "lane_open": True,
 }
 
 
@@ -1267,3 +1279,218 @@ def test_when_the_heads_child_ends_the_lane_stays_open_and_the_head_stays_first(
     after = order([done, _cand()], NOW)
     assert (after.head, after.lanes, after.yielded) == (1, (2,), ())
     assert lane_reason(_cand(), done, NOW) is None
+
+
+# --- GH-1304: conflict lanes beside the head ---------------------------------------------------
+
+
+def _chead(**kw) -> Member:
+    """A head with known paths; its sync budget is not set, and a conflict lane does not care."""
+    return _m(1, **{"paths": frozenset({"a.py"}), **kw})
+
+
+def _clane(issue: int = 2, **kw) -> Member:
+    """A member that qualifies for a conflict lane beside `_chead`."""
+    facts = {"conflicts": True, "conflict_refusal": True, "paths": frozenset({f"{issue}.py"})}
+    return _m(issue, **{**facts, **kw})
+
+
+def _cl(members, free_slots=3, cap=None, fast=(), head_=None):
+    return conflict_lanes(members, head_ or _chead(), free_slots, cap, fast)
+
+
+def test_free_slots_give_that_many_lanes_oldest_first_and_the_head_is_never_counted():
+    members = [_chead(), _clane(4), _clane(2), _clane(3)]
+    assert _cl(members, 3) == (2, 3, 4)
+    assert _cl(members, 1) == (2,)
+    assert _cl(members, 0) == ()
+    assert _cl(members, -1) == ()
+
+
+def test_the_cap_cuts_the_slots_and_none_means_the_free_slots():
+    members = [_chead(), _clane(2), _clane(3)]
+    assert _cl(members, 2, cap=0) == ()
+    assert _cl(members, 2, cap=1) == (2,)
+    assert _cl(members, 1, cap=5) == (2,)
+    assert _cl(members, 2, cap=None) == (2, 3)
+
+
+def test_the_older_member_takes_the_only_slot_and_ties_go_by_issue():
+    assert _cl([_chead(), _clane(5, queued_at=T0), _clane(3, queued_at=T0)], 1) == (3,)
+    assert _cl([_chead(), _clane(5, queued_at=None), _clane(9)], 1) == (9,)
+
+
+def test_a_conflict_lane_opens_beside_a_full_set_of_fast_lanes():
+    fast = tuple(range(10, 10 + LANES_MAX))
+    assert _cl([_chead(), _clane(2)], 1, fast=fast) == (2,)
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        {"paths": frozenset({"a.py", "z.py"})},
+        {"paths": None},
+        {"conflicts": None},
+        {"conflicts": False},
+        {"conflict_refusal": False},
+        {"clean": True},
+        {"waits_on_human": True},
+        {"stack_held": True},
+        {"backed_off": True},
+        {"not_candidate": "backed_off"},
+        {"busy": True},
+        {"lane_open": True},
+        {"lane_sessions_on_sha": CONFLICT_LANE_SESSIONS_PER_SHA},
+        {"lane_sessions": CONFLICT_LANE_SESSIONS_MAX},
+    ],
+)
+def test_a_member_with_any_of_these_facts_gets_no_conflict_lane(facts):
+    assert _cl([_chead(), _clane(2, **facts)]) == ()
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        {"clean": None},
+        {"clean": False},
+        {"not_candidate": "not_merge_ready"},
+        {"lane_sessions_on_sha": CONFLICT_LANE_SESSIONS_PER_SHA - 1},
+        {"lane_sessions": CONFLICT_LANE_SESSIONS_MAX - 1},
+        {"yielded_at": NOW, "yields": 1},
+    ],
+)
+def test_these_facts_leave_a_member_eligible(facts):
+    assert _cl([_chead(), _clane(2, **facts)]) == (2,)
+
+
+def test_a_member_in_fast_is_excluded_and_the_next_takes_its_slot():
+    assert _cl([_chead(), _clane(2), _clane(3)], 1, fast=(2,)) == (3,)
+
+
+def test_a_lane_open_member_takes_no_slot_and_the_next_one_gets_it():
+    assert _cl([_chead(), _clane(2, lane_open=True), _clane(3)], 1) == (3,)
+
+
+@pytest.mark.parametrize(
+    "head_",
+    [None, _chead(head_merging=True), _chead(paths=None)],
+    ids=["no_head", "head_merging", "head_paths_unknown"],
+)
+def test_a_head_that_cannot_be_read_opens_no_conflict_lane(head_):
+    assert conflict_lanes([_clane(2)], head_, 3) == ()
+
+
+def test_the_heads_sync_budget_does_not_block_a_conflict_lane():
+    assert _cl([_chead(head_syncs_left=0), _clane(2)], head_=_chead(head_syncs_left=0)) == (2,)
+
+
+def test_order_fills_the_conflict_lanes_from_the_eligible_members():
+    members = [_chead(), _clane(2), _clane(3, account_paused=True), _clane(4)]
+    assert order(members, NOW, free_slots=3).conflict_lanes == (2, 4)
+    assert order(members, NOW, free_slots=1, cap=5).conflict_lanes == (2,)
+    assert order(members, NOW).conflict_lanes == ()
+
+
+def test_order_keeps_a_member_that_yielded_the_head_eligible_for_a_lane():
+    over = HEAD_BUDGET.total_seconds()
+    result = order([_clane(1, charged_s=over), _m(2, paths=frozenset({"h.py"}))], NOW, free_slots=1)
+    assert [y.member.issue for y in result.yielded] == [1] and result.head == 2
+    assert result.conflict_lanes == (1,)
+
+
+def test_order_never_counts_a_fast_lane_in_the_conflict_slots():
+    members = [_lane_head(), _cand(2), _clane(3, paths=frozenset({"c.py"}))]
+    result = order(members, NOW, free_slots=1)
+    assert result.lanes == (2,) and result.conflict_lanes == (3,)
+
+
+def test_the_unchosen_fast_lane_member_is_excluded_from_the_conflict_lane():
+    members = [_lane_head(), _cand(2, conflicts=True, conflict_refusal=True)]
+    result = order(members, NOW, free_slots=1)
+    assert result.lanes == (2,) and result.conflict_lanes == ()
+
+
+# --- GH-1304: a running lane is not a head candidate ----------------------------------------
+
+
+def _running(issue: int, **kw) -> Member:
+    return _m(issue, lane_open=True, busy=True, **kw)
+
+
+def test_the_oldest_member_with_a_running_lane_leaves_the_head_to_the_next():
+    assert order([_running(1), _m(2)], NOW).head == 2
+
+
+def test_a_live_lane_does_not_win_tier_2():
+    assert order([_running(1, live_pass=True), _m(2), _m(3, live_pass=True)], NOW).head == 3
+    assert order([_running(1, live_pass=True), _m(2)], NOW).head == 2
+
+
+def test_a_lone_member_with_a_running_lane_is_still_head():
+    assert order([_running(1)], NOW).head == 1
+
+
+def test_a_lane_open_member_that_is_not_busy_can_still_be_head():
+    assert order([_m(1, lane_open=True), _m(2)], NOW).head == 1
+
+
+def test_a_head_that_holds_its_turn_keeps_it_with_a_running_lane_beside_an_older_member():
+    members = [_m(1), _running(2, seen_at=NOW - SEC)]
+    assert order(members, NOW).head == 2
+
+
+def test_a_member_that_left_the_head_and_is_busy_with_a_lane_does_not_win_tier_1():
+    left = left_head(_running(1, seen_at=NOW - SEC), NOW)
+    assert order([left, _m(2)], NOW).head == 2
+
+
+def test_a_yielded_head_stays_head_and_does_not_yield_again_while_the_other_runs_a_lane():
+    yielded_a = yielded(_m(1), "budget_time", NOW)
+    result = order([yielded_a, _running(2)], NOW)
+    assert (result.head, result.yielded) == (1, ())
+
+
+def test_an_over_budget_head_does_not_yield_to_a_member_running_a_lane():
+    over = HEAD_BUDGET.total_seconds()
+    result = order([_m(1, charged_s=over), _running(2)], NOW)
+    assert (result.head, result.yielded) == (1, ())
+
+
+def test_when_every_member_runs_a_lane_the_usual_tiers_apply_over_all_of_them():
+    assert order([_running(2, live_pass=True), _running(1)], NOW).head == 2
+    result = order([_running(2), _running(1)], NOW)
+    assert (result.head, result.yielded) == (1, ())  # a busy head never yields
+
+
+# --- GH-1304: lane entries, the turn and the defaults ----------------------------------------
+
+
+def test_unproductive_steps_ignores_lane_entries():
+    entry = {"head": "abc", "step": "sync_master", "at": NOW.isoformat(), "closed_at": "x"}
+    assert unproductive_steps([entry], "abc", T0) == 1
+    assert unproductive_steps([entry, conflict_lane_entry(entry)], "abc", T0) == 1
+    assert unproductive_steps([conflict_lane_entry(entry)] * 3, "abc", T0) == 0
+
+
+def test_the_turn_has_precedence_head_then_conflict_lane_then_waiting():
+    assert turn_of(1, 1, (1, 2)) == "head"
+    assert turn_of(2, 1, (1, 2)) == "conflict_lane"
+    assert turn_of(3, 1, (1, 2)) == "waiting"
+    assert turn_of(2, None, [2]) == "conflict_lane"
+    assert turn_of(1, 1) == "head" and turn_of(2, 1) == "waiting" and turn_of(1, None) == "waiting"
+
+
+@pytest.mark.parametrize("members", DEFAULT_SCENARIOS)
+def test_with_defaults_order_has_no_conflict_lane(members):
+    result = order(members, NOW)
+    assert result.conflict_lanes == ()
+    assert result == order(members, NOW, 0, None)
+    assert (result.head, result.yielded, result.lanes) == (
+        head(members, NOW),
+        result.yielded,
+        lanes(members, _first_head(members, result.head), NOW)[0],
+    )
+
+
+def _first_head(members, issue):
+    return next((m for m in members if m.issue == issue), None)

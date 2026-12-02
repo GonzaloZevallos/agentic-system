@@ -104,9 +104,6 @@ can settle is settled by regenerating them, with no model; chosen only by `_rege
 once per (task, upstream sha) (`LANDING_REGENERATIONS_MAX`), spends no pass and no sync."""
 
 
-LaneTurn = Turn | Literal["conflict_lane"]
-"""`Turn` plus the conflict-lane turn (GH-1304), until `Turn` itself carries it."""
-
 RestartWhy = Literal["single_unit", "no_clean_slice", "slice_refused", "unreadable"]
 """Why a landing that exhausted its budgets restarts instead of landing a slice (GH-297):
 `single_unit` (fewer than two approved units still to land, nothing to split), `no_clean_slice`
@@ -520,7 +517,7 @@ def landing_step(
     spent: LandingSpent,
     blocking_owners: tuple[str, ...],
     *,
-    turn: LaneTurn,
+    turn: Turn,
     important_units: tuple[str, ...] = (),
     slicing: Slice | RestartWhy | Callable[[], SliceInputs] | None = None,
     ledger_only: bool = False,

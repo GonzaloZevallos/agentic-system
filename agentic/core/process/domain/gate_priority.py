@@ -12,8 +12,12 @@ from .check_schedule import CheckPriority
 from .task import INTEGRATION
 
 
-def gate_priority(unit: str, in_landing: bool) -> CheckPriority:
+def gate_priority(unit: str, in_landing: bool, conflict_lane: bool = False) -> CheckPriority:
     """The priority of the delivery gate and the `run_check` presubmit of one `develop()` attempt.
+
+    `conflict_lane` (GH-1304) is checked first and gives `SUBTASK` for any unit, the integrator
+    included, whatever `in_landing` is: a lane is not the head, so it never takes the check-slot
+    reserve of `LAND` or `INTEGRATION` (ADR-0070).
 
     `in_landing` (a live landing pass, `rules.landing_pass_live`) gives `LAND` for any unit: the
     integrator or a real subtask the pass reopened. Otherwise the integration unit gives
@@ -23,6 +27,8 @@ def gate_priority(unit: str, in_landing: bool) -> CheckPriority:
     not the head but keeps an open landing entry with a returned unit (after a manual release, or
     after the head yielded) also asks `LAND`. That is a known risk, bounded to one task and to
     the length of that pass. The pre-PR important-fix pass (`before_pr`) is not a landing pass."""
+    if conflict_lane:
+        return CheckPriority.SUBTASK
     if in_landing:
         return CheckPriority.LAND
     if unit == INTEGRATION:
