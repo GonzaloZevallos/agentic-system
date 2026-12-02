@@ -42,10 +42,12 @@ from agentic.core.process.application.ports import (
     FormatFiler,
     FormatFixReads,
     FreeSpace,
+    GhCallLog,
     GitError,
     Grant,
     Inbox,
     IssueComment,
+    IssueReadCache,
     IssueRow,
     IssueState,
     LaunchAttempt,
@@ -59,6 +61,7 @@ from agentic.core.process.application.ports import (
     Notifier,
     NotifyFailed,
     NotifySettings,
+    NullGhCallLog,
     OwnerRuleEntry,
     PendingPaths,
     PerfLock,
@@ -105,7 +108,9 @@ from agentic.core.process.domain.ci import (
 from agentic.core.process.domain.design import Design, NotReady, PrototypeListing
 from agentic.core.process.domain.docs import Ancestry, Docs
 from agentic.core.process.domain.exempt_queue import ExemptAttempt, ExemptCandidate, ExemptWait
+from agentic.core.process.domain.git_objects import HealReport
 from agentic.core.process.domain.landing import IssueRef
+from agentic.core.process.domain.merge_probe import MergeProbe
 from agentic.core.process.domain.notify import NotifiedRecord
 from agentic.core.process.domain.performance import Run, Scenario
 from agentic.core.process.domain.playbook import Playbook
@@ -484,6 +489,54 @@ class MemoryFlags:
         return self.vocabulary
 
 
+class FakeFootprintStack:
+    """The four stack keys footprint admission reads (GH-1290), at any revision. `error` makes
+    every read raise it; `revisions` is each revision asked, of any key. Importable from here so
+    the admission's seam tests share one fake."""
+
+    def __init__(
+        self,
+        hotspots: tuple[str, ...] = (),
+        footprint_ignore: tuple[str, ...] = (),
+        generated: tuple[str, ...] = (),
+        admission: bool = True,
+        error: Exception | None = None,
+        docs: Docs | None = None,
+    ) -> None:
+        self._docs = docs
+        self._hotspots = hotspots
+        self._ignore = footprint_ignore
+        self._generated = generated
+        self._admission = admission
+        self.error = error
+        self.revisions: list[str] = []
+
+    def _asked(self, revision: str) -> None:
+        self.revisions.append(revision)
+        if self.error is not None:
+            raise self.error
+
+    def hotspots(self, revision: str) -> tuple[str, ...]:
+        self._asked(revision)
+        return self._hotspots
+
+    def footprint_ignore(self, revision: str) -> tuple[str, ...]:
+        self._asked(revision)
+        return self._ignore
+
+    def footprint_admission(self, revision: str) -> bool:
+        self._asked(revision)
+        return self._admission
+
+    def generated(self, revision: str) -> tuple[str, ...]:
+        self._asked(revision)
+        return self._generated
+
+    def docs(self, revision: str) -> Docs | None:
+        self._asked(revision)
+        return self._docs
+
+
 class MemoryStack:
     """The product's declared stack, whatever the revision; `revisions` says which were
     asked, of either key."""
@@ -678,6 +731,18 @@ class MemoryStack:
     def stacking(self, revision: str) -> bool:
         # Not tracked in `revisions` either, `witness`'s own reason.
         return self.declared_stacking
+
+    def hotspots(self, revision: str) -> tuple[str, ...]:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        return ()
+
+    def footprint_ignore(self, revision: str) -> tuple[str, ...]:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        return ()
+
+    def footprint_admission(self, revision: str) -> bool:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        return True
 
     def merge_disjoint(self, revision: str) -> bool:
         # Not tracked in `revisions` either, `witness`'s own reason.
@@ -1026,6 +1091,8 @@ class MemoryWorkspace:
         # `None`, unread -- and each ask, in order. (`conflicts` is the merge-refusal set.)
         self.conflict_answers: dict[tuple[str, str], bool | None] = {}
         self.conflict_probes: list[tuple[str, str]] = []
+        # GH-1229: the conflicting paths the probe of a pair reads, when it conflicts.
+        self.conflict_probe_paths: dict[tuple[str, str], tuple[str, ...]] = {}
         # GH-334: `merge_base`'s answer per `(left, right)` -- an unscripted pair answers
         # `MERGE_BASE` -- and each ask; `merge_base_error` makes it raise `GitError`.
         self.merge_bases: dict[tuple[str, str], str] = {}
@@ -1150,6 +1217,10 @@ class MemoryWorkspace:
         self.started: dict[str, str] = {}
         self.diff_reads: list[tuple[str, str]] = []
         self.diff_paths: tuple[str, ...] = ()
+        # GH-1290: `changed_paths`'s answer per head (wins over `diff_paths`), and the heads
+        # for which it raises `GitError`.
+        self.diff_paths_by_head: dict[str, tuple[str, ...]] = {}
+        self.diff_error_heads: set[str] = set()
         # GH-591: what `touched_paths` answers (renames as both paths, deletions included), the
         # text that makes it raise `GitError`, and each call.
         self.touched: tuple[str, ...] = ()
@@ -1640,7 +1711,9 @@ class MemoryWorkspace:
 
     def changed_paths(self, base: str, head: str) -> tuple[str, ...]:
         self.diff_reads.append((base, head))
-        return self.diff_paths
+        if head in self.diff_error_heads:
+            raise GitError(f"git diff {base}...{head} failed: scripted")
+        return self.diff_paths_by_head.get(head, self.diff_paths)
 
     def touched_paths(self, base: str, head: str) -> tuple[str, ...]:
         self.touched_reads.append((base, head))
@@ -1763,13 +1836,19 @@ class MemoryWorkspace:
             raise GitError(self.merge_base_error)
         return self.merge_bases.get((left, right), MERGE_BASE)
 
-    def merge_conflicts(self, head: str, master: str) -> bool | None:
+    def merge_conflicts(self, head: str, master: str) -> MergeProbe | None:
         self.conflict_probes.append((head, master))
-        return self.conflict_answers.get((head, master))
+        answer = self.conflict_answers.get((head, master))
+        if answer is None:
+            return None
+        return MergeProbe(answer, self.conflict_probe_paths.get((head, master)))
 
     def upstream(self) -> Upstream:
         self.upstream_calls += 1
         return self.upstream_answer
+
+    def heal_objects(self) -> HealReport:
+        return HealReport("none", 0, "")
 
     def fast_forward_view(self, sha: str) -> FastForwardView:
         self.fast_forward_asks.append(sha)
@@ -1834,6 +1913,9 @@ class MemoryTracker:
         self._queue: list[int] = []
         # GH-1212: the `updatedAt` stamp `queue_entries` gives each queued number (absent: "").
         self.queue_updated: dict[int, str] = {}
+        # GH-1277: the label names `queue_entries` gives each queued number (absent: `None`,
+        # GitHub did not say).
+        self.queue_labels: dict[int, tuple[str, ...] | None] = {}
         # GH-344: the task ids `close_issue` closed, and the exceptions it raises first.
         self.closed_issues: list[str] = []
         # GH-619: the comment each `close_issue` carried, by task id (absent when none).
@@ -1913,7 +1995,7 @@ class MemoryTracker:
         # green report; `ci_reads` and `branch_reads` are each ask, in order.
         # A list is the answer per round instead: each ask pops the first, the last one
         # stays, and an empty list is unreadable.
-        self.ci_reports: dict[str, CiReport | CiUnreadable] | list[CiReport | CiUnreadable] = {}
+        self.ci_answers: dict[str, CiReport | CiUnreadable] | list[CiReport | CiUnreadable] = {}
         self.branch_reports: dict[str, CiReport | CiUnreadable] = {}
         self.ci_reads: list[str] = []
         self.branch_reads: list[str] = []
@@ -1930,11 +2012,17 @@ class MemoryTracker:
 
     def ci_report(self, reference: str) -> CiReport | CiUnreadable:
         self.ci_reads.append(reference)
-        if isinstance(self.ci_reports, list):
-            if not self.ci_reports:
+        if isinstance(self.ci_answers, list):
+            if not self.ci_answers:
                 return CiUnreadable("gh_unreadable")
-            return self.ci_reports.pop(0) if len(self.ci_reports) > 1 else self.ci_reports[0]
-        return self.ci_reports.get(reference, CiUnreadable("gh_unreadable"))
+            return self.ci_answers.pop(0) if len(self.ci_answers) > 1 else self.ci_answers[0]
+        return self.ci_answers.get(reference, CiUnreadable("gh_unreadable"))
+
+    def ci_reports(self, references: Sequence[str]) -> Mapping[str, CiReport | CiUnreadable]:
+        """Per requested reference its programmed answer (`ci_answers`, as `ci_report` reads
+        it), else unreadable: no dedup, no reorder and no fallback. Reads do not pop a list."""
+        answers = self.ci_answers if isinstance(self.ci_answers, dict) else {}
+        return {ref: answers.get(ref, CiUnreadable("gh_unreadable")) for ref in references}
 
     def branch_ci(self, branch: str) -> CiReport | CiUnreadable:
         self.branch_reads.append(branch)
@@ -2191,7 +2279,10 @@ class MemoryTracker:
     def queue_entries(self) -> list[QueueEntry]:
         if self.queue_error is not None:
             raise self.queue_error
-        return [QueueEntry(n, self.queue_updated.get(n, "")) for n in sorted(self._queue)]
+        return [
+            QueueEntry(n, self.queue_updated.get(n, ""), self.queue_labels.get(n))
+            for n in sorted(self._queue)
+        ]
 
     def held_issues(self) -> frozenset[int]:
         if self.held_issues_error is not None:
@@ -3117,9 +3208,11 @@ def memory_ports(
     pending_paths: PendingPaths | None = None,
     notifier: Notifier | None = None,
     notified: Notified | None = None,
+    issue_cache: IssueReadCache | None = None,
     activity: Activity | None = None,
     notify_settings: NotifySettings | None = None,
     origin: RepoOrigin | None = None,
+    gh_calls: GhCallLog | None = None,
 ) -> Ports:
     return Ports(
         runner=runner if runner is not None else ScriptedRunner(),
@@ -3135,6 +3228,7 @@ def memory_ports(
         sample_app=sample_app if sample_app is not None else MemorySampleApp(),
         reaper=reaper if reaper is not None else FakeReaper(),
         check_scheduler=check_scheduler if check_scheduler is not None else FakeCheckScheduler(),
+        gh_calls=gh_calls if gh_calls is not None else NullGhCallLog(),
         limits=limits if limits is not None else RunLimits(),
         now=now if now is not None else stepping_now(),
         perf_runner=perf_runner,
@@ -3154,6 +3248,7 @@ def memory_ports(
         pending_paths=pending_paths,
         notifier=notifier,
         notified=notified,
+        issue_cache=issue_cache,
         activity=activity,
         notify_settings=notify_settings,
         origin=origin,

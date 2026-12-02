@@ -217,11 +217,11 @@ def _slice_reports(ports, conclusion: str | None) -> None:
     """The slice's pull request reports `web` as `conclusion` (None: still running)."""
     status = "COMPLETED" if conclusion else "IN_PROGRESS"
     checks = (CiCheck("web", status, conclusion, "link"),)
-    ports.tracker.ci_reports[SLICE_URL] = CiReport(
+    ports.tracker.ci_answers[SLICE_URL] = CiReport(
         SLICE_HEAD, None, None, "2026-10-22T00:00:00Z", checks
     )
     main = (CiCheck("web", "COMPLETED", "SUCCESS", "link"),)
-    ports.tracker.ci_reports[URL.format(5)] = CiReport(
+    ports.tracker.ci_answers[URL.format(5)] = CiReport(
         HEAD, "master", MASTER, "2026-10-22T00:00:00Z", main
     )
 

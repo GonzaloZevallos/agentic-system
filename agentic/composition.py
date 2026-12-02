@@ -17,8 +17,9 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 from collections.abc import AsyncIterator, Callable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import AbstractContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -32,6 +33,7 @@ from .core.knowledge.adapters.filesystem import FilesystemFlags, FilesystemKnowl
 from .core.knowledge.adapters.git import GitStack
 from .core.knowledge.adapters.git.spec_reader import GitSpecReader
 from .core.knowledge.adapters.spec_validator import DomainSpecValidator
+from .core.knowledge.domain.stack import StackUnreadable
 from .core.measurement.adapters.filesystem.read_cache import FilesystemReadCache
 from .core.measurement.adapters.github.issue_listing import GhIssueListing
 from .core.measurement.adapters.langfuse.scores import LangfuseScores
@@ -56,6 +58,7 @@ from .core.process.adapters.filesystem.file_inbox import FileInbox, frozen_input
 from .core.process.adapters.filesystem.free_space import StatvfsFreeSpace
 from .core.process.adapters.filesystem.heartbeats import FilesystemHeartbeats
 from .core.process.adapters.filesystem.installed_products import SystemdUnitInstalledProducts
+from .core.process.adapters.filesystem.issue_cache import FilesystemIssueReadCache
 from .core.process.adapters.filesystem.notified import FilesystemNotified
 from .core.process.adapters.filesystem.perf_lock import FilesystemPerfLock
 from .core.process.adapters.filesystem.scratch import FilesystemScratch
@@ -78,6 +81,7 @@ from .core.process.adapters.github.ci_logs import GhCiLogs
 from .core.process.adapters.github.commit_ci import GhCommitCi
 from .core.process.adapters.github.format_fix_reads import GhFormatFixReads, GhRepoSlug
 from .core.process.adapters.github.gh_call_log import InProcessGhCallLog
+from .core.process.adapters.github.rate_limit_watch import GhRateLimitWatch
 from .core.process.adapters.github.run import (
     GH_EXEMPT_WAIT_MAX_S,
     GH_RATE_WAIT_MAX_S,
@@ -85,6 +89,7 @@ from .core.process.adapters.github.run import (
     RateLimitLatch,
     Run,
     bounded_run,
+    read_rate_limit_document,
     run_gh,
 )
 from .core.process.adapters.github.tracker import pull_request_number
@@ -113,6 +118,8 @@ from .core.process.application.ports import (
     Notifier,
     NotifySettings,
     Ports,
+    ProductStack,
+    RateLimitWatch,
     Stage0Store,
     Stage0Users,
     StopFlag,
@@ -133,11 +140,12 @@ from .core.process.application.stage0_rotate import Prune
 from .core.process.domain import reaping
 from .core.process.domain.check_schedule import Limits
 from .core.process.domain.ci import CiReport, CiUnreadable
-from .core.process.domain.gh_calls import GH_CALL_KINDS, GhCallKind
+from .core.process.domain.gh_calls import GH_CALL_KINDS, DrainedCalls, GhCaller, GhCallKind
 from .core.process.domain.github_access import GithubAccess
+from .core.process.domain.issue_cache import ISSUE_CACHE_VERSION, IssueCacheEntry
 from .core.process.domain.poller_units import unit_dir
 from .core.process.domain.presubmit import ApiBreakLine
-from .core.process.domain.stage0_rotation import Unreadable
+from .core.process.domain.stage0_rotation import StackReadCause, Unreadable
 from .shared import stage0
 from .shared.configuration import (
     STATE_FILE,
@@ -252,8 +260,14 @@ class _UncountedGhCalls:
     def record(self, kind: GhCallKind) -> None:
         return None
 
+    def caller(self, c: GhCaller) -> AbstractContextManager[None]:
+        return nullcontext()
+
     def drain(self) -> Mapping[GhCallKind, int]:
         return dict.fromkeys(GH_CALL_KINDS, 0)
+
+    def drain_all(self) -> DrainedCalls:
+        return DrainedCalls(totals=self.drain(), by_caller={})
 
 
 def budget_read(cwd: Path) -> Callable[[], object | None]:
@@ -271,6 +285,8 @@ def default_ports(
     *,
     gh_retry: GhWait | None = None,
     calls: GhCallLog | None = None,
+    latch: RateLimitLatch | None = None,
+    run: Run = bounded_run,
 ) -> Ports:
     """The ports of a product. `stop_flag` is the one flag `run`/`resume` can mark when a
     signal stops them (GH-355); every other caller leaves it out and gets one that is never
@@ -278,9 +294,18 @@ def default_ports(
     of the tracker's retry policy; left out, the tracker never retries (the poller, `inbox`,
     `close` and every other verb, ADR-0050). `calls` is where every `gh` adapter counts its
     launches; left out, it is `process_call_log()`, so the ports of every node of a process
-    share one log (GH-990)."""
+    share one log (GH-990). `latch` is the rate-limit latch the product's tracker, inbox and
+    board share, and `run` the `gh` runner they use (GH-1157); left out, each keeps its own
+    latch and the runner it always had."""
     flag = stop_flag if stop_flag is not None else NullStopFlag()
-    ports = _ports(cfg, flag, gh_retry, calls=calls if calls is not None else process_call_log())
+    ports = _ports(
+        cfg,
+        flag,
+        gh_retry,
+        calls=calls if calls is not None else process_call_log(),
+        latch=latch,
+        run=run,
+    )
     # GH-470: the root alone decides that a process is wired as an evaluation.
     if evaluation.is_evaluation_root(cfg.product_dir):
         frozen = frozen_input_path(cfg.product_dir)
@@ -292,6 +317,50 @@ def default_ports(
     refuse_its_own_checkout(cfg, ports)
     refuse_scratch_in_a_repository(cfg, ports)
     return ports
+
+
+def poll_wiring(
+    cfg: Configuration, stop_flag: StopFlag | None = None, *, run: Run = bounded_run
+) -> tuple[Ports, RateLimitWatch]:
+    """The poller's ports and its rate-limit watch (GH-1157). One latch is shared by the
+    product's tracker, inbox and board and by the watch, so the watch's `take` sees a rate
+    limit any of them ended on. The watch reads through its own `GhTracker`, a concrete one on
+    that latch, never one the ports wrap (`evaluation_ports`, `read_only_ports`): its read is
+    `rate_limit`, which never marks. `default_ports` is called once."""
+    latch = RateLimitLatch()
+    calls = process_call_log()
+    ports = default_ports(cfg, stop_flag, calls=calls, latch=latch, run=run)
+    # GH-1239: the issue-read cache is the poller's alone; no other wiring sets it.
+    ports = replace(ports, issue_cache=_ProductIssueCache(cfg, ports.stack))
+    reader = GhTracker(cfg.product_dir, latch=latch, calls=calls, run=run)
+    return ports, GhRateLimitWatch(latch, reader)
+
+
+class _ProductIssueCache:
+    """The poller's `IssueReadCache`, at `<registry parent>/issue-cache/<product>.v<N>.json` with
+    `N` the `ISSUE_CACHE_VERSION`; an older version's file is left where it is, never read nor
+    deleted (GH-1320). The product's name is read from the repository at the first use, in the
+    round, not when the ports are wired: a checkout with no stack declaration yet must not fail
+    at wiring."""
+
+    def __init__(self, cfg: Configuration, stack: ProductStack) -> None:
+        self._cfg = cfg
+        self._stack = stack
+        self._cache: FilesystemIssueReadCache | None = None
+
+    def _store(self) -> FilesystemIssueReadCache:
+        if self._cache is None:
+            name = f"{_file_name(self._stack.product())}.v{ISSUE_CACHE_VERSION}.json"
+            self._cache = FilesystemIssueReadCache(
+                self._cfg.run_registry_dir.parent / "issue-cache" / name
+            )
+        return self._cache
+
+    def load(self) -> dict[int, IssueCacheEntry]:
+        return self._store().load()
+
+    def save(self, entries: Mapping[int, IssueCacheEntry]) -> None:
+        self._store().save(entries)
 
 
 def label_timeline(cfg: Configuration) -> LabelTimeline:
@@ -322,6 +391,8 @@ def stage0_master_window(
     stack_ci: Callable[[str], tuple[str, ...]],
     access: GithubAccess,
     calls: GhCallLog,
+    warn: Callable[[str], None] = lambda _line: None,
+    classify: Callable[[BaseException], StackReadCause] = lambda _error: "other",
 ) -> GitMasterWindow:
     """The stage0 rotation's view of master (GH-632, part 2c): a mirror under `root` of
     `remote_url`, each commit's CI read by sha through `gh` run in `product_dir`. Nothing calls it
@@ -337,7 +408,20 @@ def stage0_master_window(
         remote_url,
         ci=GhCommitCi(GhTracker(product_dir, access=access, calls=calls)),
         stack_ci=stack_ci,
+        warn=warn,
+        classify=classify,
     )
+
+
+def stack_read_cause(error: BaseException) -> StackReadCause:
+    """Why a commit's stack read failed, from the exception's type alone, never its message:
+    `StackUnreadable` (and so `NotDeclared`) is `unreadable`, any other `ValueError` is
+    `invalid`, anything else is `other`. Here, not in Process, which does not import Knowledge."""
+    if isinstance(error, StackUnreadable):
+        return "unreadable"
+    if isinstance(error, ValueError):
+        return "invalid"
+    return "other"
 
 
 _GITHUB_URL = re.compile(r"(https://github\.com/|git@github\.com:)[\w.-]+/[\w.-]+?(\.git)?")
@@ -378,6 +462,35 @@ def _origin_of(checkout: Path) -> str | None:
     return url if done.returncode == 0 and _GITHUB_URL.fullmatch(url) else None
 
 
+def stage0_sha8() -> str:
+    """The first 8 hex characters of the commit the stage0 checkout is at, or `unknown` when
+    git cannot say. Never `+dirty` and never the product's: it names the system that is reading."""
+    try:
+        done = subprocess.run(
+            ["git", "rev-parse", "--verify", "HEAD"],
+            cwd=stage0.CHECKOUT,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    sha = done.stdout.strip()
+    return sha[:8] if done.returncode == 0 and re.fullmatch(r"[0-9a-f]{40,64}", sha) else "unknown"
+
+
+def stack_warn() -> Callable[[str], None]:
+    """The `warn` of every `GitStack` this composition builds: the line to stderr, with the
+    short sha of the running stage0 read once, here, so the reader says who ignored the key."""
+    sha = stage0_sha8()
+
+    def warn(line: str) -> None:
+        print(f"{line} (stage0 {sha})", file=sys.stderr)
+
+    return warn
+
+
 def stage0_rotation(
     root: Path, environ: Mapping[str, str], products: InstalledProducts | None = None
 ) -> Stage0Rotation | Unreadable:
@@ -401,10 +514,13 @@ def stage0_rotation(
     cfg = Configuration.from_sources({"product_dir": str(stage0.CHECKOUT)}, environ)
     root = root.resolve()
     store = FilesystemStage0Store(root)
-    stack = GitStack(root / MIRROR)
+    warn = stack_warn()
+    stack = GitStack(root / MIRROR, warn)
     access = write_access(cfg, None, NullStopFlag())
     calls = process_call_log()
-    window = stage0_master_window(root, origin, stage0.CHECKOUT, stack.ci, access, calls)
+    window = stage0_master_window(
+        root, origin, stage0.CHECKOUT, stack.ci, access, calls, warn, stack_read_cause
+    )
     scratch = FilesystemScratch(cfg.scratch_dir, "stage0", stage0.CHECKOUT)
     candidate = ShellStage0Candidate(root, scratch, installed, origin, out=print)
     repo = system_repo(access, calls)
@@ -497,7 +613,13 @@ def system_repo(access: GithubAccess, calls: GhCallLog) -> SystemRepo:
 
 
 def _ports(
-    cfg: Configuration, stop_flag: StopFlag, gh_retry: GhWait | None = None, *, calls: GhCallLog
+    cfg: Configuration,
+    stop_flag: StopFlag,
+    gh_retry: GhWait | None = None,
+    *,
+    calls: GhCallLog,
+    latch: RateLimitLatch | None = None,
+    run: Run = bounded_run,
 ) -> Ports:
     # Append mode, line buffered: up to `max_concurrent_roles` nodes hold their own
     # handle on the same path, and whole lines are what makes that safe to interleave
@@ -509,7 +631,7 @@ def _ports(
     product_key = reaping.product_key(str(cfg.product_dir.resolve()))
     reaper = ShellReaper(product_key, cfg.product_dir / WORKTREES)
     project = cfg.board_owner_and_number
-    stack = GitStack(cfg.product_dir)
+    stack = GitStack(cfg.product_dir, stack_warn())
     load_reader = ShellLoadReader()
     limits = Limits(
         cores=cfg.check_cores,
@@ -534,17 +656,26 @@ def _ports(
     # GH-1083: one access, so one gate, for every tracker and the board of this node.
     access = write_access(cfg, gh_retry, stop_flag)
     tracker = (
-        GhTracker(cfg.product_dir, api_break_line=declared_api_break, access=access, calls=calls)
+        GhTracker(
+            cfg.product_dir,
+            run=run,
+            api_break_line=declared_api_break,
+            latch=latch,
+            access=access,
+            calls=calls,
+        )
         if gh_retry is None
         else GhTracker(
             cfg.product_dir,
+            run=run,
             retry=GhRetry(max_wait_s=_GH_WAIT_CAPS[gh_retry], stop=stop_flag),
             api_break_line=declared_api_break,
+            latch=latch,
             access=access,
             calls=calls,
         )
     )
-    git_workspace = GitWorkspace(cfg.product_dir, cfg.git_identity)
+    git_workspace = _git_workspace(cfg, product_key)
     # `stack.product()` reads the repository's HEAD, so the record's path is built only when the
     # notifier is on; off, nothing is read and `notify_members` ignores the placeholder.
     notify_path = (
@@ -595,7 +726,7 @@ def _ports(
         knowledge=FilesystemKnowledge(cfg.product_dir),
         prompts=FilesystemPrompts(cfg.product_dir),
         flags=FilesystemFlags(cfg.product_dir),
-        inbox=GhInbox(cfg.product_dir, calls=calls),
+        inbox=GhInbox(cfg.product_dir, run=run, latch=latch, calls=calls),
         workspace=git_workspace,
         # The same instance: one adapter answers both, read-only for the second.
         pending_paths=git_workspace,
@@ -616,6 +747,7 @@ def _ports(
         sample_app=ShellSampleApp(load_reader),
         reaper=reaper,
         check_scheduler=FilesystemCheckLedger(cfg.check_ledger_dir, product_key, reaper, limits),
+        gh_calls=calls,
         perf_runner=PerfShellRunner(product_key, reaper, stop_flag, load_reader),
         load_reader=load_reader,
         perf_lock=FilesystemPerfLock(cfg.perf_lock_path, stop_flag),
@@ -628,12 +760,15 @@ def _ports(
         else GhBoard(
             cfg.product_dir,
             *project,
+            # The board's own default runner has a 30 s bound, not `bounded_run`'s 60 s.
+            run=None if run is bounded_run else run,
             retry=GhRetry(
                 max_wait_s=BOARD_WRITE_WAIT_MAX_S,
                 attempts=BOARD_WRITE_ATTEMPTS,
                 backoff_s=BOARD_WRITE_BACKOFF_S,
                 stop=stop_flag,
             ),
+            latch=latch,
             access=access,
             calls=calls,
         ),
@@ -707,7 +842,12 @@ def backfill_listing(product_dir: Path) -> tuple[IssueListing, ReadCache]:
     placeholders and nothing is cached."""
     # `_origin_of` serves the rotation; the backfill reuses it as is.
     key = repo_key(_origin_of(product_dir))
-    listing = GhIssueListing(backfill_gh_read(product_dir), key)
+    listing = GhIssueListing(
+        backfill_gh_read(product_dir),
+        key,
+        # The quota read is the one `read_rate_limit_document`: no policy, no latch, uncounted.
+        lambda: read_rate_limit_document(bounded_run, product_dir, calls=None),
+    )
     if key is None:
         return listing, NoCache()
     return listing, FilesystemReadCache(backfill_cache_root(), key)
@@ -729,6 +869,19 @@ def notify_members(
     )
 
 
+def _git_workspace(cfg: Configuration, product_key: str) -> GitWorkspace:
+    """The one construction of `GitWorkspace`: with the quarantine of this product's
+    partition (the scratch's key), the reader of free space and the floor the heal's refetch
+    must leave free."""
+    return GitWorkspace(
+        cfg.product_dir,
+        cfg.git_identity,
+        quarantine=cfg.quarantine_dir / product_key,
+        free_space=StatvfsFreeSpace(),
+        floor_bytes=cfg.scratch_floor_bytes,
+    )
+
+
 def _file_name(product: str) -> str:
     """A product name as a file name: nothing but letters, digits, `-`, `_` and `.`."""
     return "".join(c if c.isalnum() or c in "-_." else "_" for c in product)
@@ -741,7 +894,7 @@ async def checkpointer(cfg: Configuration, task_id: str) -> AsyncIterator[BaseCh
     connection to the checkpoint store or builds an `AsyncSqliteSaver` (ADR-0003,
     addendum 2026-10-04): a task gets its own file unless it already has rows in the
     legacy shared one, `_route`'s own three cases."""
-    GitWorkspace(cfg.product_dir, cfg.git_identity).exclude_system_files()
+    _git_workspace(cfg, reaping.product_key(str(cfg.product_dir.resolve()))).exclude_system_files()
     path = _route(cfg, task_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     async with AsyncSqliteSaver.from_conn_string(str(path)) as saver:

@@ -4,12 +4,16 @@ through `merge_task` and `gather_merges` on in-memory ports and a fake tracker."
 from __future__ import annotations
 
 import dataclasses
+import subprocess
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from agentic.core.process.application import landing_plan, merge
+from agentic.core.knowledge.adapters.git import GitStack
+from agentic.core.knowledge.domain import stack as stack_domain
+from agentic.core.process.application import landing_plan, merge, poll
 from agentic.core.process.application.ports import CommandResult, Upstream
+from agentic.core.process.application.stack_facts import StackMemo
 from agentic.core.process.domain.ci import CiCheck, CiReport, CiUnreadable, CiVerdict
 from agentic.core.process.domain.presubmit import CiCover
 from tests.core.process.application.test_poll import _cfg
@@ -45,7 +49,7 @@ def _world(*reports, declared=("web",), **document):
         _ports(5, checks=False, **document),
         stack=MemoryStack(checks={"tests": "run tests"}, ci=declared),
     )
-    ports.tracker.ci_reports = list(reports)
+    ports.tracker.ci_answers = list(reports)
     return ports
 
 
@@ -430,6 +434,43 @@ def test_a_stack_the_poller_cannot_read_leaves_that_task_and_never_aborts_the_ro
     assert found == []
     assert lines == ["agentic: poll: auto-merge #5 -> left to the human: stack_unreadable"]
     assert ports.tracker.ci_reads == []
+
+
+def _unreadable_by_the_git_stack(tmp_path, case: str) -> stack_domain.StackUnreadable:
+    """What the git adapter really raises when the base's stack cannot be read."""
+    repo = tmp_path / "product"
+    (repo / ".agentic").mkdir(parents=True)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "init", "-q", "-b", "master"], cwd=repo, check=True)
+    (repo / ".agentic/stack.yaml").write_text("checks: [secret_yaml_text\n")
+    subprocess.run([*git, "add", "-A"], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "x"], cwd=repo, check=True)
+    revision = "HEAD" if case == "broken_yaml" else "0" * 40
+    with pytest.raises(stack_domain.StackUnreadable) as raised:
+        GitStack(repo).ci(revision)
+    return raised.value
+
+
+@pytest.mark.parametrize("case", ["broken_yaml", "missing_commit"])
+def test_a_base_the_stack_cannot_read_is_the_pollers_own_refusal_without_yaml_or_git_text(
+    tmp_path, monkeypatch, case
+):
+    ports = _world(_report(_check()))
+    unreadable = _unreadable_by_the_git_stack(tmp_path, case)
+
+    def ci(revision: str):
+        raise unreadable
+
+    monkeypatch.setattr(ports.stack, "ci", ci)
+    raw = ports.documents.load("GH-5") or {}
+
+    with pytest.raises(poll.StackUnreadable) as raised:
+        poll.assess_merge(ports, "GH-5", raw, 5, frozenset(), MASTER, cfg=None, memo=StackMemo())
+
+    assert not isinstance(raised.value, stack_domain.StackUnreadable)
+    assert raised.value.__cause__ is unreadable
+    text = str(raised.value)
+    assert text and "secret_yaml_text" not in text and "fatal" not in text
 
 
 def test_a_refusal_whose_comment_fails_is_recorded_once_and_still_refuses(tmp_path):

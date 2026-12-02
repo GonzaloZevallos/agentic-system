@@ -4,13 +4,20 @@ does across rounds."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from agentic.core.process.application import notify, poll
-from agentic.core.process.application.ports import IssueState, RunRegistration, SpaceReading
+from agentic.core.process.application.ports import (
+    IssueState,
+    Ports,
+    RunRegistration,
+    SpaceReading,
+)
+from agentic.core.process.application.round_reads import LabelWrites
 from agentic.core.process.application.scratch_sweep import TMP_ROOT
 from agentic.core.process.application.worktree_sweep import SweepCarry
 from agentic.core.process.domain import rules
@@ -326,12 +333,16 @@ def test_the_notifier_round_runs_once_per_live_round_held_or_not_and_never_in_a_
 
     live = Round(on_disk=[])
     lines = live.run(None, notify_carry=carry)
-    assert len(calls) == 1 and calls[0] == (live.ports, carry)
+    # GH-1277: the round's ports carry its `LabelWrites` tracker over the product's own.
+    seen, seen_carry = calls[0]
+    assert len(calls) == 1 and seen_carry is carry
+    assert isinstance(seen, Ports) and seen == replace(live.ports, tracker=seen.tracker)
+    assert isinstance(seen.tracker, LabelWrites) and seen.tracker._inner is live.ports.tracker
     assert lines == ["notify: spied", "agentic: poll: nothing to do this round"]
 
     held = Round(on_disk=[], holds=(rules.PRODUCT_VOLUME,))
     held.run(None, notify_carry=carry)
-    assert len(calls) == 2 and calls[1][0] is held.ports
+    assert len(calls) == 2 and calls[1][0].tracker._inner is held.ports.tracker
 
     Round(on_disk=[]).run(None, dry_run=True, notify_carry=carry)
     Round(on_disk=[]).run(None)  # no carry: the round has nothing to hand it

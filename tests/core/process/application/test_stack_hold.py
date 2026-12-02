@@ -17,6 +17,7 @@ from agentic.core.process.application.ports import (
     IssueComment,
     IssueState,
     LockRecord,
+    NullGhCallLog,
     RunRegistration,
     Upstream,
 )
@@ -124,6 +125,7 @@ class _World:
     lock: _Lock = field(default_factory=_Lock)
     memo: StackMemo = field(default_factory=StackMemo)
     live: list[RunRegistration] = field(default_factory=list)
+    gh_calls: NullGhCallLog = field(default_factory=NullGhCallLog)
 
     @property
     def ports(self) -> Any:

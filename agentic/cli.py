@@ -39,7 +39,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
 
 from . import composition
-from .composition import GhWait, bind_task, default_ports, graph
+from .composition import GhWait, bind_task, default_ports, graph, poll_wiring
 from .core.knowledge.domain import knowledge
 from .core.knowledge.domain import stack as knowledge_stack
 from .core.measurement.adapters.git.eval_roots import GitEvalRoots
@@ -88,9 +88,11 @@ from .core.process.application import poll as pollmod
 from .core.process.application import resume as resuming
 from .core.process.application import stop as stopmod
 from .core.process.application.budget_round import BudgetCarry, budget_round
+from .core.process.application.conflict_record import ConflictCarry
 from .core.process.application.delivered import files_patch, size_patch
 from .core.process.application.dry_run import DryRunRefused, read_only_ports
 from .core.process.application.escalate import NEEDS_HUMAN
+from .core.process.application.footprint_round import FootprintCarry
 from .core.process.application.format_release import FormatReleaseCarry
 from .core.process.application.landing import land
 from .core.process.application.merge import merge_task
@@ -98,6 +100,7 @@ from .core.process.application.notify import NotifyCarry
 from .core.process.application.ports import (
     GhCallLog,
     Heartbeats,
+    IssueComment,
     LabelTimeline,
     Launcher,
     LockHeld,
@@ -173,6 +176,7 @@ from .core.process.domain.task import (
     TrackerFailureRecord,
 )
 from .core.process.domain.terminal_states import TerminalMemo
+from .core.process.domain.thread_memo import ThreadMemo
 from .core.process.domain.tracker_refs import issue_number
 from .shared import stage0 as stage0_paths
 from .shared.configuration import (
@@ -844,11 +848,16 @@ def main() -> None:
             else None
         )
         # The bare call stays the shape of every verb that owns nothing to wait for.
-        ports = (
-            default_ports(cfg)
-            if gh_retry is None
-            else default_ports(cfg, stop_flag, gh_retry=gh_retry)
-        )
+        if args.command == "poll":
+            # GH-1157: one latch for the poller's tracker, inbox and board and its watch; the
+            # watch is not consumed yet.
+            ports, _watch = poll_wiring(cfg, NullStopFlag())
+        else:
+            ports = (
+                default_ports(cfg)
+                if gh_retry is None
+                else default_ports(cfg, stop_flag, gh_retry=gh_retry)
+            )
         if args.command not in (
             "close",
             "eval",
@@ -1840,8 +1849,11 @@ async def _poll(
         beat = _beats(heartbeats, ports, interval_s, hold)
         said: FastForwardMemory = None
         sweep_carry = SweepCarry()  # GH-824: the sweep's memory lives as long as this loop
+        footprint_carry = FootprintCarry()  # GH-1291: the footprint diffs, per process
         notify_carry = NotifyCarry()  # GH-1205: what the notifier said and read, per process
         terminal_memo = TerminalMemo()  # GH-992: determinate blocker closures, per process
+        thread_memo: ThreadMemo[IssueComment] = ThreadMemo()  # GH-1212: ready-task threads
+        conflict_carry = ConflictCarry()  # GH-1229: the merge-tree probes of each pair, per process
         release_carry = FormatReleaseCarry()  # GH-1020: what was said and spent, per process
         rate_limited_until: datetime | None = None  # GH-1214: skip rounds until this instant
         try:
@@ -1883,9 +1895,12 @@ async def _poll(
                             eval_set=_round_eval_set(ports, upstream),
                             system_version=telemetry.fresh_system_version,
                             sweep_carry=sweep_carry,
+                            footprint_carry=footprint_carry,
                             notify_carry=notify_carry,
                             format_release_carry=release_carry,
                             terminal_memo=terminal_memo,
+                            thread_memo=thread_memo,
+                            conflict_carry=conflict_carry,
                         ):
                             print(line, flush=True)
                     except TrackerCallFailed as exc:  # a stalled `gh` ends this round

@@ -122,6 +122,21 @@ corridas vivas de este producto (`registry.live()` fresco) y la tarea de toda ac
 cierres incluidos. Una ronda retenida con carry dice una sola vez por proceso
 `agentic: poll: worktrees: not swept while held`.
 
+La admisión por huella (GH-1291, ADR-0115) corre dentro de la misma ronda, en dos tiempos. Antes
+de `registry.exclusive()`, `poll.run_once` llama a `footprint_round.read_round` (vía
+`poll._read_footprints`): las lecturas de git (`changed_paths`) y de documentos van todas antes
+del candado, solo en una ronda que puede lanzar y solo si algún candidato puede tener huella
+(`poll._footprint_matters`); un fallo deja `admission_off` con la causa `stack_unreadable` y la
+ronda sigue. Dentro del candado, y antes de `rules.poll_plan`, `footprint_round.assemble` arma el
+`Admission` sin ningún llamado a git ni a gh: la clase de cada tarea en vuelo la decide solo
+`footprint_round.holder_of` con los `HolderFacts` que arma `poll._holder_facts`. El
+`footprint_round.FootprintCarry` es un local por proceso de `cli._poll`, pasado en cada ronda como
+`footprint_carry`; `_dry_round` no pasa ninguno y reiniciar el poller lo pierde (la ronda siguiente
+relee los diffs). Las líneas nuevas son tres y cerradas, con palabras de `FootprintCause` o de
+`footprint_overlap`, nunca el texto de una excepción: `launch #N waiting (footprint_overlap #M)`,
+`footprints unknown (<causas>)` y `footprints off (stack_unreadable|admission_refused)`. Con
+`footprint_admission: false` la ronda no lee ni imprime nada y el plan es el de siempre.
+
 ## El clon stage0
 
 El sistema que ejecuta una corrida no es el que la corrida edita (ADR-0017). Por eso

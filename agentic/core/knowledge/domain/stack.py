@@ -147,6 +147,14 @@ never count against a task's size budget, besides the lockfiles and the `docs.pa
 goes through the same refusal as a `docs` path, so a glob that matches every path is refused at
 load. Absent it reads as `()`.
 
+**`hotspots`**, **`footprint_ignore`** and **`footprint_admission`**: optional (GH-1230), read by
+nothing yet. The first two are non-empty lists of path globs, absent reading as `()`: `hotspots`
+groups paths (two task footprints overlap when each has a path matching the same glob) and
+`footprint_ignore` lists the paths that never enter a footprint. Each glob goes through
+`footprint_glob_refusal`, which refuses a glob that matches every path and one the segment matcher
+cannot read, and a glob repeated within its key. `footprint_admission` is a strict boolean, absent
+reading as `True`; `false` turns footprint-aware admission off.
+
 **`merge_inert`**: optional. A non-empty list of path globs the product promises none of its
 checks reads: master's gain since a recorded check pass that touches only those paths cannot
 change the pass, and the merge reuses it (ADR-0045, amendment). Each entry goes through
@@ -246,6 +254,9 @@ KEYS = (
     "not_ready_exit",
     "adr_naming",
     "stacking",
+    "hotspots",
+    "footprint_ignore",
+    "footprint_admission",
     "merge_disjoint",
 )
 # The six risk ids every product has (GH-591). The process side defines its own `BUILTIN_RISKS`
@@ -303,7 +314,13 @@ WORKFLOW_FILE = re.compile(r"^[\w-][\w.-]*\.ya?ml$")
 SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 
-class NotDeclared(ValueError):
+class StackUnreadable(ValueError):
+    """The stack cannot be read at the commit that decides: no such commit, or a file that is
+    not YAML. A `ValueError`, so the CLI and the poller refuse with it. Outside the knowledge
+    context it is always named with its module: `poll.py` has its own `StackUnreadable`."""
+
+
+class NotDeclared(StackUnreadable):
     """The product declares no stack at the commit that decides. A `ValueError`, so the
     CLI refuses with it."""
 
@@ -607,6 +624,94 @@ def stacking(data: object, source: object) -> bool:
     value = declared["stacking"]
     if not isinstance(value, bool):
         raise ValueError(f"{source}: expected `stacking` to be true or false, a boolean")
+    return value
+
+
+def footprint_glob_refusal(glob: str) -> str | None:
+    """Why a footprint glob (`hotspots`, `footprint_ignore`) is refused, as one closed reason,
+    or None (GH-1230): `empty` (blank once stripped), `backslash`, `absolute` (starts with `/`),
+    `parent` (a `..` segment), `unclosed_bracket` (a `[` with no `]` after it in the same
+    segment) and `matches_all` (once split on `/` and the empty segments dropped, every segment
+    is made only of `*`: `*`, `**`, `**/*`, `*/**`, `***`).
+
+    The rule is textual and is defined against the segment matcher `master_gain.matches`, the
+    one the footprint comparison uses later: a glob this accepts is one that matcher can read,
+    and one it refuses would name every path. It is not `_path_refusal`, which refuses
+    `docs/adr/**` and any glob with an empty literal prefix, nor `master_gain.glob_refusal`,
+    which refuses `*.md` and `**/x`: a footprint glob may be both."""
+    text = glob.strip()
+    if not text:
+        return "empty"
+    if "\\" in text:
+        return "backslash"
+    if text.startswith("/"):
+        return "absolute"
+    segments = text.split("/")
+    if ".." in segments:
+        return "parent"
+    if any(_unclosed_bracket(segment) for segment in segments):
+        return "unclosed_bracket"
+    if all(set(segment) <= {"*"} for segment in segments):
+        return "matches_all"
+    return None
+
+
+def _unclosed_bracket(segment: str) -> bool:
+    position = segment.find("[")
+    while position != -1:
+        closing = segment.find("]", position + 1)
+        if closing == -1:
+            return True
+        position = segment.find("[", closing + 1)
+    return False
+
+
+def _footprint_globs(declared: dict[str, Any], source: object, key: str) -> tuple[str, ...]:
+    """The globs under `key`, in file order, stripped and kept as declared. Absent is `()`;
+    present, a non-empty list of non-blank strings (`[]` and `null` are `EMPTY_DECLARATION`),
+    each through `footprint_glob_refusal`, none repeated exactly."""
+    if key not in declared:
+        return ()
+    found = _declared_nonempty(declared, source, key)
+    if not isinstance(found, list) or not all(
+        isinstance(glob, str) and glob.strip() for glob in found
+    ):
+        raise ValueError(f"{source}: expected `{key}` to be a list of non-blank glob strings")
+    globs = tuple(glob.strip() for glob in found)
+    for position, glob in enumerate(globs):
+        if glob in globs[:position]:
+            raise ValueError(f"{source}: {glob!r} under `{key}` is declared twice")
+        if reason := footprint_glob_refusal(glob):
+            raise ValueError(f"{source}: {glob!r} under `{key}` is refused: {reason}")
+    return globs
+
+
+def hotspots(data: object, source: object) -> tuple[str, ...]:
+    """The globs that group paths for the footprint comparison: two task footprints overlap
+    when each has some path matching the same hotspot glob (GH-1230). Absent is `()`. Nothing
+    reads it yet. Overlapping hotspots are allowed, and two spellings that normalise to the same
+    glob both load: comparing globs is the later part's business, never textual."""
+    return _footprint_globs(_declared(data, source), source, "hotspots")
+
+
+def footprint_ignore(data: object, source: object) -> tuple[str, ...]:
+    """The globs of the paths that never enter a task's footprint, the append-only files such as
+    glossaries and ADRs (GH-1230). Absent is `()`. Nothing reads it yet. The same rules as
+    `hotspots`: overlap is allowed, comparing globs is the later part's business."""
+    return _footprint_globs(_declared(data, source), source, "footprint_ignore")
+
+
+def footprint_admission(data: object, source: object) -> bool:
+    """The kill switch of footprint-aware admission (GH-1230). Absent is `True`; present, it
+    must be a real bool -- `isinstance`, so `null`, `1` and `"true"` are refused and not
+    coerced, as `stacking` does. The `True` default holds only while nothing reads the key:
+    the part that adds the first reader decides it again."""
+    declared = _declared(data, source)
+    if "footprint_admission" not in declared:
+        return True
+    value = declared["footprint_admission"]
+    if not isinstance(value, bool):
+        raise ValueError(f"{source}: expected `footprint_admission` to be true or false, a boolean")
     return value
 
 
@@ -1394,6 +1499,17 @@ def _declared(data: object, source: object) -> dict[str, Any]:
     return declared
 
 
+def split_declared(data: object, source: object) -> tuple[dict[str, Any], tuple[str, ...]]:
+    """The declaration split into the keys this system knows and the names of those it does not,
+    sorted. The one place that drops a top-level key, and only the git adapter calls it: a newer
+    system's key must not stop an older one from reading the rest, while `_declared` stays
+    strict. Keys inside a section are not touched. The same non-empty mapping as `_mapping`."""
+    declared = _mapping(data, source)
+    known = {key: value for key, value in declared.items() if key in KEYS}
+    unknown = tuple(sorted(str(key) for key in declared if key not in KEYS))
+    return known, unknown
+
+
 def _declared_nonempty(declared: dict[str, Any], source: object, key: str) -> object:
     """`declared[key]`, refusing a value that is there but empty (`None`, `{}`, `[]`)."""
     value = declared[key]
@@ -1444,7 +1560,13 @@ class DeclaredRiskArea:
 
 @dataclass(frozen=True)
 class Computed:
-    """A key whose absence is a value the reader computes itself (`{}`, `()`, `False`)."""
+    """A key whose absence is a value the reader computes itself (`{}`, `()`, `False`).
+
+    `absent_as` is the one case the generated reference cannot derive from the reader's type: a
+    bool that reads `True` when absent (`footprint_admission`) says so here, as the text the
+    reference prints, and a bool without it reads as `false`."""
+
+    absent_as: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1692,6 +1814,30 @@ KEY_REFERENCE: tuple[KeyReference, ...] = (
         Computed(),
         "boolean: true lets a part start on its Ready same-split parent's branch, once the "
         "launch judgement reads it; absent means false, the launch of today",
+    ),
+    KeyReference(
+        "hotspots",
+        hotspots,
+        (),
+        Computed(),
+        "list of path globs that group paths: two task footprints overlap when each has a path "
+        "matching the same glob; nothing reads it yet",
+    ),
+    KeyReference(
+        "footprint_ignore",
+        footprint_ignore,
+        (),
+        Computed(),
+        "list of path globs whose paths never enter a task footprint, such as append-only "
+        "glossaries and ADRs; nothing reads it yet",
+    ),
+    KeyReference(
+        "footprint_admission",
+        footprint_admission,
+        (),
+        Computed(absent_as="`true`"),
+        "boolean: false is the switch that turns footprint-aware admission off; absent means "
+        "true; nothing reads it yet",
     ),
     KeyReference(
         "merge_disjoint",

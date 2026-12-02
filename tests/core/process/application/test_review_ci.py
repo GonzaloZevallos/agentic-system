@@ -82,7 +82,7 @@ def setup(
 ):
     tracker = MemoryTracker()
     if head is not None:
-        tracker.ci_reports[PR] = head
+        tracker.ci_answers[PR] = head
     if master is not None:
         tracker.branch_reports["master"] = master
     runner = ScriptedRunner(tech_lead_review=[reviewed("approved")])

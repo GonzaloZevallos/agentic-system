@@ -10,8 +10,15 @@ from typing import get_args
 import pytest
 
 from agentic.core.process.application import board_sync, poll, stack_hold
-from agentic.core.process.application.ports import IssueRow, IssueState, TrackerCallFailed
+from agentic.core.process.application.ports import (
+    IssueRow,
+    IssueState,
+    TrackerCallFailed,
+    Upstream,
+)
 from agentic.core.process.domain import board as domain
+from agentic.core.process.domain import merge_conflict
+from agentic.core.process.domain.task import PullRequest
 from agentic.shared.configuration import Configuration
 from tests.fakes import (
     FakeBoard,
@@ -163,3 +170,76 @@ def test_a_round_with_no_held_child_gives_the_mirror_no_pauses(tmp_path, monkeyp
     monkeypatch.setattr(board_sync, "mirror", spy)
     _round(tmp_path, _queued(FakeBoard(open=_rows()), FakeBoardSent()))
     assert seen == [{}]
+
+
+HEAD = "a" * 40
+OLD_MASTER = "b" * 40
+MASTER = "c" * 40
+PR_URL = "https://github.com/o/r/pull/7"
+
+
+def _delivered(*, record=None, mergeable=None, master=MASTER, upstream_sha=MASTER):
+    """A delivered task (#7) whose pull request head is `HEAD`, with the conflict row written
+    straight into its document, and the board that mirrors it."""
+    board = FakeBoard(open=[IssueRow(7, "open", AGENTIC, None)])
+    ports = memory_ports(board=board, board_sent=FakeBoardSent())
+    ports.workspace.upstream_answer = Upstream("origin/master", upstream_sha, None)
+    ports.tracker.prs[PR_URL] = PullRequest(
+        state="OPEN",
+        created_at="2026-10-05T00:00:00Z",
+        merged_at=None,
+        commits=(),
+        head_oid=HEAD,
+        mergeable=mergeable,
+        base_oid=master,
+    )
+    document = {
+        "id": "GH-7",
+        "status": "ready_for_review",
+        "pull_request": PR_URL,
+        "subtasks": {"only": {"id": "only", "status": "approved", "reviewed_head": HEAD}},
+    }
+    if record is not None:
+        document["merge_conflict"] = record
+    ports.documents.save(document)
+    return ports, board
+
+
+@pytest.fixture
+def quiet(monkeypatch):
+    """The round may launch a landing child for the task; the card under test is the one the
+    facts alone give, so no launch makes it `corriendo`."""
+    monkeypatch.setattr(poll, "_live_issues", lambda *args, **kwargs: frozenset())
+
+
+def _motivo(board: FakeBoard) -> str:
+    return str(next(w.value for w in board.written if w.field == "motivo" and w.issue == 7))
+
+
+def test_a_record_for_the_pr_head_and_current_master_gives_the_conflict_motivo(tmp_path, quiet):
+    ports, board = _delivered(record=merge_conflict.record(HEAD, MASTER, "2026-10-27T00:00:00Z"))
+    _round(tmp_path, ports)
+    assert _motivo(board) == domain.CONFLICT_MOTIVO
+    assert {w.value for w in board.written if w.field == "etapa"} == {EN_CURSO}
+
+
+def test_a_record_for_an_older_master_keeps_the_pr_motivo(tmp_path, quiet):
+    ports, board = _delivered(
+        record=merge_conflict.record(HEAD, OLD_MASTER, "2026-10-27T00:00:00Z")
+    )
+    _round(tmp_path, ports)
+    assert _motivo(board) == domain.IN_PR
+
+
+def test_github_mergeable_alone_never_gives_the_conflict_motivo(tmp_path, quiet):
+    ports, board = _delivered(mergeable="CONFLICTING")
+    _round(tmp_path, ports)
+    assert _motivo(board) == domain.IN_PR
+
+
+def test_a_round_that_cannot_read_the_upstream_keeps_the_pr_motivo(tmp_path, quiet):
+    ports, board = _delivered(
+        record=merge_conflict.record(HEAD, MASTER, "2026-10-27T00:00:00Z"), upstream_sha=None
+    )
+    _round(tmp_path, ports)
+    assert _motivo(board) == domain.IN_PR

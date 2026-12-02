@@ -24,6 +24,7 @@ from . import (
     drawing,
     escalation_prompts,
     exempt_queue,
+    footprint,
     format_retakes,
     hold,
     instant,
@@ -37,6 +38,7 @@ from . import (
     task_path,
     tracker_items,
 )
+from .conflict_lane import is_conflict_lane
 from .copy import copy_location_parts
 from .denials import denial_for
 from .docs import Docs, conflict_line
@@ -2867,6 +2869,26 @@ def final_validation_due(state: TaskState) -> bool:
     return pm_final_approved_version(state) == 0
 
 
+@dataclass(frozen=True)
+class CarryRemit:
+    """The directories a head carried on a `carried` review scope must not touch for the
+    verifiers to be skipped (GH-1229): prefixes ending in `/`; empty means every carry stands."""
+
+    prefixes: tuple[str, ...] = ()
+
+
+def carry_remit(state: TaskState) -> CarryRemit:
+    """The remit of the verifiers that can carry over a carried head, composed from the same
+    predicates as `final_validation_due` and `copy_review_due`: empty on the light path;
+    `CAPABILITY_DIR` when `design_applies` (PM final validation). Tech Writer adds no prefix:
+    what is generated under `docs.paths` is never Tech Writer's (glossary Documentación
+    técnica) and a carried head holds only clean merges and regenerations under `docs.paths`.
+    `full_checks` and `qa_performance` never carry, so they have no remit."""
+    if task_path.path_of(state) == "light":
+        return CarryRemit()
+    return CarryRemit((CAPABILITY_DIR,) if design_applies(state) else ())
+
+
 def copy_review_due(state: TaskState) -> bool:
     """Whether Tech Writer's review of the texts still has to run before `deliver`: the task
     has texts (`copy_applies`), every subtask is approved, and no `Tech Writer: review` run is
@@ -3909,20 +3931,50 @@ def restored(state: Mapping[str, object]) -> bool:
     return _restoration_cut(state) is not None
 
 
+def _landing_after_cut(state: Mapping[str, object]) -> list[object]:
+    """The raw `landing` entries after the last restoration's `landing_cut`, the whole list when
+    the task was never restored; a missing or malformed `landing` is empty. The one place that
+    applies the cut, to the raw list: the cut is a position in it, so it is applied before a
+    stray non-mapping row or a lane entry is dropped."""
+    raw = state.get("landing")
+    entries: list[object] = raw if isinstance(raw, list) else []
+    cut = _restoration_cut(state)
+    return entries[max(cut, 0) :] if cut is not None else entries
+
+
 def live_landing(state: Mapping[str, object]) -> list[Mapping[str, object]]:
     """The `landing` entries of the run now living (GH-406): those after the last
-    restoration's `landing_cut`, the whole list when the task was never restored. The one
-    function that applies the cut -- every reader that decides a terminal, idempotency or
-    in-flight fact from `landing` takes its entries here; only the budget counters
-    (`important_pass_spent`, `passes`, `renumbers`) and the writers, which rewrite by index,
-    read the whole list. The cut is a position in the raw list, so it is applied before a
-    stray non-mapping row is dropped; a cut past the end leaves nothing and a negative one
-    nothing hidden. A missing or malformed `landing` reads as empty."""
-    raw = state.get("landing")
-    entries = raw if isinstance(raw, list) else []
-    cut = _restoration_cut(state)
-    kept = entries[max(cut, 0) :] if cut is not None else entries
-    return [entry for entry in kept if isinstance(entry, Mapping)]
+    restoration's `landing_cut`, the whole list when the task was never restored, without the
+    conflict lane's entries (GH-1304: `live_lane_landing` is the only view that returns them).
+    The one function that applies the cut (`_landing_after_cut`) -- every reader that decides a
+    terminal, idempotency or in-flight fact from `landing` takes its entries here; only the
+    budget counters (`important_pass_spent`, `passes`, `renumbers`) and the writers, which
+    rewrite by index, read the whole list. The cut is a position in the raw list, so it is
+    applied before a stray non-mapping row or a lane entry is dropped, and no reader derives a
+    live list from a list already stripped of lane entries; a cut past the end leaves nothing
+    and a negative one nothing hidden. A missing or malformed `landing` reads as empty."""
+    return [
+        entry
+        for entry in _landing_after_cut(state)
+        if isinstance(entry, Mapping) and not is_conflict_lane(entry)
+    ]
+
+
+def live_lane_landing(state: Mapping[str, object]) -> list[Mapping[str, object]]:
+    """The conflict lane's `landing` entries of the run now living (GH-1304): the same cut as
+    `live_landing`, then only the lane entries. The only view that returns them."""
+    return [
+        entry
+        for entry in _landing_after_cut(state)
+        if isinstance(entry, Mapping) and is_conflict_lane(entry)
+    ]
+
+
+def conflict_lane_live(state: Mapping[str, object]) -> bool:
+    """A conflict lane session is in flight (GH-1304): the last live lane entry exists and is
+    not closed (`entry_closed`)."""
+    lane = live_lane_landing(state)
+    return bool(lane) and not entry_closed(lane[-1])
 
 
 def landing_open(state: TaskState) -> bool:
@@ -4948,8 +5000,8 @@ def blocker_resolved(state_reason: str | None, merged_into_checkout: bool) -> bo
 # for an issue with no native dependency at all -- the same shape as one that
 # genuinely has none, so the two are not told apart; both fall back to the body,
 # exactly like a native field GitHub never exposed (`None`). `blocker_numbers` is the
-# one place this product branches on `blocked_by` being `None` or `()`: no other site
-# does, `poll._blocker_numbers` included.
+# one place this product branches on `blocked_by` being `None` or `()` (through
+# `blocker_numbers_from`): no other site does, `poll._blocker_numbers` included.
 
 _BLOCKED_BY_LINE = re.compile(r"^Blocked by:\s*(#\d+(?:\s*,\s*#\d+)*)\s*$", re.IGNORECASE)
 _FENCE_OPENER = re.compile(r"^(`{3,}|~{3,})")
@@ -5075,9 +5127,18 @@ def blocker_numbers(native: tuple[int, ...] | None, body: Callable[[], str]) -> 
     extra `gh` call `poll._blocker_numbers` would otherwise always make -- and the
     read itself stays the caller's own I/O, never this function's (this module has
     none, by design)."""
+    return blocker_numbers_from(native, lambda: blockers_from_body(body()))
+
+
+def blocker_numbers_from(
+    native: tuple[int, ...] | None, body: Callable[[], tuple[int, ...]]
+) -> tuple[int, ...]:
+    """`blocker_numbers` over blockers the caller already parsed (GH-1320): `native` wins
+    whenever it is non-empty and `body` is never called; otherwise `body()` is the answer.
+    The one place that tests `native` for emptiness to choose between the two."""
     if native:
         return native
-    return blockers_from_body(body())
+    return body()
 
 
 @dataclass(frozen=True)
@@ -5659,6 +5720,7 @@ DeferredReason = Literal[
     "space_held",
     "schedule",
     "held",
+    "footprint_overlap",
 ]
 
 # The only pairs a `Deferred` may hold (GH-839): `land` and `merge` never carry `held`, a
@@ -5669,7 +5731,15 @@ DEFERRED_REASONS: Mapping[DeferredKind, frozenset[DeferredReason]] = MappingProx
         "land": frozenset({"no_slot", "land_queued", "exempt_busy", "pause_waiting"}),
         "orphan": frozenset({"no_slot", "held"}),
         "launch": frozenset(
-            {"held", "space_held", "schedule", "resume_waiting", "pacing", "no_slot"}
+            {
+                "held",
+                "space_held",
+                "schedule",
+                "resume_waiting",
+                "pacing",
+                "no_slot",
+                "footprint_overlap",
+            }
         ),
         "resume": frozenset({"held"}),
         "retake": frozenset({"held"}),
@@ -5694,18 +5764,32 @@ class Deferred:
     A `launch` (GH-836) is an unblocked candidate the plan did not start, with exactly one of
     `space_held` (the round is held by the free-space floor), `schedule` (its own attempt
     calendar has not come), `resume_waiting` (a resume of the product still waits out its
-    calendar), `pacing` (the spend pace does not admit it) or `no_slot`, in that precedence,
-    with `held` (GH-839, its issue carries the hold label) before them all. A `resume` or a
-    `retake` is deferred only as `held`; an `orphan` as `no_slot` or `held`. `DEFERRED_REASONS`
-    lists the legal pairs and a pair outside it raises."""
+    calendar), `no_slot`, `footprint_overlap` (its footprint overlaps a task in flight, see
+    `footprint`) or `pacing` (the spend pace does not admit it). The precedence is held >
+    space_held > schedule > resume_waiting > no_slot > footprint_overlap > pacing. A `resume`
+    or a `retake` is deferred only as `held`; an `orphan` as `no_slot` or `held`.
+    `DEFERRED_REASONS` lists the legal pairs and a pair outside it raises.
+
+    `blocker` is the issue in flight that holds a `footprint_overlap` launch back, and only
+    then: a positive `int` (never a `bool`) other than `issue`. Every other reason carries
+    `None`."""
 
     kind: DeferredKind
     issue: int
     reason: DeferredReason
+    blocker: int | None = None
 
     def __post_init__(self) -> None:
         if self.reason not in DEFERRED_REASONS[self.kind]:
             raise ValueError(f"no deferral of kind {self.kind!r} has the reason {self.reason!r}")
+        if self.reason == "footprint_overlap":
+            if type(self.blocker) is not int or self.blocker <= 0 or self.blocker == self.issue:
+                raise ValueError(
+                    f"a footprint_overlap deferral needs a positive blocker other than "
+                    f"#{self.issue}, got {self.blocker!r}"
+                )
+        elif self.blocker is not None:
+            raise ValueError(f"the reason {self.reason!r} carries no blocker")
 
 
 def holds_launches(deferred: Deferred) -> bool:
@@ -5727,6 +5811,8 @@ def holds_launches(deferred: Deferred) -> bool:
         case "backoff":
             return False
         case "pacing" | "resume_waiting" | "space_held" | "schedule" | "held":
+            return False
+        case "footprint_overlap":
             return False
         case _:
             assert_never(deferred.reason)
@@ -5830,6 +5916,70 @@ def sweeps_when_held(held: tuple[str, ...]) -> bool:
     return PRODUCT_VOLUME in held
 
 
+def _pace_admits(pace: SpendPace | None, *, started: int, launched: int, received: int) -> bool:
+    """Whether the spend pace lets one more launch go out, `launched` already decided this round."""
+    return pace is None or paced_launch_fits(
+        spent_usd=pace.spent_usd,
+        covered_s=pace.covered_s,
+        live_runs=pace.live_runs + started + launched,
+        ceiling=pace.live_runs + received,
+        pace_usd_per_h=pace.pace_usd_per_h,
+    )
+
+
+def _launches_with_footprints(
+    due: Sequence[LaunchCandidate],
+    actions: list[PollAction],
+    live: footprint.Admission,
+    *,
+    slots_left: int,
+    started: int,
+    received_slots: int,
+    pace: SpendPace | None,
+) -> list[Deferred]:
+    """The launch loop of `poll_plan` when it was given an Admission: appends the launches to
+    `actions` and returns the deferrals of `due`, in order. See `poll_plan` for the rules."""
+    out: list[Deferred] = []
+    launched = 0
+    pace_closed = False
+    for position, c in enumerate(due):
+        if slots_left == 0:
+            out.extend(Deferred("launch", rest.issue, "no_slot") for rest in due[position:])
+            break
+        blocking = footprint.blocker(live, c.issue)
+        if blocking is not None:
+            out.append(Deferred("launch", c.issue, "footprint_overlap", blocker=blocking))
+            continue
+        if pace_closed or not _pace_admits(
+            pace, started=started, launched=launched, received=received_slots
+        ):
+            pace_closed = True
+            out.append(Deferred("launch", c.issue, "pacing"))
+            continue
+        actions.append(PollAction("launch", c.issue, arm=c.arm))
+        live = footprint.admitted(live, c.issue)
+        slots_left -= 1
+        launched += 1
+    if launched or slots_left == 0 or not out:
+        return out
+    if any(d.reason != "footprint_overlap" for d in out):
+        return out
+    # Fallback: nothing launched, a slot is free and every candidate waits on an overlap. Only
+    # the lowest-numbered one is tried (not `launch_key` order), and only if what holds it is
+    # a human; no other candidate is searched.
+    lowest = min(range(len(out)), key=lambda i: out[i].issue)
+    chosen = next(c for c in due if c.issue == out[lowest].issue)
+    holders = footprint.blockers(live, chosen.issue)
+    if not all(b.holder == "human" for b in holders):
+        return out
+    if not _pace_admits(pace, started=started, launched=0, received=received_slots):
+        out[lowest] = Deferred("launch", chosen.issue, "pacing")
+        return out
+    del out[lowest]
+    actions.append(PollAction("launch", chosen.issue, arm=chosen.arm))
+    return out
+
+
 def poll_plan(
     *,
     closes: Sequence[int],
@@ -5856,6 +6006,7 @@ def poll_plan(
     dependents: Mapping[int, int] = {},
     held_issues: frozenset[int] = frozenset(),
     holds_unread: bool = False,
+    footprints: footprint.Admission | None = None,
 ) -> PollPlan:
     """This round's actions, in the order the Tech Lead plan fixes: every close first
     (merging freed the slot it used, if any, so closing never spends one); then what
@@ -5920,17 +6071,19 @@ def poll_plan(
     every `land_model` land is `Deferred(pause_waiting)` instead; pacing never gates a land.
     A `land_checks` land counts as the merge does not.
 
-    The children that do not count (`merge`, `land_checks`) are bounded together instead:
-    `live_exempt` is how many are live on the machine right now, and at most one is live
-    and at most one starts per round -- the one that has waited longest since its last attempt
-    (GH-500, `exempt_queue.ordered`; `exempt_attempts` holds the instants per `(issue, kind)`),
-    and with no record at all the lowest merge if there is one, otherwise the lowest
-    `land_checks` land. A merge that just refused has the latest attempt, so it goes to the
-    back. `backed_off_merges` are merges whose refusal still holds on their head and master:
-    each is `Deferred(backoff)` and never starts. `exempt_yield` is true while another
-    product's published wait outranks this product's (`exempt_queue.behind`): no exempt child
-    starts and every candidate is `exempt_busy`. They come last in `actions`, after every action
-    that takes a slot, so the wait for a child to register never delays a role action.
+    The children that do not count (`merge`, `land_checks`) are bounded per product instead
+    (GH-1226): `live_exempt` is how many of this product's are live right now, and at most
+    one is live and at most one starts per round -- the one that has waited longest since its
+    last attempt (GH-500, `exempt_queue.ordered`; `exempt_attempts` holds the instants per
+    `(issue, kind)`), and with no record at all the lowest merge if there is one, otherwise
+    the lowest `land_checks` land. A merge that just refused has the latest attempt, so it goes
+    to the back. `backed_off_merges` are merges whose refusal still holds on their head and master:
+    each is `Deferred(backoff)` and never starts. `exempt_yield` is true while the machine
+    cap (`exempt_queue.EXEMPT_SLOTS_MAX`) leaves no slot for this product, because it is full or
+    because other products' published waits that outrank this product's fill what is free
+    (`exempt_queue.behind`): no exempt child starts and every candidate is `exempt_busy`. They
+    come last in `actions`, after every action that takes a slot, so the wait for a child to
+    register never delays a role action.
 
     Everything held back is in `PollPlan.deferred`: a `land_model` land with no slot is
     `no_slot`, one held by an account-limit pause is `pause_waiting`; every merge or
@@ -5945,8 +6098,37 @@ def poll_plan(
     resumes are never gated, and a waiting pause still blocks every launch.
 
     Every unblocked launch candidate that does not start is `Deferred("launch", issue, reason)`
-    with one reason, by precedence: `space_held`, `schedule`, `resume_waiting`, then `pacing` or
-    `no_slot`. A blocked candidate is neither launched nor deferred here.
+    with one reason, by precedence: `space_held`, `schedule`, `resume_waiting`, `no_slot`,
+    `footprint_overlap`, then `pacing`. A blocked candidate is neither launched nor deferred here.
+
+    `footprints` (`footprint.Admission`; `None` is the behaviour above, no footprint function
+    is called and the first candidate the pace rejects ends the launches) adds the
+    `footprint_overlap` deferral. The Admission holds the tasks in flight; the retakes and
+    resumes this plan starts join it as live (`footprint.admitted`, taken from the actions
+    already appended, so a due resume that found no slot, or an unslotted orphan, blocks
+    nobody). A model land is not added: the Admission already holds it as landing. While a
+    resume still waits, every due candidate is `resume_waiting` and no footprint function is
+    called. Per due candidate, in the Orden de lanzamiento: (1) no slot left is `no_slot` for it
+    and every later one; (2) else `footprint.blocker` not `None` is `footprint_overlap` with that
+    blocker, spending no slot, pace or calendar attempt; (3) else the pace check. Once the pace
+    rejects, every later non-overlapping candidate is `pacing` (a closed state, the pace is not
+    asked again) and a later overlapping one is still `footprint_overlap`. A launched candidate
+    joins the live set. With five due candidates and a slot for each:
+
+    | # | situation | result |
+    |---|---|---|
+    | 10 | no overlap | launch |
+    | 11 | overlap | `footprint_overlap` |
+    | 12 | the pace rejects | `pacing` |
+    | 13 | overlap | `footprint_overlap` |
+    | 14 | no overlap | `pacing` |
+
+    Fallback: when nothing launched, a slot remains and every unlaunched due candidate is
+    `footprint_overlap`, only the lowest-numbered one (deliberately not `launch_key` order) is
+    tried again: it launches iff every one of its `footprint.blockers` is a `human` holder and
+    it passes the pace check, a pace rejection makes it `pacing` in place of its deferral, and
+    no other candidate is ever searched. Known risk: a candidate with an unknown (`None`)
+    footprint is admitted and blocks nobody, so two launches of one round can overlap.
 
     `orphan_retakes` (GH-403, `orphaned_run`) are the issues whose run left no lock: they are
     retakes in every respect (the same cap, the same closeness order, the same holds), with
@@ -6082,6 +6264,22 @@ def poll_plan(
     deferred.extend(Deferred("launch", c.issue, "schedule") for c in unblocked if c not in due)
     if some_resume_still_waiting:
         deferred.extend(Deferred("launch", c.issue, "resume_waiting") for c in due)
+    elif footprints is not None:
+        live = footprints
+        for action in actions:
+            if action.kind in ("retake", "resume"):
+                live = footprint.admitted(live, action.issue)
+        deferred.extend(
+            _launches_with_footprints(
+                due,
+                actions,
+                live,
+                slots_left=slots_left,
+                started=started,
+                received_slots=received_slots,
+                pace=pace,
+            )
+        )
     else:
         launched = 0
         for position, c in enumerate(due):

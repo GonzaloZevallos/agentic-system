@@ -4,7 +4,8 @@ Esta página muestra los módulos del grupo `lifecycle` de `application` y los i
 - Hermanas:
   - [application: build (parte 1)](packages-process-application-build-1.md)
   - [application: build (parte 2)](packages-process-application-build-2.md)
-  - [application: checks](packages-process-application-checks.md)
+  - [application: checks (parte 1)](packages-process-application-checks-1.md)
+  - [application: checks (parte 2)](packages-process-application-checks-2.md)
   - [application: definition (parte 1)](packages-process-application-definition-1.md)
   - [application: definition (parte 2)](packages-process-application-definition-2.md)
   - [application: landing (parte 1)](packages-process-application-landing-1.md)
@@ -35,12 +36,11 @@ graph TD
     m_application__poll["application.poll"]
     m_application__promotion["application.promotion"]
     m_application__registration["application.registration"]
-    m_application__relabel["application.relabel"]
     m_application__archive --> g_application__support
     m_application__archive --> g_pkg__domain
     m_application__budget_round --> g_application__support
     m_application__budget_round --> g_pkg__domain
-    m_application__carve_out --> g_application__lifecycle__2
+    m_application__carve_out --> g_application__reflection
     m_application__carve_out --> g_application__support
     m_application__carve_out --> g_pkg__domain
     m_application__dry_run --> g_application__support
@@ -52,6 +52,7 @@ graph TD
     m_application__plan_carve_out --> m_application__carve_out
     m_application__poll --> g_application__build
     m_application__poll --> g_application__checks
+    m_application__poll --> g_application__definition
     m_application__poll --> g_application__landing
     m_application__poll --> g_application__lifecycle__2
     m_application__poll --> g_application__reflection
@@ -63,7 +64,4 @@ graph TD
     m_application__promotion --> g_pkg__domain
     m_application__registration --> g_application__support
     m_application__registration --> g_pkg__domain
-    m_application__relabel --> g_application__definition
-    m_application__relabel --> g_application__support
-    m_application__relabel --> g_pkg__domain
 ```
