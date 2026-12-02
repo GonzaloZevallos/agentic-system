@@ -3935,7 +3935,8 @@ def _landing_after_cut(state: Mapping[str, object]) -> list[object]:
     """The raw `landing` entries after the last restoration's `landing_cut`, the whole list when
     the task was never restored; a missing or malformed `landing` is empty. The one place that
     applies the cut, to the raw list: the cut is a position in it, so it is applied before a
-    stray non-mapping row or a lane entry is dropped."""
+    stray non-mapping row or a lane entry is dropped. Only `lane_last` and `lane_open` read it
+    directly: they compare across both kinds of entry."""
     raw = state.get("landing")
     entries: list[object] = raw if isinstance(raw, list) else []
     cut = _restoration_cut(state)
@@ -3952,7 +3953,8 @@ def live_landing(state: Mapping[str, object]) -> list[Mapping[str, object]]:
     rewrite by index, read the whole list. The cut is a position in the raw list, so it is
     applied before a stray non-mapping row or a lane entry is dropped, and no reader derives a
     live list from a list already stripped of lane entries; a cut past the end leaves nothing
-    and a negative one nothing hidden. A missing or malformed `landing` reads as empty."""
+    and a negative one nothing hidden. A missing or malformed `landing` reads as empty. Only
+    `lane_last` and `lane_open` compare across both kinds of entry (ADR-0117)."""
     return [
         entry
         for entry in _landing_after_cut(state)
@@ -3977,6 +3979,33 @@ def conflict_lane_live(state: Mapping[str, object]) -> bool:
     return bool(lane) and not entry_closed(lane[-1])
 
 
+def lane_last(state: TaskState) -> bool:
+    """Whether the last live `landing` entry, lane entries included, is a lane entry (GH-1303),
+    whatever its `resolved_at` or `closed_at`: the lane moved last. Reads through
+    `_landing_after_cut` only, so a restoration cut hides what it hides for every reader; a stray
+    non-mapping row is skipped as in `live_landing`. Never derived from `live_lane_landing`: that
+    stays true for ever once a lane entry exists."""
+    entries = [e for e in _landing_after_cut(state) if isinstance(e, Mapping)]
+    return bool(entries) and is_conflict_lane(entries[-1])
+
+
+def _unit_reopened(state: TaskState) -> bool:
+    """Whether some subtask is `returned`, `pending` or `delivered` awaiting its review: the unit
+    half of `landing_open` and `lane_open`."""
+    return any(
+        unit.get("status") in ("returned", "pending", "delivered")
+        for unit in state.get("subtasks", {}).values()
+    )
+
+
+def lane_open(state: TaskState) -> bool:
+    """The lane twin of `landing_open` (GH-1303): the last live entry is a lane entry
+    (`lane_last`) and either its session is in flight (`conflict_lane_live`) or some unit is
+    reopened (`_unit_reopened`), a resolved entry included. Part 2's poller will feed
+    `landing_order.Member.lane_open` from it; nothing feeds it yet."""
+    return lane_last(state) and (conflict_lane_live(state) or _unit_reopened(state))
+
+
 def landing_open(state: TaskState) -> bool:
     """A landing pass is in flight (GH-239): the last `landing` entry is not resolved and
     some subtask is reopened for it -- `returned`, `pending` or `delivered` awaiting its
@@ -3988,10 +4017,7 @@ def landing_open(state: TaskState) -> bool:
         return False
     if before_pr(entries[-1]):
         return False
-    return any(
-        unit.get("status") in ("returned", "pending", "delivered")
-        for unit in state.get("subtasks", {}).values()
-    )
+    return _unit_reopened(state)
 
 
 STAGE_REOPENING_STEPS: frozenset[str] = frozenset(
@@ -5505,6 +5531,9 @@ class PollAction:
     # The experiment arm a `launch` was assigned (GH-470); `None` for every other kind and for a
     # launch with no experiment.
     arm: str | None = None
+    # A `land` that is a conflict lane's turn (GH-1303), not the head's: the caller passes it to
+    # the land verb as `--turn conflict_lane`. `False` for every other action.
+    lane: bool = False
 
 
 @dataclass(frozen=True)
@@ -5873,6 +5902,9 @@ class PollPlan:
 
     actions: list[PollAction]
     deferred: list[Deferred]
+    # A report of the conflict lanes among `actions` (GH-1303), already subtracted from the slots
+    # inside `poll_plan`: no caller may subtract it again.
+    conflict_lane_slots: int = 0
 
 
 def account_paused(resumes: Sequence[ResumeCandidate], now: datetime) -> bool:
@@ -5925,6 +5957,32 @@ def _pace_admits(pace: SpendPace | None, *, started: int, launched: int, receive
         ceiling=pace.live_runs + received,
         pace_usd_per_h=pace.pace_usd_per_h,
     )
+
+
+def conflict_lane_actions(
+    lanes: Sequence[int],
+    slots_left: int,
+    started: int,
+    received_slots: int,
+    others_landing: bool,
+    paused: bool,
+    pace: SpendPace | None,
+) -> list[PollAction]:
+    """The `land` actions of the conflict lanes (GH-1303), `lanes` in the order given. None while
+    `others_landing` or `paused` holds or no slot is left. Otherwise one `PollAction("land", n,
+    lane=True)` per lane while a slot remains and the spend pace admits it, `started` (retakes and
+    resumes) and the lanes already emitted counting as live runs; the first refusal ends them. A
+    lane that finds no room is dropped, never a `Deferred`."""
+    if others_landing or paused or slots_left <= 0:
+        return []
+    out: list[PollAction] = []
+    for issue in lanes:
+        if len(out) >= slots_left:
+            break
+        if not _pace_admits(pace, started=started, launched=len(out), received=received_slots):
+            break
+        out.append(PollAction("land", issue, lane=True))
+    return out
 
 
 def _launches_with_footprints(
@@ -6007,6 +6065,7 @@ def poll_plan(
     held_issues: frozenset[int] = frozenset(),
     holds_unread: bool = False,
     footprints: footprint.Admission | None = None,
+    conflict_lanes: Sequence[int] = (),
 ) -> PollPlan:
     """This round's actions, in the order the Tech Lead plan fixes: every close first
     (merging freed the slot it used, if any, so closing never spends one); then what
@@ -6155,7 +6214,17 @@ def poll_plan(
     any other held resume's wait stops nobody. Closes and notices are never held; lands and
     merges are not this part's. `holds_unread` is true when the read failed: the plan is the
     closes and the notices alone, with nothing deferred. A round held by volumes (`held`)
-    wins over both."""
+    wins over both.
+
+    `conflict_lanes` (GH-1303) are the issues that resolve their own conflict beside the head,
+    oldest first (`landing_order.Order.conflict_lanes`); `()` is today's behaviour. After the head
+    land, the retakes and the resumes have taken their slots, `conflict_lane_actions` emits a
+    `PollAction("land", n, lane=True)` per lane that fits, before the launches. A lane takes a slot
+    from `slots_left` and counts as a started run for the launch pace check, so a launch it
+    displaces is `Deferred(no_slot)` as ever. A lane never enters `model_lands`, `land_plain`,
+    `land_on_headroom` or `land_total`, never uses `LAND_HEADROOM` and is never a `Deferred` of
+    kind `land`. `PollPlan.conflict_lane_slots` reports how many were emitted; it is subtracted
+    here, once."""
     actions = [PollAction("close", issue) for issue in sorted(closes)]
     actions += [PollAction("retakes_spent", issue) for issue in sorted(spent_retakes)]
     unblocked = sorted(
@@ -6237,6 +6306,12 @@ def poll_plan(
         elif action.reason == "orphaned":
             unslotted_orphans.append(action.issue)
     slots_left = max(received_slots - started - (1 if land_plain else 0), 0)
+    lane_actions = conflict_lane_actions(
+        conflict_lanes, slots_left, started, received_slots, others_landing, paused, pace
+    )
+    actions += lane_actions
+    slots_left -= len(lane_actions)
+    started += len(lane_actions)
 
     if paused:
         deferred.extend(Deferred("land", issue, "pause_waiting") for issue in model_lands)
@@ -6327,7 +6402,7 @@ def poll_plan(
                 exempt_lands.remove(first.issue)
     deferred.extend(Deferred("merge", issue, "exempt_busy") for issue in exempt_merges)
     deferred.extend(Deferred("land", issue, "exempt_busy") for issue in exempt_lands)
-    return PollPlan(actions, deferred)
+    return PollPlan(actions, deferred, len(lane_actions))
 
 
 def _attempt_instants(

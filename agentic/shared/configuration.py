@@ -114,6 +114,10 @@ class Configuration(BaseModel):
     # no environment that was valid before this field is refused, and one role per subtask
     # in flight means a review never waits for a slot behind a new Developer.
     max_parallel_subtasks: int | None = Field(default=None, ge=1)
+    # Conflict lanes the poller may open at once beside the head (GH-1303): a delivered pull
+    # request that conflicts with master resolves it on its own. Unset: as many as there are free
+    # slots; 0: off. Nothing reads it until the poller is wired.
+    max_conflict_lanes: int | None = Field(default=None, ge=0)
     # When a flaky test opens a tracker issue (GH-464): at least this many distinct tasks must
     # have recorded it within the last `flake_issue_days` days. Below it a flake is only a
     # record. Declared values, not measured ones.
