@@ -177,6 +177,7 @@ class EvaluationWorkspace:
             "fetch_commit",
             "fetched_upstream",
             "first_parent_commits",
+            "first_parent_since",
             "full_head",
             "gain_paths",
             "git_version",

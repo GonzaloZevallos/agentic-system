@@ -54,6 +54,7 @@ from agentic.core.process.application.ports import (
     ListedPullRequest,
     LoadReader,
     Mail,
+    MasterHealthStore,
     MergeCallFailed,
     MergeConflict,
     MergeFailed,
@@ -1178,6 +1179,8 @@ class MemoryWorkspace:
         self.first_parent_line: tuple[rules.Commit, ...] = ()
         self.first_parent_asks: list[tuple[str, str]] = []
         self.first_parent_error: str | None = None
+        self.first_parent_since_answer: tuple[str, ...] | None = None
+        self.first_parent_since_asks: list[tuple[str, str, int]] = []
         # GH-589: what `merge_resolution` answers per merge sha (`""` for one with no entry:
         # it needed no resolution), the merges asked, and what `git_version` answers. A
         # version below `REMERGE_DIFF_MIN_GIT` or `None` makes `merge_resolution` raise
@@ -1806,6 +1809,10 @@ class MemoryWorkspace:
         if self.first_parent_error is not None:
             raise GitError(self.first_parent_error)
         return self.first_parent_line
+
+    def first_parent_since(self, last_green: str, tip: str, limit: int) -> tuple[str, ...] | None:
+        self.first_parent_since_asks.append((last_green, tip, limit))
+        return self.first_parent_since_answer
 
     def git_version(self) -> tuple[int, int] | None:
         return self.git_version_answer
@@ -3214,6 +3221,7 @@ def memory_ports(
     notifier: Notifier | None = None,
     notified: Notified | None = None,
     issue_cache: IssueReadCache | None = None,
+    master_health: MasterHealthStore | None = None,
     activity: Activity | None = None,
     notify_settings: NotifySettings | None = None,
     origin: RepoOrigin | None = None,
@@ -3254,6 +3262,7 @@ def memory_ports(
         notifier=notifier,
         notified=notified,
         issue_cache=issue_cache,
+        master_health=master_health,
         activity=activity,
         notify_settings=notify_settings,
         origin=origin,

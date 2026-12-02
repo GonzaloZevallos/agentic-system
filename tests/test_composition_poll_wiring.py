@@ -204,3 +204,34 @@ def test_the_single_assignment_guard_names_a_second_site_and_ignores_a_mention()
     }
 
     assert assigning_modules(sources) == ["agentic.composition", "agentic.core.other"]
+
+
+def test_the_built_ports_carry_the_master_health_file_of_the_product(cfg, monkeypatch):
+    """Landing trust part 4: `Ports.master_health` stores in a `FilesystemMasterHealth` at
+    `run_registry_dir/master_health/<product>.json`, the name read at the first use."""
+    from datetime import UTC, datetime
+
+    from agentic.core.process.adapters.filesystem.master_health import FilesystemMasterHealth
+    from agentic.core.process.domain.merge_trust import MasterHealth
+
+    ports = composition.default_ports(cfg, NullStopFlag())
+    monkeypatch.setattr(ports.stack, "product", lambda: "acme/prod")
+    assert isinstance(ports.master_health, composition._ProductMasterHealth)
+    assert ports.master_health.load() is None  # reads the stack, finds no file
+    store = ports.master_health.store()
+    assert isinstance(store, FilesystemMasterHealth)
+    expected = cfg.run_registry_dir / "master_health" / "acme_prod.json"
+    assert store.path == expected
+    health = MasterHealth("a" * 40, datetime(2026, 12, 1, tzinfo=UTC), "green", None)
+    ports.master_health.save(health)
+    assert expected.is_file()
+    assert ports.master_health.load() == health
+
+
+def test_wiring_the_ports_of_a_checkout_with_no_stack_declaration_does_not_fail(tmp_path):
+    """The name is read at the first use, not at wiring: a repository with no commit wires."""
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    subprocess.run(["git", "init", "-q", str(bare)], check=True)
+    ports = composition.default_ports(Configuration(product_dir=bare), NullStopFlag())
+    assert ports.master_health is not None

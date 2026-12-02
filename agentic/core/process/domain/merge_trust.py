@@ -156,6 +156,9 @@ def _voids_trust(
 
 HEALTH_MAX_AGE_S = 900
 TRUST_UNVERIFIED_MAX = 3
+# The most first-parent commits a history read walks; with HEALTH_MAX_AGE_S and
+# TRUST_UNVERIFIED_MAX a trusted window is a handful of merges, a longer one reads as full.
+LEDGER_COMMITS_MAX = 100
 
 TrustCause = Literal["open", "unread", "stale", "red", "unverified_cap"]
 HealthState = Literal["green", "red", "pending"]
