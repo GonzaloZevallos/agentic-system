@@ -347,5 +347,7 @@ def test_run_check_never_reads_or_writes_the_green_heads() -> None:
     handler = RunCheck(gate, clock=lambda: 1_000_000.0)
     run = handler.run("tests")
     assert run.passed
-    assert commands.ran == [(PATH, "pytest")]  # today's form: the declared command, full
+    # Since GH-1096 the tool runs the affected form first, always against the plan's base `abc`,
+    # never against the green head `head0`: the tool does not advance the base.
+    assert commands.ran == [(PATH, "pytest --since abc")]
     assert gate.green_heads == {"tests": "head0"}

@@ -22,6 +22,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__RateLimitWatch["RateLimitWatch"]
     class ports__RawResult["RawResult"]
     class ports__RemergeDiffUnsupported["RemergeDiffUnsupported"]
     class ports__RepoOrigin["RepoOrigin"]
@@ -35,7 +36,6 @@ classDiagram
     class ports__SampleApp["SampleApp"]
     class ports__SampleAppHandle["SampleAppHandle"]
     class ports__SchemaGuard["SchemaGuard"]
-    class ports__Scratch["Scratch"]
 ```
 
 ## Relaciones con otras páginas

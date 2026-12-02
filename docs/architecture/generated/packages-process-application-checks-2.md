@@ -46,6 +46,7 @@ graph TD
     m_application__presubmit --> g_domain__roles
     m_application__presubmit --> g_domain__state
     m_application__presubmit --> g_pkg__agentic__shared
+    m_application__run_check --> g_application__support
     m_application__run_check --> g_domain__checks
     m_application__run_check --> m_application__presubmit
     m_application__schema_guard --> g_domain__roles

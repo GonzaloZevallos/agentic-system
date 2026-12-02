@@ -366,6 +366,7 @@ def test_parsers_do_not_mutate_their_input() -> None:
 C1, C2, C3 = "1" * 40, "2" * 40, "3" * 40
 PRODUCT = "apostrophe"
 NASTY = ("{{x}}", "http://evil.example/x", "@someone", "line\nbreak")
+_MARKER = f"<!-- agentic-master-red: {PRODUCT} {MASTER} -->"
 
 
 def _trust_record(mode: str = "trust") -> merge_trust.TrustRecord:
@@ -552,6 +553,31 @@ def test_marker_rejects_a_bad_sha() -> None:
         assert not merge_trust.marker_matches("x", PRODUCT, sha)
 
 
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (f"text\r\n\r\n{_MARKER}\r\n", True),
+        (f"text\n{_MARKER}\n\n   \n\t\n", True),
+        (f"{_MARKER}\r\n   \r\n", True),
+        (f"{_MARKER}\nother text", False),
+        (f"before\n{_MARKER}\nafter\n", False),
+        (f"{_MARKER} ", False),
+        (f"{_MARKER}  \nmore", False),
+        ("", False),
+        ("  \n\r\n", False),
+    ],
+)
+def test_marker_matches_decides_on_the_last_non_empty_line(body: str, expected: bool) -> None:
+    assert merge_trust.marker_matches(body, PRODUCT, MASTER) is expected
+
+
+def test_marker_matches_refuses_a_non_slug_product_and_a_short_sha() -> None:
+    forged = f"<!-- agentic-master-red: Bad {MASTER} -->"
+    assert not merge_trust.marker_matches(forged, "Bad", MASTER)
+    short = f"<!-- agentic-master-red: {PRODUCT} {MASTER[:7]} -->"
+    assert not merge_trust.marker_matches(short, PRODUCT, MASTER[:7])
+
+
 def test_fix_issue_body_is_fixed_phrases_shas_and_integers() -> None:
     built = _ledger([C2, C1], [_entry(C1, 7, 8, trusted=True)])
     body = merge_trust.fix_issue_body(built, _health("red"), PRODUCT)
@@ -716,3 +742,157 @@ def test_the_rules_import_guard_accepts_a_function_body_import(source: str) -> N
 
 def test_the_module_never_imports_rules_at_module_level() -> None:
     assert _module_level_rules_imports(Path(merge_trust.__file__).read_text()) == []
+
+
+# ---------------------------------------------------------------------------------------------
+# `fix_issue_body` without a ledger, `master_red_open`, `ledger_entries`.
+
+OTHER_SHA = "d" * 40
+
+
+def test_fix_issue_body_without_a_ledger_says_unread_and_ends_with_the_marker() -> None:
+    body = merge_trust.fix_issue_body(None, _health("red"), PRODUCT)
+    assert body == "\n".join(
+        [
+            f"Master is red at {MASTER}.",
+            f"Last green master: {GREEN}.",
+            "",
+            "Merges since the last green: unread.",
+            "",
+            f"<!-- agentic-master-red: {PRODUCT} {MASTER} -->",
+        ]
+    )
+    assert merge_trust.master_red_open(body, PRODUCT)
+    assert merge_trust.marker_matches(body, PRODUCT, MASTER)
+
+
+@pytest.mark.parametrize("green", [None, "a" * 7, "A" * 40, "x\n" + _MARKER])
+def test_fix_issue_body_without_a_ledger_reads_unknown_for_an_unknown_green(
+    green: str | None,
+) -> None:
+    health = merge_trust.MasterHealth(green, NOW, "red", MASTER)
+    body = merge_trust.fix_issue_body(None, health, PRODUCT)
+    assert body is not None
+    assert "Last green master: unknown." in body.split("\n")
+    assert [line for line in body.split("\n") if "agentic-master-red:" in line] == [_MARKER]
+
+
+def test_fix_issue_body_without_a_ledger_still_refuses_what_it_refused_before() -> None:
+    assert merge_trust.fix_issue_body(None, _health("green"), PRODUCT) is None
+    assert merge_trust.fix_issue_body(None, _health("red"), "Bad") is None
+    bad_red = merge_trust.MasterHealth(GREEN, NOW, "red", "http://evil.example/x")
+    assert merge_trust.fix_issue_body(None, bad_red, PRODUCT) is None
+
+
+def test_fix_issue_body_with_a_ledger_takes_the_green_from_the_ledger() -> None:
+    built = _ledger([C2, C1], [_entry(C1, 7, 8)], last_green=OTHER_SHA)
+    body = merge_trust.fix_issue_body(built, _health("red"), PRODUCT)
+    assert body == "\n".join(
+        [
+            f"Master is red at {MASTER}.",
+            f"Last green master: {OTHER_SHA}.",
+            "Merges relying on trust since then: 0.",
+            "",
+            "Merges since the last green, oldest first:",
+            f"- {C1} issue #7 PR #8 (checked)",
+            f"- {C2} (manual)",
+            "",
+            _MARKER,
+        ]
+    )
+
+
+def test_master_red_open_matches_any_sha_of_the_same_product() -> None:
+    body = f"text\n\n<!-- agentic-master-red: {PRODUCT} {OTHER_SHA} -->\r\n\n"
+    assert merge_trust.master_red_open(body, PRODUCT)
+    assert merge_trust.master_red_open(_MARKER, PRODUCT)
+
+
+def test_master_red_open_refuses_what_is_not_this_products_last_line() -> None:
+    assert not merge_trust.master_red_open(_MARKER, "other")
+    assert not merge_trust.master_red_open(_MARKER, "Bad")
+    assert not merge_trust.master_red_open(f"{_MARKER}\nmore", PRODUCT)
+    assert not merge_trust.master_red_open(f"x {_MARKER}", PRODUCT)
+    assert not merge_trust.master_red_open(f"{_MARKER} ", PRODUCT)
+    assert not merge_trust.master_red_open("", PRODUCT)
+    for sha in ("b" * 7, "B" * 40, "b" * 41):
+        assert not merge_trust.master_red_open(
+            f"<!-- agentic-master-red: {PRODUCT} {sha} -->", PRODUCT
+        )
+
+
+def test_the_marker_text_has_one_writer() -> None:
+    source = Path(merge_trust.__file__).read_text()
+    assert source.count("agentic-master-red:") == 1
+
+
+def _document(**fields: object) -> Mapping[str, object]:
+    return {"merge_commit": C1, **fields}
+
+
+def test_ledger_entries_over_mixed_documents() -> None:
+    record = _record_raw()
+    documents: list[tuple[int, Mapping[str, object]]] = [
+        (1, _document(pull_request="https://github.com/o/r/pull/12", merge_trust=record)),
+        (2, _document(merge_commit="abc1234")),
+        (3, _document(merge_commit="ABC1234")),
+        (4, _document(merge_commit="")),
+        (5, _document(merge_commit=None)),
+        (6, _document(merge_commit=12)),
+        (7, _document(merge_commit="zz")),
+        (8, {}),
+        (0, _document()),
+        (-1, _document()),
+        (True, _document()),
+        (9, _document(merge_trust={"mode": "trust"})),
+    ]
+    entries = merge_trust.ledger_entries(documents)
+    assert [entry.issue for entry in entries] == [1, 2, 9]
+    assert entries[0] == merge_trust.LedgerEntry(1, 12, C1, merge_trust.parse_trust_record(record))
+    assert entries[1] == merge_trust.LedgerEntry(2, None, "abc1234", None)
+    assert entries[2] == merge_trust.LedgerEntry(9, None, C1, None)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "x/pull/7",
+        "https://github.com/o/r/pull/7\n",
+        "https://github.com/o/r/pull/٣",
+        "https://github.com/o/r/pull/0",
+        "https://github.com/o/r/pull/07",
+        "https://github.com/o/r/pull/7/files",
+        42,
+        None,
+    ],
+)
+def test_ledger_entries_reads_no_pull_request_from_a_bad_value(value: object) -> None:
+    (entry,) = merge_trust.ledger_entries([(1, _document(pull_request=value))])
+    assert entry.pr is None
+
+
+def test_ledger_entries_reads_the_pull_request_number() -> None:
+    document = _document(pull_request="https://github.com/o/r/pull/12")
+    assert merge_trust.ledger_entries([(1, document)])[0].pr == 12
+
+
+def test_ledger_of_three_commits_and_one_document_has_one_checked_and_two_manual() -> None:
+    entries = merge_trust.ledger_entries(
+        [
+            (5, _document(merge_commit=C2, pull_request="https://github.com/o/r/pull/6")),
+            (6, {"title": "no merge yet"}),
+        ]
+    )
+    built = _ledger([C3, C2, C1], list(entries))
+    assert built.culprits == (
+        merge_trust.Culprit(C1, None, None, False),
+        merge_trust.Culprit(C2, 5, 6, False),
+        merge_trust.Culprit(C3, None, None, False),
+    )
+    body = merge_trust.fix_issue_body(built, _health("red"), PRODUCT)
+    assert body is not None
+    assert [line.rsplit("(", 1)[-1] for line in body.split("\n") if line.startswith("- ")] == [
+        "manual)",
+        "checked)",
+        "manual)",
+    ]

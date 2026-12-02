@@ -7,10 +7,12 @@ them decides again what to do about the refusal."""
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
+
+from agentic.shared.configuration import Configuration
 
 from ..domain import ci, merge_ci, plan_settlement, presubmit, rules
 from ..domain import landing as landing_rules
@@ -37,7 +39,7 @@ from .ci_excerpt import CI_LOG_NOTICE as CI_LOG_NOTICE
 from .ci_excerpt import ci_excerpt
 from .landing_plan import LandingContext
 from .poll import RESTARTED_BY_LANDING
-from .ports import GitError
+from .ports import GitError, Ports
 from .resume import state_from
 from .run_role import run_role
 
@@ -384,14 +386,35 @@ def _escalate(
     patch: dict[str, object] = dict(rules.escalation(cls, reason))
     if questions:
         patch["questions_for_human"] = list(questions)
-    escalated = apply(current, state_from(rules.logged(patch, at=context.ports.now())))
-    context.ports.documents.save(escalated)
-    if rules.needs_a_human(escalated):
-        context.ports.tracker.label(context.task_id, escalate.NEEDS_HUMAN)
-    context.ports.tracker.comment(
-        context.task_id, escalate.comment(escalated, context.cfg, context.ports)
-    )
+    logged = rules.logged(patch, at=context.ports.now())
+    escalate_document(context.task_id, logged, context.cfg, context.ports, context.log, current)
     context.log(f"agentic: land: {context.task_id}: {context.step.kind}: escalated, {reason}")
+
+
+def escalate_document(
+    task_id: str,
+    patch: Mapping[str, object],
+    cfg: Configuration,
+    ports: Ports,
+    log: Callable[[str], None],
+    current: TaskState | None = None,
+) -> None:
+    """The one way an escalation `patch`, already stamped by `rules.logged`, reaches the
+    document (GH-1296): saved, `needs-human` when it needs a person, and the escalation comment.
+    Shared by the landing's `_escalate` and by `land`'s objects guard, so no path writes either
+    on its own.
+    `current` is the document as the caller already read it; read here when it is not."""
+    if current is None:
+        loaded = ports.documents.load(task_id)
+        if loaded is None:
+            log(f"agentic: land: {task_id}: escalate: no document")
+            return
+        current = state_from(loaded)
+    escalated = apply(current, state_from(dict(patch)))
+    ports.documents.save(escalated)
+    if rules.needs_a_human(escalated):
+        ports.tracker.label(task_id, escalate.NEEDS_HUMAN)
+    ports.tracker.comment(task_id, escalate.comment(escalated, cfg, ports))
 
 
 def escalate_landing(

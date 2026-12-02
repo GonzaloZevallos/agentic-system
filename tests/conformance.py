@@ -308,6 +308,11 @@ UNCOVERED: dict[str, Uncovered] = {
         "nothing reads the port yet (GH-1239 part 3 wires it): the only implementation is the "
         "filesystem adapter, whose member names are checked",
     ),
+    "MasterHealthStore": Uncovered(
+        (("agentic/core/process/adapters/filesystem/master_health.py", "FilesystemMasterHealth"),),
+        "nothing reads the port yet (landing trust part 5 wires it): the only implementation is "
+        "the filesystem adapter, whose member names are checked",
+    ),
 }
 
 

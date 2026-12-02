@@ -18,7 +18,7 @@ from agentic.core.process.application.ports import SpecUnreadable
 from agentic.core.process.domain import rules
 from agentic.core.process.domain.task import INTEGRATION, apply
 from agentic.shared.configuration import Configuration
-from tests.fakes import ScriptedRunner, memory_ports, real_commands
+from tests.fakes import ScriptedRunner, heal_arguments, memory_ports, real_commands
 
 pytestmark = pytest.mark.anyio
 
@@ -115,7 +115,7 @@ def test_a_resumed_turn_on_an_all_approved_task_with_an_open_fix_changes_nothing
     cfg = Configuration(product_dir=tmp_path)
     ports = replace(
         memory_ports(ScriptedRunner()),
-        workspace=GitWorkspace(tmp_path, cfg.git_identity),
+        workspace=GitWorkspace(tmp_path, cfg.git_identity, **heal_arguments(tmp_path)),
         stack=GitStack(tmp_path),
         commands=real_commands(),
     )

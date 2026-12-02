@@ -32,6 +32,7 @@ from tests.core.process.application.test_poll_merge import (
     _ports,
     _pr,
 )
+from tests.fakes import heal_arguments
 
 # the product fixture of the git adapter's tests, reused as it is (a fixture is found by its name)
 product = test_workspace.product
@@ -464,7 +465,9 @@ def _ready_parent(repo: Path) -> str:
 
 
 def _real_ports(repo: Path, parent_head: str):
-    workspace = GitWorkspace(repo, Configuration(product_dir=repo).git_identity)
+    workspace = GitWorkspace(
+        repo, Configuration(product_dir=repo).git_identity, **heal_arguments(repo)
+    )
     ports = dataclasses.replace(_ports(), workspace=workspace)
     ports.tracker.states[5] = IssueState("OPEN", "", (), None, ())
     ports.documents.save(

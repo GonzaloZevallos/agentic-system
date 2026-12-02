@@ -13,14 +13,17 @@ system says at startup that it cannot promise isolation (`preflight`)."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from typing import Any
+
 import anyio
 
 from agentic.shared.configuration import Configuration
 
-from ..domain import presubmit, rules, stacking
+from ..domain import instant, presubmit, rules, stacking
 from ..domain.roles import Role
 from ..domain.task import INTEGRATION, TaskState
-from .ports import Checkout, Ports, RunStopped
+from .ports import Checkout, CheckoutCorrupt, Ports, RunStopped
 from .release import release_checkout
 
 
@@ -29,12 +32,78 @@ class SetupFailed(Exception):
     the command and its output travel; `rules.setup_unprepared` turns them into the
     patch, because which role was about to start is the caller's to say."""
 
-    def __init__(self, branch: str, step: str, command: str, output: str):
+    def __init__(
+        self,
+        branch: str,
+        step: str,
+        command: str,
+        output: str,
+        common_dir: str | None = None,
+        at: datetime | None = None,
+    ):
         self.branch, self.step, self.command, self.output = branch, step, command, output
+        # Only the objects failure (`objects_failure`) carries these: the repository and the
+        # instant its escalation window starts at.
+        self.common_dir, self.at = common_dir, at
         super().__init__(f"setup step {step!r} failed on {branch!r}")
 
     def patch(self, role: Role) -> TaskState:
-        return rules.setup_unprepared(role, self.branch, self.step, self.command, self.output)
+        return rules.setup_unprepared(
+            role,
+            self.branch,
+            self.step,
+            self.command,
+            self.output,
+            common_dir=self.common_dir,
+            at=self.at,
+        )
+
+    def escalation_patch(self) -> dict[str, Any]:
+        """The escalation alone, no status and no role: what `land` writes on a task that is
+        already delivered (GH-1296)."""
+        return rules.setup_escalation(
+            self.branch,
+            self.step,
+            self.command,
+            self.output,
+            common_dir=self.common_dir,
+            at=self.at,
+        )
+
+
+OBJECTS_COMMAND = "git fsck --connectivity-only"
+
+
+def objects_failure(branch: str, common_dir: str, tail: str, at: datetime) -> SetupFailed:
+    """The one constructor of the objects `SetupFailed` (GH-1296): the step, the command and the
+    `checkout: <common_dir>` first line of the output are spelled here and nowhere else, then the
+    fsck tail. `at` starts the window `rules.objects_escalated` holds the heal back for."""
+    return SetupFailed(
+        branch,
+        rules.OBJECTS_STEP,
+        OBJECTS_COMMAND,
+        f"checkout: {common_dir}\n{tail}",
+        common_dir=common_dir,
+        at=at,
+    )
+
+
+def _healed(state: TaskState, ports: Ports, branch: str) -> None:
+    """The first call a checkout request makes on the workspace (GH-1296): heal the product
+    checkout's empty git objects. `CheckoutCorrupt` is the escalation. Inside the window of an
+    escalation already raised, a heal that could not look (`wait`, `unreachable`, `no_space`)
+    raises it again, so a resume without a repair spends no role; any other answer goes on."""
+    try:
+        report = ports.workspace.heal_objects()
+    except CheckoutCorrupt as error:
+        now = instant.parse_instant(ports.now()) or datetime.now(UTC)
+        raise objects_failure(branch, str(error.common_dir), error.fsck_tail, now) from error
+    if report.outcome not in ("wait", "unreachable", "no_space"):
+        return
+    now = instant.parse_instant(ports.now()) or datetime.now(UTC)
+    if rules.objects_escalated(state, now) and (paused := rules.objects_paused(state)):
+        common_dir, at = paused
+        raise objects_failure(branch, common_dir, f"objects still unhealed ({report.outcome})", at)
 
 
 def task_base(state: TaskState, ports: Ports) -> str:
@@ -54,6 +123,7 @@ def task_checkout(state: TaskState, cfg: Configuration, ports: Ports) -> Checkou
     # module (through `spec_guard`), so a module-level import would be a cycle.
     from . import stacked_start
 
+    _healed(state, ports, rules.task_branch(state["id"]))
     record = stacking.parse_stack_parent(state)
     if (
         isinstance(record, dict)
@@ -131,6 +201,7 @@ def detached_checkout(
     same helper, so a reviewer never reads a tree whose environment is another's. The caller
     removes it with `Workspace.remove_checkout`. Raises `SetupFailed` (already discarded) and
     `GitError` (no checkout was made)."""
+    _healed(state, ports, rules.task_branch(state["id"]))
     path = ports.workspace.detached_checkout(name, sha)
     return _prepared(Checkout(name, path, base, created=True), state, cfg, ports)
 

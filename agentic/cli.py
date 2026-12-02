@@ -1856,6 +1856,7 @@ async def _poll(
         thread_memo: ThreadMemo[IssueComment] = ThreadMemo()  # GH-1212: ready-task threads
         conflict_carry = ConflictCarry()  # GH-1229: the merge-tree probes of each pair, per process
         pull_memo = PullMemo()  # GH-1322: delivered PR reads, validated per round, per process
+        heal_carry = pollmod.HealCarry()  # GH-1296: the git object heal, per process
         release_carry = FormatReleaseCarry()  # GH-1020: what was said and spent, per process
         rate_limited_until: datetime | None = None  # GH-1214: skip rounds until this instant
         try:
@@ -1904,6 +1905,7 @@ async def _poll(
                             thread_memo=thread_memo,
                             conflict_carry=conflict_carry,
                             pull_memo=pull_memo,
+                            heal_carry=heal_carry,
                         ):
                             print(line, flush=True)
                     except TrackerCallFailed as exc:  # a stalled `gh` ends this round

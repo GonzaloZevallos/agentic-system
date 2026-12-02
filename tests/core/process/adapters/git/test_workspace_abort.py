@@ -20,7 +20,7 @@ from agentic.core.process.application.ports import Upstream
 from agentic.core.process.domain import landing
 from agentic.core.process.domain.landing import LandingStep
 from agentic.shared.configuration import Configuration
-from tests.fakes import memory_ports
+from tests.fakes import heal_arguments, memory_ports
 
 IDENTITY = Configuration(product_dir=Path("/tmp/p")).git_identity
 
@@ -46,7 +46,7 @@ class World:
         (self.repo / "shared.txt").write_text("base\n")
         git("add", "-A", cwd=self.repo)
         git("commit", "-q", "-m", "v0", cwd=self.repo)
-        self.workspace = GitWorkspace(self.repo, IDENTITY)
+        self.workspace = GitWorkspace(self.repo, IDENTITY, **heal_arguments(self.repo))
         self.task = self.workspace.task_checkout("GH-9")
         (self.task.path / "shared.txt").write_text("task\n")
         git("commit", "-qam", "task", cwd=self.task.path)

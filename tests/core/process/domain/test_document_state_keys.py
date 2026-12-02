@@ -269,6 +269,7 @@ FIXTURES: dict[str, object] = {
     "merge_ci": [{"head": SHA, "master": OTHER_SHA, "mode": "push", "outcome": "green"}],
     "stack_parent": {"issue": 7, "task_id": "GH-7", "head": SHA, "started_at": NOW},
     "stack_unfetchable": {"head": SHA, "since": "2026-11-18T10:00:00+00:00"},
+    "objects_pause": {"common_dir": "/product/.git", "at": "2026-11-30T12:00:00+00:00"},
     "merge_conflict": {"head": SHA, "master": OTHER_SHA, "at": NOW},
     "merge_refusal": {
         "reason": "ci_untrusted_no_dispatch",
