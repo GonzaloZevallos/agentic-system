@@ -1,6 +1,6 @@
 started_at: '2026-10-25T11:49:24.156+00:00'
-summaries: 42
-summarised: 423
+summaries: 43
+summarised: 433
 tasks:
   GH-344@review:
     cost_usd: 0.0846
@@ -1995,4 +1995,15 @@ tasks:
     cost_usd: 0.037
   GH-1311@review:
     cost_usd: 0.0428
+    decisions: 1
+  GH-1096@review:
+    cost_usd: 0.0724
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1096
     decisions: 1
