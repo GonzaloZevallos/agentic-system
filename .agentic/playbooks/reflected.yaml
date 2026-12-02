@@ -2014,3 +2014,5 @@ tasks:
   GH-1243@review:
     cost_usd: 0.0785
     decisions: 1
+  GH-1339@review:
+    cost_usd: 0.0
