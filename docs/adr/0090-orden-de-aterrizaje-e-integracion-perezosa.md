@@ -172,3 +172,7 @@ El poller escribe `merge_conflict` (con las rutas en conflicto) para cualquier m
 - **La guarda.** No hay lock nuevo: el lock muerto de un comando nuevo se leería como Corrida interrumpida y gastaría retomas. La escritura corre dentro de `registry.exclusive()`, después de los pases de decisión y antes de `execute`, y salta la tarea con un hijo vivo, con cualquier registro de lock (vivo o muerto) o con una acción en la ronda. El documento se recarga antes de escribir; un registro que ya aplica al par solo se reemplaza para sumarle `paths`, y el de otro par se reemplaza. Una ronda retenida o en seco no sondea ni escribe: solo poda el memo.
 - **Exclusión de mejor esfuerzo.** Frente a un `run` o `merge` manual en la ventana de milisegundos es la misma exposición que ya tienen los demás escritores del poller: el peor caso es una escritura perdida, que la ronda siguiente repite.
 - **Costo.** Hasta 10 `fetch` (solo de los shas que faltan) más `merge-tree` y hasta 10 `record_closure` por ronda, lineal en los pull requests entregados cuyo par es nuevo tras un movimiento de master; ninguna llamada `gh`, ninguna señal de medición nueva, solo líneas `agentic: poll: conflicts: …` con contadores.
+
+## Adenda GH-1311: el carril de conflicto
+
+Un miembro que no es la Cabeza y choca con master puede resolver su propio conflicto en paralelo; ver el [ADR-0117](0117-carril-de-conflicto-entradas-en-landing-y-vistas-separadas.md).
