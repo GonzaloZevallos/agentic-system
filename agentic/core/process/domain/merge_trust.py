@@ -22,12 +22,12 @@ from __future__ import annotations
 import posixpath
 import re
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal, TypeGuard, get_args
 
-from agentic.core.process.domain import docs, master_gain, presubmit
+from agentic.core.process.domain import docs, master_gain, presubmit, tracker_refs
 from agentic.core.process.domain.instant import parse_instant
 
 DeltaMode = Literal["trust", "affected", "full"]
@@ -168,6 +168,9 @@ _DELTA_CAUSES: tuple[str, ...] = get_args(DeltaCause)
 _TRUST_CAUSES: tuple[str, ...] = get_args(TrustCause)
 _SHA = re.compile(r"[0-9a-f]{40}")
 _SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+_HEX = re.compile(r"[0-9a-f]+")
+_PULL_URL = re.compile(r"https://github\.com/[^/\s]+/[^/\s]+/pull/[1-9][0-9]*")
+_MARKER_PREFIX = "<!-- agentic-master-red: "
 _HEALTH_KEYS = frozenset({"last_green", "last_seen", "state", "red_sha"})
 _TRUST_KEYS = frozenset(
     {"mode", "verdict", "cause", "open", "open_cause", "green_master", "master", "head", "at"}
@@ -446,7 +449,7 @@ def master_red_marker(product: str, red_sha: str) -> str:
     `red_sha` is 40-hex."""
     if not _slug_ok(product) or not _sha_ok(red_sha):
         raise ValueError("the marker needs a product slug and a 40-hex sha")
-    return f"<!-- agentic-master-red: {product} {red_sha} -->"
+    return f"{_MARKER_PREFIX}{product} {red_sha} -->"
 
 
 def marker_matches(body: str, product: str, red_sha: str) -> bool:
@@ -454,15 +457,30 @@ def marker_matches(body: str, product: str, red_sha: str) -> bool:
     marker of `product` and `red_sha`. A copy anywhere else in the body does not match."""
     if not _slug_ok(product) or not _sha_ok(red_sha):
         return False
+    return _last_line(body) == master_red_marker(product, red_sha)
+
+
+def _last_line(body: str) -> str | None:
+    """The last line of `body` that is not blank, without its trailing `\\r`; None if none is."""
     lines = [line.rstrip("\r") for line in body.split("\n") if line.strip()]
-    return bool(lines) and lines[-1] == master_red_marker(product, red_sha)
+    return lines[-1] if lines else None
+
+
+def master_red_open(body: str, product: str) -> bool:
+    """Whether `body` is the body of an open master-red issue of `product`: its last non-empty
+    line (the rule of `marker_matches`) is the marker of `product` with any 40-hex sha."""
+    if not _slug_ok(product):
+        return False
+    pattern = re.escape(_MARKER_PREFIX) + re.escape(product) + " [0-9a-f]{40}" + re.escape(" -->")
+    last = _last_line(body)
+    return last is not None and re.fullmatch(pattern, last) is not None
 
 
 def _number_ok(x: object) -> bool:
     return x is None or (isinstance(x, int) and not isinstance(x, bool))
 
 
-def fix_issue_body(ledger: Ledger, health: MasterHealth, product: str) -> str | None:
+def fix_issue_body(ledger: Ledger | None, health: MasterHealth, product: str) -> str | None:
     """The body of the issue that asks for master to be fixed, or None unless `health` is red
     with a valid `red_sha`, `product` is a slug and every sha and number of the ledger is
     valid.
@@ -470,10 +488,27 @@ def fix_issue_body(ledger: Ledger, health: MasterHealth, product: str) -> str | 
     Built only from fixed English phrases, validated shas (`red_sha`, `ledger.last_green`, each
     culprit), integers (the issue and pr numbers, the unverified count) and one fixed word per
     culprit. No commit subject, document field or other third-party text ever goes in. The last
-    line is the marker."""
+    line is the marker.
+
+    With a ledger, the last green is `ledger.last_green` and the culprits are listed. With
+    `ledger` None the merges were not read: the last green is `health.last_green` when it is a
+    valid sha (else the word `unknown`), the culprit section is the phrase "Merges since the
+    last green: unread." and there is no count of merges relying on trust."""
     red_sha = health.red_sha
     if health.state != "red" or not _sha_ok(red_sha) or not _slug_ok(product):
         return None
+    if ledger is None:
+        green = health.last_green if _sha_ok(health.last_green) else "unknown"
+        return "\n".join(
+            [
+                f"Master is red at {red_sha}.",
+                f"Last green master: {green}.",
+                "",
+                "Merges since the last green: unread.",
+                "",
+                master_red_marker(product, red_sha),
+            ]
+        )
     if not _sha_ok(ledger.last_green) or not isinstance(ledger.unverified, int):
         return None
     for culprit in ledger.culprits:
@@ -499,6 +534,43 @@ def _culprit_line(culprit: Culprit) -> str:
         parts.append(f"PR #{culprit.pr}")
     word = "trusted" if culprit.trusted else ("manual" if culprit.issue is None else "checked")
     return " ".join(parts) + f" ({word})"
+
+
+def ledger_entries(
+    documents: Iterable[tuple[int, Mapping[str, object]]],
+) -> tuple[LedgerEntry, ...]:
+    """One entry per task document that recorded a merge commit, in the order given.
+
+    `documents` are pairs of an issue number and the document's frontmatter. A document is
+    skipped unless its issue is a positive int and its `merge_commit` is a non-empty lowercase
+    hex string; `ledger` then shows that commit as a manual merge, so a skip never drops one.
+    `pr` is the pull request number when `pull_request` is a GitHub pull request URL, else
+    None; `trust` is the parsed `merge_trust` record, None when absent or unreadable."""
+    entries: list[LedgerEntry] = []
+    for issue, raw in documents:
+        if isinstance(issue, bool) or not isinstance(issue, int) or issue <= 0:
+            continue
+        commit = raw.get("merge_commit")
+        if not isinstance(commit, str) or _HEX.fullmatch(commit) is None:
+            continue
+        entries.append(
+            LedgerEntry(
+                issue,
+                _pull_number(raw.get("pull_request")),
+                commit,
+                parse_trust_record(raw.get("merge_trust")),
+            )
+        )
+    return tuple(entries)
+
+
+def _pull_number(value: object) -> int | None:
+    if not isinstance(value, str) or _PULL_URL.fullmatch(value) is None:
+        return None
+    try:
+        return tracker_refs.pull_request_number(value)
+    except ValueError:
+        return None
 
 
 def relied_on_line(record: TrustRecord) -> str | None:
