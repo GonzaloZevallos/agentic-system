@@ -3029,3 +3029,13 @@ candidates:
   - finding
   - return
   added_at: '2026-12-02T18:22:41.346+00:00'
+- slug: developer
+  category: spec-scope
+  lesson: When your change adds a pipeline step, per-process carry or cross-module contract, grep docs/architecture for its sibling steps and document the new one there in the same change.
+  confidence: medium
+  seen_in:
+  - GH-1296
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-02T21:12:17.091+00:00'
