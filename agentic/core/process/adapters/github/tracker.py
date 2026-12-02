@@ -26,6 +26,8 @@ from ...application.ports import (
     IssueState,
     ListedPullRequest,
     MergeCallFailed,
+    OpenPullRequestRow,
+    OpenPullRequests,
     QueueEntry,
     TrackerCallFailed,
     TrackerRateLimited,
@@ -52,6 +54,7 @@ from ...domain.task import (
     TrackerTarget,
 )
 from ...domain.tracker_refs import issue_number, issue_target, pull_request_number
+from .open_pull_requests import OPEN_PR_PAGES, OPEN_PULL_REQUESTS_QUERY, read_page
 from .run import (
     GhRetry,
     RateLimitLatch,
@@ -1030,6 +1033,37 @@ class GhTracker:
             )
             for item in json.loads(raw)
         ]
+
+    def open_pull_requests(self) -> OpenPullRequests | None:
+        """Every open pull request in at most `OPEN_PR_PAGES` pages, or `None` when any page
+        fails or is unreadable, a number or a cursor repeats, or the last page still has a
+        next one. Nothing here reads `gh`'s message (ADR-0029)."""
+        rows: list[OpenPullRequestRow] = []
+        numbers: set[int] = set()
+        cursors: set[str] = set()
+        cursor: str | None = None
+        for _ in range(OPEN_PR_PAGES):
+            after = ("-f", f"cursor={cursor}") if cursor else ()
+            answer = self.graphql(
+                OPEN_PULL_REQUESTS_QUERY, ("-F", "owner={owner}", "-F", "repo={repo}", *after)
+            )
+            if isinstance(answer, CiUnreadable):
+                return None
+            page = read_page(answer, _MERGEABLE)
+            if page is None:
+                return None
+            page_rows, cursor = page
+            for row in page_rows:
+                if row.number in numbers:
+                    return None
+                numbers.add(row.number)
+            rows.extend(page_rows)
+            if cursor is None:
+                return OpenPullRequests(tuple(rows))
+            if cursor in cursors:
+                return None
+            cursors.add(cursor)
+        return None
 
     def pull_requests_on(self, branch: str) -> list[BranchPullRequest]:
         raw = self._gh_read(

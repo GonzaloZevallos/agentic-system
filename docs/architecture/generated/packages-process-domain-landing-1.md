@@ -44,4 +44,5 @@ graph TD
     m_domain__landing --> m_domain__conflict_lane
     m_domain__landing --> m_domain__landing_order
     m_domain__landing_order --> g_domain__state
+    m_domain__landing_order --> m_domain__conflict_lane
 ```

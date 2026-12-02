@@ -63,6 +63,7 @@ WALKERS = (
     "tests/core/process/application/test_release.py",
     "tests/core/process/application/test_prompt_placeholder_scan.py",
     "tests/core/process/application/test_notify.py",
+    "tests/test_open_pull_requests.py",
 )
 KNOWLEDGE = "agentic.core.knowledge.domain"
 TABLE: tuple[Row, ...] = (

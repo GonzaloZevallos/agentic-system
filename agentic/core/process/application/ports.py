@@ -1920,6 +1920,33 @@ class BranchPullRequest:
     url: str
 
 
+Mergeable = Literal["MERGEABLE", "CONFLICTING", "UNKNOWN"]
+"""GitHub's own `mergeable` values of a pull request; any other value reads as `None`."""
+
+
+@dataclass(frozen=True)
+class OpenPullRequestRow:
+    """One open pull request as the paged listing reads it. `mergeable` is `None` when GitHub
+    said nothing this code knows, never a clean verdict."""
+
+    number: int
+    url: str
+    updated_at: str
+    head_oid: str
+    base_ref: str
+    base_oid: str
+    mergeable: Mergeable | None
+
+
+@dataclass(frozen=True)
+class OpenPullRequests:
+    """The open pull requests of the product in creation order, a snapshot of the round: a
+    pull request absent from it is not proof that it is closed. An unreadable listing is
+    `None` at the port, never an empty `rows`."""
+
+    rows: tuple[OpenPullRequestRow, ...]
+
+
 class Tracker(Protocol):
     """Where the human is told (ADR-0011): the pull request, the issue's comments and
     labels. A task that did not come from an issue has no issue to write to; the
@@ -2049,6 +2076,13 @@ class Tracker(Protocol):
         """Every pull request of the product, any state, with its body: the playbook
         delivery filters them locally for its marker block (never through the search
         index, which lags a body edit)."""
+        ...
+
+    def open_pull_requests(self) -> OpenPullRequests | None:
+        """Every open pull request, read in at most five pages of a hundred. A snapshot of the
+        round: a pull request absent from it is not proof that it is closed. `None` means
+        unreadable (cut at five pages, a failed page, a malformed row or `pageInfo`), never an
+        empty listing."""
         ...
 
     def pull_requests_on(self, branch: str) -> list[BranchPullRequest]:
