@@ -25,6 +25,7 @@ from .ports import (
     IssueComment,
     IssueState,
     ListedPullRequest,
+    OpenPullRequests,
     Ports,
     PullRequest,
     QueueEntry,
@@ -118,6 +119,9 @@ class CachedIssueStates:
 
     def comment(self, task_id: str, text: str) -> None:
         return self._tracker.comment(task_id, text)
+
+    def open_pull_requests(self) -> OpenPullRequests | None:
+        return self._tracker.open_pull_requests()
 
     def label(self, task_id: str, label: str) -> None:
         return self._tracker.label(task_id, label)
