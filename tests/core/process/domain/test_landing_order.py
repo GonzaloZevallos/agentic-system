@@ -1444,6 +1444,11 @@ def test_a_member_that_left_the_head_and_is_busy_with_a_lane_does_not_win_tier_1
     assert order([left, _m(2)], NOW).head == 2
 
 
+def test_a_yielded_member_that_is_busy_with_a_lane_does_not_win_tier_1():
+    gave_up = yielded(_running(1, seen_at=NOW - SEC), "budget_time", NOW)
+    assert order([gave_up, _m(2)], NOW).head == 2
+
+
 def test_a_yielded_head_stays_head_and_does_not_yield_again_while_the_other_runs_a_lane():
     yielded_a = yielded(_m(1), "budget_time", NOW)
     result = order([yielded_a, _running(2)], NOW)
