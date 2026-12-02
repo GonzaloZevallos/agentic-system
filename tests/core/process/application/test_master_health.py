@@ -21,6 +21,7 @@ from agentic.core.process.application.ports import (
     ListMayBeCut,
     NullGhCallLog,
     Ports,
+    TrackerUnreachable,
     Upstream,
 )
 from agentic.core.process.domain import merge_trust
@@ -483,17 +484,40 @@ def test_every_gh_call_runs_under_the_master_health_caller() -> None:
     assert "master_health" in GH_CALLERS
 
 
+def savers_in(source: str) -> bool:
+    """Whether `source` calls `.save(...)` with a health: an argument that is a `MasterHealth(...)`
+    call, or a receiver or argument whose text names a health."""
+    for node in ast.walk(ast.parse(source)):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "save"
+            and (
+                any(
+                    isinstance(sub, ast.Call) and ast.unparse(sub.func).endswith("MasterHealth")
+                    for arg in node.args
+                    for sub in ast.walk(arg)
+                )
+                or re.search(r"health", ast.unparse(node), re.IGNORECASE)
+            )
+        ):
+            return True
+    return False
+
+
+def test_the_saver_guard_flags_a_second_saver_and_ignores_other_saves() -> None:
+    assert savers_in("ports.master_health.save(x)")
+    assert savers_in("s.save(MasterHealth(None, now, 'pending', None))")
+    assert savers_in("s.save(merge_trust.MasterHealth(None, now, 'pending', None))")
+    assert not savers_in("store.save(entries)")
+
+
 def test_only_master_health_saves_a_health() -> None:
-    savers = set()
-    for path in sorted((ROOT / "agentic").rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text())):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "save"
-                and re.search(r"health", ast.unparse(node))
-            ):
-                savers.add(path.name)
+    savers = {
+        path.name
+        for path in sorted((ROOT / "agentic").rglob("*.py"))
+        if savers_in(path.read_text())
+    }
     # composition.py holds the lazy wrapper of the port, which only delegates `save`.
     assert savers - {"composition.py"} == {"master_health.py"}
 
@@ -524,18 +548,39 @@ class _Lock:
 
 
 def _round(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, dry_run: bool, carry: bool = True
-) -> list[str]:
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    dry_run: bool = False,
+    carry: bool = True,
+    volume_held: bool = False,
+    holds_unread: bool = False,
+) -> tuple[list[str], list[dict[str, object]]]:
     events: list[str] = []
+    seen: list[dict[str, object]] = []
 
     def spy(**kw: object) -> list[str]:
         events.append("observe")
+        seen.append(kw)
+        return []
+
+    def execute(*args: object, **kw: object) -> list[str]:
+        events.append("execute")
         return []
 
     monkeypatch.setattr(poll, "observe_master_health", spy)
+    monkeypatch.setattr(poll, "execute", execute)
+    monkeypatch.setattr(
+        poll.scratch_sweep,
+        "read_holds",
+        lambda cfg, ports: (("scratch",) if volume_held else (), []),
+    )
+    tracker = MemoryTracker()
+    if holds_unread:
+        tracker.held_issues_error = TrackerUnreachable("gh down")
     poll.run_once(
         Configuration(product_dir=tmp_path),
-        memory_ports(),
+        memory_ports(tracker=tracker),
         _Registry(events),
         FakeLauncher(),
         NOW,
@@ -545,12 +590,30 @@ def _round(
         dry_run=dry_run,
         master_red_carry=mh.MasterRedCarry() if carry else None,
     )
-    return events
+    return events, seen
 
 
-def test_run_once_observes_once_before_the_exclusive_section(
+def test_run_once_observes_once_before_exclusive_and_execute(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    events = _round(tmp_path, monkeypatch, dry_run=False)
-    assert events.count("observe") == 1 and events.index("observe") < events.index("exclusive")
-    assert _round(tmp_path, monkeypatch, dry_run=False, carry=False).count("observe") == 0
+    events, seen = _round(tmp_path, monkeypatch)
+    assert events.count("observe") == 1
+    assert events.index("observe") < events.index("exclusive") < events.index("execute")
+    assert seen[0]["dry_run"] is False and seen[0]["held"] is False
+    assert _round(tmp_path, monkeypatch, carry=False)[0].count("observe") == 0
+
+
+def test_run_once_hands_the_step_the_dry_run_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, seen = _round(tmp_path, monkeypatch, dry_run=True)
+    assert [kw["dry_run"] for kw in seen] == [True]
+
+
+def test_run_once_passes_the_volume_hold_and_not_a_failed_hold_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, seen = _round(tmp_path, monkeypatch, holds_unread=True)
+    assert [kw["held"] for kw in seen] == [False]  # the agentic-hold read failed: still runs
+    _, seen = _round(tmp_path, monkeypatch, volume_held=True)
+    assert [kw["held"] for kw in seen] == [True]
