@@ -14,6 +14,7 @@ from agentic.core.process.application import checkouts, landing, landing_fix
 from agentic.core.process.application.define import define
 from agentic.core.process.application.escalate import NEEDS_HUMAN
 from agentic.core.process.application.ports import CheckoutCorrupt, HealReport, Upstream
+from agentic.core.process.application.resume import state_from
 from agentic.core.process.domain import git_objects, rules
 from agentic.shared.configuration import Configuration
 from tests.core.process.application.test_poll import _cfg
@@ -216,3 +217,21 @@ def test_escalate_document_saves_labels_and_comments_once(tmp_path):
     assert doc["escalated"] == "boom" and doc["pause_log"][-1]["kind"] == "escalation"
     assert ("GH-5", NEEDS_HUMAN) in ports.tracker.labels
     assert len(ports.tracker.comments) == 1
+
+
+def test_escalate_document_leaves_the_same_comment_and_label_with_or_without_the_document(
+    tmp_path,
+):
+    """`_escalate` hands the document it already read, `land`'s guard lets it be loaded: the
+    tracker must see the same label and the same comment either way."""
+    seen = []
+    for use_current in (True, False):
+        ports = _ports(5)
+        patch = rules.logged(rules.escalation("setup", "same text"), at=ports.now())
+        current = state_from(ports.documents.load("GH-5")) if use_current else None
+        landing_fix.escalate_document(
+            "GH-5", patch, _cfg(tmp_path), ports, lambda _line: None, current
+        )
+        seen.append((ports.tracker.labels, ports.tracker.comments))
+
+    assert seen[0] == seen[1]
