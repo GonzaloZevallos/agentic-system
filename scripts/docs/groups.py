@@ -236,6 +236,7 @@ CLUSTERS: Mapping[str, str] = {
     "domain.playbook_similarity": "playbook",
     "domain.poller_units": "machine",
     "domain.presubmit": "checks",
+    "domain.pull_memo": "machine",
     "domain.pull_request": "landing",
     "domain.rate_limit": "machine",
     "domain.rate_limit_wait": "machine",
