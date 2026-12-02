@@ -1993,3 +1993,6 @@ tasks:
     cost_usd: 0.034
   GH-1325@review:
     cost_usd: 0.037
+  GH-1311@review:
+    cost_usd: 0.0428
+    decisions: 1

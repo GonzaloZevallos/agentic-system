@@ -3019,3 +3019,13 @@ candidates:
   - finding
   - return
   added_at: '2026-12-02T17:32:49.984+00:00'
+- slug: developer
+  category: standard-seams
+  lesson: Do not widen an enforcement artefact (a scan, allow-list or guard test) outside your declared seams. If you must touch one, narrow it to the exact cases and add a negative test proving it still rejects.
+  confidence: medium
+  seen_in:
+  - GH-1311
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-02T18:22:41.346+00:00'
