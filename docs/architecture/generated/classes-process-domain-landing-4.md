@@ -15,7 +15,6 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
   - [domain: machine (parte 4)](classes-process-domain-machine-4.md)
   - [domain: machine (parte 5)](classes-process-domain-machine-5.md)
   - [domain: machine (parte 6)](classes-process-domain-machine-6.md)
-  - [domain: machine (parte 7)](classes-process-domain-machine-7.md)
   - [domain: playbook (parte 1)](classes-process-domain-playbook-1.md)
   - [domain: playbook (parte 2)](classes-process-domain-playbook-2.md)
   - [domain: roles (parte 1)](classes-process-domain-roles-1.md)
@@ -37,8 +36,9 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
 
 ```mermaid
 classDiagram
-    class merge_trust__TrustRecord["TrustRecord"]
-    class plan_view__PartEdge["PartEdge"]
+    class pull_memo__Listing["Listing"]
+    class pull_memo__ListingRow["ListingRow"]
+    class pull_memo__PullMemo["PullMemo"]
     class pull_request__BoundedBody["BoundedBody"]
     class stacking__Absent["Absent"]
     class stacking__Parent["Parent"]

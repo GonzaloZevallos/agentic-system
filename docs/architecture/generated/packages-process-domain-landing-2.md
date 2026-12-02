@@ -6,7 +6,6 @@ Esta página muestra los módulos del grupo `landing` de `domain` y los imports 
   - [domain: landing (parte 1)](packages-process-domain-landing-1.md)
   - [domain: machine (parte 1)](packages-process-domain-machine-1.md)
   - [domain: machine (parte 2)](packages-process-domain-machine-2.md)
-  - [domain: machine (parte 3)](packages-process-domain-machine-3.md)
   - [domain: playbook](packages-process-domain-playbook.md)
   - [domain: roles](packages-process-domain-roles.md)
   - [domain: state (parte 1)](packages-process-domain-state-1.md)
@@ -25,6 +24,7 @@ graph TD
     m_domain__plan_route["domain.plan_route"]
     m_domain__plan_settlement["domain.plan_settlement"]
     m_domain__plan_view["domain.plan_view"]
+    m_domain__pull_memo["domain.pull_memo"]
     m_domain__pull_request["domain.pull_request"]
     m_domain__stacking["domain.stacking"]
     m_domain__merge_hold --> g_domain__machine
@@ -37,6 +37,7 @@ graph TD
     m_domain__plan_settlement --> g_domain__state
     m_domain__plan_view --> g_domain__roles
     m_domain__plan_view --> g_domain__state
+    m_domain__pull_memo --> g_domain__state
     m_domain__pull_request --> g_domain__landing__1
     m_domain__pull_request --> g_domain__state
     m_domain__stacking --> g_domain__state

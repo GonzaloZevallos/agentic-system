@@ -191,14 +191,18 @@ def test_the_query_pins_the_order_the_state_and_the_page_size() -> None:
 
 
 FORWARD = "core/process/application/issue_reads.py"
+# GH-1322: the poller's round reads the listing once, under `pr_list`, in `PullRound.listing`.
+POLLER = "core/process/application/poll.py"
 
 
 def _wiring_violations(root: Path) -> list[str]:
     """The `.open_pull_requests(...)` calls under `root` that are not the one forward in
-    `core/process/application/issue_reads.py`, as `path:line`; a second call in that file is one
+    `core/process/application/issue_reads.py` or the one read of the poller's round in
+    `core/process/application/poll.py`, as `path:line`; a second call in either file is one
     too, and a tree without the forward reports `missing forward`."""
     found: list[str] = []
     forwards = 0
+    polled = 0
     for path in sorted(root.rglob("*.py")):
         relative = path.relative_to(root).as_posix()
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -209,13 +213,15 @@ def _wiring_violations(root: Path) -> list[str]:
             ):
                 if relative == FORWARD and forwards == 0:
                     forwards += 1
+                elif relative == POLLER and polled == 0:
+                    polled += 1
                 else:
                     found.append(f"{relative}:{node.lineno}")
     return found if forwards else ["missing forward", *found]
 
 
 def test_only_the_decorators_forward_calls_open_pull_requests_under_agentic() -> None:
-    """GH-1321 part 1's Guard: the port is unwired. Part 2 loosens this in its own diff."""
+    """GH-1321 part 1's Guard, loosened by GH-1322 for the poller's one listing read."""
     assert _wiring_violations(ROOT / "agentic") == []
 
 
@@ -231,6 +237,15 @@ def test_the_guard_rejects_a_caller_outside_the_forward_and_a_second_forward(
     forward.write_text("def f(t):\n    return t.open_pull_requests()\n", encoding="utf-8")
     (tmp_path / "poller.py").write_text("x = tracker.open_pull_requests()\n", encoding="utf-8")
     assert _wiring_violations(tmp_path) == ["poller.py:1"]
+    poller = tmp_path / POLLER
+    poller.write_text("def f(t):\n    return t.open_pull_requests()\n", encoding="utf-8")
+    assert _wiring_violations(tmp_path) == ["poller.py:1"]
+    poller.write_text(
+        "def f(t):\n    t.open_pull_requests()\n    return t.open_pull_requests()\n",
+        encoding="utf-8",
+    )
+    assert _wiring_violations(tmp_path) == [f"{POLLER}:3", "poller.py:1"]
+    poller.unlink()
     forward.write_text(
         "def f(t):\n    t.open_pull_requests()\n    return t.open_pull_requests()\n",
         encoding="utf-8",
