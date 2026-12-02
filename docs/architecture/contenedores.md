@@ -122,6 +122,24 @@ corridas vivas de este producto (`registry.live()` fresco) y la tarea de toda ac
 cierres incluidos. Una ronda retenida con carry dice una sola vez por proceso
 `agentic: poll: worktrees: not swept while held`.
 
+Justo después del barrido y antes de `board_sync.mirror` (GH-1296), también fuera de
+`registry.exclusive()` y nunca en dry run, `poll.run_once` sirve la curación de los objetos de git
+del checkout del producto, solo si recibe un `poll.HealCarry`: el lazo de `cli._poll` crea uno como
+local por proceso y lo pasa en cada ronda como `heal_carry`, y `_dry_round` no pasa ninguno;
+reiniciar el poller lo pierde (fila en `tests/test_poll_inventory.py`). El carry nace con `due`
+verdadero, así que la primera ronda del proceso llama a `Workspace.heal_objects()`; después `due`
+solo vuelve a subir en `HealCarry.observe` cuando la ronda pasa de no fallar a fallar, de modo que
+un episodio de fallo cuesta una curación. Que la ronda falló lo decide `poll.round_failed` con tres
+hechos estructurados, nunca con el texto de una nota: el `fetch_failed` del `Upstream` que la
+ronda leyó (el local `read_upstream` de `run_once` lo recuerda; no usa `cache_info`),
+`ParentMemo.origin_failed` del juicio del padre apilado y `StackMemo.fetch_failed`, que
+`poll._adr_collision` levanta solo cuando `fetch_commit` lanza `GitError` (un `False` no cuenta).
+`poll._heal_checkout` nunca escala: ante `CheckoutCorrupt`, o un resultado `unreachable` o
+`no_space`, imprime por stderr una sola vez por proceso y causa
+`agentic: poll: checkout objects unhealed (<causa>)`, con una palabra cerrada de `HealNote` (o el
+nombre del resultado) y nunca una ruta ni la cola de fsck. La escalada de setup es de los checkouts
+y del aterrizaje, no del poller.
+
 La admisión por huella (GH-1291, ADR-0115) corre dentro de la misma ronda, en dos tiempos. Antes
 de `registry.exclusive()`, `poll.run_once` llama a `footprint_round.read_round` (vía
 `poll._read_footprints`): las lecturas de git (`changed_paths`) y de documentos van todas antes
