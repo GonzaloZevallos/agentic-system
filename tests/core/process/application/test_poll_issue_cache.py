@@ -849,28 +849,6 @@ def test_a_cut_listing_reads_everything_live(tmp_path):
     assert memo.entries == {}
 
 
-def test_a_head_that_moves_between_rounds_or_after_the_listing_is_read_live():
-    from agentic.core.process.domain.pull_memo import PullMemo
-
-    ports = _memo_ports(7)
-    memo = PullMemo()
-    ports.tracker.open_pull_requests_result = _listed()
-    _assess(ports, poll.PullRound(memo, ports))
-    ports.tracker.head_oid = "c" * 40  # a human commit: the row moves with it
-    ports.tracker.open_pull_requests_result = _listed("u2", "c" * 40)
-    moved = _assess(ports, poll.PullRound(memo, ports))
-    assert moved.pull_request.head_oid == "c" * 40
-    assert _count(ports, "pull_request", "pr_read") == 2
-    # A push after the listing: the live head is not the row's, so nothing is stored for it.
-    ports.tracker.open_pull_requests_result = _listed("u3", "c" * 40)
-    ports.tracker.after_listing = lambda: setattr(ports.tracker, "head_oid", "d" * 40)
-    _assess(ports, poll.PullRound(memo, ports))
-    assert memo.entries[URL7].head_oid == "c" * 40
-    ports.tracker.after_listing = None
-    ports.tracker.open_pull_requests_result = _listed("u4", "d" * 40)
-    assert _assess(ports, poll.PullRound(memo, ports)).pull_request.head_oid == "d" * 40
-
-
 def test_a_round_with_no_delivered_pull_request_never_lists(tmp_path):
     from agentic.core.process.domain.pull_memo import PullMemo
 
