@@ -46,8 +46,13 @@ classDiagram
     class task__MergeConflictRecord["MergeConflictRecord"]
     class task__MergeOutcome["MergeOutcome"]
     class task__MergeRefusalRecord["MergeRefusalRecord"]
+    class task__ObjectsPause["ObjectsPause"]
     class task__OutOfBoundsLine["OutOfBoundsLine"]
     class task__OwnerRuleElsewhere["OwnerRuleElsewhere"]
     class task__PartRecord["PartRecord"]
-    class task__PathRevision["PathRevision"]
 ```
+
+## Relaciones con otras páginas
+
+- [domain: state (parte 10)](classes-process-domain-state-10.md)
+  - `task.TaskState` se asocia con `task.ObjectsPause`

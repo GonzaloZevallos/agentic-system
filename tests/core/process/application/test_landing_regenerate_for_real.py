@@ -17,7 +17,7 @@ from agentic.core.process.application import resume, review_scope
 from agentic.core.process.application.landing_regenerate import regenerate
 from agentic.core.process.domain import rules
 from agentic.shared.configuration import Configuration
-from tests.fakes import memory_ports, real_commands
+from tests.fakes import heal_arguments, memory_ports, real_commands
 
 # One line: it writes the generated doc and, beside it, a file outside `docs.paths`.
 GENERATE = 'printf "generated\\n" > docs/gen/a.md && printf "stray\\n" > stray.txt'
@@ -58,7 +58,7 @@ def test_a_docs_only_conflict_is_regenerated_on_top_of_the_merge_and_read_as_car
     cfg = Configuration(product_dir=product, run_registry_dir=tmp_path / "registry")
     ports = dataclasses.replace(
         memory_ports(),
-        workspace=GitWorkspace(product, cfg.git_identity),
+        workspace=GitWorkspace(product, cfg.git_identity, **heal_arguments(product)),
         stack=GitStack(product),
         commands=real_commands(),
         documents=FilesystemTaskDocuments(product),

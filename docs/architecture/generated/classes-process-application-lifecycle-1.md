@@ -33,6 +33,7 @@ classDiagram
     class notify__NotifyCarry["NotifyCarry"]
     class plan_carve_out__Judged["Judged"]
     class plan_carve_out__PlanSteps["PlanSteps"]
+    class poll__Abandoned["Abandoned"]
 ```
 
 ## Relaciones con otras páginas
