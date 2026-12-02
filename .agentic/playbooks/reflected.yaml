@@ -2016,3 +2016,6 @@ tasks:
     decisions: 1
   GH-1339@review:
     cost_usd: 0.0
+  GH-1334@review:
+    cost_usd: 0.0312
+    decisions: 1
