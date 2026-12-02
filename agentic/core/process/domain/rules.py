@@ -3954,7 +3954,7 @@ def live_landing(state: Mapping[str, object]) -> list[Mapping[str, object]]:
     applied before a stray non-mapping row or a lane entry is dropped, and no reader derives a
     live list from a list already stripped of lane entries; a cut past the end leaves nothing
     and a negative one nothing hidden. A missing or malformed `landing` reads as empty. Only
-    `lane_last` and `lane_open` compare across both kinds of entry (ADR-0117)."""
+    `lane_last` and `lane_open` compare across both kinds of entry (ADR-0118)."""
     return [
         entry
         for entry in _landing_after_cut(state)
