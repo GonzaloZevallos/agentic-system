@@ -79,6 +79,7 @@ def test_the_callers_are_a_closed_ordered_list():
         "thread",
         "closes",
         "pr_list",
+        "master_health",
         "other",
     )
 

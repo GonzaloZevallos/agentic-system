@@ -62,6 +62,7 @@ WALKERS = (
     "tests/core/process/domain/test_conflict_lane.py",
     "tests/core/process/application/test_release.py",
     "tests/core/process/application/test_prompt_placeholder_scan.py",
+    "tests/core/process/application/test_master_health.py",
     "tests/core/process/application/test_notify.py",
     "tests/test_open_pull_requests.py",
 )

@@ -41,6 +41,7 @@ from tests.fakes import (
 TIP, TIP2, GREEN, M1, M2 = ("a" * 40, "f" * 40, "b" * 40, "c" * 40, "d" * 40)
 NOW = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
 PRODUCT = "demo"
+ROOT = Path(__file__).resolve().parents[4]
 
 
 class Store:
@@ -483,9 +484,8 @@ def test_every_gh_call_runs_under_the_master_health_caller() -> None:
 
 
 def test_only_master_health_saves_a_health() -> None:
-    root = Path(mh.__file__).parents[3]
     savers = set()
-    for path in root.rglob("*.py"):
+    for path in sorted((ROOT / "agentic").rglob("*.py")):
         for node in ast.walk(ast.parse(path.read_text())):
             if (
                 isinstance(node, ast.Call)
