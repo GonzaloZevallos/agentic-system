@@ -1977,3 +1977,5 @@ tasks:
       item_id: developer-2
       tasks:
       - GH-1320
+  GH-1253@review:
+    cost_usd: 0.0464

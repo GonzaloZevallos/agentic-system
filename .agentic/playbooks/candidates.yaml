@@ -2989,3 +2989,13 @@ candidates:
   sources:
   - finding
   added_at: '2026-12-01T11:15:53.018+00:00'
+- slug: developer
+  category: process-suite-red
+  lesson: Before you deliver, run the full declared tests check, not only the tests you touched. Repo-wide guard tests flag new path literals in tests as file reads, so build such paths from constants or cover them as the guard prescribes.
+  confidence: medium
+  seen_in:
+  - GH-1253
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-02T14:48:32.504+00:00'
