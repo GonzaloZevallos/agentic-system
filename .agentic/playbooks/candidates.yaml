@@ -3009,3 +3009,13 @@ candidates:
   - finding
   - return
   added_at: '2026-12-02T16:46:08.923+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: When you add a guard or scan test, build it as a helper that takes its input, then test it on an input it must reject and on a tree missing the expected case, not only on the real tree.
+  confidence: medium
+  seen_in:
+  - GH-1325
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-02T17:32:49.984+00:00'
