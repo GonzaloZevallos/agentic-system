@@ -153,6 +153,7 @@ from .core.process.domain import stack_review as stack_review_texts
 from .core.process.domain.gh_calls import GhConsumer
 from .core.process.domain.github_budget import Unmeasured
 from .core.process.domain.playbook import Delta, Playbook
+from .core.process.domain.pull_memo import PullMemo
 from .core.process.domain.rate_limit import round_skip, skip_until
 from .core.process.domain.roles import LANDING_DIAGNOSER, ROLES
 from .core.process.domain.stage0_rotation import (
@@ -1854,6 +1855,7 @@ async def _poll(
         terminal_memo = TerminalMemo()  # GH-992: determinate blocker closures, per process
         thread_memo: ThreadMemo[IssueComment] = ThreadMemo()  # GH-1212: ready-task threads
         conflict_carry = ConflictCarry()  # GH-1229: the merge-tree probes of each pair, per process
+        pull_memo = PullMemo()  # GH-1322: delivered PR reads, validated per round, per process
         release_carry = FormatReleaseCarry()  # GH-1020: what was said and spent, per process
         rate_limited_until: datetime | None = None  # GH-1214: skip rounds until this instant
         try:
@@ -1901,6 +1903,7 @@ async def _poll(
                             terminal_memo=terminal_memo,
                             thread_memo=thread_memo,
                             conflict_carry=conflict_carry,
+                            pull_memo=pull_memo,
                         ):
                             print(line, flush=True)
                     except TrackerCallFailed as exc:  # a stalled `gh` ends this round

@@ -109,6 +109,7 @@ from agentic.core.process.domain.ci import (
 from agentic.core.process.domain.design import Design, NotReady, PrototypeListing
 from agentic.core.process.domain.docs import Ancestry, Docs
 from agentic.core.process.domain.exempt_queue import ExemptAttempt, ExemptCandidate, ExemptWait
+from agentic.core.process.domain.gh_calls import GhCaller
 from agentic.core.process.domain.git_objects import HealReport
 from agentic.core.process.domain.landing import IssueRef
 from agentic.core.process.domain.merge_probe import MergeProbe
@@ -1861,9 +1862,35 @@ class MemoryWorkspace:
 POSTED_AT = "2026-01-01T00:00:00+00:00"
 
 
+class CallerLog(NullGhCallLog):
+    """A `GhCallLog` that only remembers the innermost open `caller` scope (`other` when none),
+    so a fake tracker can say which caller asked each read (GH-1322)."""
+
+    def __init__(self) -> None:
+        self.scopes: list[GhCaller] = []
+
+    @property
+    def current(self) -> GhCaller:
+        return self.scopes[-1] if self.scopes else "other"
+
+    @contextmanager
+    def caller(self, c: GhCaller) -> Iterator[None]:
+        self.scopes.append(c)
+        try:
+            yield
+        finally:
+            self.scopes.pop()
+
+
 class MemoryTracker:
     def __init__(self, url: str = "https://github.com/o/r/pull/7") -> None:
         self.url = url
+        # GH-1322: with a `CallerLog` here (the same one the ports carry), `pull_request` and
+        # `open_pull_requests` log `(verb, caller)`; `after_listing` runs once the listing
+        # answered, so a test can move a pull request between the listing and the next read.
+        self.caller_log: CallerLog | None = None
+        self.read_log: list[tuple[str, GhCaller]] = []
+        self.after_listing: Callable[[], None] | None = None
         # `changed_files`: the count it answers per reference (default 12), the references it
         # was asked for, and an error to raise instead (ADR-0054).
         self.changed_files_count = 12
@@ -2053,6 +2080,8 @@ class MemoryTracker:
     def pull_request(self, reference: str) -> PullRequest | None:
         pull_request_number(reference)  # the adapter's own strictness: a bad reference raises
         self.events.append("pull_request")
+        if self.caller_log is not None:
+            self.read_log.append(("pull_request", self.caller_log.current))
         pr = self.prs.get(reference)
         if pr is not None and self.head_oid is not None:
             return dataclasses.replace(pr, head_oid=self.head_oid)
@@ -2208,7 +2237,12 @@ class MemoryTracker:
         return list(self.listed)
 
     def open_pull_requests(self) -> OpenPullRequests | None:
-        return self.open_pull_requests_result
+        if self.caller_log is not None:
+            self.read_log.append(("open_pull_requests", self.caller_log.current))
+        answer = self.open_pull_requests_result
+        if self.after_listing is not None:
+            self.after_listing()
+        return answer
 
     def pull_requests_on(self, branch: str) -> list[BranchPullRequest]:
         self.lookups.append(branch)

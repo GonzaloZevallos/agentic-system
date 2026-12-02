@@ -160,9 +160,7 @@ def _pull_request(
     )
 
 
-def store(
-    memo: PullMemo, reference: str, live: PullRequest | None, row: ListingRow | None
-) -> None:
+def store(memo: PullMemo, reference: str, live: PullRequest | None, row: ListingRow | None) -> None:
     """Records a live read of `reference`. `row` is the round's listing row of that URL, `None`
     when there is none. Nothing is stored for a failed read (`None`), for a reference that does
     not parse, or for an OPEN read without a row or whose `head_oid` is not the row's."""

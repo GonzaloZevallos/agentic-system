@@ -22,7 +22,13 @@ from agentic.core.process.adapters.github.gh_call_log import InProcessGhCallLog
 from agentic.core.process.adapters.github.inbox import GhInbox
 from agentic.core.process.adapters.github.tracker import GhTracker
 from agentic.core.process.application import poll
-from agentic.core.process.application.ports import IssueState, Upstream
+from agentic.core.process.application.ports import (
+    IssueState,
+    Mergeable,
+    OpenPullRequestRow,
+    OpenPullRequests,
+    Upstream,
+)
 from agentic.core.process.domain import rules
 from agentic.core.process.domain.hold import HELD_LIMIT
 from agentic.core.process.domain.issue_cache import IssueCacheEntry
@@ -597,3 +603,203 @@ def test_a_cache_that_cannot_be_saved_says_so_and_the_round_goes_on(tmp_path, mo
     assert "agentic: poll: issue cache not saved (PermissionError)" in unsaved.lines
     assert [line for line in unsaved.lines if "not saved" not in line] == uncached.lines
     assert unsaved.spawned == uncached.spawned
+
+
+# GH-1322: the PullMemo of the poller, over the memory tracker counted per GhCaller.
+URL7 = merge_plans.URL.format(7)
+
+
+def _listed(
+    updated: str = "u1", head: str = merge_plans.HEAD, mergeable: Mergeable | None = "MERGEABLE"
+):
+    row = OpenPullRequestRow(
+        number=7,
+        url=URL7,
+        updated_at=updated,
+        head_oid=head,
+        base_ref="master",
+        base_oid=merge_plans.MASTER,
+        mergeable=mergeable,
+    )
+    return OpenPullRequests(rows=(row,))
+
+
+def _empty_listing():
+    return OpenPullRequests(rows=())
+
+
+def _memo_ports(*numbers: int):
+    from dataclasses import replace
+
+    from tests.fakes import CallerLog
+
+    log = CallerLog()
+    ports = replace(merge_plans._ports(*numbers), gh_calls=log)
+    ports.tracker.caller_log = log
+    return ports
+
+
+def _one_round(tmp_path, ports, memo=None):
+    return poll.run_once(
+        Configuration(product_dir=tmp_path, max_concurrent_runs=1),
+        ports,
+        MemoryRunRegistry(),
+        FakeLauncher(),
+        NOW,
+        "agentic",
+        sleep=lambda s: None,
+        lock=LockDouble(),
+        current_boot=None,
+        pull_memo=memo,
+    )
+
+
+def _assess(ports, pulls):
+    raw = ports.documents.load("GH-7")
+    return poll.assess_merge(
+        ports,
+        "GH-7",
+        raw,
+        7,
+        frozenset(),
+        merge_plans.MASTER,
+        cfg=None,
+        memo=poll.StackMemo(),
+        pulls=pulls,
+    )
+
+
+def _count(ports, verb: str, caller: str) -> int:
+    return ports.tracker.read_log.count((verb, caller))
+
+
+def test_open_then_merged_and_dropped_from_a_complete_listing_is_read_live_and_closed(tmp_path):
+    from agentic.core.process.domain.pull_memo import PullMemo
+
+    ports = _memo_ports(7)
+    ports.tracker.open_pull_requests_result = _listed()
+    memo = PullMemo()
+    plain = _one_round(tmp_path, _memo_ports(7))
+    first = _one_round(tmp_path, ports, memo)
+    assert first == plain
+    assert memo.entries[URL7].state == "OPEN"
+    assert (_count(ports, "pull_request", "closes"), _count(ports, "pull_request", "pr_read")) == (
+        0,
+        1,
+    )
+    assert _count(ports, "open_pull_requests", "pr_list") == 1
+    _one_round(tmp_path, ports, memo)
+    assert _count(ports, "pull_request", "pr_read") == 1  # served from the memo
+    ports.tracker.prs[URL7] = merge_plans._pr("MERGED")
+    ports.tracker.open_pull_requests_result = _empty_listing()
+    memo.round += 1
+    assert poll.gather_closes(ports, poll.PullRound(memo, ports)) == [7]
+    assert _count(ports, "pull_request", "closes") == 1
+
+
+def test_closed_unmerged_over_three_rounds_is_read_once(tmp_path):
+    from agentic.core.process.domain.pull_memo import PullMemo
+
+    ports = _memo_ports(7)
+    ports.tracker.prs[URL7] = merge_plans._pr("CLOSED")
+    ports.tracker.open_pull_requests_result = _empty_listing()
+    memo = PullMemo()
+    for _ in range(3):
+        _one_round(tmp_path, ports, memo)
+    assert [r for r in ports.tracker.read_log if r[0] == "pull_request"] == [
+        ("pull_request", "closes")
+    ]
+
+
+def test_closed_then_reopened_and_listed_is_read_live(tmp_path):
+    from agentic.core.process.domain.pull_memo import PullMemo
+
+    ports = _memo_ports(7)
+    ports.tracker.prs[URL7] = merge_plans._pr("CLOSED")
+    ports.tracker.open_pull_requests_result = _empty_listing()
+    memo = PullMemo()
+    _one_round(tmp_path, ports, memo)
+    ports.tracker.prs[URL7] = merge_plans._pr("OPEN")
+    ports.tracker.open_pull_requests_result = _listed()
+    _one_round(tmp_path, ports, memo)
+    assert memo.entries[URL7].state == "OPEN"
+    assert _count(ports, "pull_request", "pr_read") == 1
+
+
+def test_closed_reopened_and_merged_unseen_is_judged_closed_for_at_most_the_ttl(tmp_path):
+    from agentic.core.process.domain import pull_memo as pm
+
+    ports = _memo_ports(7)
+    ports.tracker.prs[URL7] = merge_plans._pr("CLOSED")
+    ports.tracker.open_pull_requests_result = _empty_listing()
+    memo = pm.PullMemo()
+    pm.advanced(memo)
+    assert poll.gather_closes(ports, poll.PullRound(memo, ports)) == []
+    ports.tracker.prs[URL7] = merge_plans._pr("MERGED")
+    assert poll.gather_closes(ports) == [7]  # no memo: live, closed at once
+    for _ in range(pm.CLOSED_TTL_ROUNDS - 1):
+        pm.advanced(memo)
+        assert poll.gather_closes(ports, poll.PullRound(memo, ports)) == []
+    pm.advanced(memo)
+    assert poll.gather_closes(ports, poll.PullRound(memo, ports)) == [7]
+
+
+def test_mergeable_unknown_then_mergeable_with_updated_at_unchanged_follows_the_row():
+    from agentic.core.process.domain.pull_memo import PullMemo
+
+    ports = _memo_ports(7)
+    memo = PullMemo()
+    ports.tracker.open_pull_requests_result = _listed()
+    _assess(ports, poll.PullRound(memo, ports))  # the live read, stored without mergeable
+    ports.tracker.open_pull_requests_result = _listed(mergeable="UNKNOWN")
+    first = _assess(ports, poll.PullRound(memo, ports))
+    ports.tracker.open_pull_requests_result = _listed(mergeable="CONFLICTING")
+    second = _assess(ports, poll.PullRound(memo, ports))
+    assert (first.pull_request.mergeable, second.pull_request.mergeable) == (
+        "UNKNOWN",
+        "CONFLICTING",
+    )
+    assert _count(ports, "pull_request", "pr_read") == 1
+
+
+def test_a_cut_listing_reads_everything_live(tmp_path):
+    from agentic.core.process.domain.pull_memo import PullMemo
+
+    ports = _memo_ports(7)
+    ports.tracker.open_pull_requests_result = None
+    memo = PullMemo()
+    for _ in range(2):
+        _one_round(tmp_path, ports, memo)
+    assert _count(ports, "pull_request", "closes") == 2
+    assert _count(ports, "pull_request", "pr_read") == 2
+    assert memo.entries == {}
+
+
+def test_a_head_that_moves_between_rounds_or_after_the_listing_is_read_live():
+    from agentic.core.process.domain.pull_memo import PullMemo
+
+    ports = _memo_ports(7)
+    memo = PullMemo()
+    ports.tracker.open_pull_requests_result = _listed()
+    _assess(ports, poll.PullRound(memo, ports))
+    ports.tracker.head_oid = "c" * 40  # a human commit: the row moves with it
+    ports.tracker.open_pull_requests_result = _listed("u2", "c" * 40)
+    moved = _assess(ports, poll.PullRound(memo, ports))
+    assert moved.pull_request.head_oid == "c" * 40
+    assert _count(ports, "pull_request", "pr_read") == 2
+    # A push after the listing: the live head is not the row's, so nothing is stored for it.
+    ports.tracker.open_pull_requests_result = _listed("u3", "c" * 40)
+    ports.tracker.after_listing = lambda: setattr(ports.tracker, "head_oid", "d" * 40)
+    _assess(ports, poll.PullRound(memo, ports))
+    assert memo.entries[URL7].head_oid == "c" * 40
+    ports.tracker.after_listing = None
+    ports.tracker.open_pull_requests_result = _listed("u4", "d" * 40)
+    assert _assess(ports, poll.PullRound(memo, ports)).pull_request.head_oid == "d" * 40
+
+
+def test_a_round_with_no_delivered_pull_request_never_lists(tmp_path):
+    from agentic.core.process.domain.pull_memo import PullMemo
+
+    ports = _memo_ports()
+    _one_round(tmp_path, ports, PullMemo())
+    assert ports.tracker.read_log == []
