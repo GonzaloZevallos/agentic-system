@@ -75,6 +75,11 @@ INVENTORY: list[tuple[str, str, str]] = [
         "determinate blocker closures: losing it repeats one read per blocker, then it refills",
     ),
     (
+        "_poll.pull_memo",
+        "harmless_loss",
+        "delivered PR reads: losing the memo repeats one read per delivered PR, then it refills",
+    ),
+    (
         "_poll.conflict_carry",
         "harmless_loss",
         "the memo of merge-tree probes per pair: losing it repeats up to 10 local probes a round",
@@ -131,6 +136,7 @@ INVENTORY: list[tuple[str, str, str]] = [
     ("run_once.thread_memo", "harmless_loss", "the loop's memo, handed in by `_poll`"),
     ("run_once.notify_carry", "harmless_loss", "the loop's carry, handed in by `_poll`"),
     ("run_once.conflict_carry", "harmless_loss", "the loop's memo, handed in by `_poll`"),
+    ("run_once.pull_memo", "harmless_loss", "the loop's memo, handed in by `_poll`"),
     ("run_once.footprint_carry", "harmless_loss", "the loop's memo, handed in by `_poll`"),
     ("run_once.heal_carry", "harmless_loss", "the loop's carry, handed in by `_poll`"),
     # the function-local caches of poll.py

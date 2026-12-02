@@ -24,6 +24,7 @@ graph TD
     m_domain__plan_route["domain.plan_route"]
     m_domain__plan_settlement["domain.plan_settlement"]
     m_domain__plan_view["domain.plan_view"]
+    m_domain__pull_memo["domain.pull_memo"]
     m_domain__pull_request["domain.pull_request"]
     m_domain__stacking["domain.stacking"]
     m_domain__merge_hold --> g_domain__machine
@@ -36,6 +37,7 @@ graph TD
     m_domain__plan_settlement --> g_domain__state
     m_domain__plan_view --> g_domain__roles
     m_domain__plan_view --> g_domain__state
+    m_domain__pull_memo --> g_domain__state
     m_domain__pull_request --> g_domain__landing__1
     m_domain__pull_request --> g_domain__state
     m_domain__stacking --> g_domain__state
