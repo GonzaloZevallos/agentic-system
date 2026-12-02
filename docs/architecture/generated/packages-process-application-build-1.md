@@ -3,14 +3,16 @@ Esta página muestra los módulos del grupo `build` de `application` y los impor
 - Padre: [application](packages-process-application.md)
 - Hermanas:
   - [application: build (parte 2)](packages-process-application-build-2.md)
-  - [application: checks](packages-process-application-checks.md)
+  - [application: checks (parte 1)](packages-process-application-checks-1.md)
+  - [application: checks (parte 2)](packages-process-application-checks-2.md)
   - [application: definition (parte 1)](packages-process-application-definition-1.md)
   - [application: definition (parte 2)](packages-process-application-definition-2.md)
   - [application: landing (parte 1)](packages-process-application-landing-1.md)
   - [application: landing (parte 2)](packages-process-application-landing-2.md)
   - [application: lifecycle (parte 1)](packages-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](packages-process-application-lifecycle-2.md)
-  - [application: reflection](packages-process-application-reflection.md)
+  - [application: reflection (parte 1)](packages-process-application-reflection-1.md)
+  - [application: reflection (parte 2)](packages-process-application-reflection-2.md)
   - [application: support (parte 1)](packages-process-application-support-1.md)
   - [application: support (parte 2)](packages-process-application-support-2.md)
 

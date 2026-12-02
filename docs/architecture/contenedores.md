@@ -87,7 +87,8 @@ es el aviso inicial, las líneas de la ronda, las notas `would ...` y una línea
 `dry-run: unclassified <Puerto>.<nombre>` por cada rechazo. Termina con 0; con 1 si hubo algún
 rechazo o si el tracker falló (`TrackerCallFailed`, `round ended early`).
 
-Cada ronda de `agentic/cli.py:_poll` termina, en un `finally` (también tras `TrackerCallFailed` o
+Cada ronda de `agentic/cli.py:_poll` que corre (una ronda saltada por el límite de GitHub, más abajo, no
+imprime la línea ni corre el paso) termina, en un `finally` (también tras `TrackerCallFailed` o
 cualquier otra excepción) y antes del sleep, con la línea `agentic: poll: graphql budget: ...` (GH-939).
 La arma `agentic/core/process/application/budget_round.py:budget_round`: drena el registro de
 llamadas `gh`, lee `gh api rate_limit` con `agentic/composition.py:budget_read` (acotada a
@@ -95,6 +96,20 @@ llamadas `gh`, lee `gh api rate_limit` con `agentic/composition.py:budget_read` 
 la ronda con `agentic/core/process/domain/github_budget.py:round_points`. Solo corre si `main` pasa `budget_read` y
 `gh_calls`; sin alguno de los dos, `_poll` no imprime ni drena nada. La lectura es síncrona y puede
 frenar el lazo hasta unos 5 s, igual que las demás llamadas `gh` de la ronda.
+
+Límite de GraphQL de GitHub (GH-1214): `gh issue list` imprime `GraphQL: API rate limit already
+exceeded`, y `agentic/core/process/adapters/github/run.py:_retryable_kind` lo clasifica como
+`rate_limited` junto al mensaje REST, con la tupla `GH_RATE_LIMIT_MARKERS` (minúsculas). La política
+de reintento espera el reset y, pasado su tope, levanta `TrackerRateLimited(resets_at=...)`. Si una
+ronda de `_poll` termina en esa excepción, el lazo fija su local `rate_limited_until` con
+`agentic/core/process/domain/rate_limit.py:skip_until` (el `governing_reset` del producto, con tope
+`RATE_LIMIT_WAIT_MAX` desde ahora; `None` sin `resets_at`). Mientras
+`rate_limit.py:round_skip` devuelva ese instante (`ahora < until <= ahora + RATE_LIMIT_WAIT_MAX`), la
+ronda solo escribe los latidos `start` y `end`, imprime `agentic: poll: round skipped: GitHub rate
+limit until <ISO>` y duerme `interval_s`: no llama a `gh`, ni a `upstream()`, ni a `run_once`, ni al
+paso del presupuesto. `_reexec` y `_reap_inherited` sí corren antes del chequeo. Una ronda saltada
+nunca escribe ni extiende `rate_limited_until`; cuando `round_skip` da `None` el local se limpia y la
+ronda corre como siempre. El local vive solo en memoria (fila en `tests/test_poll_inventory.py`).
 
 Al final de cada ronda, `poll.run_once` corre el barrido de worktrees (GH-824): borra los
 checkouts bajo `.agentic/worktrees` de las tareas cuyo issue está CLOSED, nunca las ramas. Corre
@@ -106,6 +121,21 @@ guarda la memoria del barrido y `held_said`; reiniciar el poller los pierde. La 
 corridas vivas de este producto (`registry.live()` fresco) y la tarea de toda acción de la ronda,
 cierres incluidos. Una ronda retenida con carry dice una sola vez por proceso
 `agentic: poll: worktrees: not swept while held`.
+
+La admisión por huella (GH-1291, ADR-0115) corre dentro de la misma ronda, en dos tiempos. Antes
+de `registry.exclusive()`, `poll.run_once` llama a `footprint_round.read_round` (vía
+`poll._read_footprints`): las lecturas de git (`changed_paths`) y de documentos van todas antes
+del candado, solo en una ronda que puede lanzar y solo si algún candidato puede tener huella
+(`poll._footprint_matters`); un fallo deja `admission_off` con la causa `stack_unreadable` y la
+ronda sigue. Dentro del candado, y antes de `rules.poll_plan`, `footprint_round.assemble` arma el
+`Admission` sin ningún llamado a git ni a gh: la clase de cada tarea en vuelo la decide solo
+`footprint_round.holder_of` con los `HolderFacts` que arma `poll._holder_facts`. El
+`footprint_round.FootprintCarry` es un local por proceso de `cli._poll`, pasado en cada ronda como
+`footprint_carry`; `_dry_round` no pasa ninguno y reiniciar el poller lo pierde (la ronda siguiente
+relee los diffs). Las líneas nuevas son tres y cerradas, con palabras de `FootprintCause` o de
+`footprint_overlap`, nunca el texto de una excepción: `launch #N waiting (footprint_overlap #M)`,
+`footprints unknown (<causas>)` y `footprints off (stack_unreadable|admission_refused)`. Con
+`footprint_admission: false` la ronda no lee ni imprime nada y el plan es el de siempre.
 
 ## El clon stage0
 

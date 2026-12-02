@@ -3,7 +3,8 @@ Esta página muestra los módulos del grupo `state` de `domain` y los imports qu
 - Padre: [domain](packages-process-domain.md)
 - Hermanas:
   - [domain: checks](packages-process-domain-checks.md)
-  - [domain: landing](packages-process-domain-landing.md)
+  - [domain: landing (parte 1)](packages-process-domain-landing-1.md)
+  - [domain: landing (parte 2)](packages-process-domain-landing-2.md)
   - [domain: machine (parte 1)](packages-process-domain-machine-1.md)
   - [domain: machine (parte 2)](packages-process-domain-machine-2.md)
   - [domain: playbook](packages-process-domain-playbook.md)
@@ -13,6 +14,7 @@ Esta página muestra los módulos del grupo `state` de `domain` y los imports qu
 ```mermaid
 graph TD
     g_domain__landing["landing (grupo)"]
+    g_domain__machine["machine (grupo)"]
     g_domain__roles["roles (grupo)"]
     g_domain__state__2["state parte 2 (grupo)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
@@ -45,6 +47,7 @@ graph TD
     m_domain__experiment --> g_pkg__agentic__shared
     m_domain__format_issue --> g_domain__roles
     m_domain__format_issue --> g_domain__state__2
+    m_domain__hold_record --> g_domain__machine
     m_domain__restart --> g_domain__roles
     m_domain__restart --> g_domain__state__2
     m_domain__returns --> g_domain__state__2

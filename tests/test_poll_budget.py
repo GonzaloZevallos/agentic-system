@@ -123,7 +123,8 @@ async def test_a_call_recorded_in_the_round_shows_in_the_line(monkeypatch, tmp_p
     [line] = budget_lines(capsys.readouterr().out)
     assert re.fullmatch(
         rf"{PREFIX} remaining 4900/5000, reset in \d+ s, round points: unmeasured, "
-        r"calls issue_list=0 issue_view=0 pr_list=1 pr_view=0 api=0 other=0",
+        r"calls issue_list=0 issue_view=0 pr_list=1 pr_view=0 api=0 api_graphql=0 api_rest=0 "
+        r"other=0 pr_list\[other\]=1",
         line,
     )
 

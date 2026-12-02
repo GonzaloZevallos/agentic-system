@@ -48,8 +48,9 @@ sequenceDiagram
    ronda para contar dependientes), y cada listo que no sale queda con una razón en el
    diario. `agentic/core/process/application/poll.py:execute` lanza un hijo por cada
    lanzamiento del plan, `agentic run --issue N --detach`, por medio de `agentic/cli.py:SpawnLauncher`. El poller
-   no corre ningún rol. El único hijo exento (merge o `land_checks`) que la máquina permite
-   no va al número de issue más bajo: `poll_plan` elige al candidato que más tiempo lleva
+   no corre ningún rol. Cada producto tiene un hijo exento (merge o `land_checks`) propio y la máquina
+   permite a lo sumo `EXEMPT_SLOTS_MAX` entre todos (`agentic/core/process/domain/exempt_queue.py:live_exempt`,
+   `behind`); el de cada producto no va al número de issue más bajo: `poll_plan` elige al candidato que más tiempo lleva
    sin intento (`agentic/core/process/domain/exempt_queue.py:rank`, la Cola exenta), y un
    merge rechazado por `ci_untrusted_no_dispatch` sobre el mismo head y master queda en
    `backoff` hasta que uno se mueva. Un issue con la etiqueta `agentic-hold` no se lanza,
@@ -66,6 +67,12 @@ sequenceDiagram
    `Wait` en la puerta termina la corrida con `STACK_WAIT_EXIT` (3) y una línea por stderr,
    sin invocar el grafo. Un `Wait` al crear la rama (`StackWait` atrapada en
    `agentic/cli.py:_invoke`, ya iniciado el grafo) termina igual. Ninguno escala.
+   Con `stacking: true` (agentic-system), una parte cuyo único bloqueante es un padre listo
+   para revisión arranca sobre la cabeza del padre (ADR-0104, profundidad 1). Si ese hijo ya
+   tiene `stack_parent` pero todavía no rama, y el padre dejó de estar listo, el poller lo
+   retiene como `parent_not_ready` (`agentic/core/process/application/stack_hold.py`, ADR-0103):
+   no se lanza ni se retoma, no gasta retomas y deja una sola nota por episodio. La retención no
+   lee el interruptor.
 4. **Camino.** Antes de PjM, `classify` corre la entrada de la spec
    (`agentic/core/process/application/classify.py:spec_intake`), sólo si están los puertos
    `SpecReader` y `SpecValidator` (`spec_delivery.honoured`): lee la línea `Spec:` del cuerpo del
@@ -74,7 +81,9 @@ sequenceDiagram
    como algo que no es feature, escala `spec_type` después de su corrida. `classify` (PjM) elige
    el tipo: feature, bug o platform enhancement
    (README.md, sección 2). Una feature pasa por `define` (Product Analyst) y `validate`
-   (PM) antes de `plan` (Tech Lead); un bug reemplaza la definición por `diagnose`; un
+   (PM) antes de `plan` (Tech Lead); apenas PM aprueba el PRD, `early_size`
+   (`agentic/core/process/application/early_size.py:early_size`, ADR-0110) decide si una feature
+   claramente sobre el presupuesto se parte antes del diseño y del plan; un bug reemplaza la definición por `diagnose`; un
    platform enhancement la salta. Una feature o un bug en el camino ligero (`path: light`,
    ver `agentic/core/process/domain/task_path.py:path_of`) va de `classify` directo a `plan`
    (`agentic/core/process/domain/rules.py:after_classify`); una promoción a `full` lo manda de

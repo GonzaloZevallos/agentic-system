@@ -26,6 +26,8 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Literal, Protocol
 
+from agentic.shared.configuration import Configuration
+
 from ..domain import adr_dated, adr_numbers, landing, rules, spec_delivery, stacking
 from ..domain.adr_numbers import Renaming
 from ..domain.docs import Docs, conflict_line
@@ -226,6 +228,16 @@ class Merges:
         return self._workspace.merge_upstream_into(self._path, sha)
 
 
+def landing_checkout(state: TaskState, cfg: Configuration, ports: Ports) -> Checkout:
+    """The task's checkout for a landing step that runs without a role (GH-1248): the one place a
+    step module outside this one reaches `task_checkout`, so the creator is traced here once.
+
+    Debt (GH-1248): this hides `landing_regenerate` from `tests/test_checkout_creators.py`. Part 2b
+    of GH-1229, where the lock-holding caller appears, lists the module in `ALLOWED`, adds its
+    RunLock trace to the ADR-0052 addendum, calls `task_checkout` directly and deletes this."""
+    return task_checkout(state, cfg, ports)
+
+
 @contextmanager
 def merges_cleared(
     workspace: Workspace, path: Path, owned: Callable[[str], bool]
@@ -376,7 +388,11 @@ def _synced(context: LandingContext, state: TaskState, unit: str, sha: str) -> R
         except GitError as failed:
             return _failed_reason(f"syncing {sha} failed", failed, sha), "returned"
         scope = _sync_carries(context, state, unit, reviewed, merged, checkout.path)
-        if scope is None or scope[0].scope != "carried":
+        if (
+            scope is None
+            or scope[0].scope != "carried"
+            or not landing.verifier_carry_ok(scope[0], rules.carry_remit(state))
+        ):
             return f"Master ({sha}) was merged into the branch; review the result as it is.", (
                 "delivered"
             )

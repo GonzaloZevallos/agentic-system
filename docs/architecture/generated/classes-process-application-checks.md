@@ -7,8 +7,10 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
   - [application: landing](classes-process-application-landing.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
+  - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - [application: reflection](classes-process-application-reflection.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
+  - [application: support (parte 10)](classes-process-application-support-10.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
   - [application: support (parte 3)](classes-process-application-support-3.md)
   - [application: support (parte 4)](classes-process-application-support-4.md)
@@ -16,10 +18,13 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
   - [application: support (parte 6)](classes-process-application-support-6.md)
   - [application: support (parte 7)](classes-process-application-support-7.md)
   - [application: support (parte 8)](classes-process-application-support-8.md)
+  - [application: support (parte 9)](classes-process-application-support-9.md)
 
 ```mermaid
 classDiagram
     class ci_review__CiEvidence["CiEvidence"]
+    class conflict_record__ConflictCarry["ConflictCarry"]
+    class conflict_record__ConflictRound["ConflictRound"]
     class coverage_guard__InvariantCoverageGuard["InvariantCoverageGuard"]
     class perf__PerfExit["PerfExit"]
     class perf__PerfInterrupted["PerfInterrupted"]
@@ -36,7 +41,7 @@ classDiagram
 
 ## Relaciones con otras páginas
 
-- [application: support (parte 4)](classes-process-application-support-4.md)
-  - `presubmit.Readiness` se asocia con `ports.LoadReader`
 - [application: support (parte 5)](classes-process-application-support-5.md)
+  - `presubmit.Readiness` se asocia con `ports.LoadReader`
+- [application: support (parte 6)](classes-process-application-support-6.md)
   - `presubmit.CheckoutPresubmit` agrega a `ports.Ports`

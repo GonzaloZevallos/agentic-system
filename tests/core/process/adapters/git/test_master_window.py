@@ -3,6 +3,7 @@ reader and the stack's names faked: the history it reads, the ancestry it decide
 does when git or an injected callable fails."""
 
 import subprocess
+import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -10,6 +11,9 @@ from typing import Any
 
 import pytest
 
+from agentic.composition import stack_read_cause
+from agentic.core.knowledge.adapters.git import GitStack
+from agentic.core.knowledge.domain.stack import NotDeclared, StackUnreadable
 from agentic.core.process.adapters.git import master_window
 from agentic.core.process.adapters.git.master_window import GitMasterWindow
 from agentic.core.process.domain.ci import CiCheck, CiReport, CiUnreadable
@@ -299,3 +303,146 @@ def test_the_mirror_names_are_never_a_stage_to_prune() -> None:
     stages = [(".mirror", old), (".mirror.clone", old), ("a" * 40, old), ("b" * 40, old)]
     pruned = prunable(stages, current=None, own=None, users=frozenset(), keep=0)
     assert pruned == frozenset({"a" * 40, "b" * 40})
+
+
+def say(line: str) -> None:
+    print(line, file=sys.stderr)
+
+
+def failing_stack(failures: dict[str, Exception]) -> Callable[[str], tuple[str, ...]]:
+    def stack_ci(sha: str) -> tuple[str, ...]:
+        if sha in failures:
+            raise failures[sha]
+        return ("tests",)
+
+    return stack_ci
+
+
+def logged(
+    tmp_path: Path,
+    remote: Path,
+    stack_ci: Callable[[str], tuple[str, ...]],
+    reader: FakeReader | None = None,
+    warn: Callable[[str], None] = say,
+) -> GitMasterWindow:
+    return GitMasterWindow(
+        tmp_path / "root",
+        str(remote),
+        reader or FakeReader(),
+        stack_ci,
+        classify=stack_read_cause,
+        warn=warn,
+    )
+
+
+def test_a_green_commit_whose_stack_adds_an_unknown_key_is_green_and_only_the_loader_speaks(
+    tmp_path: Path, remote: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (remote / ".agentic").mkdir()
+    (remote / ".agentic" / "stack.yaml").write_text("ci:\n  - tests\nzz_future_key: 1\n")
+    only = commit(remote, "with a key from the future")
+    stack = GitStack(tmp_path / "root" / ".mirror", say)
+    found = entries(logged(tmp_path, remote, stack.ci).entries(None))
+    assert [(entry.sha, entry.ci) for entry in found] == [(only, "green")]
+    assert capsys.readouterr().err == (
+        f"agentic: stack: {only}:.agentic/stack.yaml: ignoring unknown key(s) zz_future_key\n"
+    )
+
+
+def test_each_cause_counts_under_its_own_and_two_lines_name_the_newest_failure(
+    tmp_path: Path, remote: Path, history: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    stack_ci = failing_stack(
+        {
+            history[11]: RuntimeError("other secret text"),
+            history[9]: ValueError("/private/path invalid"),
+            history[7]: StackUnreadable("no commit"),
+            history[6]: NotDeclared("no stack"),
+        }
+    )
+    found = entries(logged(tmp_path, remote, stack_ci).entries(None))
+    assert [entry.ci for entry in found].count("unknown") == 4
+    assert capsys.readouterr().err.splitlines() == [
+        "agentic: stage0: window stack unreadable for 4 of 10 commits "
+        "(invalid: 1, unreadable: 2, other: 1)",
+        f"agentic: stage0: window {history[11][:8]} stack other",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("error", "cause"),
+    [
+        (StackUnreadable("x"), "unreadable"),
+        (ValueError("x"), "invalid"),
+        (RuntimeError("x"), "other"),
+    ],
+)
+def test_the_per_commit_line_names_the_cause_of_the_newest_failed_commit_only(
+    tmp_path: Path,
+    remote: Path,
+    history: list[str],
+    capsys: pytest.CaptureFixture[str],
+    error: Exception,
+    cause: str,
+) -> None:
+    stack_ci = failing_stack({history[10]: error, history[4]: RuntimeError("older")})
+    entries(logged(tmp_path, remote, stack_ci).entries(None))
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 2
+    assert lines[1] == f"agentic: stage0: window {history[10][:8]} stack {cause}"
+    assert history[4][:8] not in "".join(lines)
+
+
+def test_a_window_without_stack_failures_prints_nothing(
+    tmp_path: Path, remote: Path, history: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    entries(logged(tmp_path, remote, names).entries(None))
+    assert capsys.readouterr().err == ""
+
+
+def test_a_window_where_only_the_ci_reader_fails_prints_nothing(
+    tmp_path: Path, remote: Path, history: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    def behaviour(oid: str) -> CiReport | CiUnreadable:
+        if oid == history[9]:
+            raise RuntimeError("boom")
+        return CiUnreadable("gh_unavailable")
+
+    entries(logged(tmp_path, remote, names, FakeReader(behaviour)).entries(None))
+    assert capsys.readouterr().err == ""
+
+
+def test_two_reads_print_independent_summaries(
+    tmp_path: Path, remote: Path, history: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    broken = {history[11]: RuntimeError("x")}
+    reader = logged(tmp_path, remote, failing_stack(broken))
+    entries(reader.entries(None))
+    first = capsys.readouterr().err
+    entries(reader.entries(None))
+    second = capsys.readouterr().err
+    assert first == second
+    assert first.count("window stack unreadable for 1 of 10 commits") == 1
+
+
+def test_a_window_without_a_classifier_counts_every_failure_as_other(
+    tmp_path: Path, remote: Path, history: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    stack_ci = failing_stack({history[11]: ValueError("x")})
+    plain = GitMasterWindow(tmp_path / "root", str(remote), FakeReader(), stack_ci, warn=say)
+    entries(plain.entries(None))
+    assert "(invalid: 0, unreadable: 0, other: 1)" in capsys.readouterr().err
+
+
+def test_a_warn_that_raises_leaves_the_entries_unchanged(
+    tmp_path: Path, remote: Path, history: list[str]
+) -> None:
+    stack_ci = failing_stack({history[11]: RuntimeError("x"), history[8]: ValueError("y")})
+
+    def broken_pipe(_line: str) -> None:
+        raise BrokenPipeError("stderr closed")
+
+    quiet = entries(logged(tmp_path, remote, stack_ci, warn=lambda _line: None).entries(None))
+    raising = entries(logged(tmp_path, remote, stack_ci, warn=broken_pipe).entries(None))
+    assert raising == quiet
+    assert [entry.ci for entry in raising].count("unknown") == 2

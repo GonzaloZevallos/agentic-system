@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
-from . import rules
+from . import instant, rules
 from .rules import GITHUB_RATE_LIMIT_SCHEDULE, RATE_LIMIT_PERSISTED
 from .task import Failure, PauseEntry, TaskState
 
@@ -34,6 +34,8 @@ __all__ = [
     "rate_limit_persisted_patch",
     "reset_offset",
     "retake_due_at",
+    "round_skip",
+    "skip_until",
     "cleared_on_close",
     "governing_reset",
     "tracker_silent",
@@ -52,17 +54,6 @@ def reset_offset(product: str) -> timedelta:
     different products do not retake at the very instant GitHub's limit resets."""
     digest = hashlib.sha256(product.encode("utf-8")).digest()
     return timedelta(seconds=int.from_bytes(digest[:8], "big") % _OFFSET_SPAN_S)
-
-
-def _instant(value: object) -> datetime | None:
-    """`value` as an aware datetime; `None` when it is not a string, does not parse or is naive."""
-    if not isinstance(value, str):
-        return None
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo is not None else None
 
 
 def _previous_was_github(state: TaskState) -> bool:
@@ -99,7 +90,7 @@ def rate_limit_pause_patch(
     if resets_at is not None and resets_at.tzinfo is not None:
         if now < resets_at <= now + RATE_LIMIT_WAIT_MAX:
             failure["resets_at"] = resets_at.isoformat()
-    kept = _instant(state.get("rate_limit_paused_at"))
+    kept = instant.parse_instant(state.get("rate_limit_paused_at"))
     keep = _previous_was_github(state) and kept is not None and kept <= now
     patch = rules.logged({**rules.escalation("failure", _PAUSE_TEXT)}, [failure], at=at)
     patch["rate_limit_paused_at"] = state["rate_limit_paused_at"] if keep else at
@@ -110,7 +101,7 @@ def rate_limit_exhausted(state: TaskState, now: datetime) -> bool:
     """Whether the GitHub limit has held the task for `RATE_LIMIT_WAIT_MAX` since
     `rate_limit_paused_at`. Pure; `False`, never an exception, when the field is absent, not a
     string, unparsable or naive, or when `now` is naive."""
-    paused_at = _instant(state.get("rate_limit_paused_at"))
+    paused_at = instant.parse_instant(state.get("rate_limit_paused_at"))
     if paused_at is None or now.tzinfo is None:
         return False
     return now >= paused_at + RATE_LIMIT_WAIT_MAX
@@ -182,7 +173,7 @@ def pause_at(state: TaskState) -> datetime | None:
     escalations = [entry for entry in log[last_resumed + 1 :] if entry["kind"] == "escalation"]
     if not escalations:
         return None
-    return _instant(escalations[-1].get("at"))
+    return instant.parse_instant(escalations[-1].get("at"))
 
 
 def person_spoke(
@@ -254,3 +245,22 @@ def notice_posted(comments: Sequence[tuple[str, datetime]], at: datetime, text: 
     whose time is strictly later than `at`. A comment of an earlier pause does not count."""
     heading = text.split("\n", 1)[0]
     return any(body.split("\n", 1)[0] == heading and created > at for body, created in comments)
+
+
+def skip_until(resets_at: datetime | None, product: str, now: datetime) -> datetime | None:
+    """The instant the poller stops skipping rounds after a GitHub rate limit ended one: the
+    `governing_reset` (the instant the retakes wake), capped at `now + RATE_LIMIT_WAIT_MAX`;
+    `None` without a stated reset. Pure: `now` is an argument."""
+    governing = governing_reset(resets_at, product)
+    if governing is None:
+        return None
+    return min(governing, now + RATE_LIMIT_WAIT_MAX)
+
+
+def round_skip(now: datetime, until: datetime | None) -> datetime | None:
+    """`until` while the poller still skips rounds, `None` otherwise: only when
+    `now < until <= now + RATE_LIMIT_WAIT_MAX`, so an instant that passed, or one farther than
+    the cap (a clock that jumped back), is no skip. Pure: `now` is an argument."""
+    if until is not None and now < until <= now + RATE_LIMIT_WAIT_MAX:
+        return until
+    return None

@@ -1,9 +1,13 @@
 """The stack a product's base commit declares, in a real repository."""
 
+import inspect
 import subprocess
+import threading
+from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 
 import pytest
+import yaml
 
 from agentic.core.knowledge.adapters.git import GitStack
 from agentic.core.knowledge.domain import stack
@@ -388,7 +392,435 @@ def test_stacking_is_read_at_the_given_revision_and_defaults_to_off(product):
     assert GitStack(product).stacking(off) is False  # the revision decides, not HEAD
 
 
+def test_footprint_keys_default_to_none_and_on_when_the_revision_lacks_them(product):
+    bare = commit_stack(product, "checks:\n  tests: pytest\n")
+    git = GitStack(product)
+    assert git.hotspots(bare) == ()
+    assert git.footprint_ignore(bare) == ()
+    assert git.footprint_admission(bare) is True
+
+
+def test_footprint_keys_are_read_at_the_given_revision(product):
+    declared = commit_stack(
+        product,
+        "checks:\n  tests: pytest\n"
+        "hotspots:\n  - ' src/*.py '\n"
+        "footprint_ignore:\n  - 'notes/**'\n  - CONTEXT-MAP.md\n"
+        "footprint_admission: false\n",
+    )
+    bare = commit_stack(product, "checks:\n  tests: pytest\n")
+    git = GitStack(product)
+    assert git.hotspots(declared) == ("src/*.py",)
+    assert git.footprint_ignore(declared) == ("notes/**", "CONTEXT-MAP.md")
+    assert git.footprint_admission(declared) is False
+    assert git.footprint_ignore(bare) == ()  # the revision decides, not HEAD
+
+
+def test_a_broken_footprint_key_at_a_revision_raises_value_error(product):
+    broken = commit_stack(
+        product,
+        "checks:\n  tests: pytest\nhotspots: ['**']\nfootprint_ignore: []\n"
+        "footprint_admission: 'no'\n",
+    )
+    git = GitStack(product)
+    with pytest.raises(ValueError, match="matches_all"):
+        git.hotspots(broken)
+    with pytest.raises(ValueError, match="declared empty"):
+        git.footprint_ignore(broken)
+    with pytest.raises(ValueError, match="true or false"):
+        git.footprint_admission(broken)
+
+
+def test_merge_disjoint_is_read_at_the_given_revision_and_defaults_to_off(product):
+    off = commit_stack(product, "checks:\n  tests: pytest\n")
+    on = commit_stack(product, "checks:\n  tests: pytest\nmerge_disjoint: true\n")
+    bad = commit_stack(product, "checks:\n  tests: pytest\nmerge_disjoint: 'true'\n")
+    assert GitStack(product).merge_disjoint(off) is False
+    assert GitStack(product).merge_disjoint(on) is True
+    assert GitStack(product).merge_disjoint(off) is False  # the revision decides, not HEAD
+    with pytest.raises(ValueError, match="expected `merge_disjoint`"):
+        GitStack(product).merge_disjoint(bad)
+
+
 def test_a_stack_declaration_that_is_not_yaml_raises_value_error_never_a_yaml_error(product):
     broken = commit_stack(product, "stacking: [unclosed\n")
     with pytest.raises(ValueError, match="not valid YAML"):
         GitStack(product).stacking(broken)
+
+
+# --- A stack from a newer system: unknown top-level keys are dropped here, not in the domain ---
+
+BASE = "checks:\n  tests: pytest\n"
+FUTURE = "zz_future_key: 1\n"
+
+
+class Warned:
+    """A `warn` that records what it was told."""
+
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+
+    def __call__(self, line: str) -> None:
+        self.lines.append(line)
+
+
+def test_a_stack_with_a_key_from_a_newer_system_loads_and_the_known_part_is_read(product):
+    base = commit_stack(product, BASE + FUTURE + "setup:\n  deps: uv sync\n")
+    reader = GitStack(product)
+    assert reader.checks(base) == {"tests": "pytest"}
+    assert reader.setup(base) == {"deps": "uv sync"}
+
+
+def test_the_warning_is_the_one_line_naming_the_keys_sorted(product):
+    base = commit_stack(product, BASE + "zz_b: 1\nzz_a: 2\n")
+    warned = Warned()
+    GitStack(product, warn=warned).checks(base)
+    assert warned.lines == [
+        f"agentic: stack: {base}:.agentic/stack.yaml: ignoring unknown key(s) zz_a, zz_b"
+    ]
+
+
+def test_without_a_warn_the_reader_prints_nothing(product, capsys):
+    base = commit_stack(product, BASE + FUTURE)
+    GitStack(product).checks(base)
+    assert capsys.readouterr() == ("", "")
+
+
+def test_a_stack_without_unknown_keys_never_warns(product):
+    base = commit_stack(product, BASE)
+    warned = Warned()
+    GitStack(product, warn=warned).checks(base)
+    assert warned.lines == []
+
+
+def test_warn_fires_once_across_three_calls_on_a_revision_and_once_more_for_another(product):
+    first = commit_stack(product, BASE + FUTURE)
+    second = commit_stack(product, BASE + FUTURE + "zz_other: 2\n")
+    warned = Warned()
+    reader = GitStack(product, warn=warned)
+    reader.checks(first)
+    reader.setup(first)
+    reader.stacking(first)
+    assert len(warned.lines) == 1
+    reader.checks(second)
+    reader.checks(second)
+    assert len(warned.lines) == 2
+
+
+def test_the_same_names_at_another_revision_warn_again(product):
+    first = commit_stack(product, BASE + FUTURE)
+    second = commit_stack(product, BASE + FUTURE + "setup:\n  deps: uv sync\n")
+    warned = Warned()
+    reader = GitStack(product, warn=warned)
+    reader.checks(first)
+    reader.checks(second)
+    assert len(warned.lines) == 2
+
+
+def test_the_memory_of_warnings_is_bounded_and_forgets_the_oldest_first(product):
+    base = commit_stack(product, BASE + FUTURE)
+    warned = Warned()
+    reader = GitStack(product, warn=warned)
+    spellings = [f"tag{number}" for number in range(260)]  # 260 revisions, one commit
+    updates = "".join(f"create refs/tags/{name} {base}\n" for name in spellings)
+    subprocess.run(
+        ["git", "update-ref", "--stdin"], cwd=product, input=updates, text=True, check=True
+    )
+    for spelling in spellings:
+        reader.hotspots(spelling)
+    assert len(warned.lines) == 260
+    assert len(reader._warned) <= 256
+    reader.hotspots(spellings[-1])  # remembered
+    assert len(warned.lines) == 260
+    reader.hotspots(spellings[0])  # forgotten: the oldest went first
+    assert len(warned.lines) == 261
+
+
+def test_two_threads_reading_the_same_revision_at_once_warn_once(product):
+    base = commit_stack(product, BASE + FUTURE)
+    warned = Warned()
+    reader = GitStack(product, warn=warned)
+    barrier = threading.Barrier(2)
+    results: list[object] = []
+
+    def read() -> None:
+        barrier.wait()
+        results.append(reader.checks(base))
+
+    threads = [threading.Thread(target=read) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert results == [{"tests": "pytest"}] * 2
+    assert len(warned.lines) == 1
+
+
+def test_a_warn_that_raises_changes_no_result(product):
+    base = commit_stack(product, BASE + FUTURE + "stacking: true\nmerge_inert: [notes/*.txt]\n")
+
+    def broken(line: str) -> None:
+        raise BrokenPipeError("stderr is closed")
+
+    reader = GitStack(product, warn=broken)
+    expected = GitStack(product)
+    assert reader.checks(base) == expected.checks(base) == {"tests": "pytest"}
+    assert reader.stacking(base) is expected.stacking(base) is False
+    assert reader.merge_inert(base) == expected.merge_inert(base) == ()
+
+
+def test_names_that_are_not_plain_are_counted_and_never_printed(product):
+    too_long = "a" * 42
+    declared = (
+        BASE
+        + "zz_ok: 1\n"
+        + '"Upper": 1\n'
+        + '"with space": 1\n'
+        + '"esc\\u001b[31m": 1\n'
+        + '"line\\nbreak": 1\n'
+        + f"{too_long}: 1\n"
+        + "7: 1\n"
+    )
+    base = commit_stack(product, declared)
+    warned = Warned()
+    GitStack(product, warn=warned).checks(base)
+    (line,) = warned.lines
+    assert line.endswith("ignoring unknown key(s) zz_ok, +6 unprintable")
+    assert "\x1b" not in line and "\n" not in line and too_long not in line
+
+
+def test_every_name_unprintable_is_only_counted(product):
+    base = commit_stack(product, BASE + '"Upper": 1\n')
+    warned = Warned()
+    GitStack(product, warn=warned).checks(base)
+    assert warned.lines[0].endswith("ignoring unknown key(s) +1 unprintable")
+
+
+# The five gates, with the declaration that turns each on and what it reads without it.
+GATES = [
+    ("merge_inert", "merge_inert: [notes/*.txt]\n", ("notes/*.txt",), ()),
+    ("adr_naming", "adr_naming: dated\n", "dated", "numbered"),
+    ("merge_disjoint", "merge_disjoint: true\n", True, False),
+    ("stacking", "stacking: true\n", True, False),
+    ("footprint_admission", "footprint_admission: false\n", False, True),
+]
+
+
+@pytest.mark.parametrize(("gate", "declaration", "declared", "closed"), GATES)
+def test_a_gate_reads_its_value_without_an_unknown_key_and_its_closed_default_with_one(
+    product, gate, declaration, declared, closed
+):
+    plain = commit_stack(product, BASE + declaration)
+    future = commit_stack(product, BASE + declaration + FUTURE)
+    reader = GitStack(product)
+    assert getattr(reader, gate)(plain) == declared
+    assert getattr(reader, gate)(future) == closed
+
+
+@pytest.mark.parametrize(
+    ("gate", "broken"),
+    [
+        ("merge_inert", "merge_inert: []\n"),
+        ("adr_naming", "adr_naming: dates\n"),
+        ("merge_disjoint", "merge_disjoint: 'true'\n"),
+        ("stacking", "stacking: 'true'\n"),
+        ("footprint_admission", "footprint_admission: 'no'\n"),
+    ],
+)
+def test_a_broken_known_value_still_raises_beside_an_unknown_key(product, gate, broken):
+    base = commit_stack(product, BASE + broken + FUTURE)
+    with pytest.raises(ValueError, match=gate):
+        getattr(GitStack(product), gate)(base)
+
+
+@pytest.mark.parametrize(("gate", "closed"), [("merge_inert", ()), ("adr_naming", "numbered")])
+def test_a_stack_of_only_unknown_keys_reads_the_closed_default(product, gate, closed):
+    base = commit_stack(product, FUTURE)
+    assert getattr(GitStack(product), gate)(base) == closed
+
+
+def test_keys_inside_a_section_stay_strict_beside_an_unknown_top_level_key(product):
+    base = commit_stack(
+        product,
+        BASE + FUTURE + "ci: [check]\nci_dispatch:\n  workflow: a.yml\n  sha_input: sha\n  zz: 1\n",
+    )
+    with pytest.raises(ValueError, match="unknown key"):
+        GitStack(product).ci_dispatch(base)
+
+
+def _unreadable_revisions(product: Path) -> dict[str, str]:
+    nothing = git("rev-parse", "--short", "HEAD", cwd=product)  # before any stack file
+    commit_stack(product, "checks: [unclosed\n")
+    broken_yaml = git("rev-parse", "--short", "HEAD", cwd=product)
+    return {"missing_commit": "0" * 40, "missing_file": nothing, "broken_yaml": broken_yaml}
+
+
+@pytest.mark.parametrize("failure", ["missing_commit", "missing_file", "broken_yaml"])
+def test_each_way_a_stack_cannot_be_read_is_a_stack_unreadable(product, failure):
+    revision = _unreadable_revisions(product)[failure]
+    with pytest.raises(stack.StackUnreadable) as raised:
+        GitStack(product).checks(revision)
+    assert isinstance(raised.value, stack.NotDeclared) is (failure == "missing_file")
+    assert "fatal" not in str(raised.value)
+
+
+def test_broken_yaml_is_chained_and_its_text_is_not_in_the_message(product):
+    revision = _unreadable_revisions(product)["broken_yaml"]
+    with pytest.raises(stack.StackUnreadable) as raised:
+        GitStack(product).checks(revision)
+    assert isinstance(raised.value.__cause__, yaml.YAMLError)
+    assert str(raised.value) == f"{revision}:.agentic/stack.yaml: not valid YAML"
+
+
+@pytest.mark.parametrize("failure", ["missing_commit", "missing_file", "broken_yaml"])
+@pytest.mark.parametrize(
+    ("gate", "when_unreadable"),
+    [
+        ("merge_inert", ()),
+        ("adr_naming", "numbered"),
+        ("merge_disjoint", stack.StackUnreadable),
+        ("stacking", stack.StackUnreadable),
+        ("footprint_admission", stack.StackUnreadable),
+    ],
+)
+def test_the_five_gates_over_the_three_failures(product, failure, gate, when_unreadable):
+    revision = _unreadable_revisions(product)[failure]
+    reader = GitStack(product)
+    if when_unreadable is stack.StackUnreadable:
+        with pytest.raises(stack.StackUnreadable):
+            getattr(reader, gate)(revision)
+    else:
+        assert getattr(reader, gate)(revision) == when_unreadable
+
+
+# --- Which accessors fail closed ---
+
+FAILS_CLOSED = frozenset(
+    {"merge_inert", "adr_naming", "merge_disjoint", "stacking", "footprint_admission"}
+)
+READS_KNOWN = {
+    "checks": "an obligation: its only stricter reading is refusing the whole stack",
+    "setup": "an obligation: it prepares a checkout, and a missing step fails the checks",
+    "witness": "an obligation: it names where the measured code lives",
+    "parallel_checks": "a speed-up the gate verifies itself: a wrong guess fails a check",
+    "affected_checks": "an obligation: it narrows a check the full tier still runs",
+    "affected_fallback": "an obligation: it widens a check back to the full form",
+    "delivery_checks": "an obligation: it picks the fast tier, the full tier runs the rest",
+    "forbidden": "an obligation: a suppression a Developer may not add",
+    "design": "an obligation: what a design task is compared with",
+    "ci": "an obligation: the check-runs a merge waits for",
+    "performance": "read only by `agentic perf`, never by a gate",
+    "rerun_checks": "a form of a check that the full run on the integrated head covers",
+    "ci_covers": "re-checked at merge: the covering CI job must be green",
+    "ci_dispatch": "only picks which workflow judges a head",
+    "api_break_line": "an obligation: the line a pull request body must carry",
+    "check_budgets": "an obligation: a time bound compared on the full run",
+    "risk_areas": "an obligation: more areas of risk for the PjM to classify",
+    "generated": "excludes paths from a size budget, never from a check",
+    "verifications": "an obligation: a long run a Developer must complete",
+    "check_timeouts": "qualifies an obligation: the wall a check may take",
+    "not_ready_exit": "qualifies an obligation: which exit code says the environment was not ready",
+    "hotspots": "only groups paths for the footprint comparison",
+    "footprint_ignore": "only orders launches: paths that never enter a footprint",
+    "product": "the name that labels a run; HEAD decides and a wrong one fails loudly",
+    "docs": "an obligation: the check that regenerates what the product owns",
+    "prototype_files": "no key of its own: lists files at a revision",
+    "docs_pathspecs": "no key of its own: spells the owned paths as pathspecs",
+}
+KEYLESS = frozenset({"prototype_files", "docs_pathspecs"})
+# The accessor that reads each key the stack may declare: one each, so a key nobody reads is seen.
+READER_OF = {name: name for name in stack.KEYS}
+
+
+def classification_violations(
+    keys: Iterable[str],
+    methods: Iterable[str],
+    fails_closed: Collection[str],
+    reads_known: Mapping[str, str],
+    reader_of: Mapping[str, str],
+) -> list[str]:
+    """Everything wrong with how the accessors are classified, as sentences; empty when sound."""
+    problems: list[str] = []
+    public = set(methods)
+    for name in sorted(public):
+        in_both = name in fails_closed and name in reads_known
+        if in_both or (name not in fails_closed and name not in reads_known):
+            problems.append(f"{name} must be in exactly one of FAILS_CLOSED or READS_KNOWN")
+    for name in sorted((set(fails_closed) | set(reads_known)) - public):
+        problems.append(f"{name} is classified but is not a public GitStack method")
+    for name, reason in reads_known.items():
+        if not reason.strip() or "\n" in reason.strip():
+            problems.append(f"{name} needs a non-empty one-line reason")
+    for name in sorted(set(keys) - set(reader_of)):
+        problems.append(f"the key {name} has no accessor in READER_OF")
+    for name in sorted(set(reader_of) - set(keys)):
+        problems.append(f"READER_OF names {name}, which is not a key the stack may declare")
+    for name, accessor in sorted(reader_of.items()):
+        if accessor not in public:
+            problems.append(f"the key {name} is read by {accessor}, which is not a public method")
+    return problems
+
+
+def public_methods() -> list[str]:
+    return [name for name, _ in inspect.getmembers(GitStack, inspect.isfunction) if name[0] != "_"]
+
+
+def test_every_accessor_and_every_key_is_classified():
+    """FAILS_CLOSED is an accessor whose value is a permission (skip, rename, stack, trust or
+    admit) that nothing re-checks before it lands, so a misread value would silently widen
+    what the system allows: while the stack declares a key this system does not know, it reads
+    its closed default. Obligations (checks, ci, delivery_checks and their qualifiers) are
+    READS_KNOWN, because their only stricter reading is refusing the whole stack, which is the
+    failure this classification exists to avoid. A key added to the stack's keys must, in the
+    same diff, put the accessor that reads it in one of the two sets, with its reason."""
+    problems = classification_violations(
+        stack.KEYS, public_methods(), FAILS_CLOSED, READS_KNOWN, READER_OF
+    )
+    assert problems == []
+    assert KEYLESS <= READS_KNOWN.keys()
+    for name in ("ci_covers", "ci_dispatch", "check_timeouts"):
+        assert name in READS_KNOWN and name not in FAILS_CLOSED
+
+
+def test_the_classification_check_rejects_what_is_unclassified():
+    problems = classification_violations(
+        (*stack.KEYS, "zz_new_key"),
+        [*public_methods(), "zz_new"],
+        FAILS_CLOSED,
+        {**READS_KNOWN, "stacking": "also here", "checks": "two\nlines", "ghost": "no method"},
+        {**READER_OF, "zz_gone": "checks"},
+    )
+    assert problems == [
+        "stacking must be in exactly one of FAILS_CLOSED or READS_KNOWN",
+        "zz_new must be in exactly one of FAILS_CLOSED or READS_KNOWN",
+        "ghost is classified but is not a public GitStack method",
+        "checks needs a non-empty one-line reason",
+        "the key zz_new_key has no accessor in READER_OF",
+        "READER_OF names zz_gone, which is not a key the stack may declare",
+    ]
+
+
+def test_the_classification_check_rejects_a_new_key_whose_accessor_does_not_exist():
+    """The case the identity map exists for: a key added to the stack with no accessor of that
+    name on `GitStack` is read by nobody."""
+    problems = classification_violations(
+        (*stack.KEYS, "zz_new_key"),
+        public_methods(),
+        FAILS_CLOSED,
+        READS_KNOWN,
+        {**READER_OF, "zz_new_key": "zz_new_key"},
+    )
+    assert problems == ["the key zz_new_key is read by zz_new_key, which is not a public method"]
+
+
+# --- This repository's own stack ---
+
+
+def test_this_repositorys_stack_at_head_declares_no_key_the_system_does_not_know():
+    """Read with `git show HEAD:`, never the working tree. In this product the tolerance is
+    off the table: a typo here must fail CI, not become a warning."""
+    root = Path(git("rev-parse", "--show-toplevel", cwd=Path(__file__).parent))
+    text = git("show", f"HEAD:{stack.OVERLAY}", cwd=root)
+    known, unknown = stack.split_declared(yaml.safe_load(text), "HEAD")
+    assert unknown == ()
+    assert stack._declared(known, "HEAD") == known

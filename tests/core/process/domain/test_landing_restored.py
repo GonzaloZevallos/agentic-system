@@ -154,7 +154,7 @@ READERS = {
         "resume_owed",
     },
     "application/landing_plan.py": {"all_entries"},
-    "domain/rules.py": {"live_landing", "important_pass_spent"},
+    "domain/rules.py": {"_landing_after_cut", "important_pass_spent"},
 }
 """Per file, the functions allowed to read `"landing"` off a document: the cut itself, the budget
 counter that reads the whole list, the rewriters (which write by index) and `resume_owed`, which

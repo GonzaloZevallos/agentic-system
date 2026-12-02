@@ -1188,13 +1188,13 @@ def _two_branches(product: Path, same_line: bool) -> tuple[str, str]:
 
 def test_merge_conflicts_is_false_for_two_branches_that_merge_clean(product):
     head, master = _two_branches(product, same_line=False)
-    assert GitWorkspace(product, IDENTITY).merge_conflicts(head, master) is False
+    assert GitWorkspace(product, IDENTITY).merge_conflicts(head, master).conflicts is False
 
 
 def test_merge_conflicts_is_true_for_two_branches_editing_the_same_line(product):
     head, master = _two_branches(product, same_line=True)
     before = git("status", "--porcelain", cwd=product)
-    assert GitWorkspace(product, IDENTITY).merge_conflicts(head, master) is True
+    assert GitWorkspace(product, IDENTITY).merge_conflicts(head, master).conflicts is True
     # The probe touched neither the worktree nor HEAD.
     assert git("status", "--porcelain", cwd=product) == before
     assert git("rev-parse", "HEAD", cwd=product) == master
@@ -1237,7 +1237,7 @@ def test_every_git_call_merge_conflicts_makes_runs_under_a_timeout(product, monk
     monkeypatch.setattr(workspace_module.subprocess, "run", spy)
     ws = GitWorkspace(product, IDENTITY)
     # The shas are here (existence checks and merge-tree), then one is not (a fetch too).
-    assert ws.merge_conflicts(head, master) is False
+    assert ws.merge_conflicts(head, master).conflicts is False
     assert ws.merge_conflicts(head, "0" * 40) is None
     verbs = {cmd[1] for cmd, _ in calls}
     assert {"cat-file", "merge-tree", "fetch"} <= verbs
@@ -2123,3 +2123,32 @@ def test_a_start_that_does_not_exist_leaves_no_branch_worktree_or_base(product):
     assert git("branch", "--list", "agentic/GH-12", cwd=product) == ""
     assert not (product / ".agentic/worktrees/GH-12").exists()
     assert ws.base_of("agentic/GH-12") is None
+
+
+def test_repo_origin_reads_the_origin_url_and_none_without_one(product, tmp_path):
+    from agentic.core.process.adapters.git.workspace import GitRepoOrigin
+
+    assert GitRepoOrigin(product).url() == str(tmp_path / "remote.git")
+    git("remote", "remove", "origin", cwd=product)
+    assert GitRepoOrigin(product).url() is None
+    assert GitRepoOrigin(tmp_path / "missing").url() is None
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        subprocess.CompletedProcess(["git"], 128, "", "fatal: https://user:tok-SECRET@x/y"),
+        subprocess.TimeoutExpired(["git", "https://user:tok-SECRET@x/y"], 10),
+        OSError("https://user:tok-SECRET@x/y"),
+    ],
+)
+def test_repo_origin_never_raises_nor_carries_the_failure_text(product, monkeypatch, failure):
+    from agentic.core.process.adapters.git.workspace import GitRepoOrigin
+
+    def fail(*args, **kwargs):
+        if isinstance(failure, BaseException):
+            raise failure
+        return failure
+
+    monkeypatch.setattr(subprocess, "run", fail)
+    assert GitRepoOrigin(product).url() is None

@@ -665,7 +665,8 @@ def _dispatch(context: LandingContext) -> None:
             landing_fix.escalate_adr(context)
         case "apply_adr_decision":
             landing_adr.apply_adr_decision(context)
-        case "wait" | "none":
+        case "wait" | "none" | "regenerate_master":
+            # `regenerate_master` is not in `LIVE_STEPS` until its dispatcher lands (GH-1249).
             context.log(f"agentic: land: {context.task_id}: {context.head} {kind}: nothing to do")
         case "fix_pr_body":
             landing_body.fix_pr_body(context)
