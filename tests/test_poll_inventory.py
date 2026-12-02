@@ -77,7 +77,7 @@ INVENTORY: list[tuple[str, str, str]] = [
     (
         "_poll.pull_memo",
         "harmless_loss",
-        "the memo of delivered PR reads: losing it repeats one read per delivered PR, then it refills",
+        "delivered PR reads: losing the memo repeats one read per delivered PR, then it refills",
     ),
     (
         "_poll.conflict_carry",
