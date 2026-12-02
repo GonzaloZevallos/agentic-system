@@ -33,9 +33,6 @@ def bodies(comments: list[C]) -> list[str]:
     return [c.body for c in comments]
 
 
-# --- pins and inertness ----------------------------------------------------------------
-
-
 def test_the_constants_are_pinned_to_the_other_modules():
     assert owner_decision.DECISION == spec_approval.DECISION
     assert owner_decision.FLOOR_PREFIXES == (escalate.ESCALATED, resume.RESUMED)
@@ -74,9 +71,6 @@ def test_nothing_under_agentic_imports_the_module():
         if "owner_decision" in (module or "").split(".") or "owner_decision" in names
     ]
     assert offenders == []
-
-
-# --- newer -----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -175,9 +169,6 @@ def test_reseed_due(state, due):
     assert owner_decision.reseed_due(state, [at(5, "Resumed: r"), at(4)]) is False
 
 
-# --- decision_route --------------------------------------------------------------------
-
-
 def stopped_at_verify() -> dict[str, Any]:
     """#726: stopped by hand at verify, the full path, a PRD, no pull request."""
     return {
@@ -225,8 +216,6 @@ def test_a_verdict_is_frozen():
     with pytest.raises(FrozenInstanceError):
         verdict.route = "pm"
 
-
-# --- consumed_patch --------------------------------------------------------------------
 
 NEWEST = "2026-11-19T10:00:30Z"
 
@@ -356,9 +345,6 @@ def test_open_rows_of_other_names_stay_open_and_a_recreated_integration_starts_c
     version = rules.next_version(fresh, section)
     fresh = {**fresh, "findings": [*fresh["findings"], finding("integration", "c.py:9", version)]}
     assert {r["location"]: r["status"] for r in rules.findings_rows(fresh)}["c.py:9"] == "open"
-
-
-# --- resume_target ---------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
