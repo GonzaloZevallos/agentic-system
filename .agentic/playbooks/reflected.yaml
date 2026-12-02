@@ -1979,3 +1979,13 @@ tasks:
       - GH-1320
   GH-1253@review:
     cost_usd: 0.0464
+  GH-1130@review:
+    cost_usd: 0.0468
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1130
