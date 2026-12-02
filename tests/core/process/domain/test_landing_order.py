@@ -1499,3 +1499,18 @@ def test_with_defaults_order_has_no_conflict_lane(members):
 
 def _first_head(members, issue):
     return next((m for m in members if m.issue == issue), None)
+
+
+def test_advance_defaults_give_no_conflict_lane_and_forward_free_slots_and_cap():
+    members = [_chead(), _clane(2), _clane(3), _clane(4)]
+    assert advance(members, NOW)[0].conflict_lanes == ()
+    assert advance(members, NOW, free_slots=3)[0].conflict_lanes == (2, 3, 4)
+    assert advance(members, NOW, free_slots=3, cap=2)[0].conflict_lanes == (2, 3)
+    assert advance(members, NOW, free_slots=1, cap=2)[0].conflict_lanes == (2,)
+    assert advance(members, NOW, free_slots=2)[1] == advance(members, NOW)[1]
+
+
+def test_a_member_with_a_live_pass_gets_no_conflict_lane():
+    members = [_chead(), _clane(2, live_pass=True), _clane(3)]
+    assert _cl(members) == (3,)
+    assert _cl([_chead(), _clane(2)]) == (2,)

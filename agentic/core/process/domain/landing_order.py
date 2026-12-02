@@ -471,9 +471,9 @@ def conflict_lanes(
     without a head, while it is merging or while its paths are unknown (`_head_paths`).
 
     Eligible: not the head; `conflicts is True` with `conflict_refusal`; `clean` not `True`; not
-    `waits_on_human`, `stack_held`, `backed_off` (either source), `busy`, `lane_open` or in `fast`;
-    its paths known and disjoint from the head's; below both session caps. An ineligible member
-    never consumes a slot."""
+    `waits_on_human`, `stack_held`, `backed_off` (either source), `busy`, `lane_open`, `live_pass`
+    (a lane never opens over a live head pass) or in `fast`; its paths known and disjoint from the
+    head's; below both session caps. An ineligible member never consumes a slot."""
     slots = free_slots if cap is None else min(free_slots, cap)
     taken = _head_paths(head_)
     if slots <= 0 or isinstance(taken, str):
@@ -486,7 +486,7 @@ def conflict_lanes(
         and m.conflicts is True
         and m.conflict_refusal
         and m.clean is not True
-        and not (m.waits_on_human or m.stack_held or m.busy or m.lane_open)
+        and not (m.waits_on_human or m.stack_held or m.busy or m.lane_open or m.live_pass)
         and not (m.backed_off or m.not_candidate == "backed_off")
         and m.issue not in exempt
         and m.paths is not None
@@ -567,14 +567,17 @@ def order(
     )
 
 
-def advance(members: Iterable[Member], now: datetime) -> tuple[Order, tuple[Member, ...]]:
-    """`order` at `now` and the members to persist, in input order. Each starts from its yielded
+def advance(
+    members: Iterable[Member], now: datetime, free_slots: int = 0, cap: int | None = None
+) -> tuple[Order, tuple[Member, ...]]:
+    """`order` at `now` and the members to persist, in input order. `free_slots` and `cap` go to
+    `order` as they are (the defaults give no conflict lane). Each starts from its yielded
     state if it yielded in this call, else as given; then the final head gets `observed` (so a
     yielded member that ends as head is anchored in the same call), a member that was not yielded
     and was seen as head gets `left_head`, any other is unchanged. A head that vanished is not in
     `members` and is not folded. `Order.lanes` passes through as `order` gave it."""
     given = tuple(members)
-    result = order(given, now)
+    result = order(given, now, free_slots, cap)
     gave_up = {y.member.issue: y.member for y in result.yielded}
     folded: list[Member] = []
     for m in given:

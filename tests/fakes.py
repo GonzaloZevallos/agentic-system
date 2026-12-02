@@ -30,6 +30,7 @@ from agentic.core.process.application.ports import (
     BoardWritten,
     BranchPullRequest,
     Checkout,
+    CheckoutCorrupt,
     CheckRequest,
     CheckResults,
     CheckScheduler,
@@ -1195,6 +1196,11 @@ class MemoryWorkspace:
         # needs it" is a count.
         self.upstream_answer = Upstream("HEAD", None, None)
         self.upstream_calls = 0
+        # GH-1296: what `heal_objects` answers or raises, and the calls it got, in order with
+        # nothing else: a test reads that it is asked before any other workspace call.
+        self.heal_answer = HealReport("none", 0, "")
+        self.heal_error: CheckoutCorrupt | None = None
+        self.journal_heal: list[str] = []
         # GH-420: what `fast_forward_view` answers (a clean checkout by default), the shas it
         # was asked about, and a message that makes it raise `GitError`.
         self.fast_forward_answer = FastForwardView(True, frozenset(), frozenset())
@@ -1218,6 +1224,7 @@ class MemoryWorkspace:
         self.fetched_commits: list[str] = []
         # Shas `fetch_commit` cannot bring in, and where each stacked branch started (GH-858).
         self.unfetchable: set[str] = set()
+        self.fetch_error: str | None = None  # GH-1296: a message that makes `fetch_commit` raise
         self.started: dict[str, str] = {}
         self.diff_reads: list[tuple[str, str]] = []
         self.diff_paths: tuple[str, ...] = ()
@@ -1645,6 +1652,8 @@ class MemoryWorkspace:
     # `diff_paths`, and every worktree it asks for or removes is kept by name.
     def fetch_commit(self, sha: str) -> bool:
         self.fetched_commits.append(sha)
+        if self.fetch_error is not None:
+            raise GitError(self.fetch_error)
         return sha not in self.unfetchable
 
     # GH-229: the two-phase reads of a branch's own ADRs, over `branch_commits`.
@@ -1856,7 +1865,10 @@ class MemoryWorkspace:
         return self.upstream_answer
 
     def heal_objects(self) -> HealReport:
-        return HealReport("none", 0, "")
+        self.journal_heal.append("heal_objects")
+        if self.heal_error is not None:
+            raise self.heal_error
+        return self.heal_answer
 
     def fast_forward_view(self, sha: str) -> FastForwardView:
         self.fast_forward_asks.append(sha)
@@ -3867,3 +3879,14 @@ def early_sized(
         },
         cost,
     )
+
+
+def heal_arguments(product: Path) -> dict[str, Any]:
+    """What a real `GitWorkspace` needs to answer `heal_objects` (GH-1296: every checkout request
+    now asks it first): a quarantine beside the product, never inside it, ample fake space and a
+    floor. For a test that builds the real workspace and goes through `task_checkout`."""
+    return {
+        "quarantine": product.parent / f"{product.name}-quarantine",
+        "free_space": FakeFreeSpace(),
+        "floor_bytes": 1024,
+    }

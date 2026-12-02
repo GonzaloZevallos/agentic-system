@@ -59,7 +59,9 @@ class StackMemo:
     document of the stranded shape, by parent issue; `links` is `parent_link` by `(issue,
     recorded head)`, never by issue alone: two chains can name one issue at different heads;
     `parents` is `parent_facts` by `(parent issue, head asked)`. The three ancestry maps are
-    keyed `(parent_head, ref)` and hold `None` when git could not tell."""
+    keyed `(parent_head, ref)` and hold `None` when git could not tell. `fetch_failed` (GH-1296) is
+    the one-way fact that the ADR probe's `fetch_commit` raised `GitError` in this window: a read
+    failure the poller's heal reads, never a `False` answer."""
 
     exists: dict[str, bool] = field(default_factory=dict)
     issue: dict[int, IssueState | _Unread] = field(default_factory=dict)
@@ -71,6 +73,7 @@ class StackMemo:
     in_tip: dict[tuple[str, str], bool | None] = field(default_factory=dict)
     in_head: dict[tuple[str, str], bool | None] = field(default_factory=dict)
     in_merge: dict[tuple[str, str], bool | None] = field(default_factory=dict)
+    fetch_failed: bool = False
 
 
 def _exists(ports: Ports, memo: StackMemo, sha: str) -> bool:

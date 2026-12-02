@@ -36,6 +36,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__PathRevision["PathRevision"]
     class task__PendingCloseDocs["PendingCloseDocs"]
     class task__PlanHeld["PlanHeld"]
     class task__PlanRoute["PlanRoute"]
@@ -49,7 +50,6 @@ classDiagram
     class task__RestartPending["RestartPending"]
     class task__RestartSettledRow["RestartSettledRow"]
     class task__Restoration["Restoration"]
-    class task__ResumedPauseEntry["ResumedPauseEntry"]
 ```
 
 ## Relaciones con otras páginas

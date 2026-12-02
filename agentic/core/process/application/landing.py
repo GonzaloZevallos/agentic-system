@@ -17,18 +17,18 @@ from typing import Any, Literal, assert_never
 
 from agentic.shared.configuration import Configuration
 
+from ..domain import instant, merge_ci, rules
 from ..domain import landing as landing_rules
-from ..domain import merge_ci
 from ..domain.landing import LandingStepKind
 from ..domain.landing_order import Turn
 from ..domain.rules import RunKind
 from ..domain.task import UPSTREAM_KEY, ReleasePatch, TaskState, apply
 from . import landing_adr, landing_body, landing_fix, landing_plan, landing_slice, landing_sync
-from .checkouts import SetupFailed, task_checkout
+from .checkouts import SetupFailed, objects_failure, task_checkout
 from .escalate import NEEDS_HUMAN
 from .landing_plan import LandingContext
 from .poll import Abandoned, StackUnreadable, assess_merge, evaluate_landing_order
-from .ports import GitError, Launcher, Ports, RunLock, Upstream
+from .ports import CheckoutCorrupt, GitError, Launcher, Ports, RunLock, Upstream
 from .resume import state_from
 from .stack_facts import StackMemo
 
@@ -76,6 +76,8 @@ def land(
 
     lock.acquire(task_id, "land")
     try:
+        if (stopped := _objects_guard(task_id, cfg, ports, log)) is not None:
+            return stopped
         _note_order(task_id, cfg, ports, lock, upstream, eval_set, log)
         return _land(
             task_id,
@@ -96,6 +98,29 @@ def land(
         )
     finally:
         lock.release(task_id)
+
+
+def _objects_guard(
+    task_id: str, cfg: Configuration, ports: Ports, log: Callable[[str], None]
+) -> LandResult | None:
+    """GH-1296: the heal of the product checkout, before the landing reads or writes anything.
+    `CheckoutCorrupt` escalates as a setup pause on the document, whose status stays what it was
+    (a delivered task stays `ready_for_review`); an outcome that is not `none` leaves the pass for
+    the next round, quietly. Nothing here writes a `landing` entry or spends a pass or a sync."""
+    try:
+        report = ports.workspace.heal_objects()
+    except CheckoutCorrupt as error:
+        now = instant.parse_instant(ports.now()) or datetime.now(UTC)
+        failed = objects_failure(
+            rules.task_branch(task_id), str(error.common_dir), error.fsck_tail, now
+        )
+        patch = rules.logged(failed.escalation_patch(), at=ports.now())
+        landing_fix.escalate_document(task_id, patch, cfg, ports, log)
+        return LandResult("stopped", "objects unhealable: escalated")
+    if report.outcome == "none":
+        return None
+    log(f"agentic: land: {task_id}: checkout objects {report.outcome}: next round")
+    return LandResult("skipped", f"{report.outcome}: next round")
 
 
 def _note_order(

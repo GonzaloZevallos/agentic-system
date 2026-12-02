@@ -2415,6 +2415,15 @@ class StackUnfetchable(TypedDict):
     since: str
 
 
+class ObjectsPause(TypedDict):
+    """The objects escalation of a checkout whose git object store could not be healed
+    (GH-1296): the repository's `common_dir` and the instant (ISO-8601 with an offset) it was
+    raised. Read only through `rules.objects_escalated`, never by parsing the escalation text."""
+
+    common_dir: str
+    at: str
+
+
 def add_merge_ci(existing: list[MergeCiRecord], new: list[MergeCiRecord]) -> list[MergeCiRecord]:
     """The pairs of `existing` and `new` as one list in the order first seen, one row per
     `(head, master)`: a row for a known pair replaces it whole, so a record is written before
@@ -2706,6 +2715,9 @@ class TaskState(TaskInput, total=False):
     # cannot delete a key) reads as no record. Written only by `stacking.unfetchable_patch` and
     # read only through `stacking.parse_unfetchable`.
     stack_unfetchable: StackUnfetchable | None
+    # The objects escalation (GH-1296); written only by `rules.setup_unprepared` for
+    # `OBJECTS_STEP`, read only by `rules.objects_escalated`.
+    objects_pause: ObjectsPause
     # The conflict git found building a fresh pair (GH-492), one row replaced whole on each write
     # (`last`). Read with `.get("merge_conflict")`: a document written before it has none, which
     # reads as no record.
