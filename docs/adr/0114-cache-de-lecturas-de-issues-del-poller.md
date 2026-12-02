@@ -100,3 +100,21 @@ ronda quieta) no se alcanza con una caché de `issue_state`: lo que la excede so
 respaldo y las lecturas de los PR entregados. La decisión del dueño la movió al issue #1312,
 que cachea el respaldo del cuerpo y las lecturas de los PR entregados. La invariante «solo
 `_blocked` se sirve» y el alcance de la caché se mantienen.
+
+## Adenda (GH-1320): el cuerpo se guarda como números
+
+- `IssueState` y `IssueCacheEntry` ganan `body_blocked_by`: los números que `rules.blockers_from_body`
+  saca del cuerpo del mismo payload REST que `issue_state` ya descarga. Se guardan solo números,
+  nunca el texto del cuerpo, y los cubre el sello `updatedAt` (como las etiquetas); `blocked_by`
+  sigue cubierto solo por el TTL.
+- Un cuerpo ausente, nulo o en blanco da `None`: el lector lee en vivo por `Inbox.task`, que lanza
+  `ValueError` si el cuerpo está en blanco, y eso sigue siendo duda. `None` nunca significa «sin
+  bloqueadores». Esa lectura de respaldo corre ahora bajo `launch_blockers`, no bajo `other`.
+- `ISSUE_CACHE_VERSION` pasa a 2 y el archivo a `issue-cache/<producto>.v2.json`, con el nombre
+  derivado de la versión en un solo lugar (`composition.py`). El `.v1.json` viejo no se borra:
+  un stage0 viejo y uno nuevo nunca se pisan el archivo, tampoco en una reversa.
+- Tras una rotación de stage0 o una reversa, la primera ronda es en frío: hasta 2 × N REST por
+  producto (N = issues en cola).
+- Ningún lanzamiento descansa en un valor guardado: `_judged` vuelve a juzgar en vivo a todo
+  candidato no retenido al que se sirvió una entrada, así que un `body_blocked_by` guardado solo
+  pesa en el cupo y en la línea de un issue retenido.

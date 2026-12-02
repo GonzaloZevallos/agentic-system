@@ -502,7 +502,9 @@ class FakeFootprintStack:
         generated: tuple[str, ...] = (),
         admission: bool = True,
         error: Exception | None = None,
+        docs: Docs | None = None,
     ) -> None:
+        self._docs = docs
         self._hotspots = hotspots
         self._ignore = footprint_ignore
         self._generated = generated
@@ -530,6 +532,10 @@ class FakeFootprintStack:
     def generated(self, revision: str) -> tuple[str, ...]:
         self._asked(revision)
         return self._generated
+
+    def docs(self, revision: str) -> Docs | None:
+        self._asked(revision)
+        return self._docs
 
 
 class MemoryStack:
@@ -1991,7 +1997,7 @@ class MemoryTracker:
         # green report; `ci_reads` and `branch_reads` are each ask, in order.
         # A list is the answer per round instead: each ask pops the first, the last one
         # stays, and an empty list is unreadable.
-        self.ci_reports: dict[str, CiReport | CiUnreadable] | list[CiReport | CiUnreadable] = {}
+        self.ci_answers: dict[str, CiReport | CiUnreadable] | list[CiReport | CiUnreadable] = {}
         self.branch_reports: dict[str, CiReport | CiUnreadable] = {}
         self.ci_reads: list[str] = []
         self.branch_reads: list[str] = []
@@ -2008,11 +2014,17 @@ class MemoryTracker:
 
     def ci_report(self, reference: str) -> CiReport | CiUnreadable:
         self.ci_reads.append(reference)
-        if isinstance(self.ci_reports, list):
-            if not self.ci_reports:
+        if isinstance(self.ci_answers, list):
+            if not self.ci_answers:
                 return CiUnreadable("gh_unreadable")
-            return self.ci_reports.pop(0) if len(self.ci_reports) > 1 else self.ci_reports[0]
-        return self.ci_reports.get(reference, CiUnreadable("gh_unreadable"))
+            return self.ci_answers.pop(0) if len(self.ci_answers) > 1 else self.ci_answers[0]
+        return self.ci_answers.get(reference, CiUnreadable("gh_unreadable"))
+
+    def ci_reports(self, references: Sequence[str]) -> Mapping[str, CiReport | CiUnreadable]:
+        """Per requested reference its programmed answer (`ci_answers`, as `ci_report` reads
+        it), else unreadable: no dedup, no reorder and no fallback. Reads do not pop a list."""
+        answers = self.ci_answers if isinstance(self.ci_answers, dict) else {}
+        return {ref: answers.get(ref, CiUnreadable("gh_unreadable")) for ref in references}
 
     def branch_ci(self, branch: str) -> CiReport | CiUnreadable:
         self.branch_reads.append(branch)

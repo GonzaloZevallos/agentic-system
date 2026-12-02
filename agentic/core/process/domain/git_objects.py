@@ -22,8 +22,12 @@ from agentic.core.process.domain.scratch import INODE_FLOOR, SpaceReading
 
 # Declared, not measured: how long a failed (or abandoned) heal waits before the next try.
 HEAL_RETRY_S = 300
+# How long a checkout fsck still finds broken after a `--refetch` is left alone before the
+# next one (and before the person's `CheckoutCorrupt` repeats): a refetch downloads the whole
+# pack, so six hours caps a checkout that cannot heal at four downloads a day, not 288.
+HEAL_CORRUPT_RETRY_S = 6 * 3600
 
-HealState = Literal["moving", "unreachable", "no_space"]
+HealState = Literal["moving", "unreachable", "no_space", "corrupt"]
 HealDecision = Literal["none", "heal", "wait"]
 HealOutcome = Literal["none", "wait", "healed", "unreachable", "no_space", "unhealable"]
 HealNote = Literal[
@@ -33,6 +37,8 @@ HealNote = Literal[
     "refetch_failed",
     "fetch_failed",
     "refetch_unavailable",
+    "refetch_incomplete",
+    "refetch_deferred",
     "refetch_contended",
     "move_failed",
 ]
@@ -43,6 +49,8 @@ _FAILURE_STATES: tuple[HealState, ...] = ("unreachable", "no_space")
 
 _HEX_DIR = re.compile(r"[0-9a-f]{2}")
 _HEX_FILE = re.compile(r"[0-9a-f]{38}")
+_GIT_VERSION = re.compile(r"git version (\d+)\.(\d+)")
+_REFETCH_SINCE = (2, 36)
 
 
 def _is_state(value: object) -> TypeIs[HealState]:
@@ -59,7 +67,8 @@ def loose_object(dir_name: str, file_name: str) -> bool:
 @dataclass(frozen=True)
 class HealMarker:
     """What a heal left behind: `moving` while objects are being moved aside, `unreachable`
-    or `no_space` when the refetch failed for that reason, and when (aware UTC)."""
+    or `no_space` when the refetch failed for that reason, `corrupt` when fsck stayed red
+    and a person was asked to look, and when (aware UTC)."""
 
     state: HealState
     at: datetime
@@ -117,6 +126,10 @@ def heal_due(
        otherwise `heal` when the retry is due (`age >= HEAL_RETRY_S`), else `wait`.
     4. No marker: `heal` when `found`, otherwise `none`.
 
+    A `corrupt` marker comes before 1: young (`age < HEAL_CORRUPT_RETRY_S`) it is `heal`
+    when `found` (a new empty object is worth moving and checking) and `wait` otherwise;
+    from `HEAL_CORRUPT_RETRY_S` on it is `heal`.
+
     Raises `ValueError` for a `now` that is not aware UTC or a `window_s` that is not
     positive."""
     if now.utcoffset() != timedelta(0):
@@ -126,6 +139,8 @@ def heal_due(
     if marker is None:
         return "heal" if found else "none"
     age_s = max(now - marker.at, timedelta(0)).total_seconds()
+    if marker.state == "corrupt":
+        return "heal" if found or age_s >= HEAL_CORRUPT_RETRY_S else "wait"
     retry_due = age_s >= HEAL_RETRY_S
     if marker.state in _FAILURE_STATES:
         return "heal" if retry_due else "wait"
@@ -143,6 +158,28 @@ def refetch_fits(reading: SpaceReading, floor_bytes: int, pack_bytes: int) -> bo
     if floor_bytes < 0 or pack_bytes < 0:
         raise ValueError(f"sizes in bytes cannot be negative: {floor_bytes!r}, {pack_bytes!r}")
     return reading.free_bytes >= floor_bytes + pack_bytes and reading.free_inodes >= INODE_FLOOR
+
+
+def refetch_supported(version_text: str) -> bool:
+    """Whether the output of `git --version` names git 2.36 or later, the first with
+    `fetch --refetch`. Text that names no version is False: no refetch on a guess."""
+    found = _GIT_VERSION.match(version_text.strip())
+    if found is None:
+        return False
+    return (int(found.group(1)), int(found.group(2))) >= _REFETCH_SINCE
+
+
+def refetch_due(last_refetch_at: datetime | None, now: datetime) -> bool:
+    """Whether a `--refetch` may launch: no earlier one (`None`), or the last one began at
+    least `HEAL_CORRUPT_RETRY_S` ago. The only decision that lets a refetch run. Raises
+    `ValueError` for a `now` or a stamp that is not aware UTC."""
+    if now.utcoffset() != timedelta(0):
+        raise ValueError(f"now is not an aware UTC datetime: {now!r}")
+    if last_refetch_at is None:
+        return True
+    if last_refetch_at.utcoffset() != timedelta(0):
+        raise ValueError(f"last_refetch_at is not an aware UTC datetime: {last_refetch_at!r}")
+    return now - last_refetch_at >= timedelta(seconds=HEAL_CORRUPT_RETRY_S)
 
 
 @dataclass(frozen=True)

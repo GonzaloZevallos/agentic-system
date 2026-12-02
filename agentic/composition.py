@@ -142,7 +142,7 @@ from .core.process.domain.check_schedule import Limits
 from .core.process.domain.ci import CiReport, CiUnreadable
 from .core.process.domain.gh_calls import GH_CALL_KINDS, DrainedCalls, GhCaller, GhCallKind
 from .core.process.domain.github_access import GithubAccess
-from .core.process.domain.issue_cache import IssueCacheEntry
+from .core.process.domain.issue_cache import ISSUE_CACHE_VERSION, IssueCacheEntry
 from .core.process.domain.poller_units import unit_dir
 from .core.process.domain.presubmit import ApiBreakLine
 from .core.process.domain.stage0_rotation import StackReadCause, Unreadable
@@ -337,9 +337,11 @@ def poll_wiring(
 
 
 class _ProductIssueCache:
-    """The poller's `IssueReadCache`, at `<registry parent>/issue-cache/<product>.v1.json`. The
-    product's name is read from the repository at the first use, in the round, not when the ports
-    are wired: a checkout with no stack declaration yet must not fail at wiring."""
+    """The poller's `IssueReadCache`, at `<registry parent>/issue-cache/<product>.v<N>.json` with
+    `N` the `ISSUE_CACHE_VERSION`; an older version's file is left where it is, never read nor
+    deleted (GH-1320). The product's name is read from the repository at the first use, in the
+    round, not when the ports are wired: a checkout with no stack declaration yet must not fail
+    at wiring."""
 
     def __init__(self, cfg: Configuration, stack: ProductStack) -> None:
         self._cfg = cfg
@@ -348,7 +350,7 @@ class _ProductIssueCache:
 
     def _store(self) -> FilesystemIssueReadCache:
         if self._cache is None:
-            name = f"{_file_name(self._stack.product())}.v1.json"
+            name = f"{_file_name(self._stack.product())}.v{ISSUE_CACHE_VERSION}.json"
             self._cache = FilesystemIssueReadCache(
                 self._cfg.run_registry_dir.parent / "issue-cache" / name
             )
@@ -673,7 +675,7 @@ def _ports(
             calls=calls,
         )
     )
-    git_workspace = GitWorkspace(cfg.product_dir, cfg.git_identity)
+    git_workspace = _git_workspace(cfg, product_key)
     # `stack.product()` reads the repository's HEAD, so the record's path is built only when the
     # notifier is on; off, nothing is read and `notify_members` ignores the placeholder.
     notify_path = (
@@ -867,6 +869,19 @@ def notify_members(
     )
 
 
+def _git_workspace(cfg: Configuration, product_key: str) -> GitWorkspace:
+    """The one construction of `GitWorkspace`: with the quarantine of this product's
+    partition (the scratch's key), the reader of free space and the floor the heal's refetch
+    must leave free."""
+    return GitWorkspace(
+        cfg.product_dir,
+        cfg.git_identity,
+        quarantine=cfg.quarantine_dir / product_key,
+        free_space=StatvfsFreeSpace(),
+        floor_bytes=cfg.scratch_floor_bytes,
+    )
+
+
 def _file_name(product: str) -> str:
     """A product name as a file name: nothing but letters, digits, `-`, `_` and `.`."""
     return "".join(c if c.isalnum() or c in "-_." else "_" for c in product)
@@ -879,7 +894,7 @@ async def checkpointer(cfg: Configuration, task_id: str) -> AsyncIterator[BaseCh
     connection to the checkpoint store or builds an `AsyncSqliteSaver` (ADR-0003,
     addendum 2026-10-04): a task gets its own file unless it already has rows in the
     legacy shared one, `_route`'s own three cases."""
-    GitWorkspace(cfg.product_dir, cfg.git_identity).exclude_system_files()
+    _git_workspace(cfg, reaping.product_key(str(cfg.product_dir.resolve()))).exclude_system_files()
     path = _route(cfg, task_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     async with AsyncSqliteSaver.from_conn_string(str(path)) as saver:

@@ -10,4 +10,4 @@ from .ports import IssueState
 def state_of(entry: IssueCacheEntry) -> IssueState:
     """The read a cache entry stands for: an OPEN issue with no state reason and no closing
     merge commit, as only OPEN issues are cached."""
-    return IssueState("OPEN", "", entry.blocked_by, None, entry.labels)
+    return IssueState("OPEN", "", entry.blocked_by, None, entry.labels, entry.body_blocked_by)

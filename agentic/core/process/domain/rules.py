@@ -38,6 +38,7 @@ from . import (
     task_path,
     tracker_items,
 )
+from .conflict_lane import is_conflict_lane
 from .copy import copy_location_parts
 from .denials import denial_for
 from .docs import Docs, conflict_line
@@ -2868,6 +2869,26 @@ def final_validation_due(state: TaskState) -> bool:
     return pm_final_approved_version(state) == 0
 
 
+@dataclass(frozen=True)
+class CarryRemit:
+    """The directories a head carried on a `carried` review scope must not touch for the
+    verifiers to be skipped (GH-1229): prefixes ending in `/`; empty means every carry stands."""
+
+    prefixes: tuple[str, ...] = ()
+
+
+def carry_remit(state: TaskState) -> CarryRemit:
+    """The remit of the verifiers that can carry over a carried head, composed from the same
+    predicates as `final_validation_due` and `copy_review_due`: empty on the light path;
+    `CAPABILITY_DIR` when `design_applies` (PM final validation). Tech Writer adds no prefix:
+    what is generated under `docs.paths` is never Tech Writer's (glossary Documentación
+    técnica) and a carried head holds only clean merges and regenerations under `docs.paths`.
+    `full_checks` and `qa_performance` never carry, so they have no remit."""
+    if task_path.path_of(state) == "light":
+        return CarryRemit()
+    return CarryRemit((CAPABILITY_DIR,) if design_applies(state) else ())
+
+
 def copy_review_due(state: TaskState) -> bool:
     """Whether Tech Writer's review of the texts still has to run before `deliver`: the task
     has texts (`copy_applies`), every subtask is approved, and no `Tech Writer: review` run is
@@ -3910,20 +3931,50 @@ def restored(state: Mapping[str, object]) -> bool:
     return _restoration_cut(state) is not None
 
 
+def _landing_after_cut(state: Mapping[str, object]) -> list[object]:
+    """The raw `landing` entries after the last restoration's `landing_cut`, the whole list when
+    the task was never restored; a missing or malformed `landing` is empty. The one place that
+    applies the cut, to the raw list: the cut is a position in it, so it is applied before a
+    stray non-mapping row or a lane entry is dropped."""
+    raw = state.get("landing")
+    entries: list[object] = raw if isinstance(raw, list) else []
+    cut = _restoration_cut(state)
+    return entries[max(cut, 0) :] if cut is not None else entries
+
+
 def live_landing(state: Mapping[str, object]) -> list[Mapping[str, object]]:
     """The `landing` entries of the run now living (GH-406): those after the last
-    restoration's `landing_cut`, the whole list when the task was never restored. The one
-    function that applies the cut -- every reader that decides a terminal, idempotency or
-    in-flight fact from `landing` takes its entries here; only the budget counters
-    (`important_pass_spent`, `passes`, `renumbers`) and the writers, which rewrite by index,
-    read the whole list. The cut is a position in the raw list, so it is applied before a
-    stray non-mapping row is dropped; a cut past the end leaves nothing and a negative one
-    nothing hidden. A missing or malformed `landing` reads as empty."""
-    raw = state.get("landing")
-    entries = raw if isinstance(raw, list) else []
-    cut = _restoration_cut(state)
-    kept = entries[max(cut, 0) :] if cut is not None else entries
-    return [entry for entry in kept if isinstance(entry, Mapping)]
+    restoration's `landing_cut`, the whole list when the task was never restored, without the
+    conflict lane's entries (GH-1304: `live_lane_landing` is the only view that returns them).
+    The one function that applies the cut (`_landing_after_cut`) -- every reader that decides a
+    terminal, idempotency or in-flight fact from `landing` takes its entries here; only the
+    budget counters (`important_pass_spent`, `passes`, `renumbers`) and the writers, which
+    rewrite by index, read the whole list. The cut is a position in the raw list, so it is
+    applied before a stray non-mapping row or a lane entry is dropped, and no reader derives a
+    live list from a list already stripped of lane entries; a cut past the end leaves nothing
+    and a negative one nothing hidden. A missing or malformed `landing` reads as empty."""
+    return [
+        entry
+        for entry in _landing_after_cut(state)
+        if isinstance(entry, Mapping) and not is_conflict_lane(entry)
+    ]
+
+
+def live_lane_landing(state: Mapping[str, object]) -> list[Mapping[str, object]]:
+    """The conflict lane's `landing` entries of the run now living (GH-1304): the same cut as
+    `live_landing`, then only the lane entries. The only view that returns them."""
+    return [
+        entry
+        for entry in _landing_after_cut(state)
+        if isinstance(entry, Mapping) and is_conflict_lane(entry)
+    ]
+
+
+def conflict_lane_live(state: Mapping[str, object]) -> bool:
+    """A conflict lane session is in flight (GH-1304): the last live lane entry exists and is
+    not closed (`entry_closed`)."""
+    lane = live_lane_landing(state)
+    return bool(lane) and not entry_closed(lane[-1])
 
 
 def landing_open(state: TaskState) -> bool:
@@ -4949,8 +5000,8 @@ def blocker_resolved(state_reason: str | None, merged_into_checkout: bool) -> bo
 # for an issue with no native dependency at all -- the same shape as one that
 # genuinely has none, so the two are not told apart; both fall back to the body,
 # exactly like a native field GitHub never exposed (`None`). `blocker_numbers` is the
-# one place this product branches on `blocked_by` being `None` or `()`: no other site
-# does, `poll._blocker_numbers` included.
+# one place this product branches on `blocked_by` being `None` or `()` (through
+# `blocker_numbers_from`): no other site does, `poll._blocker_numbers` included.
 
 _BLOCKED_BY_LINE = re.compile(r"^Blocked by:\s*(#\d+(?:\s*,\s*#\d+)*)\s*$", re.IGNORECASE)
 _FENCE_OPENER = re.compile(r"^(`{3,}|~{3,})")
@@ -5076,9 +5127,18 @@ def blocker_numbers(native: tuple[int, ...] | None, body: Callable[[], str]) -> 
     extra `gh` call `poll._blocker_numbers` would otherwise always make -- and the
     read itself stays the caller's own I/O, never this function's (this module has
     none, by design)."""
+    return blocker_numbers_from(native, lambda: blockers_from_body(body()))
+
+
+def blocker_numbers_from(
+    native: tuple[int, ...] | None, body: Callable[[], tuple[int, ...]]
+) -> tuple[int, ...]:
+    """`blocker_numbers` over blockers the caller already parsed (GH-1320): `native` wins
+    whenever it is non-empty and `body` is never called; otherwise `body()` is the answer.
+    The one place that tests `native` for emptiness to choose between the two."""
     if native:
         return native
-    return blockers_from_body(body())
+    return body()
 
 
 @dataclass(frozen=True)

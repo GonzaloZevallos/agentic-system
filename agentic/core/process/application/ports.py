@@ -1830,13 +1830,17 @@ class IssueState:
     issue, when `gh` names one; `None` for an issue still open, one closed without a
     linked pull request, or one whose pull request never merged.
     `labels` is the names of the issue's labels (GH-328); `None` when they could not be read,
-    which no caller may take for "none": an unread label set is not a removed `needs-human`."""
+    which no caller may take for "none": an unread label set is not a removed `needs-human`.
+    `body_blocked_by` is `rules.blockers_from_body` over the body of the same payload (GH-1320),
+    as numbers only, never the text; `None` means the body was absent, null or blank, and the
+    reader must read live: it never means "no blockers"."""
 
     state: Literal["OPEN", "CLOSED"]
     state_reason: str
     blocked_by: tuple[int, ...] | None
     closing_merge_commit: str | None
     labels: tuple[str, ...] | None = None
+    body_blocked_by: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -2112,6 +2116,14 @@ class Tracker(Protocol):
         (check runs and commit statuses), the base ref and the creation time come from one
         query, so the checks always belong to the head the report names. Never raises:
         what cannot be read is a `CiUnreadable` with its cause class."""
+        ...
+
+    def ci_reports(self, references: Sequence[str]) -> Mapping[str, CiReport | CiUnreadable]:
+        """`ci_report` for many pull requests, read in batches: one entry per requested
+        reference, keyed by its exact text, and no other key. A reference that names no pull
+        request is `CiUnreadable('gh_unreadable')`; references naming the same number share one
+        read. A rate limit makes every reference not yet read unreadable and ends the calls.
+        Never raises. Read live on every call, never served from an earlier one."""
         ...
 
     def branch_ci(self, branch: str) -> CiReport | CiUnreadable:

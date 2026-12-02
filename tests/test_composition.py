@@ -34,6 +34,7 @@ from agentic.core.process.domain import reaping
 from agentic.core.process.domain.board import Etapa
 from agentic.core.process.domain.board_schema import MOTIVO_FIELD
 from agentic.core.process.domain.ci import CiCheck, CiReport, red_checks
+from agentic.core.process.domain.git_objects import HealReport
 from agentic.core.process.domain.github_access import GithubAccess
 from agentic.core.process.domain.landing import CI_LOG_JOBS
 from agentic.core.process.domain.task import TaskState
@@ -357,6 +358,55 @@ def test_the_composition_builds_the_scratch_and_free_space_adapters(tmp_path, mo
         assert not directory.is_relative_to(product.resolve())
     assert ports.scratch.ensure_kept("GH-1") == product.resolve() / ".agentic/kept/GH-1"
     assert isinstance(ports.free_space, StatvfsFreeSpace)
+
+
+def test_git_workspace_is_built_in_one_place_with_the_quarantine_free_space_and_floor(tmp_path):
+    source = Path(composition.__file__).read_text()
+    assert source.count("GitWorkspace(") == 1
+
+    product = a_repository(tmp_path / "product")
+    cfg = Configuration(product_dir=product, quarantine_dir=tmp_path / "quarantine")
+    key = reaping.product_key(str(product.resolve()))
+
+    workspace = composition._git_workspace(cfg, key)
+
+    assert workspace._quarantine == cfg.quarantine_dir / key
+    assert isinstance(workspace._free_space, StatvfsFreeSpace)
+    assert workspace._floor_bytes == cfg.scratch_floor_bytes
+    assert workspace.heal_objects() == HealReport("none", 0, "")
+    assert not cfg.quarantine_dir.exists()
+
+
+def test_the_ports_and_the_checkpointer_share_the_scratchs_key_for_the_quarantine(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(preflight, "CHECKOUT", a_repository(tmp_path / "system"))
+    product = a_repository(tmp_path / "product")
+    cfg = Configuration(product_dir=product, quarantine_dir=tmp_path / "quarantine")
+    key = reaping.product_key(str(product.resolve()))
+
+    ports = composition.default_ports(cfg, NullStopFlag())
+
+    assert isinstance(ports.workspace, GitWorkspace)
+    assert ports.workspace._quarantine == cfg.quarantine_dir / key
+    assert ports.workspace._floor_bytes == cfg.scratch_floor_bytes
+
+
+async def test_the_checkpointer_builds_its_workspace_through_the_same_helper(tmp_path, monkeypatch):
+    cfg = Configuration(product_dir=a_repository(tmp_path / "product"))
+    seen: list[tuple[Configuration, str]] = []
+    real = composition._git_workspace
+
+    def spy(cfg: Configuration, product_key: str) -> GitWorkspace:
+        seen.append((cfg, product_key))
+        return real(cfg, product_key)
+
+    monkeypatch.setattr(composition, "_git_workspace", spy)
+
+    async with composition.checkpointer(cfg, "GH-1"):
+        pass
+
+    assert seen == [(cfg, reaping.product_key(str(cfg.product_dir.resolve())))]
 
 
 def test_the_checks_of_a_task_bound_to_it_file_their_scratch_under_its_root_key(

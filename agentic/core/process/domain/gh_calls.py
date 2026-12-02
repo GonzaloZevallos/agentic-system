@@ -36,6 +36,11 @@ GhCaller = Literal[
     "worktree_sweep",
     "format_release",
     "landing",
+    "pr_read",
+    "pr_ci",
+    "thread",
+    "closes",
+    "pr_list",
     "other",
 ]
 

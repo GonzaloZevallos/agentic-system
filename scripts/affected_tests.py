@@ -59,6 +59,7 @@ WALKERS = (
     "tests/core/process/domain/test_reaping.py",
     "tests/core/process/domain/test_returns.py",
     "tests/core/process/domain/test_escalation_spec_guard.py",
+    "tests/core/process/domain/test_conflict_lane.py",
     "tests/core/process/application/test_release.py",
     "tests/core/process/application/test_prompt_placeholder_scan.py",
     "tests/core/process/application/test_notify.py",
@@ -378,6 +379,11 @@ TABLE: tuple[Row, ...] = (
         "scripts/docs/check.py",
         ("tests/test_docs.py",),
         "that test runs the checker as a process; the other modules of scripts/docs have no Row",
+    ),
+    Row(
+        "scripts/docs/groups.py",
+        ("tests/test_docs.py", "tests/test_docs_classes.py", "tests/test_docs_layers.py"),
+        "those tests load the cluster tables and check them against the process modules",
     ),
     Row(
         "scripts/docs/generate.py",

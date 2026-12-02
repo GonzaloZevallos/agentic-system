@@ -35,6 +35,7 @@ graph TD
     m_application__footprint_round --> g_application__support
     m_application__footprint_round --> g_domain__landing
     m_application__footprint_round --> g_domain__machine
+    m_application__footprint_round --> g_domain__roles
     m_application__footprint_round --> g_domain__state
     m_application__interview --> g_application__support
     m_application__interview --> g_domain__roles

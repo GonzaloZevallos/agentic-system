@@ -52,6 +52,7 @@ class EvaluationTracker:
             "branch_ci",
             "changed_files",
             "ci_report",
+            "ci_reports",
             "dispatched_ci",
             "issue_created_at",
             "issue_state",

@@ -92,6 +92,7 @@ from .core.process.application.conflict_record import ConflictCarry
 from .core.process.application.delivered import files_patch, size_patch
 from .core.process.application.dry_run import DryRunRefused, read_only_ports
 from .core.process.application.escalate import NEEDS_HUMAN
+from .core.process.application.footprint_round import FootprintCarry
 from .core.process.application.format_release import FormatReleaseCarry
 from .core.process.application.landing import land
 from .core.process.application.merge import merge_task
@@ -1848,6 +1849,7 @@ async def _poll(
         beat = _beats(heartbeats, ports, interval_s, hold)
         said: FastForwardMemory = None
         sweep_carry = SweepCarry()  # GH-824: the sweep's memory lives as long as this loop
+        footprint_carry = FootprintCarry()  # GH-1291: the footprint diffs, per process
         notify_carry = NotifyCarry()  # GH-1205: what the notifier said and read, per process
         terminal_memo = TerminalMemo()  # GH-992: determinate blocker closures, per process
         thread_memo: ThreadMemo[IssueComment] = ThreadMemo()  # GH-1212: ready-task threads
@@ -1893,6 +1895,7 @@ async def _poll(
                             eval_set=_round_eval_set(ports, upstream),
                             system_version=telemetry.fresh_system_version,
                             sweep_carry=sweep_carry,
+                            footprint_carry=footprint_carry,
                             notify_carry=notify_carry,
                             format_release_carry=release_carry,
                             terminal_memo=terminal_memo,

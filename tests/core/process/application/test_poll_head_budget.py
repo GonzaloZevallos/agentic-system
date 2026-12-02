@@ -275,7 +275,7 @@ def _ci_world(tmp_path):
     ports = dataclasses.replace(
         ports, stack=MemoryStack(checks={"tests": "run tests"}, ci=("web",))
     )
-    ports.tracker.ci_reports = {
+    ports.tracker.ci_answers = {
         URL.format(5): _ci(running=False),
         URL.format(6): _ci(running=False),
     }
@@ -304,7 +304,7 @@ def test_a_head_that_waits_on_a_running_ci_hands_the_turn_on_and_a_free_other_gi
 ):
     ports = _ci_world(tmp_path)
     assert _round(ports, 0)[0] == [5]
-    ports.tracker.ci_reports[URL.format(5)] = _ci(running=True)
+    ports.tracker.ci_answers[URL.format(5)] = _ci(running=True)
 
     assert _round(ports, 10)[0] == [6]
     waiting = _doc(ports, 5)
@@ -312,7 +312,7 @@ def test_a_head_that_waits_on_a_running_ci_hands_the_turn_on_and_a_free_other_gi
     assert "head_seen_at" not in waiting and "head_turn_at" in waiting
     assert _doc(ports, 6)["head_seen_at"] == (T0 + timedelta(minutes=10)).isoformat()
 
-    ports.tracker.ci_reports[URL.format(5)] = _ci(running=False)
+    ports.tracker.ci_answers[URL.format(5)] = _ci(running=False)
     assert _round(ports, 12)[0] == [5]
 
     assert _doc(ports, 5)["head_charged_s"] == 600.0
@@ -325,9 +325,9 @@ def test_a_head_that_waits_on_a_running_ci_hands_the_turn_on_and_a_free_other_gi
 def test_a_head_that_waits_on_a_running_ci_is_not_taken_back_while_the_other_is_busy(tmp_path):
     ports = _ci_world(tmp_path)
     _round(ports, 0)
-    ports.tracker.ci_reports[URL.format(5)] = _ci(running=True)
+    ports.tracker.ci_answers[URL.format(5)] = _ci(running=True)
     _round(ports, 10)
-    ports.tracker.ci_reports[URL.format(5)] = _ci(running=False)
+    ports.tracker.ci_answers[URL.format(5)] = _ci(running=False)
 
     found, lines = _round(ports, 12, busy=frozenset({"GH-6"}))
 
