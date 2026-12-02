@@ -100,7 +100,8 @@ def _issue_state(ports: Ports, memo: StackMemo, number: int) -> IssueState | _Un
     """The issue as the tracker states it, read once per memo; `_UNREAD` for a failed read."""
     if number not in memo.issue:
         try:
-            memo.issue[number] = ports.tracker.issue_state(number)
+            with ports.gh_calls.caller("stack_facts"):
+                memo.issue[number] = ports.tracker.issue_state(number)
         except (TrackerCallFailed, ValueError, OSError, KeyError):
             memo.issue[number] = _UNREAD
     return memo.issue[number]
@@ -391,7 +392,8 @@ def _read_parent_facts(
     try:
         parent_id = ports.inbox.task_id(parent_issue)
         if memo is None:
-            state = ports.tracker.issue_state(parent_issue)
+            with ports.gh_calls.caller("stack_facts"):
+                state = ports.tracker.issue_state(parent_issue)
             document = ports.documents.load(parent_id)
         else:
             read = _issue_state(ports, memo, parent_issue)

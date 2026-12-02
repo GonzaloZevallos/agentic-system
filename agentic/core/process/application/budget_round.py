@@ -2,8 +2,9 @@
 
 The `round C points` figure is the movement of the account's GraphQL `used` since the
 previous read, across every process on the machine (the sleep and the poller's children
-included); the `calls k=n` counts are only this process's own `gh` launches. They are
-different scopes on one line and are not meant to match.
+included); the `calls k=n` counts are only this process's own `gh` launches, followed by the same
+counts per caller (`kind[caller]=n`, non-zero only). They are different scopes on one line
+and are not meant to match.
 
 This module is the only drainer of the poller's `GhCallLog`: the log is never handed to
 anything else that drains it.
@@ -17,7 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
 
-from ..domain.gh_calls import GH_CALL_KINDS, GhCallKind, GhConsumer
+from ..domain.gh_calls import GH_CALL_KINDS, GH_CALLERS, DrainedCalls, GhCallKind, GhConsumer
 from ..domain.github_budget import GraphqlReading, Unmeasured, graphql_reading, round_points
 from .ports import GhCallLog, TrackerCallFailed
 
@@ -45,8 +46,17 @@ class BudgetCarry:
     previous: GraphqlReading | None = None
 
 
-def _counts(calls: Mapping[GhCallKind, int]) -> str:
-    return " ".join(f"{kind}={calls.get(kind, 0)}" for kind in GH_CALL_KINDS)
+def _counts(drained: DrainedCalls) -> str:
+    """`kind=n` for every kind, then `kind[caller]=n` for the non-zero counts, by caller in
+    `GH_CALLERS` order and by kind in `GH_CALL_KINDS` order within a caller."""
+    totals = [f"{kind}={drained.totals.get(kind, 0)}" for kind in GH_CALL_KINDS]
+    callers = [
+        f"{kind}[{caller}]={n}"
+        for caller in GH_CALLERS
+        for kind in GH_CALL_KINDS
+        if (n := drained.by_caller.get((kind, caller), 0))
+    ]
+    return " ".join(totals + callers)
 
 
 def _now() -> datetime:
@@ -67,7 +77,8 @@ def budget_round(
     raises `TrackerCallFailed` still prints the counts and clears the carry. Any other
     `Exception` after the drain, a telemetry that raises included, gives the `unavailable`
     line and clears the carry; `BaseException` (cancellation) passes through."""
-    calls = log.drain()
+    drained = log.drain_all()
+    calls = _counts(drained)
     try:
         try:
             current = graphql_reading(read())
@@ -75,11 +86,11 @@ def budget_round(
             current = None
         if current is None:
             carry.previous = None
-            telemetry.gh_budget("poller", calls, None, Unmeasured.UNMEASURED)
-            return f"{_PREFIX} not read, calls {_counts(calls)}"
+            telemetry.gh_budget("poller", drained.totals, None, Unmeasured.UNMEASURED)
+            return f"{_PREFIX} not read, calls {calls}"
         points = round_points(carry.previous, current)
         carry.previous = current
-        telemetry.gh_budget("poller", calls, current.remaining, points)
+        telemetry.gh_budget("poller", drained.totals, current.remaining, points)
         seconds = max(0, math.ceil((current.reset - now()).total_seconds()))
         round_part = (
             "round points: unmeasured"
@@ -88,7 +99,7 @@ def budget_round(
         )
         return (
             f"{_PREFIX} remaining {current.remaining}/{current.limit}, "
-            f"reset in {seconds} s, {round_part}, calls {_counts(calls)}"
+            f"reset in {seconds} s, {round_part}, calls {calls}"
         )
     except Exception:
         carry.previous = None

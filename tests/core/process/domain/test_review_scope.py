@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from agentic.core.process.domain import landing
+from agentic.core.process.domain import landing, rules
 from agentic.core.process.domain.docs import Docs
 from agentic.core.process.domain.landing import (
     RESOLUTION_LINES_MAX,
@@ -292,3 +292,102 @@ def test_a_foreign_merge_beside_a_regeneration_is_full():
 )
 def test_diff_paths(text, expected):
     assert diff_paths(text) == expected
+
+
+# ---- the verifiers' remit over a carried head (GH-1229, part 7) --------------------------
+
+AREA = ("docs/area/a.md",)
+
+
+def _carried_over_product_docs() -> landing.ScopeVerdict:
+    docs = Docs(generate="make docs", paths=("docs/area/**",))
+    return review_scope(
+        facts(merge_step(), ScopeStep("h" * 40, "regeneration", "", AREA), docs=docs)
+    )
+
+
+def _state(**more):
+    return {"type": "platform_enhancement", **more}
+
+
+def test_touched_is_empty_for_a_clean_merge_and_the_union_for_a_regeneration():
+    assert review_scope(facts(merge_step())).touched == ()
+    verdict = _carried_over_product_docs()
+    assert verdict.scope == "carried"  # no text anywhere: `clean`, yet its paths are touched
+    assert verdict.touched == AREA  # a regeneration step with paths and empty text counts
+
+
+def test_a_regeneration_with_text_is_carried_regenerated_and_touches_its_paths():
+    docs = Docs(generate="make docs", paths=("docs/area/**",))
+    verdict = review_scope(
+        facts(merge_step(), ScopeStep("h" * 40, "regeneration", "+| row |", AREA), docs=docs)
+    )
+    assert (verdict.scope, verdict.cause, verdict.touched) == ("carried", "regenerated", AREA)
+
+
+def test_touched_is_the_first_seen_union_of_every_steps_paths():
+    docs = Docs(generate="make docs", paths=("docs/area/**",))
+    verdict = review_scope(
+        facts(
+            ScopeStep("m" * 40, "upstream_merge", "", ("docs/area/b.md", "docs/area/a.md")),
+            ScopeStep("h" * 40, "regeneration", "", ("docs/area/a.md", "docs/area/c.md")),
+            docs=docs,
+        )
+    )
+    assert verdict.touched == ("docs/area/b.md", "docs/area/a.md", "docs/area/c.md")
+
+
+@pytest.mark.parametrize("steps", [(own_step(),), (merge_step(),)])
+def test_touched_is_empty_unless_the_verdict_is_carried(steps):
+    verdict = review_scope(
+        facts(*steps, reviewed=None if steps[0].kind == "upstream_merge" else "r1")
+    )
+    assert verdict.scope != "carried" and verdict.touched == ()
+
+
+def test_verifier_carry_ok_is_true_on_a_clean_carry_and_false_when_the_remit_is_touched():
+    pm = rules.CarryRemit(("docs/area/",))
+    assert landing.verifier_carry_ok(review_scope(facts(merge_step())), pm)
+    assert not landing.verifier_carry_ok(_carried_over_product_docs(), pm)
+    assert landing.verifier_carry_ok(_carried_over_product_docs(), rules.CarryRemit())
+
+
+def test_verifier_carry_ok_compares_a_directory_prefix_not_a_name_that_merely_starts_alike():
+    pm = rules.CarryRemit(("docs/area/",))
+    sibling = landing.ScopeVerdict("carried", "regenerated", "", ("docs/areas.md",))
+    inside = landing.ScopeVerdict("carried", "regenerated", "", ("docs/a.md", "docs/area/x.md"))
+    assert landing.verifier_carry_ok(sibling, pm)
+    assert not landing.verifier_carry_ok(inside, pm)
+
+
+@pytest.mark.parametrize(
+    "verdict",
+    [
+        landing.ScopeVerdict("resolution", "resolved", "text"),
+        landing.ScopeVerdict("full", "first", ""),
+    ],
+)
+@pytest.mark.parametrize("remit", [rules.CarryRemit(), rules.CarryRemit(("docs/area/",))])
+def test_verifier_carry_ok_is_false_for_every_scope_but_carried(verdict, remit):
+    assert not landing.verifier_carry_ok(verdict, remit)
+
+
+@pytest.mark.parametrize(
+    ("state", "prefixes"),
+    [
+        (_state(), ()),
+        (_state(type="feature", flags={"touches_ui": True}), (rules.CAPABILITY_DIR,)),
+        (_state(type="feature", flags={"touches_copy": True}), ()),
+        (
+            _state(type="feature", flags={"touches_ui": True, "touches_copy": True}),
+            (rules.CAPABILITY_DIR,),
+        ),
+    ],
+)
+def test_carry_remit_is_composed_from_the_due_predicates(state, prefixes):
+    assert rules.carry_remit(state).prefixes == prefixes
+
+
+def test_carry_remit_is_empty_on_the_light_path():
+    state = _state(type="feature", flags={"touches_ui": True}, path="light")
+    assert rules.carry_remit(state).prefixes == ()

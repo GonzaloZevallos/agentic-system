@@ -3,7 +3,7 @@ the stage a Project card shows; `fingerprint`, `due`, `writes` and `retry_due` d
 sent and when."""
 
 import itertools
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import get_args
 
@@ -474,3 +474,33 @@ def test_a_pause_that_ends_leaves_no_residue_on_the_card():
 @pytest.mark.parametrize("row", [kwargs for kwargs, _ in ROWS], ids=range(len(ROWS)))
 def test_no_stack_pause_gives_every_card_it_had_before(row):
     assert board.card(_facts(**row)) == board.card(_facts(**row, stack_pause=None))
+
+
+def test_a_delivered_task_with_a_recorded_conflict_shows_the_conflict_motivo():
+    delivered = _doc("ready_for_review", runs=[{"cost": 1.5, "started_at": "2026-11-20T10:00:00Z"}])
+    plain = board.card(_facts(document=delivered))
+    conflicting = board.card(_facts(document=delivered, conflicts_with_master=True))
+    assert plain.motivo == board.IN_PR
+    assert (conflicting.etapa, conflicting.motivo) == (EN_CURSO, board.CONFLICT_MOTIVO)
+    assert board.CONFLICT_MOTIVO == "conflicto con master"
+    assert replace(conflicting, motivo=board.IN_PR) == plain
+    assert board.fingerprint(conflicting) != board.fingerprint(plain)
+
+
+def test_a_live_process_beats_the_conflict_motivo():
+    document = _doc("ready_for_review")
+    got = board.card(_facts(document=document, live=True, conflicts_with_master=True))
+    assert (got.etapa, got.motivo) == (EN_CURSO, board.RUNNING)
+
+
+@pytest.mark.parametrize("row", [kwargs for kwargs, _ in ROWS], ids=range(len(ROWS)))
+def test_no_conflict_fact_gives_every_card_it_had_before(row):
+    assert board.card(_facts(**row)) == board.card(_facts(**row, conflicts_with_master=False))
+
+
+@pytest.mark.parametrize("status", [s for s in get_args(Status) if s != "ready_for_review"])
+def test_only_a_delivered_task_shows_the_conflict_motivo(status):
+    document = _doc(status, escalated="why")
+    assert board.card(_facts(document=document, conflicts_with_master=True)) == board.card(
+        _facts(document=document)
+    )

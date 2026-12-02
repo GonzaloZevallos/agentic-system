@@ -696,6 +696,8 @@ def _absence(reference: KeyReference, reads_as: str) -> str:
     if isinstance(default, Disabled):
         return "ausente = desactivado (el lector devuelve `None`)"
     assert isinstance(default, Computed)
+    if default.absent_as is not None:
+        return default.absent_as
     if reads_as.startswith("tuple"):
         return "lista vacía (`()`)"
     if reads_as.startswith("dict"):

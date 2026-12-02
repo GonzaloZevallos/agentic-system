@@ -4,7 +4,8 @@ Esta página muestra los módulos del grupo `definition` de `application` y los 
 - Hermanas:
   - [application: build (parte 1)](packages-process-application-build-1.md)
   - [application: build (parte 2)](packages-process-application-build-2.md)
-  - [application: checks](packages-process-application-checks.md)
+  - [application: checks (parte 1)](packages-process-application-checks-1.md)
+  - [application: checks (parte 2)](packages-process-application-checks-2.md)
   - [application: definition (parte 1)](packages-process-application-definition-1.md)
   - [application: landing (parte 1)](packages-process-application-landing-1.md)
   - [application: landing (parte 2)](packages-process-application-landing-2.md)
@@ -21,20 +22,21 @@ graph TD
     g_application__support["support (grupo)"]
     g_domain__checks["checks (grupo de domain)"]
     g_domain__landing["landing (grupo de domain)"]
+    g_domain__machine["machine (grupo de domain)"]
     g_domain__roles["roles (grupo de domain)"]
     g_domain__state["state (grupo de domain)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
-    m_application__final_validation["application.final_validation"]
+    m_application__footprint_round["application.footprint_round"]
     m_application__interview["application.interview"]
     m_application__interview_drawing["application.interview_drawing"]
     m_application__qa_performance["application.qa_performance"]
     m_application__spec_draft["application.spec_draft"]
     m_application__validate_prd["application.validate_prd"]
-    m_application__final_validation --> g_application__support
-    m_application__final_validation --> g_domain__landing
-    m_application__final_validation --> g_domain__roles
-    m_application__final_validation --> g_domain__state
-    m_application__final_validation --> g_pkg__agentic__shared
+    m_application__footprint_round --> g_application__support
+    m_application__footprint_round --> g_domain__landing
+    m_application__footprint_round --> g_domain__machine
+    m_application__footprint_round --> g_domain__roles
+    m_application__footprint_round --> g_domain__state
     m_application__interview --> g_application__support
     m_application__interview --> g_domain__roles
     m_application__interview --> g_domain__state

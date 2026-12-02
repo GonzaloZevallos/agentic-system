@@ -29,6 +29,7 @@ graph TD
     m_adapters__filesystem__free_space["adapters.filesystem.free_space"]
     m_adapters__filesystem__heartbeats["adapters.filesystem.heartbeats"]
     m_adapters__filesystem__installed_products["adapters.filesystem.installed_products"]
+    m_adapters__filesystem__issue_cache["adapters.filesystem.issue_cache"]
     m_adapters__filesystem__board_sent --> g_pkg__application
     m_adapters__filesystem__board_sent --> g_pkg__domain
     m_adapters__filesystem__budget_store --> g_pkg__domain
@@ -42,4 +43,5 @@ graph TD
     m_adapters__filesystem__free_space --> g_pkg__domain
     m_adapters__filesystem__heartbeats --> g_pkg__domain
     m_adapters__filesystem__installed_products --> g_pkg__domain
+    m_adapters__filesystem__issue_cache --> g_pkg__domain
 ```

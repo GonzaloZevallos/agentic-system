@@ -500,6 +500,16 @@ ALLOWANCES: tuple[Allowance, ...] = (
         "names the owned glob as a string of a `docs:` block; it never reads the files",
     ),
     Allowance(
+        "tests/core/process/domain/test_merge_trust.py",
+        "docs/architecture/generated/*",
+        "names the owned glob as a string of a `docs:` block; it never reads the files",
+    ),
+    Allowance(
+        "tests/core/process/domain/test_merge_trust.py",
+        "docs/reference/*",
+        "names the owned glob as a string of a `docs:` block; it never reads the files",
+    ),
+    Allowance(
         "tests/core/process/application/test_landing_sync.py",
         "docs/architecture/generated/*",
         "names the owned glob as a string of a `docs:` block; it never reads the files",

@@ -815,6 +815,77 @@ def test_a_settled_docs_conflict_is_carried_regenerated_and_pushed(tmp_path):
     assert ports.workspace.pushed
 
 
+# ---- the verifiers' remit over a carried head (GH-1229, part 7) --------------------------
+
+PRODUCT_HUNK = "diff --git a/docs/product/a.md b/docs/product/a.md\n+| row |"
+UI_FEATURE = {"type": "feature", "flags": {"touches_ui": True}}
+CONTRADICTING = [
+    {"unit": "only", "head": HEAD, "base": None, "scope": "full", "cause": "first", "at": "t"}
+]
+
+
+def _regenerating_product_docs(tmp_path, under: str = "docs/product", **document):
+    """`_behind`, with a settled conflict in `<under>/a.md` that is under `docs.paths`: a
+    `carried` / `regenerated` verdict that touches `<under>/` (`docs/product/` by default)."""
+    ports, world = _behind(tmp_path, **document)
+    ports.stack.declared_docs = Docs("make docs", (f"{under}/**",), mode="validate")
+    ports.workspace.upstream_merges[MASTER] = UpstreamMerge(False, (f"{under}/a.md",), NEW)
+    ports.workspace.full_head = lambda path: NEW
+    ports.workspace.ancestors.add(MASTER)
+    ports.workspace.ancestries[("e" * 40, "e" * 40)] = "same"
+    ports.workspace.merge_bases = {(NEW, MASTER): "e" * 40, (MASTER, MASTER): "e" * 40}
+    ports.workspace.merge_resolutions = {NEW: PRODUCT_HUNK.replace("docs/product", under)}
+    return ports, world
+
+
+def test_a_regeneration_under_the_capability_dir_is_not_carried_when_pm_validates(tmp_path):
+    ports, world = _regenerating_product_docs(tmp_path, **UI_FEATURE)
+
+    world.tick()
+
+    unit = _unit(ports)
+    assert unit["reviewed_head"] == HEAD  # not moved: the result goes to review as it is
+    assert "reviewed_head_carried_from" not in unit
+    assert not _document(ports).get("review_scopes")
+    assert not ports.workspace.pushed
+    assert world.resumed == [5]  # the review of the result as it is, the resolution branch
+
+
+def test_the_same_regeneration_on_a_platform_enhancement_is_carried_as_today(tmp_path):
+    ports, world = _regenerating_product_docs(tmp_path, type="platform_enhancement")
+
+    world.tick()
+
+    [scope] = _document(ports)["review_scopes"]
+    assert (scope["scope"], scope["cause"]) == ("carried", "regenerated")
+    assert _unit(ports)["reviewed_head"] == NEW
+    assert ports.workspace.pushed
+    assert world.resumed == []
+
+
+def test_a_feature_whose_regeneration_stays_outside_the_capability_dir_still_carries(tmp_path):
+    ports, world = _regenerating_product_docs(tmp_path, under="docs/other", **UI_FEATURE)
+
+    world.tick()
+
+    assert _unit(ports)["reviewed_head"] == NEW
+    assert world.resumed == []
+
+
+def test_a_recorded_review_scopes_row_changes_nothing_about_the_carry(tmp_path):
+    refused, refusing = _regenerating_product_docs(
+        tmp_path / "a", review_scopes=[{**CONTRADICTING[0], "scope": "carried"}], **UI_FEATURE
+    )
+    refusing.tick()
+    assert _unit(refused)["reviewed_head"] == HEAD and refusing.resumed == [5]
+
+    carried, carrying = _regenerating_product_docs(
+        tmp_path / "b", review_scopes=CONTRADICTING, type="platform_enhancement"
+    )
+    carrying.tick()
+    assert _unit(carried)["reviewed_head"] == NEW and carrying.resumed == []
+
+
 def test_a_merge_the_sync_did_not_make_from_master_is_not_carried_and_not_pushed(tmp_path):
     ports, world = _behind(tmp_path)
     _chain(ports, parents=(HEAD, FOREIGN))  # `_bring_in`'s merge brought something else

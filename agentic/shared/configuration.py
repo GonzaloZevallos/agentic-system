@@ -262,6 +262,10 @@ class Configuration(BaseModel):
     # disk, outside every repository, built like `check_results_dir` but from the cache
     # home, since it is regenerable.
     scratch_dir: Path = Field(default_factory=lambda: _default_scratch_dir())
+    # Where the heal of a product checkout (GH-1295) keeps the empty git objects it moves
+    # aside, one partition per product. Under the data home, not the cache: nothing here is
+    # regenerable. It must lie outside every repository; the heal refuses one that does not.
+    quarantine_dir: Path = Field(default_factory=lambda: _default_quarantine_dir())
     # The free space, in MB, under which a volume holding scratch (the product's disk, or
     # `/tmp`) counts as full (GH-391, ADR-0069): the poller starts nothing below it.
     # Declared, not measured: a few parallel runs' worth of build and test scratch.
@@ -466,6 +470,14 @@ def _default_cache_root() -> Path:
 
 def _default_scratch_dir() -> Path:
     return _default_cache_root() / "agentic" / "scratch"
+
+
+def _default_quarantine_dir() -> Path:
+    """`$XDG_DATA_HOME/agentic/quarantine` when the variable is set and not empty, else
+    `~/.local/share/agentic/quarantine`; read when the configuration is built."""
+    base = os.environ.get("XDG_DATA_HOME")
+    root = Path(base) if base else Path.home() / ".local" / "share"
+    return root / "agentic" / "quarantine"
 
 
 def _default_github_dir() -> Path:

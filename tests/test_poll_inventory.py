@@ -75,6 +75,16 @@ INVENTORY: list[tuple[str, str, str]] = [
         "determinate blocker closures: losing it repeats one read per blocker, then it refills",
     ),
     (
+        "_poll.conflict_carry",
+        "harmless_loss",
+        "the memo of merge-tree probes per pair: losing it repeats up to 10 local probes a round",
+    ),
+    (
+        "_poll.footprint_carry",
+        "harmless_loss",
+        "the memo of footprint diffs per (tip, head): losing it repeats up to 40 local git reads",
+    ),
+    (
         "_poll.budget_step",
         "harmless_loss",
         "the budget line's step and its carry: losing them prints one `round points: unmeasured`",
@@ -105,10 +115,18 @@ INVENTORY: list[tuple[str, str, str]] = [
     ("run_once.live_steps", "rebuilt_each_round", "a constant default"),
     ("run_once.system_version", "rebuilt_each_round", "read from git each round"),
     ("run_once.dry_run", "rebuilt_each_round", "a flag of this round"),
+    (
+        "_poll.thread_memo",
+        "harmless_loss",
+        "ready-task threads: losing it repeats one thread read per ready task, then it refills",
+    ),
     ("run_once.sweep_carry", "harmless_loss", "the loop's carry, handed in by `_poll`"),
     ("run_once.format_release_carry", "harmless_loss", "the loop's carry, handed in by `_poll`"),
     ("run_once.terminal_memo", "harmless_loss", "the loop's memo, handed in by `_poll`"),
+    ("run_once.thread_memo", "harmless_loss", "the loop's memo, handed in by `_poll`"),
     ("run_once.notify_carry", "harmless_loss", "the loop's carry, handed in by `_poll`"),
+    ("run_once.conflict_carry", "harmless_loss", "the loop's memo, handed in by `_poll`"),
+    ("run_once.footprint_carry", "harmless_loss", "the loop's memo, handed in by `_poll`"),
     # the function-local caches of poll.py
     ("poll.read_version", "rebuilt_each_round", "functools.cache built inside one round"),
     ("poll.tray", "rebuilt_each_round", "functools.cache built inside one round"),
