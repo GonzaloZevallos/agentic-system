@@ -1989,3 +1989,5 @@ tasks:
       item_id: developer-2
       tasks:
       - GH-1130
+  GH-1242@review:
+    cost_usd: 0.034

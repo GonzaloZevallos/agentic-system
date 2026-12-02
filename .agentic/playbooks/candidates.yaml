@@ -2999,3 +2999,13 @@ candidates:
   - finding
   - return
   added_at: '2026-12-02T14:48:32.504+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: When you write a test that guards a rule (an ast or import check), also feed it a source it must reject, including nested forms such as if or try blocks, so it is shown to fail and not only to pass.
+  confidence: medium
+  seen_in:
+  - GH-1242
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-02T16:46:08.923+00:00'
