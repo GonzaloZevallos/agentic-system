@@ -1220,6 +1220,7 @@ class MemoryWorkspace:
         self.fetched_commits: list[str] = []
         # Shas `fetch_commit` cannot bring in, and where each stacked branch started (GH-858).
         self.unfetchable: set[str] = set()
+        self.fetch_error: str | None = None  # GH-1296: a message that makes `fetch_commit` raise
         self.started: dict[str, str] = {}
         self.diff_reads: list[tuple[str, str]] = []
         self.diff_paths: tuple[str, ...] = ()
@@ -1647,6 +1648,8 @@ class MemoryWorkspace:
     # `diff_paths`, and every worktree it asks for or removes is kept by name.
     def fetch_commit(self, sha: str) -> bool:
         self.fetched_commits.append(sha)
+        if self.fetch_error is not None:
+            raise GitError(self.fetch_error)
         return sha not in self.unfetchable
 
     # GH-229: the two-phase reads of a branch's own ADRs, over `branch_commits`.

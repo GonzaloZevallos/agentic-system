@@ -21,6 +21,7 @@ decides in `rules.interrupted_run`."""
 from __future__ import annotations
 
 import functools
+import sys
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -104,6 +105,7 @@ from .conflict_record import (
 from .format_release import FormatReleaseCarry, release_fixed_holds
 from .issue_reads import ServedRound, serve_round
 from .ports import (
+    CheckoutCorrupt,
     GitError,
     HeldListMayBeCut,
     IssueComment,
@@ -851,7 +853,7 @@ def assess_merge(
             ci_dispatch_declared=dispatch_declared,
         )
 
-    collision = _adr_collision(ports, raw, facts, current_master)
+    collision = _adr_collision(ports, raw, facts, current_master, memo)
     facts = replace(facts, adr_collision=collision, adr_naming=adr_collision.naming_of(collision))
     decision = rules.auto_merge_decision(gated(facts))
     if facts.pr_head is not None and rules.criteria_probe_wanted(gated(facts)):
@@ -1025,7 +1027,7 @@ def _abandoned_by_slices(
 
 
 def _adr_collision(
-    ports: Ports, raw: TaskState, facts: rules.MergeFacts, master: str
+    ports: Ports, raw: TaskState, facts: rules.MergeFacts, master: str, memo: StackMemo
 ) -> Renaming | Ambiguous | Undated | None:
     """The collision the landing has to see to route `adr_number_taken` (GH-229), read on
     the same master sha the merge verb uses. Whether it is read at all is
@@ -1039,12 +1041,19 @@ def _adr_collision(
     makes for the stack's CI) and one `diff --name-only`. When the diff touches `docs/adr/`,
     one `added_adrs` log more, and what `adr_collision.adr_collision` reads after it. Bounded
     by the number of open pull requests, not by data size. A diff or a read that fails is no
-    collision here: the merge verb reads again and is the one that stops."""
+    collision here: the merge verb reads again and is the one that stops. A `GitError` out of the
+    fetch is also a round fact (GH-1296): `memo.fetch_failed`, which the poller's heal reads; a
+    `False` answer is not."""
     head = facts.pr_head
     if head is None or not rules.adr_probe_wanted(facts):
         return None
     try:
-        if not ports.workspace.fetch_commit(head):
+        fetched = ports.workspace.fetch_commit(head)
+    except GitError:
+        memo.fetch_failed = True
+        return None
+    try:
+        if not fetched:
             return None
         touched = ports.workspace.changed_paths(task_base(raw, ports), head)
         if not adr_collision.touches_adrs(touched):
@@ -4100,6 +4109,51 @@ def _launch_waiting_line(deferred: rules.Deferred) -> str:
     return f"agentic: poll: launch #{deferred.issue} waiting ({reason})"
 
 
+@dataclass
+class HealCarry:
+    """The poller loop's memory of the git object heal (GH-1296), in process only. `due` is true at
+    process start and rises again only on the transition of the round's read from not failing to
+    failing (`observe`), so one failure episode costs one heal; `failing` is whether the last round
+    read a failure; `said` the causes already printed, once each per process."""
+
+    due: bool = True
+    failing: bool = False
+    said: set[str] = field(default_factory=set)
+
+    def observe(self, failed: bool) -> None:
+        if failed and not self.failing:
+            self.due = True
+        self.failing = failed
+
+
+def round_failed(upstream: Upstream | None, *, origin_failed: bool, memo: StackMemo) -> bool:
+    """Whether the round read the remote and it failed (GH-1296): the OR of the three structured
+    facts, never a note's text and never a `False` answer. `upstream` is the one the round read,
+    `None` when it read none; `origin_failed` is the stacking judgement's `ParentMemo` fact and
+    `memo.fetch_failed` the ADR probe's."""
+    return (upstream is not None and upstream.fetch_failed) or origin_failed or memo.fetch_failed
+
+
+def _heal_checkout(ports: Ports, carry: HealCarry) -> None:
+    """Serve a due heal and never escalate (GH-1296): `heal_objects` is the only call. A
+    `CheckoutCorrupt`, or an `unreachable` or `no_space` outcome, is one stderr line per process
+    and cause, `agentic: poll: checkout objects unhealed (<cause>)`: the closed cause only, never
+    a path or the fsck tail. The quiet outcomes say nothing. The landing and the checkouts are the
+    ones that escalate."""
+    carry.due = False
+    try:
+        report = ports.workspace.heal_objects()
+    except CheckoutCorrupt as corrupt:
+        cause: str = corrupt.cause
+    else:
+        if report.outcome not in ("unreachable", "no_space"):
+            return
+        cause = report.note or report.outcome
+    if cause not in carry.said:
+        carry.said.add(cause)
+        print(f"agentic: poll: checkout objects unhealed ({cause})", file=sys.stderr, flush=True)
+
+
 def run_once(
     cfg: Configuration,
     ports: Ports,
@@ -4123,6 +4177,7 @@ def run_once(
     thread_memo: ThreadMemo[IssueComment] | None = None,
     conflict_carry: ConflictCarry | None = None,
     footprint_carry: footprint_round.FootprintCarry | None = None,
+    heal_carry: HealCarry | None = None,
 ) -> list[str]:
     """One round: gather, decide (`rules.poll_plan`), carry out. The slot count and the
     launch candidates are read under `registry.exclusive()` together (Tech Lead plan):
@@ -4175,7 +4230,10 @@ def run_once(
     `footprint_carry` (GH-1291) is the poller's memo of the footprint diffs (`footprint_round`);
     without it the round reads for itself. Footprint admission reads before the lock, decides
     inside it (`footprint_round.assemble`) and says its failures in closed words, never the
-    exception's."""
+    exception's. `heal_carry` (GH-1296) is the poller's memory of the git object heal: with it, and
+    never in a dry round, `heal_objects` runs at the end of the round (outside the exclusive
+    section) when it is due, the first round of the process and the round after the failing of one
+    of the round's three remote reads (`round_failed`); it never escalates (`_heal_checkout`)."""
     closes = gather_closes(ports)
     swept: list[str] = []
     dry_skipped = [f"dry-run: skipped {name}" for name in DRY_RUN_SKIPPED] if dry_run else []
@@ -4203,7 +4261,13 @@ def run_once(
     cache_wired = ports.issue_cache is not None and not dry_run
     # GH-899: the round's one upstream read and one stacking memo, made here so the hold below
     # and the sections under the registry's lock share them; nothing is asked until one is called.
-    upstream = functools.cache(ports.workspace.upstream)
+    read_upstreams: list[Upstream] = []  # GH-1296: what the round read, never `cache_info`
+
+    def read_upstream() -> Upstream:
+        read_upstreams.append(ports.workspace.upstream())
+        return read_upstreams[-1]
+
+    upstream = functools.cache(read_upstream)
     stack_memo = StackMemo()  # GH-860: this round's stacking reads, dropped with it
     parent_memo = stacking_rules.ParentMemo()  # GH-858: the launch judgement's reads, same life
     if not dry_run:
@@ -4700,6 +4764,18 @@ def run_once(
         elif not sweep_carry.held_said:
             sweep_carry.held_said = True
             notes.append(WORKTREES_HELD_LINE)
+    # GH-1296: the heal of the product checkout's git objects, after `execute`, outside the
+    # exclusive section and never in a dry round; the failure it observes is this round's reads.
+    if heal_carry is not None and not dry_run:
+        if heal_carry.due:
+            _heal_checkout(ports, heal_carry)
+        heal_carry.observe(
+            round_failed(
+                read_upstreams[0] if read_upstreams else None,
+                origin_failed=parent_memo.origin_failed,
+                memo=stack_memo,
+            )
+        )
     # GH-375: the board mirror, outside the exclusive section (it takes no slot and a Project
     # call may be slow). Its notes go with the others, so `nothing to do` is unaffected.
     if not dry_run:
