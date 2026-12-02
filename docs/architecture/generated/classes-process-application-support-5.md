@@ -27,6 +27,7 @@ classDiagram
     class ports__LockHeld["LockHeld"]
     class ports__LockRecord["LockRecord"]
     class ports__Mail["Mail"]
+    class ports__MasterHealthStore["MasterHealthStore"]
     class ports__MasterWindow["MasterWindow"]
     class ports__MergeCallFailed["MergeCallFailed"]
     class ports__MergeConflict["MergeConflict"]
@@ -35,7 +36,6 @@ classDiagram
     class ports__Notifier["Notifier"]
     class ports__NotifyFailed["NotifyFailed"]
     class ports__NotifySettings["NotifySettings"]
-    class ports__NullGhCallLog["NullGhCallLog"]
     ports__LockHeld o-- ports__LockRecord
 ```
 
