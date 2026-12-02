@@ -165,6 +165,27 @@ def test_a_round_that_never_read_the_upstream_is_not_failing(tmp_path, monkeypat
     assert not carry.due and not carry.failing
 
 
+def test_a_failed_read_of_the_sweeps_own_upstream_raises_due(tmp_path, monkeypatch):
+    """The sweep's upstream read is the only one of a round that judges a split part: its failure
+    is the round's, though the round itself never asked for the upstream."""
+    monkeypatch.setattr(poll, "awaiting_merge", lambda ports: False)
+    monkeypatch.setattr(
+        poll.split_sweep, "sweep", lambda ports, queued, *, verdict, report_failures: [verdict(7)]
+    )
+    monkeypatch.setattr(
+        poll, "_part_verdict", lambda cfg, ports, upstream, number: upstream() and "open"
+    )
+    ports = memory_ports()
+    ports.workspace.upstream_answer = FAILED
+    carry = poll.HealCarry(due=False)
+    _go(tmp_path, ports, carry)
+    assert carry.failing and carry.due
+    ports.workspace.upstream_answer = SOUND
+    sound = poll.HealCarry(due=False)
+    _go(tmp_path, ports, sound)
+    assert not sound.failing and not sound.due
+
+
 # -- the other two facts of the round ------------------------------------------------------------
 
 

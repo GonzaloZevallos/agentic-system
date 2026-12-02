@@ -4273,7 +4273,7 @@ def run_once(
     if not dry_run:
         # The sweep's own memoised upstream (at most one fetch, and only when it has a merge
         # commit to judge); the one `registry.exclusive()` builds below is not shared with it.
-        sweep_upstream = functools.cache(ports.workspace.upstream)
+        sweep_upstream = functools.cache(read_upstream)  # GH-1296: its failure is the round's too
         part_verdict = functools.partial(_part_verdict, cfg, ports, sweep_upstream)
         swept = [
             *split_sweep.sweep(ports, queued_all, verdict=part_verdict, report_failures=False),
@@ -4771,7 +4771,7 @@ def run_once(
             _heal_checkout(ports, heal_carry)
         heal_carry.observe(
             round_failed(
-                read_upstreams[0] if read_upstreams else None,
+                next((read for read in read_upstreams if read.fetch_failed), None),
                 origin_failed=parent_memo.origin_failed,
                 memo=stack_memo,
             )
