@@ -157,7 +157,8 @@ class Member:
     `lane_sessions_on_sha` and `lane_sessions` the lane `sync_master` sessions spent on the
     upstream sha and over the task's life, `backed_off` that its conflict work is in backoff and
     `lane_open` that an open lane entry exists from any sha. `clean` is written only as `True`,
-    and only by `landing_lane.py`, for fast-lane candidates; `clean=False` is never written today and reads like `None`."""
+    and only by `landing_lane.py`, for fast-lane candidates; `clean=False` is never written today
+    and reads like `None`."""
 
     issue: int
     queued_at: datetime | None
