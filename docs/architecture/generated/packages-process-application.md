@@ -6,9 +6,11 @@ Esta página muestra los grupos de módulos de `application` y una flecha por ca
   - [adapters.filesystem (parte 1)](packages-process-adapters-filesystem-1.md)
   - [adapters.filesystem (parte 2)](packages-process-adapters-filesystem-2.md)
   - [adapters.git](packages-process-adapters-git.md)
-  - [adapters.github](packages-process-adapters-github.md)
+  - [adapters.github (parte 1)](packages-process-adapters-github-1.md)
+  - [adapters.github (parte 2)](packages-process-adapters-github-2.md)
   - [adapters.langgraph](packages-process-adapters-langgraph.md)
   - [adapters.shell](packages-process-adapters-shell.md)
+  - [adapters.smtp](packages-process-adapters-smtp.md)
   - [adapters](packages-process-adapters.md)
   - [domain](packages-process-domain.md)
 - Grupos:
@@ -43,7 +45,7 @@ graph TD
     g_application__build --> g_application__reflection
     g_application__build --> g_application__support
     g_application__checks --> g_application__definition
-    g_application__checks --> g_application__lifecycle
+    g_application__checks --> g_application__reflection
     g_application__checks --> g_application__support
     g_application__definition --> g_application__checks
     g_application__definition --> g_application__support
@@ -57,6 +59,7 @@ graph TD
     g_application__lifecycle --> g_application__landing
     g_application__lifecycle --> g_application__reflection
     g_application__lifecycle --> g_application__support
+    g_application__reflection --> g_application__checks
     g_application__reflection --> g_application__definition
     g_application__reflection --> g_application__landing
     g_application__reflection --> g_application__lifecycle
@@ -65,5 +68,4 @@ graph TD
     g_application__support --> g_application__checks
     g_application__support --> g_application__landing
     g_application__support --> g_application__lifecycle
-    g_application__support --> g_application__reflection
 ```

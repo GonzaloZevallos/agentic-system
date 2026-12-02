@@ -27,7 +27,8 @@ from agentic.core.process.application.dry_run import (
     read_only_ports,
 )
 from agentic.core.process.domain.notify import NotifiedRecord
-from tests.fakes import memory_ports
+from tests.conformance import tracker_queue_entries_agree_with_queue
+from tests.fakes import MemoryTracker, memory_ports
 
 PORTS = sorted(READS)
 NOW = datetime(2026, 11, 13, tzinfo=UTC)
@@ -153,6 +154,16 @@ def test_a_read_delegates():
     assert log.writes == [] and log.refused == []
 
 
+def test_the_read_only_tracker_keeps_the_queue_entries_contract():
+    inner = MemoryTracker()
+    inner._queue = [20, 4, 9]
+    inner.queue_updated = {9: "2026-11-28T10:00:00Z"}
+    wrapped, log = _wrapped(inner, "Tracker")
+    tracker_queue_entries_agree_with_queue(wrapped)
+    assert wrapped.queue_entries() == inner.queue_entries()
+    assert log.writes == [] and log.refused == []
+
+
 def test_an_unclassified_name_is_recorded_before_it_raises():
     wrapped, log = _wrapped(Raises(), "Tracker")
     with pytest.raises(DryRunRefused, match=r"dry-run: unclassified Tracker\.merge"):
@@ -189,12 +200,13 @@ def test_every_port_comes_back_wrapped_and_the_untabled_ones_refuse():
     wrapped, reg, lck, launcher, log = read_only_ports(base, Raises(), Raises(), None)
     for field in dataclasses.fields(wrapped):
         value = getattr(wrapped, field.name)
-        if field.name in ("limits", "now"):
+        if field.name in ("limits", "now", "gh_calls"):
             assert not isinstance(value, ReadOnly)
         elif getattr(base, field.name) is None:
             assert value is None
         else:
             assert isinstance(value, ReadOnly), field.name
+    assert wrapped.gh_calls is base.gh_calls  # the counter the adapters count into, unwrapped
     assert all(isinstance(each, ReadOnly) for each in (reg, lck, launcher))
     with pytest.raises(DryRunRefused):
         wrapped.runner.run
@@ -298,15 +310,22 @@ def test_a_dry_round_never_carries_the_notifier_its_record_or_its_activity_read(
         def save(self, record: NotifiedRecord) -> None:
             raise AssertionError("a dry round must not save")
 
-        def merged_prs(self, since: datetime, limit: int) -> list[ports.ActivityRow]:
+        def merged_prs(self, since: datetime, limit: int) -> ports.ActivityPage:
             raise AssertionError("a dry round must not read")
 
-        def closed_issues(self, since: datetime, limit: int) -> list[ports.ActivityRow]:
+        def closed_issues(self, since: datetime, limit: int) -> ports.ActivityPage:
             raise AssertionError("a dry round must not read")
 
-    filled = dataclasses.replace(memory_ports(), notifier=Stub(), notified=Stub(), activity=Stub())
+    class Origin:
+        def url(self) -> str | None:
+            raise AssertionError("a dry round must not read the origin")
+
+    filled = dataclasses.replace(
+        memory_ports(), notifier=Stub(), notified=Stub(), activity=Stub(), origin=Origin()
+    )
     assert filled.notifier is not None and filled.notified is not None
-    assert filled.activity is not None
+    assert filled.activity is not None and filled.origin is not None
 
     world, *_ = read_only_ports(filled, Raises(), Raises(), None)
     assert (world.notifier, world.notified, world.activity) == (None, None, None)
+    assert world.origin is None

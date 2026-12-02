@@ -617,6 +617,12 @@ class PlannedForm:
 UNPLANNED = PlannedForm("full", "no_affected_form", None, None)
 
 
+def fallback_hit(glob: str, path: str) -> bool:
+    """Whether `path` matches the `affected_fallback` glob `glob`: the whole POSIX path
+    against the glob, so `*` crosses `/`. The one matcher of that list."""
+    return fnmatchcase(path, glob)
+
+
 def plan_form(
     check: str,
     changed_paths: Sequence[str] | None,
@@ -632,7 +638,7 @@ def plan_form(
         return PlannedForm("full", "paths_unknown", None, None)
     for glob in fallback:
         for path in changed_paths:
-            if fnmatchcase(path, glob):
+            if fallback_hit(glob, path):
                 return PlannedForm("full", "fallback_glob", glob, path)
     for path in changed_paths:
         if fnmatchcase(path, STACK_FILE):

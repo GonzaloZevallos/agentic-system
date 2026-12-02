@@ -171,6 +171,9 @@ deliberado.
 - **Formas registradas.** Las formas de la herramienta (`via: tool`) van en `RoleRun.forms` antes
   de las de la puerta, en orden de llamada y con el tope de 50 (`cap_forms`). El alcance es la
   invocación del nodo de desarrollo; un intento fallado no deja formas.
+- **Sin base avanzada.** La herramienta nunca lee ni escribe `green_heads` ni usa `advance_base`
+  (es de la puerta): su forma afectada se mide siempre contra la base del plan, y por eso nunca
+  produce un veredicto sostenido (`kept_green`).
 - **Costo.** Un `git status` (`pending_paths`) y un diff de nombres (`changed_paths`) por llamada
   a un chequeo declarado; lineal en las rutas cambiadas.
 - **Convive con la negación de GH-1070.** `suite_refusal` se decide antes de correr nada: un chequeo de

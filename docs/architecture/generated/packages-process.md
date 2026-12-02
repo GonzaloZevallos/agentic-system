@@ -3,7 +3,8 @@ Esta página muestra los paquetes de `agentic.core.process`: `domain`, `applicat
 - Páginas:
   - [domain](packages-process-domain.md)
     - [domain: checks](packages-process-domain-checks.md)
-    - [domain: landing](packages-process-domain-landing.md)
+    - [domain: landing (parte 1)](packages-process-domain-landing-1.md)
+    - [domain: landing (parte 2)](packages-process-domain-landing-2.md)
     - [domain: machine (parte 1)](packages-process-domain-machine-1.md)
     - [domain: machine (parte 2)](packages-process-domain-machine-2.md)
     - [domain: playbook](packages-process-domain-playbook.md)
@@ -30,9 +31,11 @@ Esta página muestra los paquetes de `agentic.core.process`: `domain`, `applicat
   - [adapters.filesystem (parte 1)](packages-process-adapters-filesystem-1.md)
   - [adapters.filesystem (parte 2)](packages-process-adapters-filesystem-2.md)
   - [adapters.git](packages-process-adapters-git.md)
-  - [adapters.github](packages-process-adapters-github.md)
+  - [adapters.github (parte 1)](packages-process-adapters-github-1.md)
+  - [adapters.github (parte 2)](packages-process-adapters-github-2.md)
   - [adapters.langgraph](packages-process-adapters-langgraph.md)
   - [adapters.shell](packages-process-adapters-shell.md)
+  - [adapters.smtp](packages-process-adapters-smtp.md)
 
 ```mermaid
 graph TD
@@ -43,6 +46,7 @@ graph TD
     g_pkg__adapters__github["adapters.github (paquete)"]
     g_pkg__adapters__langgraph["adapters.langgraph (paquete)"]
     g_pkg__adapters__shell["adapters.shell (paquete)"]
+    g_pkg__adapters__smtp["adapters.smtp (paquete)"]
     g_pkg__application["application (paquete)"]
     g_pkg__domain["domain (paquete)"]
     g_pkg__adapters --> g_pkg__application
@@ -63,5 +67,6 @@ graph TD
     g_pkg__adapters__langgraph --> g_pkg__domain
     g_pkg__adapters__shell --> g_pkg__application
     g_pkg__adapters__shell --> g_pkg__domain
+    g_pkg__adapters__smtp --> g_pkg__application
     g_pkg__application --> g_pkg__domain
 ```

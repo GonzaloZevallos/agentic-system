@@ -49,6 +49,7 @@ class Row(NamedTuple):
 # allowances covers.
 WALKERS = (
     "tests/test_architecture.py",
+    "tests/test_rate_limit_reader.py",
     "tests/test_language.py",
     "tests/test_checkout_creators.py",
     "tests/test_arm_input_single_source.py",
@@ -58,8 +59,11 @@ WALKERS = (
     "tests/core/process/domain/test_reaping.py",
     "tests/core/process/domain/test_returns.py",
     "tests/core/process/domain/test_escalation_spec_guard.py",
+    "tests/core/process/domain/test_conflict_lane.py",
     "tests/core/process/application/test_release.py",
     "tests/core/process/application/test_prompt_placeholder_scan.py",
+    "tests/core/process/application/test_notify.py",
+    "tests/test_open_pull_requests.py",
 )
 KNOWLEDGE = "agentic.core.knowledge.domain"
 TABLE: tuple[Row, ...] = (
@@ -82,11 +86,29 @@ TABLE: tuple[Row, ...] = (
         "it lists docs/adr and asserts the ADR of the poller's re-exec exists once, by slug",
     ),
     Row(
+        "agentic/core/process/domain/regenerate.py",
+        ("tests/core/process/domain/test_regenerate.py",),
+        "no module imports it until part 2b of GH-1229 wires `landing_regenerate` into the "
+        "landing table, so the import graph does not reach its test",
+    ),
+    Row(
+        "agentic/core/process/application/landing_regenerate.py",
+        (
+            "tests/core/process/application/test_landing_regenerate.py",
+            "tests/core/process/application/test_landing_regenerate_for_real.py",
+        ),
+        "no module imports it until part 2b of GH-1229 wires it into the landing table, so the "
+        "import graph does not reach its tests",
+    ),
+    Row(
         "agentic/core/process/adapters/filesystem/heartbeats.py",
         (
             "tests/core/process/adapters/filesystem/test_perf_lock.py",
             "tests/core/process/adapters/filesystem/test_prompts.py",
             "tests/core/process/adapters/shell/test_perf_runner.py",
+            "tests/core/process/adapters/test_evaluation.py",
+            "tests/core/process/adapters/github/test_tracker.py",
+            "tests/core/process/application/test_dry_run.py",
             "tests/test_conformance_scope.py",
         ),
         "no module imports it until the rollback of #738 wires it, and these scan the adapter "
@@ -98,9 +120,26 @@ TABLE: tuple[Row, ...] = (
             "tests/core/process/adapters/filesystem/test_perf_lock.py",
             "tests/core/process/adapters/filesystem/test_prompts.py",
             "tests/core/process/adapters/shell/test_perf_runner.py",
+            "tests/core/process/adapters/test_evaluation.py",
+            "tests/core/process/adapters/github/test_tracker.py",
+            "tests/core/process/application/test_dry_run.py",
             "tests/test_conformance_scope.py",
         ),
         "`tests/conformance.py` names it as the only implementation of the `BudgetStore` "
+        "port, and these import `tests/conformance.py` or read it with the stand-in check",
+    ),
+    Row(
+        "agentic/core/process/adapters/github/rate_limit_watch.py",
+        (
+            "tests/core/process/adapters/filesystem/test_perf_lock.py",
+            "tests/core/process/adapters/filesystem/test_prompts.py",
+            "tests/core/process/adapters/shell/test_perf_runner.py",
+            "tests/core/process/adapters/test_evaluation.py",
+            "tests/core/process/adapters/github/test_tracker.py",
+            "tests/core/process/application/test_dry_run.py",
+            "tests/test_conformance_scope.py",
+        ),
+        "`tests/conformance.py` names it as the only implementation of the `RateLimitWatch` "
         "port, and these import `tests/conformance.py` or read it with the stand-in check",
     ),
     Row(
@@ -109,10 +148,27 @@ TABLE: tuple[Row, ...] = (
             "tests/core/process/adapters/filesystem/test_perf_lock.py",
             "tests/core/process/adapters/filesystem/test_prompts.py",
             "tests/core/process/adapters/shell/test_perf_runner.py",
+            "tests/core/process/adapters/test_evaluation.py",
+            "tests/core/process/adapters/github/test_tracker.py",
+            "tests/core/process/application/test_dry_run.py",
             "tests/test_conformance_scope.py",
         ),
         "`tests/conformance.py` names it as a stand-in of the `Notified` port, and these import "
         "`tests/conformance.py` or read it with the stand-in check",
+    ),
+    Row(
+        "agentic/core/process/adapters/filesystem/issue_cache.py",
+        (
+            "tests/core/process/adapters/filesystem/test_perf_lock.py",
+            "tests/core/process/adapters/filesystem/test_prompts.py",
+            "tests/core/process/adapters/shell/test_perf_runner.py",
+            "tests/core/process/adapters/test_evaluation.py",
+            "tests/core/process/adapters/github/test_tracker.py",
+            "tests/core/process/application/test_dry_run.py",
+            "tests/test_conformance_scope.py",
+        ),
+        "`tests/conformance.py` names it as the only implementation of the `IssueReadCache` "
+        "port, and these import `tests/conformance.py` or read it with the stand-in check",
     ),
     Row(
         "agentic/core/process/adapters/git/workspace.py",
@@ -120,10 +176,15 @@ TABLE: tuple[Row, ...] = (
             "tests/core/process/adapters/filesystem/test_perf_lock.py",
             "tests/core/process/adapters/filesystem/test_prompts.py",
             "tests/core/process/adapters/shell/test_perf_runner.py",
+            "tests/core/process/adapters/test_evaluation.py",
+            "tests/core/process/adapters/git/test_workspace_merge.py",
+            "tests/core/process/adapters/github/test_tracker.py",
+            "tests/core/process/application/test_dry_run.py",
             "tests/test_conformance_scope.py",
         ),
         "`tests/conformance.py` names it as the only implementation of the `PendingPaths` "
-        "port, and these import `tests/conformance.py` or read it with the stand-in check",
+        "port, and these import `tests/conformance.py` or read it with the stand-in check; "
+        "`test_workspace_merge.py` holds the real-git fixtures of the merge-tree probe",
     ),
     Row(
         "agentic/core/process/application/landing*.py",
@@ -318,6 +379,11 @@ TABLE: tuple[Row, ...] = (
         "scripts/docs/check.py",
         ("tests/test_docs.py",),
         "that test runs the checker as a process; the other modules of scripts/docs have no Row",
+    ),
+    Row(
+        "scripts/docs/groups.py",
+        ("tests/test_docs.py", "tests/test_docs_classes.py", "tests/test_docs_layers.py"),
+        "those tests load the cluster tables and check them against the process modules",
     ),
     Row(
         "scripts/docs/generate.py",

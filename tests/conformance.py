@@ -44,6 +44,7 @@ from agentic.core.process.application.ports import (
     ProductKnowledge,
     ProductStack,
     Prompts,
+    RepoOrigin,
     RoleRunner,
     RunRegistry,
     RunStopped,
@@ -70,6 +71,7 @@ from tests.fakes import (
     FakeLandRecord,
     FakeLauncher,
     FakeLoadReader,
+    FakeOrigin,
     FakePerfLock,
     FakePerfRunner,
     FakeReaper,
@@ -126,6 +128,7 @@ _land_record: LandRecord = FakeLandRecord()
 _label_timeline: LabelTimeline = FakeLabelTimeline()
 _format_filer: FormatFiler = FakeFormatFiler()
 _format_fixes: FormatFixReads = FakeFormatFixReads()
+_repo_origin: RepoOrigin = FakeOrigin()
 
 
 def ports_of_doubles() -> Ports:
@@ -143,6 +146,7 @@ def ports_of_doubles() -> Ports:
         sample_app=_sample_app,
         reaper=_reaper,
         check_scheduler=_check_scheduler,
+        gh_calls=_gh_call_log,
         limits=RunLimits(),
         check_results=_check_results,
         scratch=_scratch,
@@ -187,6 +191,7 @@ COVERED: dict[str, type] = {
     "LabelTimeline": FakeLabelTimeline,
     "FormatFiler": FakeFormatFiler,
     "FormatFixReads": FakeFormatFixReads,
+    "RepoOrigin": FakeOrigin,
 }
 
 
@@ -210,8 +215,17 @@ _INLINE_UNIMPLEMENTED = (
 _NOTIFIER_STAND_IN = ("tests/core/process/adapters/langgraph/test_graph_evaluation.py", "_Stub")
 
 UNCOVERED: dict[str, Uncovered] = {
+    "BoardSchema": Uncovered(
+        (("tests/core/process/application/test_board_schema_port.py", "StandInBoardSchema"),),
+        "no adapter yet (GhBoardSchema is #1200): a stand-in beside the port's own test",
+    ),
     "BudgetStore": Uncovered(
         (("agentic/core/process/adapters/filesystem/budget_store.py", "FilesystemBudgetStore"),),
+        "no fake implements it yet: nothing reads the port, and the real adapter is its only "
+        "implementation",
+    ),
+    "RateLimitWatch": Uncovered(
+        (("agentic/core/process/adapters/github/rate_limit_watch.py", "GhRateLimitWatch"),),
         "no fake implements it yet: nothing reads the port, and the real adapter is its only "
         "implementation",
     ),
@@ -289,6 +303,11 @@ UNCOVERED: dict[str, Uncovered] = {
         _INLINE_UNIMPLEMENTED,
     ),
     "Activity": Uncovered((_NOTIFIER_STAND_IN,), _INLINE_UNIMPLEMENTED),
+    "IssueReadCache": Uncovered(
+        (("agentic/core/process/adapters/filesystem/issue_cache.py", "FilesystemIssueReadCache"),),
+        "nothing reads the port yet (GH-1239 part 3 wires it): the only implementation is the "
+        "filesystem adapter, whose member names are checked",
+    ),
 }
 
 
@@ -377,3 +396,24 @@ def prompts_serve_spec_blocks(
         raise AssertionError(f"Prompts.spec_block({bad!r}) answered instead of raising ValueError")
     if prompts.spec_block_names() != ("../x", "alpha", "zeta"):
         raise AssertionError(f"Prompts.spec_block_names answered {prompts.spec_block_names()!r}")
+
+
+def tracker_queue_entries_agree_with_queue(tracker: Tracker) -> None:
+    """The `Tracker.queue_entries` contract (GH-1212), stated once: the entries are sorted
+    strictly ascending by number, every `updated_at` is a `str` (`""` when none is known,
+    never `None`), and the numbers are exactly those of `queue()`. Raises `AssertionError`
+    for a tracker that answers otherwise."""
+    entries = tracker.queue_entries()
+    numbers = [entry.number for entry in entries]
+    if numbers != sorted(set(numbers)):
+        raise AssertionError(f"Tracker.queue_entries not strictly ascending by number: {numbers}")
+    for entry in entries:
+        if not isinstance(entry.updated_at, str):
+            raise AssertionError(
+                f"Tracker.queue_entries gave #{entry.number} an updated_at of "
+                f"{entry.updated_at!r}, not a str"
+            )
+    if numbers != tracker.queue():
+        raise AssertionError(
+            f"Tracker.queue_entries numbers {numbers} differ from Tracker.queue() {tracker.queue()}"
+        )

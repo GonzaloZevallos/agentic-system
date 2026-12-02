@@ -26,7 +26,7 @@ from ..domain.run_check import (
     resolve_wall,
 )
 from .ports import GitError
-from .presubmit import CheckoutPresubmit, stop_if_abandoned
+from .presubmit import CheckoutPresubmit, ForwardForm, stop_if_abandoned
 
 
 def resolved_walls(
@@ -280,14 +280,13 @@ class RunCheck:
         plan = gate.affected
         if plan is None:
             return presubmit.UNPLANNED, [gate._run(name, command, workers, None, abandoned)]
+        paths = gate._paths(plan, head, pending)
         planned = presubmit.plan_form(
-            name,
-            gate._paths(plan, head, pending),
-            plan.fallback,
-            plan.commands,
-            frozenset(gate.stuck_full),
+            name, paths, plan.fallback, plan.commands, frozenset(gate.stuck_full)
         )
-        return planned, gate._planned_rows(name, command, planned, plan, workers, abandoned)
+        # The tool never advances the base (`advance_base` is the gate's): always the plan's.
+        forward = ForwardForm(planned, plan.base, paths)
+        return planned, gate._planned_rows(name, command, forward, plan, workers, abandoned)
 
     def _classified(self, name: str) -> bool:
         ready = self.gate.readiness

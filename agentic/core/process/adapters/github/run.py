@@ -15,8 +15,9 @@ import re
 import select
 import signal
 import subprocess
+import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -43,6 +44,7 @@ from ...domain.github_access import (
     split_response,
     wait_from,
 )
+from ...domain.rate_limit_wait import RateLimitReading
 
 # Declared, not measured: a healthy call takes about a second. One constant to change if a
 # real incident shows 60 s too long (no Configuration field, like FETCH_TIMEOUT_S).
@@ -82,8 +84,12 @@ _HTTP_STATUS = re.compile(
 # captured failure; if `gh`'s wording changes the classifier does not retry, the safe side.
 GH_TRANSIENT_STATUSES: frozenset[int] = frozenset({502, 503, 504})
 # What `gh` prints when the primary rate limit is spent ("API rate limit exceeded ... (HTTP
-# 403)"); the wait for it comes from `gh api rate_limit`, never from this text.
-GH_RATE_LIMIT_MARKER = "api rate limit exceeded"
+# 403)") or when a GraphQL call hits it ("GraphQL: API rate limit already exceeded ..."); the
+# wait for it comes from `gh api rate_limit`, never from this text. Used only in this module.
+GH_RATE_LIMIT_MARKERS: tuple[str, ...] = (
+    "api rate limit exceeded",
+    "api rate limit already exceeded",
+)
 # The longest one retry wait or rate-limit wait may be: for `run`/`resume`, and for the
 # `merge`/`land` children, which must not hold the lane of the runs exempt from the cap for
 # more than a minute (GH-389, ADR-0050 addendum).
@@ -95,6 +101,37 @@ _SLICE_S: float = 1
 GH_EXIT_AUTH = 4
 
 Run = Callable[..., subprocess.CompletedProcess[str]]
+
+
+class RateLimitLatch:
+    """A fact that crosses threads and must be read exactly once: a call or board request
+    ended rate-limited. `mark` sets it; `take` returns it and clears it in one step."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._marked = False
+
+    def mark(self) -> None:
+        with self._lock:
+            self._marked = True
+
+    def take(self) -> bool:
+        with self._lock:
+            marked, self._marked = self._marked, False
+            return marked
+
+
+def graphql_rate_limited(errors: Iterable[object]) -> bool:
+    """Whether any error of a GraphQL response carries the `RATE_LIMITED` code: GitHub answers
+    it as HTTP 200, so no `gh` text says it."""
+    for error in errors:
+        if not isinstance(error, dict):
+            continue
+        extensions = error.get("extensions")
+        code = extensions.get("code") if isinstance(extensions, dict) else None
+        if error.get("type") == "RATE_LIMITED" or code == "RATE_LIMITED":
+            return True
+    return False
 
 
 def print_line(line: str) -> None:
@@ -300,7 +337,7 @@ def _retryable_kind(returncode: int, stderr: str) -> _Kind | None:
     if returncode == GH_EXIT_AUTH:
         return None
     lowered = stderr.lower()
-    if GH_RATE_LIMIT_MARKER in lowered:
+    if any(marker in lowered for marker in GH_RATE_LIMIT_MARKERS):
         return "rate_limited"
     if http_status(stderr) in GH_TRANSIENT_STATUSES or any(
         marker in lowered for marker in GH_TRANSIENT_MARKERS
@@ -311,12 +348,13 @@ def _retryable_kind(returncode: int, stderr: str) -> _Kind | None:
     return None
 
 
-def _rate_limit_reset(run: Run, cwd: Path, calls: GhCallLog | None = None) -> float | None:
-    """The largest `reset` (epoch seconds) among the resources `gh api rate_limit` says are
-    spent; `None` when the read fails or none is. Called with no policy: a rate-limited read
-    must not wait on itself. This read decides the wait: it passes `access=None` explicitly,
-    so it is never gated, serialized, budgeted or cached, whatever the caller's access. It
-    counts as one `api` call in the caller's `calls` (GH-990)."""
+def read_rate_limit_document(run: Run, cwd: Path, *, calls: GhCallLog | None) -> object | None:
+    """The `gh api rate_limit` document; `None` when `gh` failed, was not found, timed out or
+    printed no JSON. The only place that launches `("api", "rate_limit")` and the only
+    `json.loads` of its output (GH-1157): it passes `latch=None` and `access=None` explicitly,
+    so the read never marks a latch and is never gated, serialized, budgeted or cached,
+    whatever the caller's access. No policy: a rate-limited read must not wait on itself. It
+    counts as one `api` call in `calls` (GH-990)."""
     try:
         raw = run_gh(
             run,
@@ -325,17 +363,47 @@ def _rate_limit_reset(run: Run, cwd: Path, calls: GhCallLog | None = None) -> fl
             not_installed="gh is not installed",
             failed=lambda stderr: "gh api rate_limit failed",
             log=lambda line: None,
+            latch=None,
             access=None,
             calls=calls,
         )
-        resources = json.loads(raw)["resources"]
-        resets = [
-            float(resource["reset"])
-            for resource in resources.values()
-            if resource["remaining"] == 0
-        ]
-    except (ValueError, KeyError, TypeError, AttributeError):
+        document: object = json.loads(raw)
+    except ValueError:
         return None
+    return document
+
+
+def parse_rate_limit(document: object) -> RateLimitReading | None:
+    """The reading of a `gh api rate_limit` document. Pure, no policy: a document or a
+    resource that is not what `gh` prints (a missing `remaining` or `reset`, a value that is
+    not a number) makes the whole reading `None`, never a partial one."""
+    if not isinstance(document, dict):
+        return None
+    resources = document.get("resources")
+    if not isinstance(resources, dict):
+        return None
+    parsed: dict[str, tuple[int, float]] = {}
+    for name, resource in resources.items():
+        if not isinstance(name, str) or not isinstance(resource, dict):
+            return None
+        remaining = resource.get("remaining")
+        reset = resource.get("reset")
+        if isinstance(remaining, bool) or not isinstance(remaining, int):
+            return None
+        if isinstance(reset, bool) or not isinstance(reset, int | float):
+            return None
+        parsed[name] = (remaining, float(reset))
+    return RateLimitReading(parsed)
+
+
+def _rate_limit_reset(run: Run, cwd: Path, calls: GhCallLog | None = None) -> float | None:
+    """The largest `reset` (epoch seconds) among the resources `gh api rate_limit` says are
+    spent; `None` when the read fails or none is. The read is `read_rate_limit_document`'s:
+    it decides the wait, so it is never gated and counts as one `api` call in `calls`."""
+    reading = parse_rate_limit(read_rate_limit_document(run, cwd, calls=calls))
+    if reading is None:
+        return None
+    resets = [reset for remaining, reset in reading.resources.values() if remaining == 0]
     return max(resets) if resets else None
 
 
@@ -439,6 +507,7 @@ def run_gh(
     cwd: Path,
     not_installed: str,
     failed: Callable[[str], str],
+    latch: RateLimitLatch | None,
     log: Callable[[str], None] = print_line,
     retry: GhRetry | None = None,
     retry_timeouts: bool = False,
@@ -471,6 +540,10 @@ def run_gh(
     When `gh` printed an HTTP status (`http_status`), the refusal and the exhaustion message
     end with ` (HTTP nnn)` and the exception carries it as `status` (GH-438); nothing else
     `gh` printed is added.
+
+    A rate limit that ends the call (no policy, attempts exhausted, reset over the cap, wait
+    stopped) marks `latch` before it raises `TrackerRateLimited`; a retried success never
+    does. `latch` is `None` only for the `rate_limit` read.
 
     `access` (GH-1091, ADR-0107) is how the caller reaches GitHub; `None` is the path above,
     unchanged. With one, a retried gateway error or rate limit also reads the HTTP headers
@@ -519,7 +592,15 @@ def run_gh(
         except subprocess.CalledProcessError as exc:
             stderr = exc.stderr.strip()
             status = http_status(stderr)
-            kind = None if retry is None else _retryable_kind(exc.returncode, stderr)
+            kind = _retryable_kind(exc.returncode, stderr)
+            if retry is None and kind == "rate_limited":
+                if latch is not None:
+                    latch.mark()
+                message = f"gh {call} {_PHRASES[kind]}"
+                log(f"agentic: {message}; this read fails and the next round retries")
+                raise TrackerRateLimited(_with_status(message, status), status=status) from exc
+            if retry is None:
+                kind = None
             response = (
                 _response_of(exc)
                 if access is not None and kind in ("transient", "rate_limited")
@@ -572,11 +653,15 @@ def run_gh(
             giving_up = f"gh {call} {_PHRASES[kind]}; the wait was stopped"
         elif kind == "rate_limited" and last_reset is not None:
             # Over the cap, or the attempts ran out: the one reset GitHub stated.
+            if latch is not None:
+                latch.mark()
             raise TrackerRateLimited(
                 _with_status(giving_up, status),
                 status=status,
                 resets_at=datetime.fromtimestamp(last_reset, tz=UTC),
             ) from cause
+        if kind == "rate_limited" and latch is not None:
+            latch.mark()
         raise _ERRORS[kind](_with_status(giving_up, status), status=status) from cause
 
 
@@ -612,11 +697,15 @@ __all__ = [
     "GH_TRANSIENT_STATUSES",
     "GH_UNREACHABLE_MARKERS",
     "GhRetry",
+    "RateLimitLatch",
     "StreamRead",
     "bounded_run",
     "bounded_stream",
+    "graphql_rate_limited",
     "http_status",
+    "parse_rate_limit",
     "print_line",
+    "read_rate_limit_document",
     "run_gh",
     "stream_gh",
 ]

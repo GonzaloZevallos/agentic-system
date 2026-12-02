@@ -18,17 +18,21 @@ Esta página muestra los módulos del grupo `reflection` de `application` y los 
 
 ```mermaid
 graph TD
+    g_application__checks["checks (grupo)"]
     g_application__landing["landing (grupo)"]
     g_application__lifecycle["lifecycle (grupo)"]
+    g_application__reflection__2["reflection parte 2 (grupo)"]
     g_application__support["support (grupo)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
     g_pkg__domain["domain (paquete)"]
     m_application__board_sync["application.board_sync"]
     m_application__early_size["application.early_size"]
+    m_application__issue_cache["application.issue_cache"]
+    m_application__issue_reads["application.issue_reads"]
+    m_application__landing_regenerate["application.landing_regenerate"]
     m_application__owner_rules["application.owner_rules"]
     m_application__playbook_land["application.playbook_land"]
     m_application__reflect["application.reflect"]
-    m_application__reflect_run["application.reflect_run"]
     m_application__board_sync --> g_application__lifecycle
     m_application__board_sync --> g_application__support
     m_application__board_sync --> g_pkg__domain
@@ -36,18 +40,25 @@ graph TD
     m_application__early_size --> g_application__support
     m_application__early_size --> g_pkg__agentic__shared
     m_application__early_size --> g_pkg__domain
+    m_application__issue_cache --> g_application__support
+    m_application__issue_cache --> g_pkg__domain
+    m_application__issue_reads --> g_application__lifecycle
+    m_application__issue_reads --> g_application__support
+    m_application__issue_reads --> g_pkg__domain
+    m_application__issue_reads --> m_application__issue_cache
+    m_application__landing_regenerate --> g_application__checks
+    m_application__landing_regenerate --> g_application__landing
+    m_application__landing_regenerate --> g_application__lifecycle
+    m_application__landing_regenerate --> g_application__support
+    m_application__landing_regenerate --> g_pkg__agentic__shared
+    m_application__landing_regenerate --> g_pkg__domain
     m_application__owner_rules --> g_application__support
     m_application__owner_rules --> g_pkg__agentic__shared
     m_application__owner_rules --> g_pkg__domain
+    m_application__playbook_land --> g_application__reflection__2
     m_application__playbook_land --> g_application__support
     m_application__playbook_land --> g_pkg__domain
-    m_application__playbook_land --> m_application__reflect_run
     m_application__reflect --> g_application__support
     m_application__reflect --> g_pkg__agentic__shared
     m_application__reflect --> g_pkg__domain
-    m_application__reflect_run --> g_application__landing
-    m_application__reflect_run --> g_application__support
-    m_application__reflect_run --> g_pkg__agentic__shared
-    m_application__reflect_run --> g_pkg__domain
-    m_application__reflect_run --> m_application__reflect
 ```

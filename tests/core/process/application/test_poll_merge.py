@@ -430,14 +430,22 @@ def test_with_no_slot_left_the_merge_is_still_spawned(tmp_path):
     assert launcher.spawned == [_merge_argv(5, tmp_path)]
 
 
-def test_a_live_exempt_child_of_another_product_holds_the_merge_back(tmp_path):
-    # Invariant 7 (GH-263): one exempt child live on the machine, whatever its product.
+def test_a_live_exempt_child_of_the_same_product_holds_the_merge_back(tmp_path):
+    # GH-1226: one exempt child per product, so only this product's own live child holds it.
     ports = _ports(5)
-    live = RunRegistration(1, "h", "other", "GH-1", kind="merge")
+    live = RunRegistration(1, "h", ports.stack.product(), "GH-1", kind="merge")
     launcher = FakeLauncher()
     lines = _round(_cfg(tmp_path), ports, MemoryRunRegistry(entries=[live]), launcher, ESCALATED_AT)
     assert launcher.spawned == []
     assert lines != ["agentic: poll: merge #5 -> pid 4242"]
+
+
+def test_a_live_exempt_child_of_another_product_does_not_hold_the_merge_back(tmp_path):
+    ports = _ports(5)
+    live = RunRegistration(1, "h", "other", "GH-1", kind="merge")
+    launcher = FakeLauncher()
+    _round(_cfg(tmp_path), ports, MemoryRunRegistry(entries=[live]), launcher, ESCALATED_AT)
+    assert launcher.spawned == [_merge_argv(5, tmp_path)]
 
 
 def test_a_live_role_child_does_not_hold_the_merge_back_as_an_exempt_one(tmp_path):
@@ -1032,7 +1040,7 @@ def _ci_no_verdict_world(**pair_over):
     ports.workspace.contains_answer = "no"
     ports = dataclasses.replace(ports, stack=MemoryStack(checks={"tests": "x"}, ci=("web",)))
     own = ci.CiCheck("web", "COMPLETED", "SUCCESS", "https://github.com/o/r/actions/runs/1/job/5")
-    ports.tracker.ci_reports = [
+    ports.tracker.ci_answers = [
         ci.CiReport(HEAD, "master", "9" * 40, "2026-11-03T09:00:00+00:00", (own,))
     ]
     return ports
@@ -1130,11 +1138,61 @@ def test_the_verb_merges_on_a_readable_thread_whose_last_mark_is_ready(tmp_path)
     assert len(ports.tracker.merge_calls) == 1
 
 
-def test_the_verb_refuses_open_escalation_when_the_comments_cannot_be_read(tmp_path):
+def test_the_verb_refuses_thread_unread_when_the_comments_cannot_be_read(tmp_path):
     ports = _ports(5)
     ports.tracker.__class__ = _UnreadableThread
-    assert _verb(ports, tmp_path) == merge.MergeResult("refused", "open_escalation")
+    before = dict(ports.documents.load("GH-5") or {})
+    assert _verb(ports, tmp_path) == merge.MergeResult("refused", "thread_unread")
     assert ports.tracker.merge_calls == []
+    # Nothing is commented, labelled or written: the next round reads the thread again.
+    assert ports.tracker.comments == []
+    assert ports.tracker.labels == []
+    after = ports.documents.load("GH-5") or {}
+    assert after == before
+    for absent in ("auto_merge_head", "merge_refusal", "merge_failures"):
+        assert absent not in after
+
+
+def test_the_verb_proceeds_to_merge_once_the_thread_is_readable_again(tmp_path):
+    ports = _ports(5)
+    ports.tracker.__class__ = _UnreadableThread
+    assert _verb(ports, tmp_path) == merge.MergeResult("refused", "thread_unread")
+    ports.tracker.__class__ = MemoryTracker
+    assert _verb(ports, tmp_path) == merge.MergeResult("merged", method="squash")
+    assert len(ports.tracker.merge_calls) == 1
+
+
+def test_the_verb_gives_neither_thread_unread_nor_open_escalation_when_the_thread_is_not_needed(
+    tmp_path,
+):
+    # The landing's own open question answers the hold, so the thread is not needed.
+    asked = _ports(5, escalated=True)
+    asked.tracker.__class__ = _UnreadableThread
+    assert _verb(asked, tmp_path).reason not in {"thread_unread", "open_escalation"}
+    # A task that is not ready is `not_ready` whatever the thread.
+    idle = _ports(5, status="developing")
+    idle.tracker.__class__ = _UnreadableThread
+    assert _verb(idle, tmp_path).reason == "not_ready"
+
+
+def test_the_poller_does_not_leave_an_unreadable_thread_to_the_human():
+    ports = _ports(5)
+    ports.tracker.__class__ = _UnreadableThread
+    found, lines = _merges(ports)
+    assert not any("open_escalation" in line for line in lines)
+    assert found == []
+    assert lines == ["agentic: poll: auto-merge #5 -> left to the human: thread_unread"]
+
+
+def test_the_poller_gives_neither_refusal_for_a_failed_read_the_hold_never_needed():
+    asked = _ports(5, escalated=True)
+    asked.tracker.__class__ = _UnreadableThread
+    _, lines = _merges(asked)
+    assert not any(r in line for line in lines for r in ("thread_unread", "open_escalation"))
+    idle = _ports(5, status="developing")
+    idle.tracker.__class__ = _UnreadableThread
+    _, lines = _merges(idle)
+    assert not any(r in line for line in lines for r in ("thread_unread", "open_escalation"))
 
 
 def test_the_verb_refuses_an_open_escalation_and_comments_it_once_per_head(tmp_path):

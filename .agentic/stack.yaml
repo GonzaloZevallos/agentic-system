@@ -150,3 +150,11 @@ ci: [check]
 # Declaring it also remedies a ghost run (GH-601): a head whose only runs are queued with no job
 # gets a fresh dispatch. Without it, a ghost escalates `run_unfinished`.
 ci_dispatch: {workflow: ci.yml, sha_input: sha}
+# `footprint_ignore` (GH-1230): the append-only files every task may touch, which never enter a
+# task's footprint: the glossaries, the ADRs and the owner's decisions. No `hotspots` yet. Read at
+# a task's base, like every key here: it governs from the task after the merge.
+footprint_ignore:
+  - CONTEXT-MAP.md
+  - "agentic/core/*/CONTEXT.md"
+  - "docs/adr/**"
+  - docs/decisiones-del-dueño.md
