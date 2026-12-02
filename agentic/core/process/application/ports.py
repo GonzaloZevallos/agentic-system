@@ -31,6 +31,7 @@ from ..domain.github_budget import Budget
 from ..domain.issue_cache import IssueCacheEntry
 from ..domain.landing import IssueRef
 from ..domain.merge_probe import MergeProbe
+from ..domain.merge_trust import MasterHealth
 from ..domain.notify import NotifiedRecord
 from ..domain.performance import Run, Scenario
 from ..domain.playbook import Playbook
@@ -1623,6 +1624,14 @@ class Workspace(Protocol):
         Raises `GitError` when git cannot answer, an unknown ref included."""
         ...
 
+    def first_parent_since(self, last_green: str, tip: str, limit: int) -> tuple[str, ...] | None:
+        """The shas on the first-parent line of `tip` strictly newer than `last_green`, newest
+        first, `()` when they are the same commit; None when the span cannot be read whole:
+        an id that is not 40 lowercase hex, `limit` below 1, git failing, or `last_green` not
+        within `limit + 1` first-parent commits of `tip`. Never a prefix. Read only, and it
+        does not fetch."""
+        ...
+
     def merge_resolution(self, merge: str) -> str:
         """What a merge commit changed against what git's own merge of its parents gives
         (GH-589): the stdout of `git show --remerge-diff --format= <merge>`, `""` when the
@@ -3194,6 +3203,9 @@ class Ports:
     # composition changes yet.
     issue_cache: IssueReadCache | None = None
     activity: Activity | None = None
+    # The product's master health (landing trust). `None` stores and reads none, which is how
+    # every run goes until a later part reads it.
+    master_health: MasterHealthStore | None = None
     # The digest hour and the kinds to mail, as configured (GH-1057). `None` with the notifier.
     notify_settings: NotifySettings | None = None
     # Where the notifier's links point (GH-1205). `None` with the notifier.
@@ -3417,6 +3429,21 @@ class FailurePolicy(Protocol):
     def succeeded(self, sha: str) -> None:
         """`sha` is current and healthy. Idempotent: it is called again by every run that
         finds the rotation up to date."""
+        ...
+
+
+class MasterHealthStore(Protocol):
+    """What was last read of a product's master CI (landing trust), one record per product.
+    Writers may be concurrent, so each `save` replaces the whole record; which of two reads
+    wins is the caller's rule, not the store's."""
+
+    def load(self) -> MasterHealth | None:
+        """The stored health; `None` when it is missing, unreadable or rejected by the
+        domain parser."""
+        ...
+
+    def save(self, health: MasterHealth) -> None:
+        """Writes `health` whole and atomically."""
         ...
 
 
