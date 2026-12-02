@@ -26,6 +26,7 @@ classDiagram
     class conflict_record__ConflictCarry["ConflictCarry"]
     class conflict_record__ConflictRound["ConflictRound"]
     class coverage_guard__InvariantCoverageGuard["InvariantCoverageGuard"]
+    class master_health__MasterRedCarry["MasterRedCarry"]
     class perf__PerfExit["PerfExit"]
     class perf__PerfInterrupted["PerfInterrupted"]
     class perf__PerfRefused["PerfRefused"]

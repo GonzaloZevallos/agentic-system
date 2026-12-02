@@ -103,6 +103,8 @@ from .conflict_record import (
 )
 from .format_release import FormatReleaseCarry, release_fixed_holds
 from .issue_reads import ServedRound, serve_round
+from .master_health import MasterRedCarry
+from .master_health import observe as observe_master_health
 from .ports import (
     GitError,
     HeldListMayBeCut,
@@ -2990,6 +2992,16 @@ def _labels_of(refs: Sequence[IssueRef]) -> dict[int, tuple[str, ...] | None]:
     return {n: ref.labels for ref in refs if (n := footprint.issue_number(ref.url)) is not None}
 
 
+def _ledger_documents(ports: Ports) -> list[tuple[int, Mapping[str, object]]]:
+    """The `(issue, frontmatter)` pairs `merge_trust.ledger_entries` reads."""
+    pairs: list[tuple[int, Mapping[str, object]]] = []
+    for task_id in ports.documents.ids():
+        number = ports.inbox.issue_of(task_id)
+        if number is not None:
+            pairs.append((number, ports.documents.load(task_id) or {}))
+    return pairs
+
+
 def read_open_refs(ports: Ports) -> tuple[list[IssueRef], str | None]:
     """The round's one read of every open issue, for the launch order (GH-836), and the line
     that says when it failed: the closed name of the error (`ListMayBeCut`, `ValueError`,
@@ -4138,6 +4150,7 @@ def run_once(
     notify_carry: notify.NotifyCarry | None = None,
     thread_memo: ThreadMemo[IssueComment] | None = None,
     conflict_carry: ConflictCarry | None = None,
+    master_red_carry: MasterRedCarry | None = None,
     footprint_carry: footprint_round.FootprintCarry | None = None,
 ) -> list[str]:
     """One round: gather, decide (`rules.poll_plan`), carry out. The slot count and the
@@ -4353,6 +4366,19 @@ def run_once(
                 ports, carry, tip, open_refs, refs_note, list(queued)
             )
             pauses = _pause_kinds(ports, round_footprints.in_flight)
+    if master_red_carry is not None:
+        # GH-1244: the master-health step; it never raises, and it makes no call in a dry or
+        # volume-held round (`held` is the volume hold, not `starts_nothing`).
+        hold_lines += observe_master_health(
+            ports=ports,
+            upstream=upstream(),
+            product=mine,
+            now=now,
+            carry=master_red_carry,
+            dry_run=dry_run,
+            held=bool(held),
+            documents=lambda: _ledger_documents(ports),
+        )
     with registry.exclusive():
         running = registry.live()
         # `rules.counts_against_cap` decides what takes a slot; the children that run no

@@ -22,6 +22,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__Tracker["Tracker"]
     class ports__TrackerCallFailed["TrackerCallFailed"]
     class ports__TrackerRateLimited["TrackerRateLimited"]
     class ports__TrackerRefused["TrackerRefused"]
@@ -35,7 +36,6 @@ classDiagram
     class ports__Workspace["Workspace"]
     class preflight__RunsOnItsOwnCheckout["RunsOnItsOwnCheckout"]
     class preflight__ScratchInARepository["ScratchInARepository"]
-    class run_role__Escalating["Escalating"]
     ports__TrackerRateLimited --|> ports__TrackerCallFailed
     ports__TrackerTimedOut --|> ports__TrackerCallFailed
     ports__TrackerTransient --|> ports__TrackerCallFailed
@@ -47,14 +47,12 @@ classDiagram
 
 - [application: landing](classes-process-application-landing.md)
   - `landing_plan.LandingContext` se asocia con `ports.Upstream`
-- [application: support (parte 10)](classes-process-application-support-10.md)
-  - `run_role.EstimateCapReached` hereda de `run_role.Escalating`
-  - `run_role.PromptFailure` hereda de `run_role.Escalating`
-  - `run_role.RoleFailure` hereda de `run_role.Escalating`
-  - `run_role.TaskCapReached` hereda de `run_role.Escalating`
 - [application: support (parte 3)](classes-process-application-support-3.md)
   - `ports.UnstageablePath` hereda de `ports.GitError`
 - [application: support (parte 4)](classes-process-application-support-4.md)
   - `ports.HeldListMayBeCut` hereda de `ports.TrackerCallFailed`
 - [application: support (parte 6)](classes-process-application-support-6.md)
+  - `ports.Ports` se asocia con `ports.Tracker`
   - `ports.Ports` se asocia con `ports.Workspace`
+- [application: support (parte 8)](classes-process-application-support-8.md)
+  - `ports.SystemRepo` se asocia con `ports.Tracker`

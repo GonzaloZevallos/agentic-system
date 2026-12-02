@@ -95,6 +95,7 @@ from .core.process.application.escalate import NEEDS_HUMAN
 from .core.process.application.footprint_round import FootprintCarry
 from .core.process.application.format_release import FormatReleaseCarry
 from .core.process.application.landing import land
+from .core.process.application.master_health import MasterRedCarry
 from .core.process.application.merge import merge_task
 from .core.process.application.notify import NotifyCarry
 from .core.process.application.ports import (
@@ -1854,6 +1855,7 @@ async def _poll(
         terminal_memo = TerminalMemo()  # GH-992: determinate blocker closures, per process
         thread_memo: ThreadMemo[IssueComment] = ThreadMemo()  # GH-1212: ready-task threads
         conflict_carry = ConflictCarry()  # GH-1229: the merge-tree probes of each pair, per process
+        master_red_carry = MasterRedCarry()  # GH-1244: the red shas handled, per process
         release_carry = FormatReleaseCarry()  # GH-1020: what was said and spent, per process
         rate_limited_until: datetime | None = None  # GH-1214: skip rounds until this instant
         try:
@@ -1901,6 +1903,7 @@ async def _poll(
                             terminal_memo=terminal_memo,
                             thread_memo=thread_memo,
                             conflict_carry=conflict_carry,
+                            master_red_carry=master_red_carry,
                         ):
                             print(line, flush=True)
                     except TrackerCallFailed as exc:  # a stalled `gh` ends this round
