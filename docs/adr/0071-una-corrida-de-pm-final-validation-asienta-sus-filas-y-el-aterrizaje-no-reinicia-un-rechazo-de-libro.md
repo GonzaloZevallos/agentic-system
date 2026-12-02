@@ -57,3 +57,34 @@ por saldada") y ADR-0048 (el aterrizaje no reinicia un rechazo que sólo es del 
   ADR-0048.
 - Ninguna ruta de asentamiento lee texto libre del humano ni de un rol para decidir qué
   filas se cierran.
+
+## Adenda (GH-1229, parte 7): PM no juzga un diff acotado, y un acarreo no pasa sobre su remit
+
+Una sincronización del aterrizaje (`sync_master`) cuya cabeza avanzó solo por un merge limpio
+o por una regeneración del sistema acarrea la aprobación sin una corrida de revisión
+(`landing.review_scope` da `carried`). Como no hay una revisión de `integration` más nueva,
+`final_validation_due` y `copy_review_due` dan falso. Esa regla de saltar no cambia, pero ahora
+la decide una función pura más, `landing.verifier_carry_ok(verdict, remit)`, sobre el mismo
+`ScopeVerdict`, sin leer nunca una fila de `review_scopes`.
+
+- **PM nunca juzga un diff acotado.** Sobre una cabeza acarreada se salta, o corre entero. Por
+  eso su regla de asiento (esta decisión) no cambia: una corrida sigue asentando sus propias
+  filas completas, y un rechazo de libro sigue sin reiniciarse.
+- **Remit por rol**, compuesto solo en `rules.carry_remit` con los mismos predicados que los
+  `*_due`: PM tiene `docs/product/` cuando aplica la rama de diseño (`design_applies`); la ruta
+  `light` no tiene remit. Tech Writer no tiene ninguno dentro de una cabeza `carried`: lo
+  generado bajo `docs.paths` nunca es suyo (glosario de Conocimiento, *Documentación técnica*),
+  y una cabeza acarreada solo trae merges limpios y regeneraciones bajo `docs.paths`. Un
+  catálogo de mensajes generado dentro de `docs.paths` queda por eso sin protección; el
+  producto lo resuelve sacándolo de `docs.paths`.
+- **Cuándo se niega.** `ScopeVerdict.touched` es la unión de los `paths` de todos los pasos de
+  la cadena, y solo la llena `review_scope` para un `carried`. Si alguno cae bajo un prefijo del
+  remit, o el alcance no es `carried`, el acarreo se niega y el sync sigue la rama de una
+  `resolution`: la unidad vuelve a revisión y los verificadores quedan pendientes otra vez,
+  enteros.
+- `full_checks` y `qa_performance` corren siempre sobre la cabeza nueva: no acarrean y no
+  tienen remit. `deliver` sigue aceptando la cabeza por `rules.approved_head`.
+- **Costo de una negación**: el de un sync `resolution` de hoy. El `sync_master` no se cobra
+  (GH-330) y la revisión que sigue gasta `LANDING_PASSES_MAX`. No abre ningún presupuesto nuevo.
+- **agentic-system no cambia**: sus tareas son mejoras de plataforma sin `touches_ui` ni
+  `touches_copy`, así que el remit es vacío y el acarreo es el de hoy, byte por byte.

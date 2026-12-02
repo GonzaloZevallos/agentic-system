@@ -49,7 +49,7 @@ def _world(*reports, declared=("web",), **document):
         _ports(5, checks=False, **document),
         stack=MemoryStack(checks={"tests": "run tests"}, ci=declared),
     )
-    ports.tracker.ci_reports = list(reports)
+    ports.tracker.ci_answers = list(reports)
     return ports
 
 

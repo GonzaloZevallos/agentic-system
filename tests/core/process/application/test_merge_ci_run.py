@@ -100,7 +100,7 @@ def _world(**document):
     ports = dataclasses.replace(
         ports, workspace=workspace, stack=MemoryStack(checks={"tests": "x"}, ci=("web",))
     )
-    ports.tracker.ci_reports = [_report(_check())]
+    ports.tracker.ci_answers = [_report(_check())]
     return ports
 
 

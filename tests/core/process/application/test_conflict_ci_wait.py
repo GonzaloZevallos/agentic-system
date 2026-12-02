@@ -125,7 +125,7 @@ def test_a_conflicting_read_with_the_check_reported_is_not_decided_here():
     ports = _world(_report())
     _read(ports, "CONFLICTING")
     ports.workspace.conflict_answers[(HEAD, MASTER)] = False
-    ports.tracker.ci_reports = [dataclasses.replace(_report(), checks=(_check("web", None),))]
+    ports.tracker.ci_answers = [dataclasses.replace(_report(), checks=(_check("web", None),))]
 
     assessed = _assess(ports)
 

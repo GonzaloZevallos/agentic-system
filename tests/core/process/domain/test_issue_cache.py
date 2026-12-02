@@ -29,6 +29,7 @@ def make(number: int = 10, **changes: Any) -> IssueCacheEntry:
         "updated_at": STAMP,
         "blocked_by": (3,),
         "labels": ("agentic",),
+        "body_blocked_by": (6,),
         "read_at": NOW,
     }
     return IssueCacheEntry(**{**fields_, **changes})
@@ -39,6 +40,7 @@ class Read:
     state: str = "OPEN"
     blocked_by: tuple[int, ...] | None = None
     labels: tuple[str, ...] | None = None
+    body_blocked_by: tuple[int, ...] | None = None
 
 
 def raw_entry(**changes: Any) -> dict[str, Any]:
@@ -82,8 +84,8 @@ def test_served_ignores_blocked_by() -> None:
 
 
 def test_entry_of_keeps_open_reads_with_a_stamp() -> None:
-    read = Read(blocked_by=(2,), labels=("a",))
-    assert entry_of(5, STAMP, read, NOW) == IssueCacheEntry(5, STAMP, (2,), ("a",), NOW)
+    read = Read(blocked_by=(2,), labels=("a",), body_blocked_by=(8,))
+    assert entry_of(5, STAMP, read, NOW) == IssueCacheEntry(5, STAMP, (2,), ("a",), (8,), NOW)
 
 
 @pytest.mark.parametrize(("stamp", "state"), [("", "OPEN"), (STAMP, "CLOSED")])
@@ -114,6 +116,19 @@ def test_codec_round_trip_keeps_null_and_empty_distinct(
     assert decode(encode(entries)) == entries
 
 
+@pytest.mark.parametrize("body_blocked_by", [None, (), (4,), (4, 7)])
+def test_codec_round_trip_keeps_body_blocked_by(body_blocked_by: tuple[int, ...] | None) -> None:
+    entries = {7: make(7, body_blocked_by=body_blocked_by)}
+    wire = encode(entries)["entries"][0]["body_blocked_by"]
+    assert wire == (None if body_blocked_by is None else list(body_blocked_by))
+    assert decode(encode(entries)) == entries
+
+
+def test_a_version_1_file_reads_empty() -> None:
+    v1 = {k: v for k, v in raw_entry().items() if k != "body_blocked_by"}
+    assert decode({"version": 1, "entries": [v1]}) == {}
+
+
 def test_encode_writes_the_version_and_utc_instants() -> None:
     body = encode({7: make(7)})
     assert body["version"] == ISSUE_CACHE_VERSION
@@ -132,6 +147,10 @@ def test_encode_writes_the_version_and_utc_instants() -> None:
         raw_entry(updated_at=5),
         raw_entry(blocked_by=[True]),
         raw_entry(blocked_by="3"),
+        raw_entry(body_blocked_by=[True]),
+        raw_entry(body_blocked_by=["7"]),
+        raw_entry(body_blocked_by="7"),
+        {k: v for k, v in raw_entry().items() if k != "body_blocked_by"},
         raw_entry(labels=[1]),
         raw_entry(read_at="not a date"),
         raw_entry(read_at="2026-11-30T12:00:00"),
@@ -155,7 +174,8 @@ def test_decode_drops_a_non_utc_instant_even_if_aware() -> None:
 @pytest.mark.parametrize(
     "raw",
     [
-        {"version": 2, "entries": []},
+        {"version": 1, "entries": []},
+        {"version": 3, "entries": []},
         {"version": True, "entries": []},
         {"version": 1.0, "entries": []},
         {"version": "1", "entries": []},
@@ -174,6 +194,6 @@ def test_decode_loads_a_foreign_shape_as_empty(raw: object) -> None:
 def test_the_entry_shape_is_pinned_to_the_version() -> None:
     shape = tuple(field.name for field in fields(IssueCacheEntry))
     assert (shape, ISSUE_CACHE_VERSION) == (
-        ("number", "updated_at", "blocked_by", "labels", "read_at"),
-        1,
+        ("number", "updated_at", "blocked_by", "labels", "body_blocked_by", "read_at"),
+        2,
     ), "the cache entry shape changed: bump ISSUE_CACHE_VERSION, then update this pin"

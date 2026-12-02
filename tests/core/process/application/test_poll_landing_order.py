@@ -435,7 +435,7 @@ def test_a_head_that_escalated_an_adr_collision_does_not_block_the_next(monkeypa
 
 def _missing_ci(ports):
     ports = dataclasses.replace(ports, stack=MemoryStack(checks={"tests": "t"}, ci=("web",)))
-    ports.tracker.ci_reports = []
+    ports.tracker.ci_answers = []
     return ports
 
 
@@ -1095,7 +1095,7 @@ class TestLaneBesideAReintegratingHead:
         ports = _lane_ports()
         _stale(ports, 5, 6)
         ports.stack.declared_ci_all = ("web",)
-        ports.tracker.ci_reports = {
+        ports.tracker.ci_answers = {
             f"https://github.com/o/r/pull/{number}": ci.CiReport(
                 _head_of(number),
                 "master",
@@ -1300,7 +1300,7 @@ class TestThreeLanesBesideTheHead:
         ports = _wide_ports()
         _stale(ports, 5, 6, 7, 8)
         ports.stack.declared_ci_all = ("web",)
-        ports.tracker.ci_reports = {
+        ports.tracker.ci_answers = {
             f"https://github.com/o/r/pull/{number}": ci.CiReport(
                 _head_of(number),
                 "master",
@@ -1338,7 +1338,7 @@ class TestThreeLanesBesideTheHead:
 
         url = "https://github.com/o/r/pull/{}"
         # the head has no CI report yet: its decision is `wait` and no run of it is live
-        ports.tracker.ci_reports = {url.format(n): report(n) for n in (5, 6, 8)}
+        ports.tracker.ci_answers = {url.format(n): report(n) for n in (5, 6, 8)}
 
         found, lines = _wide_round(ports, tmp_path, busy=())
 
@@ -1350,7 +1350,7 @@ class TestThreeLanesBesideTheHead:
         ]
 
         # the head's CI report arrives: its decision is `ci_run`, the verb acts on it
-        ports.tracker.ci_reports[url.format(7)] = report(7)
+        ports.tracker.ci_answers[url.format(7)] = report(7)
 
         later, later_lines = _wide_round(ports, tmp_path, busy=(), now=NOW + timedelta(minutes=1))
 
@@ -1440,7 +1440,7 @@ class TestLaneWithCiBesideAReintegratingHead:
         _stale(ports, 5, 6)
         ports = dataclasses.replace(ports, stack=MemoryStack(checks={"tests": "x"}, ci=("web",)))
         # each head's pull-request CI is green, on a master older than the current one
-        ports.tracker.ci_reports = {
+        ports.tracker.ci_answers = {
             URL.format(number): ci.CiReport(
                 _head_of(number),
                 "master",

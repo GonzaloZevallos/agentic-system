@@ -3,11 +3,19 @@ normalisation, renames and the closed cause/mode table. No git, no file, no cloc
 
 from __future__ import annotations
 
+import ast
+import copy
 import inspect
+import subprocess
+import sys
+from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, NamedTuple, get_args
 
 import pytest
 
+from agentic.core.process.domain import merge_trust
 from agentic.core.process.domain.merge_trust import (
     _MODE_OF,
     DeltaCause,
@@ -195,3 +203,516 @@ def test_a_verdict_cannot_carry_a_mode() -> None:
     arguments: dict[str, Any] = {"cause": "disjoint", "mode": "full"}
     with pytest.raises(TypeError):
         DeltaVerdict(**arguments)
+
+
+# ---------------------------------------------------------------------------------------------
+# Master health, trust record: strict readers and the only writers.
+
+GREEN = "a" * 40
+MASTER = "b" * 40
+HEAD = "c" * 40
+NOW = datetime(2026, 11, 28, 12, 0, 0, tzinfo=UTC)
+
+
+def _health_raw(**overrides: object) -> dict[str, object]:
+    raw: dict[str, object] = {
+        "last_green": GREEN,
+        "last_seen": NOW.isoformat(),
+        "state": "green",
+        "red_sha": None,
+    }
+    raw.update(overrides)
+    return raw
+
+
+def _record_raw(**overrides: object) -> dict[str, object]:
+    raw: dict[str, object] = {
+        "mode": "trust",
+        "verdict": "trust",
+        "cause": "disjoint",
+        "open": True,
+        "open_cause": "open",
+        "green_master": GREEN,
+        "master": MASTER,
+        "head": HEAD,
+        "at": NOW.isoformat(),
+    }
+    raw.update(overrides)
+    return raw
+
+
+def test_sha_ok_is_exactly_forty_lowercase_hex() -> None:
+    assert merge_trust._sha_ok(GREEN)
+    for bad in ("a" * 39, "a" * 41, "A" * 40, "g" * 40, GREEN + "\n", " " + GREEN, "", None, 7):
+        assert not merge_trust._sha_ok(bad)
+
+
+def test_constants() -> None:
+    assert merge_trust.HEALTH_MAX_AGE_S == 900
+    assert merge_trust.TRUST_UNVERIFIED_MAX == 3
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {},
+        {"state": "red", "red_sha": MASTER},
+        {"state": "red", "red_sha": MASTER, "last_green": None},
+        {"state": "pending"},
+        {"state": "pending", "last_green": None},
+    ],
+)
+def test_health_round_trips_through_its_only_writer(overrides: dict[str, object]) -> None:
+    health = merge_trust.parse_master_health(_health_raw(**overrides))
+    assert health is not None
+    mapping = merge_trust.health_mapping(health)
+    assert merge_trust.parse_master_health(mapping) == health
+    assert set(mapping) == {"last_green", "last_seen", "state", "red_sha"}
+    assert mapping["last_seen"] == "2026-11-28T12:00:00+00:00"
+
+
+def test_health_writer_converts_an_offset_to_utc() -> None:
+    seen = datetime(2026, 11, 28, 9, 0, tzinfo=timezone(timedelta(hours=-3)))
+    health = merge_trust.MasterHealth(GREEN, seen, "green", None)
+    assert merge_trust.health_mapping(health)["last_seen"] == "2026-11-28T12:00:00+00:00"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"state": "green", "red_sha": MASTER},
+        {"state": "green", "last_green": None},
+        {"state": "red", "red_sha": None},
+        {"state": "red", "red_sha": "b" * 7},
+        {"state": "pending", "red_sha": MASTER},
+        {"state": "unknown"},
+        {"state": None},
+        {"last_green": "A" * 40},
+        {"last_green": "a" * 12},
+        {"last_seen": "2026-11-28T12:00:00"},
+        {"last_seen": "yesterday"},
+        {"last_seen": None},
+        {"last_seen": 1.0},
+    ],
+)
+def test_health_parser_rejects_what_is_doubtful(overrides: dict[str, object]) -> None:
+    assert merge_trust.parse_master_health(_health_raw(**overrides)) is None
+
+
+def test_health_parser_rejects_extra_missing_and_non_mappings() -> None:
+    assert merge_trust.parse_master_health({**_health_raw(), "extra": 1}) is None
+    missing = _health_raw()
+    del missing["red_sha"]
+    assert merge_trust.parse_master_health(missing) is None
+    for raw in (None, "x", [("state", "green")], 3):
+        assert merge_trust.parse_master_health(raw) is None
+
+
+def test_health_parser_reads_an_offset_instant() -> None:
+    health = merge_trust.parse_master_health(_health_raw(last_seen="2026-11-28T09:00:00-03:00"))
+    assert health is not None and health.last_seen == NOW
+
+
+def test_record_round_trips_and_relied_is_the_trust_predicate() -> None:
+    record = merge_trust.parse_trust_record(_record_raw())
+    assert record is not None and record.relied
+    assert merge_trust.parse_trust_record(merge_trust.trust_mapping(record)) == record
+    assert set(merge_trust.trust_mapping(record)) == set(_record_raw())
+    for mode in ("affected", "full"):
+        other = merge_trust.parse_trust_record(_record_raw(mode=mode, open=False, open_cause=None))
+        assert other is not None and not other.relied
+        assert merge_trust.parse_trust_record(merge_trust.trust_mapping(other)) == other
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"mode": "skip"},
+        {"verdict": None},
+        {"cause": "because"},
+        {"open": 1},
+        {"open": "true"},
+        {"open_cause": "maybe"},
+        {"green_master": "a" * 12},
+        {"master": "B" * 40},
+        {"head": None},
+        {"at": "2026-11-28T12:00:00"},
+        {"at": "noon"},
+    ],
+)
+def test_record_parser_rejects_what_is_doubtful(overrides: dict[str, object]) -> None:
+    assert merge_trust.parse_trust_record(_record_raw(**overrides)) is None
+
+
+def test_record_parser_rejects_extra_missing_and_non_mappings() -> None:
+    assert merge_trust.parse_trust_record({**_record_raw(), "subject": "x"}) is None
+    missing = _record_raw()
+    del missing["head"]
+    assert merge_trust.parse_trust_record(missing) is None
+    assert merge_trust.parse_trust_record(None) is None
+    assert merge_trust.parse_trust_record([1]) is None
+
+
+def test_parsers_do_not_mutate_their_input() -> None:
+    raw: Mapping[str, object] = _health_raw()
+    before = copy.deepcopy(raw)
+    merge_trust.parse_master_health(raw)
+    assert raw == before
+
+
+# ---------------------------------------------------------------------------------------------
+# The ledger, `trust_open`, the marker and the fixed-phrase builders.
+
+C1, C2, C3 = "1" * 40, "2" * 40, "3" * 40
+PRODUCT = "apostrophe"
+NASTY = ("{{x}}", "http://evil.example/x", "@someone", "line\nbreak")
+
+
+def _trust_record(mode: str = "trust") -> merge_trust.TrustRecord:
+    record = merge_trust.parse_trust_record(_record_raw(mode=mode))
+    assert record is not None
+    return record
+
+
+def _entry(
+    commit: str, issue: int = 10, pr: int | None = 20, trusted: bool = False
+) -> merge_trust.LedgerEntry:
+    return merge_trust.LedgerEntry(issue, pr, commit, _trust_record() if trusted else None)
+
+
+def _ledger(
+    commits: list[str], entries: list[merge_trust.LedgerEntry], last_green: str = GREEN
+) -> merge_trust.Ledger:
+    built = merge_trust.ledger(commits, entries, last_green)
+    assert built is not None
+    return built
+
+
+def _health(state: str = "green", **overrides: object) -> merge_trust.MasterHealth:
+    raw = _health_raw(state=state, **overrides)
+    if state == "red":
+        raw["red_sha"] = MASTER
+    health = merge_trust.parse_master_health(raw)
+    assert health is not None
+    return health
+
+
+def test_ledger_orders_culprits_oldest_first_and_counts_trusted_in_the_same_walk() -> None:
+    built = _ledger([C3, C2, C1], [_entry(C2, 7, 8, trusted=True)])
+    assert built == merge_trust.Ledger(
+        GREEN,
+        (
+            merge_trust.Culprit(C1, None, None, False),
+            merge_trust.Culprit(C2, 7, 8, True),
+            merge_trust.Culprit(C3, None, None, False),
+        ),
+        1,
+    )
+
+
+def test_ledger_of_an_empty_window_is_empty() -> None:
+    assert merge_trust.ledger([], [], GREEN) == merge_trust.Ledger(GREEN, (), 0)
+
+
+def test_ledger_a_checked_document_is_not_trusted() -> None:
+    built = _ledger([C1], [_entry(C1, trusted=False)])
+    assert built.culprits == (merge_trust.Culprit(C1, 10, 20, False),)
+    assert built.unverified == 0
+    affected = merge_trust.LedgerEntry(10, 20, C1, _trust_record("affected"))
+    assert _ledger([C1], [affected]).unverified == 0
+
+
+def test_ledger_matches_an_abbreviated_merge_commit() -> None:
+    built = _ledger([C1], [_entry(C1[:12], 5, None, trusted=True)])
+    assert built.culprits == (merge_trust.Culprit(C1, 5, None, True),)
+    assert built.unverified == 1
+
+
+def test_ledger_prefix_matching_needs_seven_characters() -> None:
+    assert _ledger([C1], [_entry(C1[:6], trusted=True)]).culprits == (
+        merge_trust.Culprit(C1, None, None, False),
+    )
+    assert _ledger([C1], [_entry(C1[:7], trusted=True)]).culprits == (
+        merge_trust.Culprit(C1, 10, 20, True),
+    )
+
+
+def test_ledger_two_entries_for_one_commit_are_ambiguous() -> None:
+    built = _ledger([C1], [_entry(C1, 1, 2), _entry(C1[:9], 3, 4, trusted=True)])
+    assert built.culprits == (merge_trust.Culprit(C1, None, None, True),)
+    assert built.unverified == 1
+
+
+def test_ledger_one_short_entry_matching_two_commits_is_ambiguous_and_trusted() -> None:
+    twin_a, twin_b = "abcdef1" + "1" * 33, "abcdef1" + "2" * 33
+    built = _ledger([twin_b, twin_a], [_entry("abcdef1", 99, 98, trusted=True)])
+    assert built.culprits == (
+        merge_trust.Culprit(twin_a, None, None, True),
+        merge_trust.Culprit(twin_b, None, None, True),
+    )
+    assert built.unverified == 2
+    body = merge_trust.fix_issue_body(built, _health("red"), PRODUCT)
+    assert body is not None and "#99" not in body and "#98" not in body
+
+
+@pytest.mark.parametrize(
+    ("commits", "last_green"),
+    [
+        (None, GREEN),
+        ([C1], None),
+        ([C1], "a" * 12),
+        ([C1, "b" * 7], GREEN),
+        ([C1, "C" * 40], GREEN),
+        ([C1, GREEN], GREEN),
+    ],
+)
+def test_ledger_doubtful_history_is_none(commits: list[str] | None, last_green: str | None) -> None:
+    assert merge_trust.ledger(commits, [], last_green) is None
+
+
+def test_trust_open_each_cause() -> None:
+    fresh = _ledger([], [])
+    assert merge_trust.trust_open(_health(), NOW, fresh) == (True, "open")
+    assert merge_trust.trust_open(_health("pending"), NOW, fresh) == (True, "open")
+    assert merge_trust.trust_open(None, NOW, fresh) == (False, "unread")
+    no_green = _health("pending", last_green=None)
+    assert merge_trust.trust_open(no_green, NOW, fresh) == (False, "unread")
+    assert merge_trust.trust_open(_health(), NOW, None) == (False, "unread")
+    other = _ledger([], [], last_green=C1)
+    assert merge_trust.trust_open(_health(), NOW, other) == (False, "unread")
+    assert merge_trust.trust_open(_health("red"), NOW, fresh) == (False, "red")
+
+
+def test_trust_open_matches_an_abbreviated_ledger_green() -> None:
+    abbreviated = merge_trust.Ledger(GREEN[:12], (), 0)
+    assert merge_trust.trust_open(_health(), NOW, abbreviated) == (True, "open")
+
+
+@pytest.mark.parametrize(
+    ("age", "expected"),
+    [(0, (True, "open")), (900, (True, "open")), (901, (False, "stale")), (-1, (False, "stale"))],
+)
+def test_trust_open_age(age: int, expected: tuple[bool, str]) -> None:
+    seen = (NOW - timedelta(seconds=age)).isoformat()
+    health = _health(last_seen=seen)
+    assert merge_trust.trust_open(health, NOW, _ledger([], [])) == expected
+
+
+def test_trust_open_stale_comes_before_red_and_unread_before_stale() -> None:
+    old = (NOW - timedelta(hours=2)).isoformat()
+    assert merge_trust.trust_open(_health("red", last_seen=old), NOW, _ledger([], [])) == (
+        False,
+        "stale",
+    )
+    assert merge_trust.trust_open(None, NOW, None) == (False, "unread")
+
+
+def test_trust_open_unverified_cap() -> None:
+    two = _ledger([C2, C1], [_entry(C1, trusted=True), _entry(C2, 11, 21, trusted=True)])
+    assert two.unverified == 2
+    assert merge_trust.trust_open(_health(), NOW, two) == (True, "open")
+    three = _ledger(
+        [C3, C2, C1],
+        [_entry(C1, 1, 2, True), _entry(C2, 3, 4, True), _entry(C3, 5, 6, True)],
+    )
+    assert merge_trust.trust_open(_health(), NOW, three) == (False, "unverified_cap")
+    assert merge_trust.trust_open(_health("red"), NOW, three) == (False, "red")
+
+
+def test_trust_open_raises_on_a_naive_now() -> None:
+    with pytest.raises(ValueError, match="aware"):
+        merge_trust.trust_open(_health(), datetime(2026, 11, 28, 12, 0), _ledger([], []))
+
+
+def test_marker_is_written_and_matched_only_here() -> None:
+    marker = merge_trust.master_red_marker(PRODUCT, MASTER)
+    assert marker == f"<!-- agentic-master-red: {PRODUCT} {MASTER} -->"
+    assert merge_trust.marker_matches(f"text\n\n{marker}\n\n", PRODUCT, MASTER)
+    assert merge_trust.marker_matches(marker, PRODUCT, MASTER)
+    assert not merge_trust.marker_matches(f"{marker}\nmore", PRODUCT, MASTER)
+    assert not merge_trust.marker_matches(f"x {marker}", PRODUCT, MASTER)
+    assert not merge_trust.marker_matches(marker, "other", MASTER)
+    assert not merge_trust.marker_matches(marker, PRODUCT, GREEN)
+    assert not merge_trust.marker_matches("", PRODUCT, MASTER)
+
+
+@pytest.mark.parametrize("product", ["", "Bad", "a b", "a--b", "-a", "a\n", *NASTY])
+def test_marker_rejects_a_non_slug_product(product: str) -> None:
+    with pytest.raises(ValueError, match="slug"):
+        merge_trust.master_red_marker(product, MASTER)
+    assert not merge_trust.marker_matches(
+        f"<!-- agentic-master-red: {product} {MASTER} -->", product, MASTER
+    )
+
+
+def test_marker_rejects_a_bad_sha() -> None:
+    for sha in ("b" * 7, "B" * 40, MASTER + "\n"):
+        with pytest.raises(ValueError, match="40-hex"):
+            merge_trust.master_red_marker(PRODUCT, sha)
+        assert not merge_trust.marker_matches("x", PRODUCT, sha)
+
+
+def test_fix_issue_body_is_fixed_phrases_shas_and_integers() -> None:
+    built = _ledger([C2, C1], [_entry(C1, 7, 8, trusted=True)])
+    body = merge_trust.fix_issue_body(built, _health("red"), PRODUCT)
+    assert body == "\n".join(
+        [
+            f"Master is red at {MASTER}.",
+            f"Last green master: {GREEN}.",
+            "Merges relying on trust since then: 1.",
+            "",
+            "Merges since the last green, oldest first:",
+            f"- {C1} issue #7 PR #8 (trusted)",
+            f"- {C2} (manual)",
+            "",
+            f"<!-- agentic-master-red: {PRODUCT} {MASTER} -->",
+        ]
+    )
+    assert merge_trust.marker_matches(body, PRODUCT, MASTER)
+
+
+def test_fix_issue_body_of_an_empty_ledger_and_a_checked_merge() -> None:
+    body = merge_trust.fix_issue_body(_ledger([], []), _health("red"), PRODUCT)
+    assert body is not None and "- none" in body
+    checked = merge_trust.fix_issue_body(_ledger([C1], [_entry(C1)]), _health("red"), PRODUCT)
+    assert checked is not None and f"- {C1} issue #10 PR #20 (checked)" in checked
+
+
+def test_fix_issue_body_labels_an_ambiguous_untrusted_commit_manual_without_a_number() -> None:
+    # Known limit (review observation): `Culprit` does not tell an ambiguous commit from an
+    # unmatched one, so both read "manual" and neither carries an issue or PR number.
+    built = _ledger([C1], [_entry(C1, 1, 2), _entry(C1[:9], 3, 4)])
+    body = merge_trust.fix_issue_body(built, _health("red"), PRODUCT)
+    assert body is not None and f"- {C1} (manual)" in body
+    assert "#1" not in body and "#3" not in body
+
+
+def test_fix_issue_body_refuses_a_health_that_is_not_red() -> None:
+    assert merge_trust.fix_issue_body(_ledger([], []), _health("green"), PRODUCT) is None
+    assert merge_trust.fix_issue_body(_ledger([], []), _health("pending"), PRODUCT) is None
+
+
+@pytest.mark.parametrize("product", ["", "Bad", *NASTY])
+def test_fix_issue_body_refuses_a_non_slug_product(product: str) -> None:
+    assert merge_trust.fix_issue_body(_ledger([], []), _health("red"), product) is None
+
+
+def test_fix_issue_body_refuses_unvalidated_shas_and_numbers() -> None:
+    red = _health("red")
+    bad_green = merge_trust.Ledger("x{{y", (), 0)
+    assert merge_trust.fix_issue_body(bad_green, red, PRODUCT) is None
+    bad_sha = merge_trust.Ledger(GREEN, (merge_trust.Culprit("@someone", None, None, False),), 0)
+    assert merge_trust.fix_issue_body(bad_sha, red, PRODUCT) is None
+    hostile: Any = "{{1}}"
+    text_issue = merge_trust.Culprit(C1, hostile, None, False)
+    bad_issue = merge_trust.Ledger(GREEN, (text_issue,), 0)
+    assert merge_trust.fix_issue_body(bad_issue, red, PRODUCT) is None
+    bad_red = merge_trust.MasterHealth(GREEN, NOW, "red", "http://evil.example/x")
+    assert merge_trust.fix_issue_body(_ledger([], []), bad_red, PRODUCT) is None
+
+
+def test_no_third_party_text_reaches_the_body_or_the_line() -> None:
+    # Every slot a hostile string could occupy: the entry commit, the parser's extra fields.
+    entries = [_entry(text) for text in NASTY]
+    built = _ledger([C1], entries)
+    body = merge_trust.fix_issue_body(built, _health("red"), PRODUCT)
+    assert body is not None
+    for text in NASTY:
+        assert text not in body
+        assert merge_trust.parse_master_health(_health_raw(extra=text)) is None
+        assert merge_trust.parse_trust_record(_record_raw(subject=text)) is None
+        assert merge_trust.parse_trust_record(_record_raw(head=text)) is None
+        assert merge_trust.parse_master_health(_health_raw(last_green=text)) is None
+    line = merge_trust.relied_on_line(_trust_record())
+    assert line == f"CI relied on: green master {GREEN}, master {MASTER}, head {HEAD}."
+
+
+def test_relied_on_line_only_for_a_record_that_relied() -> None:
+    for mode in ("affected", "full"):
+        assert merge_trust.relied_on_line(_trust_record(mode)) is None
+    hostile = merge_trust.TrustRecord(
+        "trust", "trust", "disjoint", True, "open", "{{x}}", MASTER, HEAD, NOW
+    )
+    assert merge_trust.relied_on_line(hostile) is None
+
+
+# ---------------------------------------------------------------------------------------------
+# Import order: `rules` may import this module later, so this module never imports it at module
+# level.
+
+RULES = "agentic.core.process.domain.rules"
+MERGE_TRUST = "agentic.core.process.domain.merge_trust"
+
+
+def _run(code: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+
+
+@pytest.mark.parametrize("order", [(RULES, MERGE_TRUST), (MERGE_TRUST, RULES)])
+def test_either_import_order_works(order: tuple[str, str]) -> None:
+    result = _run(f"import {order[0]}\nimport {order[1]}")
+    assert result.returncode == 0, result.stderr
+
+
+def test_rules_is_loaded_only_when_a_function_needs_it() -> None:
+    code = (
+        f"import sys, {MERGE_TRUST} as m\n"
+        f"assert {RULES!r} not in sys.modules\n"
+        f"assert m.ledger([], [], {GREEN!r}) is not None\n"
+        f"assert {RULES!r} in sys.modules\n"
+    )
+    result = _run(code)
+    assert result.returncode == 0, result.stderr
+
+
+def _module_level_rules_imports(source: str) -> list[str]:
+    """Every import of `rules` that runs at import time: anywhere outside a function body,
+    including inside module-level `if`, `try`, `with` and class blocks."""
+    found: list[str] = []
+
+    def visit(node: ast.AST) -> None:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+            return
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            names = [alias.name for alias in node.names]
+            if isinstance(node, ast.ImportFrom):
+                names.append(node.module or "")
+            if any("rules" in name.split(".") for name in names):
+                found.append(ast.unparse(node))
+        for child in ast.iter_child_nodes(node):
+            visit(child)
+
+    visit(ast.parse(source))
+    return found
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import agentic.core.process.domain.rules",
+        "from agentic.core.process.domain import rules",
+        "from agentic.core.process.domain.rules import same_commit",
+        "from . import rules",
+        "if TYPE_CHECKING:\n    from agentic.core.process.domain import rules",
+        "try:\n    import agentic.core.process.domain.rules\nexcept ImportError:\n    pass",
+        "class K:\n    from agentic.core.process.domain.rules import same_commit",
+    ],
+)
+def test_the_rules_import_guard_rejects_a_module_level_import(source: str) -> None:
+    assert _module_level_rules_imports(source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def f():\n    from agentic.core.process.domain import rules\n    return rules",
+        "async def f():\n    import agentic.core.process.domain.rules",
+        "from agentic.core.process.domain import docs, instant",
+    ],
+)
+def test_the_rules_import_guard_accepts_a_function_body_import(source: str) -> None:
+    assert not _module_level_rules_imports(source)
+
+
+def test_the_module_never_imports_rules_at_module_level() -> None:
+    assert _module_level_rules_imports(Path(merge_trust.__file__).read_text()) == []

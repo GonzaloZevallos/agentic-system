@@ -25,6 +25,7 @@ from agentic.core.process.application import poll
 from agentic.core.process.application.ports import IssueState, Upstream
 from agentic.core.process.domain import rules
 from agentic.core.process.domain.hold import HELD_LIMIT
+from agentic.core.process.domain.issue_cache import IssueCacheEntry
 from agentic.shared.configuration import Configuration
 from tests.core.process.application import test_poll_merge as merge_plans
 from tests.fakes import FakeLauncher, MemoryRunRegistry, memory_ports
@@ -61,6 +62,8 @@ class ScriptedGh:
             self.blocked_by[n] = list(SHARED)
         self.blocked_by[BLOCKED_BY_QUEUED] = [1]
         self.bodies: dict[int, str] = {}
+        self.payload_bodies: dict[int, str | None] = {}
+        self.orphans: set[int] = set()
         self.held = set(HELD)
         self.held_cut = False
         self.closed: set[int] = set()
@@ -104,11 +107,12 @@ class ScriptedGh:
                 head = f"HTTP/2.0 {status[self.deps_status]}\r\ncontent-type: application/json"
                 return head + "\r\n\r\n" + json.dumps(rows if self.deps_status == 200 else {})
             labels = [{"name": "agentic"}] if number in self.stamps else []
+            body = {"body": self.payload_bodies[number]} if number in self.payload_bodies else {}
             if number in self.closed:
                 return json.dumps(
-                    {"state": "closed", "state_reason": "completed", "labels": labels}
+                    {"state": "closed", "state_reason": "completed", "labels": labels, **body}
                 )
-            return json.dumps({"state": "open", "state_reason": None, "labels": labels})
+            return json.dumps({"state": "open", "state_reason": None, "labels": labels, **body})
         if argv[1:3] == ["api", "graphql"]:
             pull = {
                 "state": "OPEN",
@@ -148,6 +152,8 @@ def counted_ports(
     )
     ports.workspace.upstream_answer = Upstream("origin/master", merge_plans.MASTER, None)
     ports.workspace.conflict_answers[(merge_plans.HEAD, merge_plans.MASTER)] = False
+    for n in script.orphans:
+        ports.documents.save({"id": f"GH-{n}", "status": "planned"})
     for n in DELIVERED:
         ports.documents.save(
             {
@@ -168,6 +174,7 @@ def counted_ports(
 
 
 REAL_LAUNCHES, REAL_EDGES = poll.gather_launches, poll.launch_edges
+REAL_ORPHANS = poll.gather_orphans
 Breakdown = dict[tuple[str, str], int]
 
 
@@ -210,6 +217,12 @@ def play(
         seen.edges = REAL_EDGES(*args)
         return seen.edges
 
+    def orphans(*args: Any, **kwargs: Any) -> Any:
+        out = REAL_ORPHANS(*args, **kwargs)
+        seen.by_issue.update(args[9])  # the orphan pass's own judgements
+        return out
+
+    monkeypatch.setattr(poll, "gather_orphans", orphans)
     monkeypatch.setattr(poll, "gather_launches", launches)
     monkeypatch.setattr(poll, "launch_edges", edges)
     launcher = FakeLauncher()
@@ -245,14 +258,154 @@ def test_the_uncached_round_breakdown_is_the_counted_baseline(tmp_path, monkeypa
     first = play(tmp_path, monkeypatch, ScriptedGh(), None)
 
     assert first.calls == {
-        ("api_graphql", "other"): 72,  # pr_view twice per delivered task
+        ("api_graphql", "closes"): 36,  # gather_closes' pull-request read per delivered task
+        ("api_graphql", "pr_read"): 36,  # assess_merge's pull-request read per delivered task
         ("api_rest", "blocker_verdict"): 6,  # the 3 shared open blockers
         ("api_rest", "launch_blockers"): 328,  # 164 candidates, 2 REST each
         ("api_rest", "needs_human"): 72,  # 36 delivered tasks, 2 REST each, always live
-        ("api_rest", "other"): 36,  # the delivered tasks' comments
+        ("api_rest", "thread"): 36,  # the delivered tasks' comments
         ("issue_list", "other"): 4,
-        ("issue_view", "other"): 151,  # body fallbacks of the candidates with no native blocker
+        ("issue_view", "launch_blockers"): 151,  # blank-body fallbacks (GH-1320)
     }
+    assert ("issue_view", "other") not in first.calls
+
+
+def test_a_payload_body_with_text_makes_no_issue_view_and_a_blank_one_keeps_the_live_read(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """GH-1320: the body fallback reads the `issue_state` payload; only a candidate whose payload
+    body is absent or blank reads the issue a second time, and that read is a `launch_blockers`
+    one. The breakdown is printed for the record."""
+    script = ScriptedGh()
+    for n in script.stamps:
+        script.payload_bodies[n] = "A description with no blocker line."
+    script.payload_bodies[20], script.payload_bodies[21] = "   ", None
+    first = play(tmp_path, monkeypatch, script, None)
+    print(breakdown_text("payload bodies", first.calls))
+
+    assert first.calls[("issue_view", "launch_blockers")] == 2
+    assert not any(
+        kind == "issue_view" and caller != "launch_blockers" for kind, caller in first.calls
+    )
+    assert sorted(int(argv[3]) for argv in script.argvs if argv[1:3] == ["issue", "view"]) == [
+        20,
+        21,
+    ]
+
+
+def texts(script: ScriptedGh, text: str, *numbers: int) -> None:
+    """The same body in the `issue_state` payload and in `gh issue view`."""
+    for n in numbers or tuple(script.stamps):
+        script.payload_bodies[n] = text
+        script.bodies[n] = text
+
+
+def paired(tmp_path, monkeypatch, script, path, minutes=1) -> tuple[Round, Round]:
+    """A cached and an uncached round over the same GitHub, the cached one on `path`'s file."""
+    later = NOW + timedelta(minutes=minutes)
+    cached = play(tmp_path, monkeypatch, script, FilesystemIssueReadCache(path), later)
+    uncached = play(tmp_path, monkeypatch, script, None, later)
+    assert cached.decided() == uncached.decided()
+    return cached, uncached
+
+
+def test_a_body_edited_with_a_new_stamp_is_read_live_by_the_cached_round(
+    tmp_path, monkeypatch
+) -> None:
+    script, path = ScriptedGh(), tmp_path / "cache.json"
+    texts(script, "No blocker line here.")
+    play(tmp_path, monkeypatch, script, FilesystemIssueReadCache(path))
+    texts(script, "Blocked by: #904", 20)  # a held issue, native blockers ()
+    script.stamps[20] = "2026-12-01T00:00:00Z"
+
+    cached, uncached = paired(tmp_path, monkeypatch, script, path)
+
+    assert cached.edges[20] == uncached.edges[20] == (904,)
+
+
+def test_a_native_404_alternating_with_an_empty_list_decides_the_same(
+    tmp_path, monkeypatch
+) -> None:
+    script, path = ScriptedGh(), tmp_path / "cache.json"
+    texts(script, "Blocked by: #904", 20)
+    for n in range(1, 13):  # a held issue's native edge is the TTL's alone (declared), so none
+        script.blocked_by[n] = []
+    script.deps_status = 404
+    play(tmp_path, monkeypatch, script, FilesystemIssueReadCache(path))
+    for minutes, status in ((1, 200), (2, 404), (3, 200)):
+        script.deps_status = status
+        cached, uncached = paired(tmp_path, monkeypatch, script, path, minutes)
+        assert cached.edges[20] == uncached.edges[20] == (904,)
+
+
+def test_a_blank_body_is_still_doubt_in_both_rounds(tmp_path, monkeypatch) -> None:
+    script, path = ScriptedGh(), tmp_path / "cache.json"
+    texts(script, "No blocker line here.")
+    play(tmp_path, monkeypatch, script, FilesystemIssueReadCache(path))
+    texts(script, "", UNBLOCKED)
+    script.stamps[UNBLOCKED] = "2026-12-01T00:00:00Z"
+
+    cached, uncached = paired(tmp_path, monkeypatch, script, path)
+
+    assert UNBLOCKED not in launched(cached) + launched(uncached)
+    assert cached.by_issue[UNBLOCKED] == uncached.by_issue[UNBLOCKED]
+
+
+def test_a_version_1_cache_file_reads_cold_and_decides_the_same(tmp_path, monkeypatch) -> None:
+    script, path = ScriptedGh(), tmp_path / "cache.json"
+    texts(script, "No blocker line here.")
+    play(tmp_path, monkeypatch, script, FilesystemIssueReadCache(path))
+    document = json.loads(path.read_text())
+    assert document["version"] == 2 and len(document["entries"]) > len(HELD) // 2
+    for entry in document["entries"]:
+        del entry["body_blocked_by"]
+    path.write_text(json.dumps({"version": 1, "entries": document["entries"]}))
+
+    cached, _ = paired(tmp_path, monkeypatch, script, path)
+
+    assert len(cached.reads) > len(HELD)  # cold: the held issues are read too
+
+
+@pytest.mark.parametrize("stamp_moves", [False, True])
+def test_a_body_edited_after_the_cached_read_of_an_orphan_decides_the_same(
+    tmp_path, monkeypatch, stamp_moves
+) -> None:
+    script, path = ScriptedGh(), tmp_path / "cache.json"
+    texts(script, "No blocker line here.")
+    script.orphans = {UNBLOCKED}
+    play(tmp_path, monkeypatch, script, FilesystemIssueReadCache(path))
+    texts(script, "Blocked by: #904", UNBLOCKED)
+    if stamp_moves:
+        script.stamps[UNBLOCKED] = "2026-12-01T00:00:00Z"
+
+    cached, uncached = paired(tmp_path, monkeypatch, script, path)
+
+    assert cached.by_issue[UNBLOCKED] == uncached.by_issue[UNBLOCKED]
+    assert cached.by_issue[UNBLOCKED] and not launched(cached)
+
+
+def test_a_held_candidate_with_a_cached_body_blocker_costs_no_issue_view(
+    tmp_path, monkeypatch
+) -> None:
+    """The saving: held #20 has native `()` and a cached `body_blocked_by=(7,)`; its payload
+    carries no body. The cached round serves it (0 `issue_view`), the uncached one reads the
+    issue live (1)."""
+    script, path = ScriptedGh(), tmp_path / "cache.json"
+    seeded = IssueCacheEntry(20, script.stamps[20], (), ("agentic",), (7,), NOW)
+    FilesystemIssueReadCache(path).save({20: seeded})
+
+    def views(round_: Callable[[], Round]) -> int:
+        before = len(script.argvs)
+        round_()
+        return sum(1 for a in script.argvs[before:] if a[1:4] == ["issue", "view", "20"])
+
+    later = NOW + timedelta(minutes=1)
+    cached_cost = views(
+        lambda: play(tmp_path, monkeypatch, script, FilesystemIssueReadCache(path), later)
+    )
+    uncached_cost = views(lambda: play(tmp_path, monkeypatch, script, None, later))
+
+    assert (cached_cost, uncached_cost) == (0, 1)
 
 
 def with_deps(status: int) -> Callable[[ScriptedGh], None]:

@@ -74,6 +74,11 @@ def test_the_callers_are_a_closed_ordered_list():
         "worktree_sweep",
         "format_release",
         "landing",
+        "pr_read",
+        "pr_ci",
+        "thread",
+        "closes",
+        "pr_list",
         "other",
     )
 

@@ -36,6 +36,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__FailurePauseEntry["FailurePauseEntry"]
     class task__FindingRecord["FindingRecord"]
     class task__FinishedPatch["FinishedPatch"]
     class task__FlakeRecord["FlakeRecord"]
@@ -49,7 +50,6 @@ classDiagram
     class task__GateRecord["GateRecord"]
     class task__HeadYield["HeadYield"]
     class task__InterviewStats["InterviewStats"]
-    class task__LandedSlice["LandedSlice"]
 ```
 
 ## Relaciones con otras páginas

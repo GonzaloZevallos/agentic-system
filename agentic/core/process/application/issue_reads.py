@@ -25,6 +25,7 @@ from .ports import (
     IssueComment,
     IssueState,
     ListedPullRequest,
+    OpenPullRequests,
     Ports,
     PullRequest,
     QueueEntry,
@@ -119,6 +120,9 @@ class CachedIssueStates:
     def comment(self, task_id: str, text: str) -> None:
         return self._tracker.comment(task_id, text)
 
+    def open_pull_requests(self) -> OpenPullRequests | None:
+        return self._tracker.open_pull_requests()
+
     def label(self, task_id: str, label: str) -> None:
         return self._tracker.label(task_id, label)
 
@@ -157,6 +161,9 @@ class CachedIssueStates:
 
     def ci_report(self, reference: str) -> CiReport | CiUnreadable:
         return self._tracker.ci_report(reference)
+
+    def ci_reports(self, references: Sequence[str]) -> Mapping[str, CiReport | CiUnreadable]:
+        return self._tracker.ci_reports(references)
 
     def branch_ci(self, branch: str) -> CiReport | CiUnreadable:
         return self._tracker.branch_ci(branch)

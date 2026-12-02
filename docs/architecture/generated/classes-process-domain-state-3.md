@@ -36,6 +36,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class rules__MergeFacts["MergeFacts"]
     class rules__PollAction["PollAction"]
     class rules__PollPlan["PollPlan"]
     class rules__PushPlan["PushPlan"]
@@ -49,5 +50,4 @@ classDiagram
     class size_budget__ActualSize["ActualSize"]
     class size_budget__Divergence["Divergence"]
     class size_budget__NumstatRow["NumstatRow"]
-    class size_budget__PlanSize["PlanSize"]
 ```

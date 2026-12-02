@@ -1040,7 +1040,7 @@ def _ci_no_verdict_world(**pair_over):
     ports.workspace.contains_answer = "no"
     ports = dataclasses.replace(ports, stack=MemoryStack(checks={"tests": "x"}, ci=("web",)))
     own = ci.CiCheck("web", "COMPLETED", "SUCCESS", "https://github.com/o/r/actions/runs/1/job/5")
-    ports.tracker.ci_reports = [
+    ports.tracker.ci_answers = [
         ci.CiReport(HEAD, "master", "9" * 40, "2026-11-03T09:00:00+00:00", (own,))
     ]
     return ports

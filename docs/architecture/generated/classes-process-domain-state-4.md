@@ -36,6 +36,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class size_budget__PlanSize["PlanSize"]
     class spec_approval__ApprovalReading["ApprovalReading"]
     class spec_approval__Comment["Comment"]
     class spec_delivery__DraftReading["DraftReading"]
@@ -49,7 +50,6 @@ classDiagram
     class spec_delivery__SpecStatePatch["SpecStatePatch"]
     class spec_route__SpecRefusalPatch["SpecRefusalPatch"]
     class task__ArmAssignment["ArmAssignment"]
-    class task__AssumptionRow["AssumptionRow"]
     spec_delivery__SpecStatePatch --> spec_delivery__SpecContract
     spec_route__SpecRefusalPatch --> spec_delivery__SpecRefusalRecord
 ```

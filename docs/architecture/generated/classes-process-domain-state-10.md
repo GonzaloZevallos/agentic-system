@@ -36,6 +36,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__ResumedPauseEntry["ResumedPauseEntry"]
     class task__ReviewScopeRecord["ReviewScopeRecord"]
     class task__RoleRun["RoleRun"]
     class task__SettledRow["SettledRow"]
@@ -49,7 +50,6 @@ classDiagram
     class task__Subtask["Subtask"]
     class task__TaskInput["TaskInput"]
     class task__TaskState["TaskState"]
-    class task__TrackerActionDone["TrackerActionDone"]
     task__TaskState --|> task__TaskInput
 ```
 

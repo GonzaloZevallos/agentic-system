@@ -1830,13 +1830,17 @@ class IssueState:
     issue, when `gh` names one; `None` for an issue still open, one closed without a
     linked pull request, or one whose pull request never merged.
     `labels` is the names of the issue's labels (GH-328); `None` when they could not be read,
-    which no caller may take for "none": an unread label set is not a removed `needs-human`."""
+    which no caller may take for "none": an unread label set is not a removed `needs-human`.
+    `body_blocked_by` is `rules.blockers_from_body` over the body of the same payload (GH-1320),
+    as numbers only, never the text; `None` means the body was absent, null or blank, and the
+    reader must read live: it never means "no blockers"."""
 
     state: Literal["OPEN", "CLOSED"]
     state_reason: str
     blocked_by: tuple[int, ...] | None
     closing_merge_commit: str | None
     labels: tuple[str, ...] | None = None
+    body_blocked_by: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -1905,6 +1909,33 @@ class BranchPullRequest:
     number: int
     state: Literal["OPEN", "CLOSED", "MERGED"]
     url: str
+
+
+Mergeable = Literal["MERGEABLE", "CONFLICTING", "UNKNOWN"]
+"""GitHub's own `mergeable` values of a pull request; any other value reads as `None`."""
+
+
+@dataclass(frozen=True)
+class OpenPullRequestRow:
+    """One open pull request as the paged listing reads it. `mergeable` is `None` when GitHub
+    said nothing this code knows, never a clean verdict."""
+
+    number: int
+    url: str
+    updated_at: str
+    head_oid: str
+    base_ref: str
+    base_oid: str
+    mergeable: Mergeable | None
+
+
+@dataclass(frozen=True)
+class OpenPullRequests:
+    """The open pull requests of the product in creation order, a snapshot of the round: a
+    pull request absent from it is not proof that it is closed. An unreadable listing is
+    `None` at the port, never an empty `rows`."""
+
+    rows: tuple[OpenPullRequestRow, ...]
 
 
 class Tracker(Protocol):
@@ -2038,6 +2069,13 @@ class Tracker(Protocol):
         index, which lags a body edit)."""
         ...
 
+    def open_pull_requests(self) -> OpenPullRequests | None:
+        """Every open pull request, read in at most five pages of a hundred. A snapshot of the
+        round: a pull request absent from it is not proof that it is closed. `None` means
+        unreadable (cut at five pages, a failed page, a malformed row or `pageInfo`), never an
+        empty listing."""
+        ...
+
     def pull_requests_on(self, branch: str) -> list[BranchPullRequest]:
         """Every pull request, any state, whose head branch is `branch`. Raises
         `ValueError` when the platform cannot answer, answers something unreadable, or
@@ -2078,6 +2116,14 @@ class Tracker(Protocol):
         (check runs and commit statuses), the base ref and the creation time come from one
         query, so the checks always belong to the head the report names. Never raises:
         what cannot be read is a `CiUnreadable` with its cause class."""
+        ...
+
+    def ci_reports(self, references: Sequence[str]) -> Mapping[str, CiReport | CiUnreadable]:
+        """`ci_report` for many pull requests, read in batches: one entry per requested
+        reference, keyed by its exact text, and no other key. A reference that names no pull
+        request is `CiUnreadable('gh_unreadable')`; references naming the same number share one
+        read. A rate limit makes every reference not yet read unreadable and ends the calls.
+        Never raises. Read live on every call, never served from an earlier one."""
         ...
 
     def branch_ci(self, branch: str) -> CiReport | CiUnreadable:

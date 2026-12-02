@@ -28,7 +28,9 @@ graph TD
     m_domain__stacking["domain.stacking"]
     m_domain__merge_hold --> g_domain__machine
     m_domain__merge_trust --> g_domain__checks
+    m_domain__merge_trust --> g_domain__machine
     m_domain__merge_trust --> g_domain__roles
+    m_domain__merge_trust --> g_domain__state
     m_domain__plan_revision --> g_domain__state
     m_domain__plan_settlement --> g_domain__roles
     m_domain__plan_settlement --> g_domain__state

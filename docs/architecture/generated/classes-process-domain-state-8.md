@@ -36,6 +36,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__LandedSlice["LandedSlice"]
     class task__LandedSliceRef["LandedSliceRef"]
     class task__LandingEntry["LandingEntry"]
     class task__LaneAdmitted["LaneAdmitted"]
@@ -49,7 +50,6 @@ classDiagram
     class task__OutOfBoundsLine["OutOfBoundsLine"]
     class task__OwnerRuleElsewhere["OwnerRuleElsewhere"]
     class task__PartRecord["PartRecord"]
-    class task__PathRevision["PathRevision"]
 ```
 
 ## Relaciones con otras páginas

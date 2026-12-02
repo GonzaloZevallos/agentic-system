@@ -88,7 +88,7 @@ class World:
         self.record = FakeLandRecord()
         self.stack = MemoryStack()
         self.tracker.listed = [listed()]
-        self.tracker.ci_reports = [report(check())]
+        self.tracker.ci_answers = [report(check())]
         self.workspace.contains_answer = "yes"
         files = {PATH: PLAYBOOK} if files is None else files
         self.workspace.touched = tuple(files)
@@ -221,7 +221,7 @@ def test_a_pull_request_from_a_fork_or_unknown_origin_never_merges_and_reads_not
 
 def test_a_red_ci_neither_merges_nor_closes_in_this_part_but_is_recorded():
     world = World()
-    world.tracker.ci_reports = [report(check("FAILURE"))]
+    world.tracker.ci_answers = [report(check("FAILURE"))]
 
     verdict, line = world.land()
 
@@ -273,7 +273,7 @@ def test_a_refused_write_turn_is_failed_turn_refused_never_a_merge_call_failure(
 
 def test_a_head_that_moves_between_the_two_ci_reads_waits():
     world = World()
-    world.tracker.ci_reports = [report(check()), report(check(), head=MOVED)]
+    world.tracker.ci_answers = [report(check()), report(check(), head=MOVED)]
 
     verdict, _ = world.land(names=("check", "lint"))
 
@@ -284,7 +284,7 @@ def test_a_head_that_moves_between_the_two_ci_reads_waits():
 
 def test_a_name_that_never_reports_on_two_reads_of_one_head_is_refused():
     world = World()
-    world.tracker.ci_reports = [report(check()), report(check())]
+    world.tracker.ci_answers = [report(check()), report(check())]
 
     verdict, _ = world.land(names=("check", "lint"))
 
@@ -302,7 +302,7 @@ def test_ci_is_read_once_when_every_name_reported():
 
 def test_an_unreadable_ci_waits_and_reads_no_git():
     world = World()
-    world.tracker.ci_reports = [CiUnreadable("gh_unreadable")]
+    world.tracker.ci_answers = [CiUnreadable("gh_unreadable")]
 
     verdict, _ = world.land()
 
@@ -397,15 +397,15 @@ def test_the_only_things_it_changes_are_the_merge_and_the_record():
 
 def test_the_saved_attempt_follows_next_attempt_across_runs():
     world = World()
-    world.tracker.ci_reports = [report(check("FAILURE"))]
+    world.tracker.ci_answers = [report(check("FAILURE"))]
 
     world.land()
     world.land()
     red = world.saved
-    world.tracker.ci_reports = [report(check(None))]
+    world.tracker.ci_answers = [report(check(None))]
     world.land()
     waiting = world.saved
-    world.tracker.ci_reports = [report(check("FAILURE"))]
+    world.tracker.ci_answers = [report(check("FAILURE"))]
     world.land()
     again = world.saved
 

@@ -14,7 +14,7 @@ NOW = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
 
 
 def entry(number: int, blocked_by: tuple[int, ...] | None = ()) -> IssueCacheEntry:
-    return IssueCacheEntry(number, "2026-11-30T11:00:00Z", blocked_by, ("agentic",), NOW)
+    return IssueCacheEntry(number, "2026-11-30T11:00:00Z", blocked_by, ("agentic",), (6,), NOW)
 
 
 def test_a_missing_file_and_directory_load_empty_and_save_creates_the_directory(

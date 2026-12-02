@@ -104,9 +104,6 @@ can settle is settled by regenerating them, with no model; chosen only by `_rege
 once per (task, upstream sha) (`LANDING_REGENERATIONS_MAX`), spends no pass and no sync."""
 
 
-LaneTurn = Turn | Literal["conflict_lane"]
-"""`Turn` plus the conflict-lane turn (GH-1304), until `Turn` itself carries it."""
-
 RestartWhy = Literal["single_unit", "no_clean_slice", "slice_refused", "unreadable"]
 """Why a landing that exhausted its budgets restarts instead of landing a slice (GH-297):
 `single_unit` (fewer than two approved units still to land, nothing to split), `no_clean_slice`
@@ -520,7 +517,7 @@ def landing_step(
     spent: LandingSpent,
     blocking_owners: tuple[str, ...],
     *,
-    turn: LaneTurn,
+    turn: Turn,
     important_units: tuple[str, ...] = (),
     slicing: Slice | RestartWhy | Callable[[], SliceInputs] | None = None,
     ledger_only: bool = False,
@@ -987,11 +984,23 @@ def diff_paths(text: str) -> tuple[str, ...] | None:
 @dataclass(frozen=True)
 class ScopeVerdict:
     """What a review pass covers: `scope`, the single `cause` that gave it, and for
-    `resolution` the text the reviewer reads (`""` otherwise)."""
+    `resolution` the text the reviewer reads (`""` otherwise). `touched` is the paths the
+    chain's steps touch, filled only by `review_scope` and only for `carried` (`()` otherwise)."""
 
     scope: ReviewScope
     cause: ScopeCause
     text: str
+    touched: tuple[str, ...] = ()
+
+
+def verifier_carry_ok(verdict: ScopeVerdict, remit: rules.CarryRemit) -> bool:
+    """Whether a verifier may be skipped on a head carried on `verdict` (GH-1229): only a
+    `carried` verdict, and only when none of the paths it touched falls under the verifier's
+    remit. The one place that compares paths against a remit (string prefix); pure, it
+    reads neither git nor any recorded `review_scopes` row."""
+    if verdict.scope != "carried":
+        return False
+    return not any(path.startswith(prefix) for path in verdict.touched for prefix in remit.prefixes)
 
 
 def _full(cause: ScopeCause) -> ScopeVerdict:
@@ -1032,14 +1041,15 @@ def review_scope(facts: ScopeFacts) -> ScopeVerdict:
     if "upstream_merge" in kinds and any(effective[: kinds.index("upstream_merge")]):
         return _full("own_before_merge")
     texted = [step for step in steps if step.text]
+    touched = tuple(dict.fromkeys(path for step in steps for path in step.paths))
     if not any(effective) and not texted:
-        return ScopeVerdict("carried", "clean", "")
+        return ScopeVerdict("carried", "clean", "", touched)
     if (
         not any(effective)
         and facts.docs is not None
         and all(_covered(s, facts.docs) for s in texted)
     ):
-        return ScopeVerdict("carried", "regenerated", "")
+        return ScopeVerdict("carried", "regenerated", "", touched)
     shown = [
         step
         for step, own in zip(steps, effective, strict=True)
