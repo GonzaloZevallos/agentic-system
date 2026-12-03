@@ -189,3 +189,19 @@ Tres, las del docstring de `domain/pull_memo.py`, respecto de leer cada PR en vi
    `mergeable` viejos. Es seguro: el verbo `merge` vuelve a leer el PR en vivo y `Tracker.merge`
    está atado al `head_oid` que vio la decisión, así que nada se fusiona sobre una cabeza que no
    se vio en vivo, y la ronda siguiente coincide con una lectura en vivo.
+
+## Adenda (GH-1333): el CI se lee en lote, vivo, cada ronda
+
+- La lectura de respaldo del cuerpo corre bajo el llamador `launch_blockers` (GH-1320), no bajo
+  `other`.
+- El informe de CI nunca se sirve de una ronda anterior. `gather_merges` arma un `CiRound`, local
+  de la ronda y nunca en el arrastre del bucle, en un objeto ni en un memo, con una sola llamada
+  `ci_reports` bajo `pr_ci` para las referencias de los candidatos evaluables cuya compuerta nombra checks (sin
+  llamada si no hay ninguna: un producto sin `ci:` no paga lecturas de más). Una referencia que el lote no trae o que vuelve `CiUnreadable` se lee en vivo, sola,
+  con `ci_report` bajo `pr_ci`. Los abandonados y los rechazados antes del CI siguen en el lote:
+  ensanchan la única llamada, no la multiplican. `land`, `merge`, `resume` y `restore` no reciben
+  `CiRound` y leen en vivo.
+- Tras un reinicio del poller la primera ronda es en frío y paga la cuenta completa: las cachés de
+  esta decisión están vacías.
+- La cota de menos de 20 llamadas por ronda rige desde la segunda ronda, con la cola sin cambios y
+  sin lecturas fallidas.

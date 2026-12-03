@@ -52,6 +52,7 @@ from .core.process.adapters.evaluation import (
 )
 from .core.process.adapters.filesystem import FilesystemPrompts, FilesystemTaskDocuments
 from .core.process.adapters.filesystem.board_sent import FilesystemBoardSent
+from .core.process.adapters.filesystem.budget_store import FilesystemBudgetStore
 from .core.process.adapters.filesystem.check_ledger import FilesystemCheckLedger
 from .core.process.adapters.filesystem.check_results import FilesystemCheckResults
 from .core.process.adapters.filesystem.experiment_file import FilesystemExperimentFile
@@ -72,6 +73,7 @@ from .core.process.adapters.git.ancestry import GitAncestry
 from .core.process.adapters.git.master_window import MIRROR, GitMasterWindow
 from .core.process.adapters.git.workspace import WORKTREES, GitRepoOrigin
 from .core.process.adapters.github import GhInbox, GhLabelTimeline, GhTracker, account
+from .core.process.adapters.github.account import AccountBudget, AccountKeys
 from .core.process.adapters.github.activity import GhActivity
 from .core.process.adapters.github.board import (
     BOARD_WRITE_ATTEMPTS,
@@ -144,7 +146,7 @@ from .core.process.domain import reaping
 from .core.process.domain.check_schedule import Limits
 from .core.process.domain.ci import CiReport, CiUnreadable
 from .core.process.domain.gh_calls import GH_CALL_KINDS, DrainedCalls, GhCaller, GhCallKind
-from .core.process.domain.github_access import GithubAccess
+from .core.process.domain.github_access import BudgetObserver, GithubAccess
 from .core.process.domain.issue_cache import ISSUE_CACHE_VERSION, IssueCacheEntry
 from .core.process.domain.merge_trust import MasterHealth
 from .core.process.domain.poller_units import unit_dir
@@ -235,15 +237,23 @@ GhWait = Literal["run", "exempt"]
 _GH_WAIT_CAPS: dict[GhWait, float] = {"run": GH_RATE_WAIT_MAX_S, "exempt": GH_EXEMPT_WAIT_MAX_S}
 
 
-def write_access(cfg: Configuration, gh_retry: GhWait | None, stop: StopFlag) -> GithubAccess:
+def write_access(
+    cfg: Configuration,
+    gh_retry: GhWait | None,
+    stop: StopFlag,
+    *,
+    budget: BudgetObserver | None = None,
+) -> GithubAccess:
     """The one way to GitHub for every writer of a process (GH-1083, ADR-0107): its gate is the
     file `WRITE_TURN_FILE` under `cfg.github_dir`, so the writes of the whole machine are spaced
     through one file, and its wait is capped at 60 s in the `merge`/`land` children and 900 s
-    elsewhere. The only place that names the gate's path."""
+    elsewhere. The only place that names the gate's path. `budget` is the observer the access
+    hands every `gh api -i` response's headers to (GH-1085); none for a caller that observes
+    nothing."""
     gate = FilesystemWriteGate(
         cfg.github_dir / WRITE_TURN_FILE, cap_s=_GH_WAIT_CAPS[gh_retry or "run"], stop=stop
     )
-    return GithubAccess(gate=gate)
+    return GithubAccess(gate=gate, budget=budget)
 
 
 @functools.cache
@@ -655,6 +665,38 @@ def system_repo(access: GithubAccess, calls: GhCallLog) -> SystemRepo:
     )
 
 
+def _aware_now() -> datetime:
+    return datetime.now(UTC)
+
+
+# One budget per budget directory and per process (GH-1085): every node's access and `Ports`
+# share it, so there is one store handle and one account-key memo for the process.
+_GITHUB_BUDGETS: dict[Path, AccountBudget] = {}
+
+
+def github_budget_for(budget_dir: Path, cwd: Path) -> AccountBudget:
+    """The process's `AccountBudget` over `budget_dir`, built on the first call and returned
+    as it is on every later one."""
+    found = _GITHUB_BUDGETS.get(budget_dir)
+    if found is None:
+        keys = AccountKeys(bounded_run, cwd, os.environ, _aware_now, calls=_UncountedGhCalls())
+        found = AccountBudget(
+            FilesystemBudgetStore(budget_dir),
+            keys,
+            bounded_run,
+            cwd,
+            _aware_now,
+            calls=_UncountedGhCalls(),
+        )
+        _GITHUB_BUDGETS[budget_dir] = found
+    return found
+
+
+def reset_github_budgets() -> None:
+    """Forgets every budget built so far; for tests, so one does not see another's."""
+    _GITHUB_BUDGETS.clear()
+
+
 def _ports(
     cfg: Configuration,
     stop_flag: StopFlag,
@@ -696,8 +738,11 @@ def _ports(
         except (ValueError, yaml.YAMLError):
             return None
 
-    # GH-1083: one access, so one gate, for every tracker and the board of this node.
-    access = write_access(cfg, gh_retry, stop_flag)
+    # GH-1091: one access, so one gate, for every tracker and the board of this node (GH-1083).
+    # Its budget (GH-1085) is the one `Ports.github_budget` carries, so what a response's
+    # headers say is what the port reads.
+    budget = github_budget_for(cfg.github_budget_dir, cfg.product_dir)
+    access = write_access(cfg, gh_retry, stop_flag, budget=budget)
     tracker = (
         GhTracker(
             cfg.product_dir,
@@ -773,6 +818,7 @@ def _ports(
         workspace=git_workspace,
         # The same instance: one adapter answers both, read-only for the second.
         pending_paths=git_workspace,
+        github_budget=budget,
         tracker=tracker,
         # GH-449: the failed jobs' logs for the Landing Diagnoser, behind its own narrow port.
         ci_logs=GhCiLogs(
@@ -849,8 +895,9 @@ def _ports(
 
 def backfill_gh_read(product_dir: Path, run: Run = bounded_run) -> GhRead:
     """The `gh` call of the scores backfill (GH-802): one attempt per page, no wait, a timeout
-    included, and no line printed. Only the root builds it, so no read is ever repeated."""
-    access = GithubAccess()  # its own instance: it shares no budget with a node's
+    included, and no line printed. Only the root builds it, so no read is ever repeated. Its
+    access carries no budget, so it observes nothing and is never fenced."""
+    access = GithubAccess()
 
     def read(args: tuple[str, ...]) -> str:
         return run_gh(

@@ -336,6 +336,34 @@ class PullRound:
         return live
 
 
+@dataclass(frozen=True)
+class CiRound:
+    """The CI reports of one poller round's landing candidates, read in one batch (GH-1333) and
+    keyed by the reference's text. Only `gather_merges` builds one, as a local of the round: it is
+    never in the loop carry, on an object or in a memo, so every round reads the CI live. An
+    empty round behaves exactly like no round. `land`, `merge`, `resume` and `restore` never get
+    one and read `ci_report` live."""
+
+    reports: Mapping[str, ci.CiReport | ci.CiUnreadable]
+
+    @classmethod
+    def read(cls, ports: Ports, references: Sequence[str]) -> CiRound:
+        """One `ci_reports` call under caller `pr_ci`, and no call for no reference."""
+        if not references:
+            return cls({})
+        with ports.gh_calls.caller("pr_ci"):
+            return cls(dict(ports.tracker.ci_reports(references)))
+
+    def report(self, ports: Ports, reference: str) -> ci.CiReport | ci.CiUnreadable:
+        """The batched report; a reference the batch lacks or could not read is read live, alone,
+        under `pr_ci`."""
+        batched = self.reports.get(reference)
+        if isinstance(batched, ci.CiReport):
+            return batched
+        with ports.gh_calls.caller("pr_ci"):
+            return ports.tracker.ci_report(reference)
+
+
 def gather_closes(ports: Ports, pulls: PullRound | None = None) -> list[int]:
     """Every task whose pull request already merged and whose document has not
     recorded a closure yet (`agentic close`'s own candidates, read the same facts
@@ -851,6 +879,7 @@ def assess_merge(
     threads: ThreadReads | None = None,
     conflicts_memo: ConflictRound | None = None,
     pulls: PullRound | None = None,
+    ci_round: CiRound | None = None,
 ) -> MergeAssessment | Abandoned:
     """`rules.auto_merge_decision` over the facts the poller has, shared by `gather_merges`
     and `landing.land` so both decide the same way. `Abandoned` for a pull request closed
@@ -979,8 +1008,11 @@ def assess_merge(
     report = None
     if gate.names and decision.kind != "refuse":
         # Every refusal ahead of the CI's is ruled out: only now is the report read.
-        with ports.gh_calls.caller("pr_ci"):
-            report = ports.tracker.ci_report(str(reference))
+        if ci_round is not None:
+            report = ci_round.report(ports, str(reference))
+        else:
+            with ports.gh_calls.caller("pr_ci"):
+                report = ports.tracker.ci_report(str(reference))
         facts = with_red_on_base(ports, with_ci(facts, raw, declared, report), report)
         decision = rules.auto_merge_decision(facts)
         if rules.declares_ci(facts) and decision.kind != "refuse":
@@ -1283,9 +1315,10 @@ def _member(
 ) -> landing_order.Member:
     """`task_id`'s place in the order. `assessed` is `None` for a task a child works on: its
     refusal is not known and nothing is read; the document alone says whether it is a person's.
-    `busy` is a live child of the product on it (a live run lock says so too). The head-budget
-    facts (GH-621) are read from the document and the assessment; nothing is derived from them
-    here (`landing_order` does) and nothing is written."""
+    `busy` is whether the task is at work (a live child of the product or a live run lock): the
+    caller judged it once (`_landing_candidates`), and nothing asks the lock again here. The
+    head-budget facts (GH-621) are read from the document and the assessment; nothing is derived
+    from them here (`landing_order` does) and nothing is written."""
     now = now or datetime.now(UTC)
     live_pass = landing_rules.landing_pass_live(raw)
     facts = assessed.facts if assessed is not None else None
@@ -1304,7 +1337,7 @@ def _member(
         needs_human=assessed is not None and _needs_human(ports, number, reads=reads),
         stranded=False,
     )
-    working = busy or lock.refusal(task_id) is not None
+    working = busy
     report = assessed.report if assessed is not None else None
     ci_running = (
         decision is not None
@@ -1350,6 +1383,43 @@ def _member(
     )
 
 
+def _gated_by_ci(ports: Ports, raw: TaskState, declared: dict[str, tuple[str, ...]]) -> bool:
+    """Whether `assess_merge` can read this task's CI: a gate names checks (`ci_gate` over the
+    stack's declaration at the task's base, read once per base into `declared`). A base the
+    stack cannot be read at is not batched: the assessment refuses it before any CI read."""
+    try:
+        base = task_base(raw, ports)
+        if base not in declared:
+            declared[base] = ports.stack.ci(base)
+    except ValueError:
+        return False
+    return bool(ci_gate(raw, declared[base]).names)
+
+
+LandingCandidate = tuple[str, int, TaskState, bool]
+
+
+def _landing_candidates(
+    ports: Ports, skip: frozenset[int], busy: frozenset[str], lock: OrderLock
+) -> list[LandingCandidate]:
+    """The landing-order members, ordered, as `(task_id, number, raw, assessable)` (GH-1333):
+    every task with an issue outside `skip`, no `closed_at` and a pull request, each judged once
+    over one load of its document. `assessable` is whether the round assesses it: not busy and
+    no run lock. A busy or locked task is a member that is not assessable. The one place the
+    round reads a lock or a document for the order, shared by `gather_merges` (which batches the
+    CI over the assessable ones) and `evaluate_landing_order`."""
+    out: list[LandingCandidate] = []
+    for task_id in ports.documents.ids():
+        number = ports.inbox.issue_of(task_id)
+        if number is None or number in skip:
+            continue
+        raw = ports.documents.load(task_id) or {}
+        if raw.get("closed_at") or not raw.get("pull_request"):
+            continue
+        out.append((task_id, number, raw, task_id not in busy and lock.refusal(task_id) is None))
+    return out
+
+
 def evaluate_landing_order(
     ports: Ports,
     eval_set: frozenset[int] | None,
@@ -1368,6 +1438,8 @@ def evaluate_landing_order(
     reads: RoundReads | None = None,
     conflicts_memo: ConflictRound | None = None,
     pulls: PullRound | None = None,
+    candidates: Sequence[LandingCandidate] | None = None,
+    ci_round: CiRound | None = None,
 ) -> LandingRound:
     """The first phase (GH-588): `assess_merge` over every task with a pull request and no
     `closed_at`, and the head of the landing order over them (`landing_order.advance`, the one
@@ -1385,8 +1457,13 @@ def evaluate_landing_order(
     caller's.
     An issue in `skip` (GH-899, a stacked child the round holds) is no member and no entry: it is
     never assessed, never the head and never ordered. `threads` (GH-1212) is the poller round's
-    thread memo, passed on to `assess_merge`; `agentic land` passes none."""
+    thread memo, passed on to `assess_merge`; `agentic land` passes none. `candidates` (GH-1333)
+    are the members `_landing_candidates` already judged, assessability included: the loop never
+    reads a lock or a document again; without them it asks for them itself. `ci_round` is passed
+    on to `assess_merge`."""
     now = now or datetime.now(UTC)
+    if candidates is None:
+        candidates = _landing_candidates(ports, skip, busy, lock)
     entries: list[OrderEntry] = []
     members: list[landing_order.Member] = []
 
@@ -1401,15 +1478,8 @@ def evaluate_landing_order(
         if member is not None:
             members.append(member)
 
-    for task_id in ports.documents.ids():
-        number = ports.inbox.issue_of(task_id)
-        if number is None or number in skip:
-            continue
-        raw = ports.documents.load(task_id) or {}
-        if raw.get("closed_at") or not raw.get("pull_request"):
-            continue
-        working = task_id in busy
-        if working or lock.refusal(task_id) is not None:
+    for task_id, number, raw, assessable in candidates:
+        if not assessable:
             member = _member(
                 ports,
                 cfg,
@@ -1440,6 +1510,7 @@ def evaluate_landing_order(
                 threads=threads,
                 conflicts_memo=conflicts_memo,
                 pulls=pulls,
+                ci_round=ci_round,
             )
         except StackUnreadable as unreadable:
             # Its pull request is open and recorded: still a member (an unreadable base is
@@ -1842,6 +1913,18 @@ def gather_merges(
     if current_master is None:
         return []  # the round's own upstream note already says why
     found: list[int] = []
+    # GH-1333: the members are judged once, and the CI of the assessable ones is read in one
+    # batch: a local of this round, so no later round is served from it.
+    candidates = _landing_candidates(ports, skip, busy, lock)
+    declared: dict[str, tuple[str, ...]] = {}
+    ci_round = CiRound.read(
+        ports,
+        [
+            str(raw["pull_request"])
+            for _, _, raw, assessable in candidates
+            if assessable and _gated_by_ci(ports, raw, declared)
+        ],
+    )
     round_ = evaluate_landing_order(
         ports,
         eval_set,
@@ -1859,6 +1942,8 @@ def gather_merges(
         reads=reads,
         conflicts_memo=conflicts_memo,
         pulls=pulls,
+        candidates=candidates,
+        ci_round=ci_round,
     )
 
     def at_work(task_id: str) -> bool:

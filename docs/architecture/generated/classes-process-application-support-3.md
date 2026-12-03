@@ -36,7 +36,7 @@ classDiagram
     class ports__FreeSpace["FreeSpace"]
     class ports__GhCallLog["GhCallLog"]
     class ports__GitError["GitError"]
-    class ports__Grant["Grant"]
+    class ports__GithubBudget["GithubBudget"]
 ```
 
 ## Relaciones con otras páginas

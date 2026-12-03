@@ -22,6 +22,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__SpecUnreadable["SpecUnreadable"]
     class ports__SpecValidator["SpecValidator"]
     class ports__StackHint["StackHint"]
     class ports__Stage0Candidate["Stage0Candidate"]
@@ -36,11 +37,9 @@ classDiagram
     class ports__TrackerRateLimited["TrackerRateLimited"]
     class ports__TrackerRefused["TrackerRefused"]
     class ports__TrackerTimedOut["TrackerTimedOut"]
-    class ports__TrackerTransient["TrackerTransient"]
     ports__SystemRepo --> ports__Tracker
     ports__TrackerRateLimited --|> ports__TrackerCallFailed
     ports__TrackerTimedOut --|> ports__TrackerCallFailed
-    ports__TrackerTransient --|> ports__TrackerCallFailed
 ```
 
 ## Relaciones con otras páginas
@@ -52,5 +51,5 @@ classDiagram
   - `ports.Ports` se asocia con `ports.TaskDocuments`
   - `ports.Ports` se asocia con `ports.Tracker`
 - [application: support (parte 9)](classes-process-application-support-9.md)
-  - `ports.TrackerTurnRefused` hereda de `ports.TrackerTransient`
+  - `ports.TrackerTransient` hereda de `ports.TrackerCallFailed`
   - `ports.TrackerUnreachable` hereda de `ports.TrackerCallFailed`

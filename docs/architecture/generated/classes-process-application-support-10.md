@@ -22,6 +22,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class run_role__RoleFailure["RoleFailure"]
     class run_role__TaskCapReached["TaskCapReached"]
     class spec_guard__Changed["Changed"]
     class spec_guard__Intact["Intact"]
@@ -33,4 +34,5 @@ classDiagram
 ## Relaciones con otras páginas
 
 - [application: support (parte 9)](classes-process-application-support-9.md)
+  - `run_role.RoleFailure` hereda de `run_role.Escalating`
   - `run_role.TaskCapReached` hereda de `run_role.Escalating`

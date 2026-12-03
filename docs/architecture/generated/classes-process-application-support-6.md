@@ -22,6 +22,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__OpenPullRequests["OpenPullRequests"]
     class ports__OwnerRuleEntry["OwnerRuleEntry"]
     class ports__PendingPaths["PendingPaths"]
     class ports__PerfLock["PerfLock"]
@@ -36,7 +37,6 @@ classDiagram
     class ports__RateLimitWatch["RateLimitWatch"]
     class ports__RawResult["RawResult"]
     class ports__RemergeDiffUnsupported["RemergeDiffUnsupported"]
-    class ports__RepoOrigin["RepoOrigin"]
     ports__Ports --> ports__ProcessReaper
     ports__Ports --> ports__ProductKnowledge
     ports__Ports --> ports__ProductStack

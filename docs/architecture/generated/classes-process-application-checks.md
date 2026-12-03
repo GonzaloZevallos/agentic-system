@@ -42,7 +42,7 @@ classDiagram
 
 ## Relaciones con otras páginas
 
-- [application: support (parte 4)](classes-process-application-support-4.md)
+- [application: support (parte 5)](classes-process-application-support-5.md)
   - `presubmit.Readiness` se asocia con `ports.LoadReader`
 - [application: support (parte 6)](classes-process-application-support-6.md)
   - `presubmit.CheckoutPresubmit` agrega a `ports.Ports`

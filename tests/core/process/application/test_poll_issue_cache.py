@@ -6,6 +6,7 @@ Seam: `poll.run_once`."""
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import subprocess
@@ -855,3 +856,277 @@ def test_a_round_with_no_delivered_pull_request_never_lists(tmp_path):
     ports = _memo_ports()
     _one_round(tmp_path, ports, PullMemo())
     assert ports.tracker.read_log == []
+
+
+# GH-1333: the round-only `CiRound` (the batched CI read) over the memory tracker, counted per
+# GhCaller. Seams: `poll.assess_merge`, `poll.evaluate_landing_order`, `poll.gather_merges`,
+# `poll.CiRound.read` and `poll.CiRound.report`.
+URL5, URL6 = merge_plans.URL.format(5), merge_plans.URL.format(6)
+
+
+@functools.cache
+def _green():
+    from tests.core.process.application.test_merge_ci import _check, _report
+
+    return _report(_check())
+
+
+def _ci_world(*numbers: int):
+    """Delivered tasks with the checks recorded, the stack declaring the `web` CI and every pull
+    request's live report green; the tracker's caller is the ports' own `CallerLog`."""
+    import dataclasses
+
+    from tests.fakes import CallerLog, MemoryStack
+
+    log = CallerLog()
+    ports = dataclasses.replace(
+        merge_plans._ports(*numbers),
+        stack=MemoryStack(checks={"tests": "run tests"}, ci=("web",)),
+        gh_calls=log,
+    )
+    ports.tracker.caller_log = log
+    ports.tracker.ci_answers = {merge_plans.URL.format(n): _green() for n in numbers}
+    return ports
+
+
+class _CiSpy:
+    """Every `ci_reports` batch and every live `ci_report`, each with the caller that asked."""
+
+    def __init__(self, ports, monkeypatch) -> None:
+        self.batches: list[tuple[list[str], str]] = []
+        self.singles: list[tuple[str, str]] = []
+        log, tracker = ports.gh_calls, ports.tracker
+        batch, single = tracker.ci_reports, tracker.ci_report
+
+        def caller() -> str:
+            return getattr(log, "current", "other")
+
+        def ci_reports(references):
+            self.batches.append((list(references), caller()))
+            return batch(references)
+
+        def ci_report(reference):
+            self.singles.append((reference, caller()))
+            return single(reference)
+
+        monkeypatch.setattr(tracker, "ci_reports", ci_reports)
+        monkeypatch.setattr(tracker, "ci_report", ci_report)
+
+
+def _assess_with(ports, number: int, ci_round):
+    return poll.assess_merge(
+        ports,
+        f"GH-{number}",
+        ports.documents.load(f"GH-{number}"),
+        number,
+        frozenset(),
+        merge_plans.MASTER,
+        cfg=None,
+        memo=poll.StackMemo(),
+        ci_round=ci_round,
+    )
+
+
+def _gather(ports, **more):
+    from tests.core.process.application.test_poll import _Locks
+
+    lines: list[str] = []
+    found = poll.gather_merges(
+        ports,
+        frozenset(),
+        merge_plans.MASTER,
+        more.pop("lock", _Locks()),
+        lines,
+        dry_run=False,
+        memo=poll.StackMemo(),
+        **more,
+    )
+    return found, lines
+
+
+def test_a_ci_alias_failure_reads_only_that_reference_live_and_decides_as_without_the_batch(
+    monkeypatch,
+):
+    from agentic.core.process.domain.ci import CiUnreadable
+
+    ports = _ci_world(5, 6)
+    spy = _CiSpy(ports, monkeypatch)
+    ci_round = poll.CiRound({URL5: _green(), URL6: CiUnreadable("gh_unreadable")})
+    batched = [_assess_with(ports, 5, ci_round), _assess_with(ports, 6, ci_round)]
+    assert spy.singles == [(URL6, "pr_ci")]  # the batched report of #5 is used, #6 read live
+    spy.singles.clear()
+    plain = [_assess_with(ports, 5, None), _assess_with(ports, 6, None)]
+    assert spy.singles == [(URL5, "pr_ci"), (URL6, "pr_ci")]
+    assert [a.decision for a in batched] == [a.decision for a in plain]
+    assert [a.report for a in batched] == [a.report for a in plain]
+
+
+def test_a_reference_missing_from_the_batch_is_read_live(monkeypatch):
+    ports = _ci_world(5, 6)
+    spy = _CiSpy(ports, monkeypatch)
+    ci_round = poll.CiRound({URL5: _green()})
+    assessed = _assess_with(ports, 6, ci_round)
+    assert spy.singles == [(URL6, "pr_ci")]
+    assert assessed.decision == _assess_with(ports, 6, None).decision
+
+
+def test_an_empty_ci_round_makes_no_call_and_behaves_as_none(monkeypatch):
+    ports = _ci_world(5)
+    spy = _CiSpy(ports, monkeypatch)
+    ci_round = poll.CiRound.read(ports, [])
+    assert spy.batches == [] and ci_round == poll.CiRound({})
+    with_round = _assess_with(ports, 5, ci_round)
+    assert spy.singles == [(URL5, "pr_ci")]
+    spy.singles.clear()
+    assert _assess_with(ports, 5, None).decision == with_round.decision
+    assert spy.singles == [(URL5, "pr_ci")]
+
+
+def test_a_batched_report_is_used_and_read_under_pr_ci(monkeypatch):
+    ports = _ci_world(5, 6)
+    spy = _CiSpy(ports, monkeypatch)
+    ci_round = poll.CiRound.read(ports, [URL5, URL6])
+    assert spy.batches == [([URL5, URL6], "pr_ci")]
+    assert ci_round.report(ports, URL5) == _green()
+    assert spy.singles == []
+
+
+def test_the_batch_holds_the_assessable_references_and_no_busy_one(monkeypatch):
+    ports = _ci_world(5, 6)
+    spy = _CiSpy(ports, monkeypatch)
+    found, _ = _gather(ports, busy=frozenset({"GH-6"}))
+    assert found == [5]
+    assert spy.batches == [([URL5], "pr_ci")]
+    assert spy.singles == []  # the batch served #5
+
+
+def test_gather_merges_judges_each_delivered_task_over_one_load_of_its_document(monkeypatch):
+    ports = _ci_world(5, 6)
+    loads: list[str] = []
+    load = ports.documents.load
+
+    def counted(task_id):
+        loads.append(task_id)
+        return load(task_id)
+
+    monkeypatch.setattr(ports.documents, "load", counted)
+    ordering: list[list[str]] = []
+    evaluate = poll.evaluate_landing_order
+
+    def spied(*args, **kwargs):
+        before = len(loads)
+        ordering.append(loads[:before])  # what the round loaded before the order was built
+        round_ = evaluate(*args, **kwargs)
+        ordering.append(loads[before:])  # what the order's own loop loaded
+        return round_
+
+    monkeypatch.setattr(poll, "evaluate_landing_order", spied)
+    _gather(ports)
+    assert ordering == [["GH-5", "GH-6"], []]
+
+
+def test_a_lock_that_appears_after_the_candidates_changes_neither_the_batch_nor_the_assessed_set(
+    monkeypatch,
+):
+    from tests.core.process.application.test_poll import _Locks
+
+    ports = _ci_world(5, 6)
+    spy = _CiSpy(ports, monkeypatch)
+    candidates = poll._landing_candidates(ports, frozenset(), frozenset(), _Locks())
+    assert [(task_id, assessable) for task_id, _, _, assessable in candidates] == [
+        ("GH-5", True),
+        ("GH-6", True),
+    ]
+    ci_round = poll.CiRound.read(ports, [URL5, URL6])
+    appeared = _Locks(alive={"GH-5"})  # a run lock shows up after the candidates were judged
+    round_ = poll.evaluate_landing_order(
+        ports,
+        frozenset(),
+        merge_plans.MASTER,
+        appeared,
+        memo=poll.StackMemo(),
+        candidates=candidates,
+        ci_round=ci_round,
+    )
+    assert [type(e.outcome) for e in round_.entries] == [poll.MergeAssessment] * 2
+    # the order never asks the lock again: the member is not marked busy by the late lock
+    assert [e.member is not None and e.member.busy for e in round_.entries] == [False, False]
+    assert spy.batches == [([URL5, URL6], "pr_ci")] and spy.singles == []
+
+
+def test_the_order_never_asks_the_lock_again_for_a_judged_candidate(monkeypatch):
+    from tests.core.process.application.test_poll import _Locks
+
+    ports = _ci_world(5, 6)
+    lock = _Locks()
+    asked: list[str] = []
+    refusal = lock.refusal
+    monkeypatch.setattr(lock, "refusal", lambda task_id: asked.append(task_id) or refusal(task_id))
+    candidates = poll._landing_candidates(ports, frozenset(), frozenset(), lock)
+    assert asked == ["GH-5", "GH-6"]  # the one judgement per task
+    asked.clear()
+    poll.evaluate_landing_order(
+        ports,
+        frozenset(),
+        merge_plans.MASTER,
+        lock,
+        memo=poll.StackMemo(),
+        candidates=candidates,
+    )
+    assert asked == []
+
+
+def test_a_product_that_declares_no_ci_makes_no_batch_call(monkeypatch):
+    import dataclasses
+
+    from tests.fakes import MemoryStack
+
+    ports = dataclasses.replace(_ci_world(5, 6), stack=MemoryStack(checks={"tests": "run tests"}))
+    spy = _CiSpy(ports, monkeypatch)
+    found, _ = _gather(ports)
+    assert found == [5] and spy.batches == [] and spy.singles == []
+
+
+def test_a_busy_or_locked_member_is_a_candidate_but_not_assessable():
+    from tests.core.process.application.test_poll import _Locks
+
+    ports = _ci_world(5, 6)
+    candidates = poll._landing_candidates(
+        ports, frozenset(), frozenset({"GH-5"}), _Locks(alive={"GH-6"})
+    )
+    assert [(task_id, assessable) for task_id, _, _, assessable in candidates] == [
+        ("GH-5", False),
+        ("GH-6", False),
+    ]
+    assert poll._landing_candidates(ports, frozenset({5, 6}), frozenset(), _Locks()) == []
+
+
+def test_the_landing_order_is_the_same_with_and_without_the_candidates_passed(monkeypatch):
+    from tests.core.process.application.test_poll import _Locks
+
+    ports = _ci_world(5, 6)
+    lock = _Locks()
+
+    def order(**more):
+        round_ = poll.evaluate_landing_order(
+            ports, frozenset(), merge_plans.MASTER, lock, memo=poll.StackMemo(), **more
+        )
+        return round_.head, [(e.task_id, e.number) for e in round_.entries]
+
+    candidates = poll._landing_candidates(ports, frozenset(), frozenset(), lock)
+    assert order(candidates=candidates) == order()
+
+
+def test_land_and_merge_still_read_the_ci_live(monkeypatch, tmp_path):
+    from tests.core.process.application.test_landing_fix import _land
+    from tests.core.process.application.test_merge_ci import _check, _report, _run, _world
+
+    merging = _world(_report(_check()))
+    spy = _CiSpy(merging, monkeypatch)
+    _run(merging, tmp_path)
+    assert spy.batches == [] and [ref for ref, _ in spy.singles] == [URL5]
+
+    landing = _world(_report(_check("web", "FAILURE", run=7)))
+    landing_spy = _CiSpy(landing, monkeypatch)
+    _land(landing, tmp_path, FakeLauncher())
+    assert landing_spy.batches == [] and landing_spy.singles != []
