@@ -118,3 +118,19 @@ que cachea el respaldo del cuerpo y las lecturas de los PR entregados. La invari
 - Ningún lanzamiento descansa en un valor guardado: `_judged` vuelve a juzgar en vivo a todo
   candidato no retenido al que se sirvió una entrada, así que un `body_blocked_by` guardado solo
   pesa en el cupo y en la línea de un issue retenido.
+
+## Adenda (GH-1333): el CI se lee en lote, vivo, cada ronda
+
+- La lectura de respaldo del cuerpo corre bajo el llamador `launch_blockers` (GH-1320), no bajo
+  `other`.
+- El informe de CI nunca se sirve de una ronda anterior. `gather_merges` arma un `CiRound`, local
+  de la ronda y nunca en el arrastre del bucle, en un objeto ni en un memo, con una sola llamada
+  `ci_reports` bajo `pr_ci` para las referencias de los candidatos evaluables (sin llamada si no hay
+  ninguna). Una referencia que el lote no trae o que vuelve `CiUnreadable` se lee en vivo, sola,
+  con `ci_report` bajo `pr_ci`. Los abandonados y los rechazados antes del CI siguen en el lote:
+  ensanchan la única llamada, no la multiplican. `land`, `merge`, `resume` y `restore` no reciben
+  `CiRound` y leen en vivo.
+- Tras un reinicio del poller la primera ronda es en frío y paga la cuenta completa: las cachés de
+  esta decisión están vacías.
+- La cota de menos de 20 llamadas por ronda rige desde la segunda ronda, con la cola sin cambios y
+  sin lecturas fallidas.
