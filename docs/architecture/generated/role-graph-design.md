@@ -12,6 +12,7 @@ Esta página muestra los nodos de la fase `design` del grafo de roles y las aris
 
 ```mermaid
 graph TD
+    design_gate["design_gate"]
     design_review["design_review"]
     phase_define["define (fase)"]
     phase_plan["plan (fase)"]
@@ -19,10 +20,14 @@ graph TD
     ux_flow["ux_flow"]
     ux_walk["ux_walk"]
     write_copy["write_copy"]
+    design_gate -.-> phase_plan
+    design_gate -.-> ux_flow
+    design_gate -.-> write_copy
     design_review -.-> phase_define
     design_review -.-> phase_plan
     design_review -.-> ui_screens
     design_review -.-> write_copy
+    phase_define -.-> design_gate
     phase_define -.-> ui_screens
     phase_define -.-> ux_flow
     phase_define -.-> ux_walk
@@ -40,4 +45,4 @@ graph TD
     write_copy -.-> phase_plan
 ```
 
-Pueden escalar: `design_review`, `ui_screens`, `ux_flow`, `ux_walk`, `write_copy`
+Pueden escalar: `design_gate`, `design_review`, `ui_screens`, `ux_flow`, `ux_walk`, `write_copy`

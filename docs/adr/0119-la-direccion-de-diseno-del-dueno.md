@@ -66,6 +66,10 @@ y su registro > DESIGN_STANDARDS.md
   aceptado.
 - La primera tarea de UI de cada producto sin dirección se detiene: el dueño debe escribirla antes;
   lo resuelve la parte 2.
+- Una corrida de evaluación con HEAD desacoplado lee `unread` y escala: el upstream no es una rama
+  remota traída; aceptado.
+- Un fallo transitorio del fetch pausa la tarea y cuenta para el tope: fallos de red repetidos pueden
+  llegar a `design_direction_cap` con el archivo en buen estado; aceptado.
 - Un moodboard de más de 500 archivos falla con una causa cerrada: lo resuelve la parte 2.
 
 Ningún código, test ni prompt cita este ADR por número.

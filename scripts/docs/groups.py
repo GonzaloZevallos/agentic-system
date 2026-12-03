@@ -35,6 +35,7 @@ PHASES: Mapping[str, tuple[str, ...]] = {
         "validate",
     ),
     "design": (
+        "design_gate",
         "design_review",
         "ui_screens",
         "ux_flow",
