@@ -38,6 +38,7 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 classDiagram
     class git_objects__HealReport["HealReport"]
     class github_access__ApiCall["ApiCall"]
+    class github_access__BudgetObserver["BudgetObserver"]
     class github_access__GithubAccess["GithubAccess"]
     class github_access__HttpResponse["HttpResponse"]
     class github_access__NotAnHttpResponse["NotAnHttpResponse"]
@@ -50,5 +51,4 @@ classDiagram
     class github_budget__Unmeasured["Unmeasured"]
     class github_budget__Wait["Wait"]
     class issue_cache__CachedRead["CachedRead"]
-    class issue_cache__IssueCacheEntry["IssueCacheEntry"]
 ```

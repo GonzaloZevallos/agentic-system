@@ -22,6 +22,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__ListMayBeCut["ListMayBeCut"]
     class ports__ListedPullRequest["ListedPullRequest"]
     class ports__LoadReader["LoadReader"]
     class ports__LockHeld["LockHeld"]
@@ -35,7 +36,6 @@ classDiagram
     class ports__Notified["Notified"]
     class ports__Notifier["Notifier"]
     class ports__NotifyFailed["NotifyFailed"]
-    class ports__NotifySettings["NotifySettings"]
     ports__LockHeld o-- ports__LockRecord
 ```
 

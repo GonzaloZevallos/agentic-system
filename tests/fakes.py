@@ -45,6 +45,7 @@ from agentic.core.process.application.ports import (
     FreeSpace,
     GhCallLog,
     GitError,
+    GithubBudget,
     Grant,
     Inbox,
     IssueComment,
@@ -3273,6 +3274,7 @@ def memory_ports(
     notify_settings: NotifySettings | None = None,
     origin: RepoOrigin | None = None,
     gh_calls: GhCallLog | None = None,
+    github_budget: GithubBudget | None = None,
 ) -> Ports:
     return Ports(
         runner=runner if runner is not None else ScriptedRunner(),
@@ -3314,6 +3316,7 @@ def memory_ports(
         activity=activity,
         notify_settings=notify_settings,
         origin=origin,
+        github_budget=github_budget,
     )
 
 

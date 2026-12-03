@@ -22,6 +22,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__TaskDocuments["TaskDocuments"]
     class ports__Tracker["Tracker"]
     class ports__TrackerCallFailed["TrackerCallFailed"]
     class ports__TrackerRateLimited["TrackerRateLimited"]
@@ -35,7 +36,6 @@ classDiagram
     class ports__UpstreamMerge["UpstreamMerge"]
     class ports__Workspace["Workspace"]
     class preflight__RunsOnItsOwnCheckout["RunsOnItsOwnCheckout"]
-    class preflight__ScratchInARepository["ScratchInARepository"]
     ports__TrackerRateLimited --|> ports__TrackerCallFailed
     ports__TrackerTimedOut --|> ports__TrackerCallFailed
     ports__TrackerTransient --|> ports__TrackerCallFailed
@@ -52,6 +52,7 @@ classDiagram
 - [application: support (parte 4)](classes-process-application-support-4.md)
   - `ports.HeldListMayBeCut` hereda de `ports.TrackerCallFailed`
 - [application: support (parte 6)](classes-process-application-support-6.md)
+  - `ports.Ports` se asocia con `ports.TaskDocuments`
   - `ports.Ports` se asocia con `ports.Tracker`
   - `ports.Ports` se asocia con `ports.Workspace`
 - [application: support (parte 8)](classes-process-application-support-8.md)

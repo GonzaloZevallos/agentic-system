@@ -22,6 +22,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__QueueEntry["QueueEntry"]
     class ports__RateLimitWatch["RateLimitWatch"]
     class ports__RawResult["RawResult"]
     class ports__RemergeDiffUnsupported["RemergeDiffUnsupported"]
@@ -35,13 +36,10 @@ classDiagram
     class ports__RunStopped["RunStopped"]
     class ports__SampleApp["SampleApp"]
     class ports__SampleAppHandle["SampleAppHandle"]
-    class ports__SchemaGuard["SchemaGuard"]
 ```
 
 ## Relaciones con otras páginas
 
-- [application: support (parte 10)](classes-process-application-support-10.md)
-  - `run_role.GuardChain` agrega a `ports.SchemaGuard`
 - [application: support (parte 2)](classes-process-application-support-2.md)
   - `ports.RawResult` se asocia con `ports.CheckRuns`
 - [application: support (parte 3)](classes-process-application-support-3.md)
