@@ -1315,8 +1315,9 @@ def _member(
 ) -> landing_order.Member:
     """`task_id`'s place in the order. `assessed` is `None` for a task a child works on: its
     refusal is not known and nothing is read; the document alone says whether it is a person's.
-    `busy` is a live child of the product on it (a live run lock says so too). The head-budget
-    facts (GH-621) are read from the document and the assessment; nothing is derived from them
+    `busy` is whether the task is at work (a live child of the product or a live run lock): the
+    caller judged it once (`_landing_candidates`), and nothing asks the lock again here. The
+    head-budget facts (GH-621) are read from the document and the assessment; nothing is derived from them
     here (`landing_order` does) and nothing is written."""
     now = now or datetime.now(UTC)
     live_pass = landing_rules.landing_pass_live(raw)
@@ -1336,7 +1337,7 @@ def _member(
         needs_human=assessed is not None and _needs_human(ports, number, reads=reads),
         stranded=False,
     )
-    working = busy or lock.refusal(task_id) is not None
+    working = busy
     report = assessed.report if assessed is not None else None
     ci_running = (
         decision is not None
@@ -1380,6 +1381,19 @@ def _member(
         # works on, so no stacking is read here.
         stack_held=stacking.held(facts.stack) if facts is not None else False,
     )
+
+
+def _gated_by_ci(ports: Ports, raw: TaskState, declared: dict[str, tuple[str, ...]]) -> bool:
+    """Whether `assess_merge` can read this task's CI: a gate names checks (`ci_gate` over the
+    stack's declaration at the task's base, read once per base into `declared`). A base the
+    stack cannot be read at is not batched: the assessment refuses it before any CI read."""
+    try:
+        base = task_base(raw, ports)
+        if base not in declared:
+            declared[base] = ports.stack.ci(base)
+    except ValueError:
+        return False
+    return bool(ci_gate(raw, declared[base]).names)
 
 
 LandingCandidate = tuple[str, int, TaskState, bool]
@@ -1902,8 +1916,14 @@ def gather_merges(
     # GH-1333: the members are judged once, and the CI of the assessable ones is read in one
     # batch: a local of this round, so no later round is served from it.
     candidates = _landing_candidates(ports, skip, busy, lock)
+    declared: dict[str, tuple[str, ...]] = {}
     ci_round = CiRound.read(
-        ports, [str(raw["pull_request"]) for _, _, raw, assessable in candidates if assessable]
+        ports,
+        [
+            str(raw["pull_request"])
+            for _, _, raw, assessable in candidates
+            if assessable and _gated_by_ci(ports, raw, declared)
+        ],
     )
     round_ = evaluate_landing_order(
         ports,

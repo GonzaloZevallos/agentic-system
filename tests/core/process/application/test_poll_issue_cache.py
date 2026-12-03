@@ -267,9 +267,6 @@ def test_the_uncached_round_breakdown_is_the_counted_baseline(tmp_path, monkeypa
     assert first.calls == {
         ("api_graphql", "closes"): 36,  # gather_closes' pull-request read per delivered task
         ("api_graphql", "pr_read"): 36,  # assess_merge's pull-request read per delivered task
-        # GH-1333: the CI batch's references; this script answers a pull request query, not an
-        # aliased CI one, so each reference falls back to its live read, all under `pr_ci`.
-        ("api_graphql", "pr_ci"): 40,
         ("api_rest", "blocker_verdict"): 6,  # the 3 shared open blockers
         ("api_rest", "launch_blockers"): 328,  # 164 candidates, 2 REST each
         ("api_rest", "needs_human"): 72,  # 36 delivered tasks, 2 REST each, always live
@@ -1052,7 +1049,42 @@ def test_a_lock_that_appears_after_the_candidates_changes_neither_the_batch_nor_
         ci_round=ci_round,
     )
     assert [type(e.outcome) for e in round_.entries] == [poll.MergeAssessment] * 2
+    # the order never asks the lock again: the member is not marked busy by the late lock
+    assert [e.member is not None and e.member.busy for e in round_.entries] == [False, False]
     assert spy.batches == [([URL5, URL6], "pr_ci")] and spy.singles == []
+
+
+def test_the_order_never_asks_the_lock_again_for_a_judged_candidate(monkeypatch):
+    from tests.core.process.application.test_poll import _Locks
+
+    ports = _ci_world(5, 6)
+    lock = _Locks()
+    asked: list[str] = []
+    refusal = lock.refusal
+    monkeypatch.setattr(lock, "refusal", lambda task_id: asked.append(task_id) or refusal(task_id))
+    candidates = poll._landing_candidates(ports, frozenset(), frozenset(), lock)
+    assert asked == ["GH-5", "GH-6"]  # the one judgement per task
+    asked.clear()
+    poll.evaluate_landing_order(
+        ports,
+        frozenset(),
+        merge_plans.MASTER,
+        lock,
+        memo=poll.StackMemo(),
+        candidates=candidates,
+    )
+    assert asked == []
+
+
+def test_a_product_that_declares_no_ci_makes_no_batch_call(monkeypatch):
+    import dataclasses
+
+    from tests.fakes import MemoryStack
+
+    ports = dataclasses.replace(_ci_world(5, 6), stack=MemoryStack(checks={"tests": "run tests"}))
+    spy = _CiSpy(ports, monkeypatch)
+    found, _ = _gather(ports)
+    assert found == [5] and spy.batches == [] and spy.singles == []
 
 
 def test_a_busy_or_locked_member_is_a_candidate_but_not_assessable():
