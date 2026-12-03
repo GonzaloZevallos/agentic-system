@@ -18,22 +18,19 @@ Esta página muestra los módulos del grupo `checks` de `application` y los impo
 
 ```mermaid
 graph TD
-    g_application__checks__2["checks parte 2 (grupo)"]
     g_application__reflection["reflection (grupo)"]
     g_application__support["support (grupo)"]
     g_domain__checks["checks (grupo de domain)"]
     g_domain__landing["landing (grupo de domain)"]
     g_domain__machine["machine (grupo de domain)"]
-    g_domain__roles["roles (grupo de domain)"]
     g_domain__state["state (grupo de domain)"]
-    g_pkg__agentic__shared["agentic.shared (paquete)"]
     m_application__api_break["application.api_break"]
     m_application__ci_flakes["application.ci_flakes"]
     m_application__ci_ref_sweep["application.ci_ref_sweep"]
     m_application__ci_review["application.ci_review"]
+    m_application__conflict_lane_round["application.conflict_lane_round"]
     m_application__conflict_record["application.conflict_record"]
     m_application__coverage_guard["application.coverage_guard"]
-    m_application__full_checks["application.full_checks"]
     m_application__api_break --> g_application__support
     m_application__api_break --> g_domain__landing
     m_application__ci_flakes --> g_application__support
@@ -45,17 +42,11 @@ graph TD
     m_application__ci_review --> g_application__support
     m_application__ci_review --> g_domain__checks
     m_application__ci_review --> g_domain__state
+    m_application__conflict_lane_round --> g_domain__landing
+    m_application__conflict_lane_round --> g_domain__state
     m_application__conflict_record --> g_application__support
     m_application__conflict_record --> g_domain__checks
     m_application__conflict_record --> g_domain__machine
     m_application__coverage_guard --> g_application__support
     m_application__coverage_guard --> g_domain__checks
-    m_application__full_checks --> g_application__checks__2
-    m_application__full_checks --> g_application__support
-    m_application__full_checks --> g_domain__checks
-    m_application__full_checks --> g_domain__landing
-    m_application__full_checks --> g_domain__roles
-    m_application__full_checks --> g_domain__state
-    m_application__full_checks --> g_pkg__agentic__shared
-    m_application__full_checks --> m_application__ci_flakes
 ```
