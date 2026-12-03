@@ -1,4 +1,4 @@
-Esta página muestra los módulos del grupo `definition` de `application` y los imports que hacen; un nodo `<nombre> (grupo)` es otro grupo de `application`, `<nombre> (grupo de domain)` un grupo de `domain` (cada grupo tiene su página) y `<nombre> (paquete)` otro paquete: con su página si es un paquete de `process`, sin ella si es de fuera. El grupo se dividió por cantidad: esta es la parte 2 de 2, con módulos consecutivos en orden alfabético, y las otras partes aparecen como nodos `<grupo> parte <n> (grupo)`.
+Esta página muestra los módulos del grupo `definition` de `application` y los imports que hacen; un nodo `<nombre> (grupo)` es otro grupo de `application`, `<nombre> (grupo de domain)` un grupo de `domain` (cada grupo tiene su página) y `<nombre> (paquete)` otro paquete: con su página si es un paquete de `process`, sin ella si es de fuera. Los imports hacia `domain` se resumen en un solo nodo `domain (paquete)` porque dibujar un nodo por grupo no cabe en el presupuesto de diagramas. El grupo se dividió por cantidad: esta es la parte 2 de 2, con módulos consecutivos en orden alfabético, y las otras partes aparecen como nodos `<grupo> parte <n> (grupo)`.
 
 - Padre: [application](packages-process-application.md)
 - Hermanas:
@@ -20,43 +20,35 @@ Esta página muestra los módulos del grupo `definition` de `application` y los 
 graph TD
     g_application__checks["checks (grupo)"]
     g_application__support["support (grupo)"]
-    g_domain__checks["checks (grupo de domain)"]
-    g_domain__landing["landing (grupo de domain)"]
-    g_domain__machine["machine (grupo de domain)"]
-    g_domain__roles["roles (grupo de domain)"]
-    g_domain__state["state (grupo de domain)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
+    g_pkg__domain["domain (paquete)"]
+    m_application__final_validation["application.final_validation"]
     m_application__footprint_round["application.footprint_round"]
     m_application__interview["application.interview"]
     m_application__interview_drawing["application.interview_drawing"]
     m_application__qa_performance["application.qa_performance"]
     m_application__spec_draft["application.spec_draft"]
     m_application__validate_prd["application.validate_prd"]
+    m_application__final_validation --> g_application__support
+    m_application__final_validation --> g_pkg__agentic__shared
+    m_application__final_validation --> g_pkg__domain
     m_application__footprint_round --> g_application__support
-    m_application__footprint_round --> g_domain__landing
-    m_application__footprint_round --> g_domain__machine
-    m_application__footprint_round --> g_domain__roles
-    m_application__footprint_round --> g_domain__state
+    m_application__footprint_round --> g_pkg__domain
     m_application__interview --> g_application__support
-    m_application__interview --> g_domain__roles
-    m_application__interview --> g_domain__state
     m_application__interview --> g_pkg__agentic__shared
+    m_application__interview --> g_pkg__domain
     m_application__interview --> m_application__interview_drawing
     m_application__interview_drawing --> g_application__support
-    m_application__interview_drawing --> g_domain__roles
-    m_application__interview_drawing --> g_domain__state
+    m_application__interview_drawing --> g_pkg__domain
     m_application__qa_performance --> g_application__checks
     m_application__qa_performance --> g_application__support
-    m_application__qa_performance --> g_domain__checks
-    m_application__qa_performance --> g_domain__roles
-    m_application__qa_performance --> g_domain__state
     m_application__qa_performance --> g_pkg__agentic__shared
+    m_application__qa_performance --> g_pkg__domain
     m_application__spec_draft --> g_application__support
-    m_application__spec_draft --> g_domain__state
     m_application__spec_draft --> g_pkg__agentic__shared
+    m_application__spec_draft --> g_pkg__domain
     m_application__validate_prd --> g_application__support
-    m_application__validate_prd --> g_domain__roles
-    m_application__validate_prd --> g_domain__state
     m_application__validate_prd --> g_pkg__agentic__shared
+    m_application__validate_prd --> g_pkg__domain
     m_application__validate_prd --> m_application__spec_draft
 ```
