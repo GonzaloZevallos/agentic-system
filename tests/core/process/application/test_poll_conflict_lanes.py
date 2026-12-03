@@ -58,7 +58,11 @@ def _members(ports) -> list[landing_order.Member]:
 
 def _conflicting_ports(*, spent_on: str | None):
     ports = _ports(HEAD_ISSUE, SPENT, FRESH)
-    for number, at in ((HEAD_ISSUE, "2026-11-10T08:00:00+00:00"), (SPENT, "2026-11-10T09:00:00+00:00"), (FRESH, "2026-11-10T10:00:00+00:00")):
+    for number, at in (
+        (HEAD_ISSUE, "2026-11-10T08:00:00+00:00"),
+        (SPENT, "2026-11-10T09:00:00+00:00"),
+        (FRESH, "2026-11-10T10:00:00+00:00"),
+    ):
         ports.documents.record_closure(f"GH-{number}", {"landing_queued_at": at})
     if spent_on is not None:
         ports.documents.record_closure(f"GH-{SPENT}", {"landing": [_lane_session(spent_on)]})
