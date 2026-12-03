@@ -8,7 +8,6 @@ Esta página muestra los módulos del grupo `roles` de `domain` y los imports qu
   - [domain: machine (parte 1)](packages-process-domain-machine-1.md)
   - [domain: machine (parte 2)](packages-process-domain-machine-2.md)
   - [domain: playbook](packages-process-domain-playbook.md)
-  - [domain: spec](packages-process-domain-spec.md)
   - [domain: state (parte 1)](packages-process-domain-state-1.md)
   - [domain: state (parte 2)](packages-process-domain-state-2.md)
 

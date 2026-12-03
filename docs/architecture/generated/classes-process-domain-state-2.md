@@ -1,4 +1,4 @@
-Esta página muestra las clases públicas de los módulos del grupo `state` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 2 de 10, con las clases en orden alfabético por módulo y clase.
+Esta página muestra las clases públicas de los módulos del grupo `state` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 2 de 11, con las clases en orden alfabético por módulo y clase.
 
 - Padre: [Clases de domain](classes-process-domain.md)
 - Hermanas:
@@ -23,9 +23,9 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
   - [domain: roles (parte 3)](classes-process-domain-roles-3.md)
   - [domain: roles (parte 4)](classes-process-domain-roles-4.md)
   - [domain: roles (parte 5)](classes-process-domain-roles-5.md)
-  - [domain: spec](classes-process-domain-spec.md)
   - [domain: state (parte 1)](classes-process-domain-state-1.md)
   - [domain: state (parte 10)](classes-process-domain-state-10.md)
+  - [domain: state (parte 11)](classes-process-domain-state-11.md)
   - [domain: state (parte 3)](classes-process-domain-state-3.md)
   - [domain: state (parte 4)](classes-process-domain-state-4.md)
   - [domain: state (parte 5)](classes-process-domain-state-5.md)
@@ -36,9 +36,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
-    class owner_decision__Comment["Comment"]
-    class owner_decision__Consumed["Consumed"]
-    class owner_decision__RouteVerdict["RouteVerdict"]
+    class lead_time__Unreadable["Unreadable"]
     class rules__BlockerReport["BlockerReport"]
     class rules__CarryRemit["CarryRemit"]
     class rules__CiGate["CiGate"]
@@ -51,4 +49,5 @@ classDiagram
     class rules__LandWait["LandWait"]
     class rules__LaunchCandidate["LaunchCandidate"]
     class rules__LockFacts["LockFacts"]
+    class rules__MergeDecision["MergeDecision"]
 ```

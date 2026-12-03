@@ -24,7 +24,6 @@ graph TD
     g_domain__landing["landing (grupo de domain)"]
     g_domain__machine["machine (grupo de domain)"]
     g_domain__roles["roles (grupo de domain)"]
-    g_domain__spec["spec (grupo de domain)"]
     g_domain__state["state (grupo de domain)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
     m_application__footprint_round["application.footprint_round"]
@@ -40,7 +39,6 @@ graph TD
     m_application__footprint_round --> g_domain__state
     m_application__interview --> g_application__support
     m_application__interview --> g_domain__roles
-    m_application__interview --> g_domain__spec
     m_application__interview --> g_domain__state
     m_application__interview --> g_pkg__agentic__shared
     m_application__interview --> m_application__interview_drawing
@@ -54,12 +52,10 @@ graph TD
     m_application__qa_performance --> g_domain__state
     m_application__qa_performance --> g_pkg__agentic__shared
     m_application__spec_draft --> g_application__support
-    m_application__spec_draft --> g_domain__spec
     m_application__spec_draft --> g_domain__state
     m_application__spec_draft --> g_pkg__agentic__shared
     m_application__validate_prd --> g_application__support
     m_application__validate_prd --> g_domain__roles
-    m_application__validate_prd --> g_domain__spec
     m_application__validate_prd --> g_domain__state
     m_application__validate_prd --> g_pkg__agentic__shared
     m_application__validate_prd --> m_application__spec_draft

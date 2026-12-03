@@ -9,7 +9,6 @@ Esta página muestra los paquetes de `agentic.core.process`: `domain`, `applicat
     - [domain: machine (parte 2)](packages-process-domain-machine-2.md)
     - [domain: playbook](packages-process-domain-playbook.md)
     - [domain: roles](packages-process-domain-roles.md)
-    - [domain: spec](packages-process-domain-spec.md)
     - [domain: state (parte 1)](packages-process-domain-state-1.md)
     - [domain: state (parte 2)](packages-process-domain-state-2.md)
   - [application](packages-process-application.md)

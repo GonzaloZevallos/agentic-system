@@ -1,4 +1,4 @@
-Esta página muestra las clases públicas de los módulos del grupo `spec` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo.
+Esta página muestra las clases públicas de los módulos del grupo `state` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 11 de 11, con las clases en orden alfabético por módulo y clase.
 
 - Padre: [Clases de domain](classes-process-domain.md)
 - Hermanas:
@@ -36,23 +36,22 @@ Esta página muestra las clases públicas de los módulos del grupo `spec` de `a
 
 ```mermaid
 classDiagram
-    class spec_approval__ApprovalReading["ApprovalReading"]
-    class spec_approval__Comment["Comment"]
-    class spec_delivery__DraftReading["DraftReading"]
-    class spec_delivery__Screen["Screen"]
-    class spec_delivery__SpecContract["SpecContract"]
-    class spec_delivery__SpecDraftRecord["SpecDraftRecord"]
-    class spec_delivery__SpecLine["SpecLine"]
-    class spec_delivery__SpecLineMalformed["SpecLineMalformed"]
-    class spec_delivery__SpecRefusal["SpecRefusal"]
-    class spec_delivery__SpecRefusalRecord["SpecRefusalRecord"]
-    class spec_delivery__SpecStatePatch["SpecStatePatch"]
-    class spec_route__SpecRefusalPatch["SpecRefusalPatch"]
-    spec_delivery__SpecStatePatch --> spec_delivery__SpecContract
-    spec_route__SpecRefusalPatch --> spec_delivery__SpecRefusalRecord
+    class task__TrackerActionDone["TrackerActionDone"]
+    class task__TrackerFailure["TrackerFailure"]
+    class task__TrackerFailureRecord["TrackerFailureRecord"]
+    class task__TrackerPosted["TrackerPosted"]
+    class task__WorktreeReleaseLapse["WorktreeReleaseLapse"]
+    class task_path__PathDecision["PathDecision"]
+    class task_path__PromoteRequest["PromoteRequest"]
+    class task_path__Promotion["Promotion"]
+    class task_path__RiskHit["RiskHit"]
+    class task_path__RiskNone["RiskNone"]
+    class task_path__RiskUnreadable["RiskUnreadable"]
+    class worktree_sweep__SweepMemory["SweepMemory"]
 ```
 
 ## Relaciones con otras páginas
 
-- [domain: state (parte 5)](classes-process-domain-state-5.md)
-  - `spec_route.SpecRefusalPatch` hereda de `task.EscalationPatch`
+- [domain: state (parte 10)](classes-process-domain-state-10.md)
+  - `task.Subtask` se asocia con `task_path.PromoteRequest`
+  - `task.TaskState` se asocia con `task_path.Promotion`

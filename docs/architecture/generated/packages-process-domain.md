@@ -21,7 +21,6 @@ Esta página muestra los grupos de módulos de `domain` y una flecha por cada gr
   - [domain: machine (parte 2)](packages-process-domain-machine-2.md)
   - [domain: playbook](packages-process-domain-playbook.md)
   - [domain: roles](packages-process-domain-roles.md)
-  - [domain: spec](packages-process-domain-spec.md)
   - [domain: state (parte 1)](packages-process-domain-state-1.md)
   - [domain: state (parte 2)](packages-process-domain-state-2.md)
 
@@ -32,7 +31,6 @@ graph TD
     g_domain__machine["machine (grupo)"]
     g_domain__playbook["playbook (grupo)"]
     g_domain__roles["roles (grupo)"]
-    g_domain__spec["spec (grupo)"]
     g_domain__state["state (grupo)"]
     g_domain__checks --> g_domain__machine
     g_domain__checks --> g_domain__state
@@ -52,12 +50,8 @@ graph TD
     g_domain__roles --> g_domain__landing
     g_domain__roles --> g_domain__machine
     g_domain__roles --> g_domain__state
-    g_domain__spec --> g_domain__machine
-    g_domain__spec --> g_domain__roles
-    g_domain__spec --> g_domain__state
     g_domain__state --> g_domain__checks
     g_domain__state --> g_domain__landing
     g_domain__state --> g_domain__machine
     g_domain__state --> g_domain__roles
-    g_domain__state --> g_domain__spec
 ```

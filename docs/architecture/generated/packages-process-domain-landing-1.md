@@ -8,7 +8,6 @@ Esta página muestra los módulos del grupo `landing` de `domain` y los imports 
   - [domain: machine (parte 2)](packages-process-domain-machine-2.md)
   - [domain: playbook](packages-process-domain-playbook.md)
   - [domain: roles](packages-process-domain-roles.md)
-  - [domain: spec](packages-process-domain-spec.md)
   - [domain: state (parte 1)](packages-process-domain-state-1.md)
   - [domain: state (parte 2)](packages-process-domain-state-2.md)
 
@@ -16,6 +15,7 @@ Esta página muestra los módulos del grupo `landing` de `domain` y los imports 
 graph TD
     g_domain__checks["checks (grupo)"]
     g_domain__landing__2["landing parte 2 (grupo)"]
+    g_domain__machine["machine (grupo)"]
     g_domain__roles["roles (grupo)"]
     g_domain__state["state (grupo)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
@@ -28,6 +28,7 @@ graph TD
     m_domain__hold["domain.hold"]
     m_domain__landing["domain.landing"]
     m_domain__landing_order["domain.landing_order"]
+    m_domain__merge_hold["domain.merge_hold"]
     m_domain__adr_dated --> m_domain__adr_numbers
     m_domain__board --> g_domain__landing__2
     m_domain__board --> g_domain__roles
@@ -46,4 +47,5 @@ graph TD
     m_domain__landing --> m_domain__landing_order
     m_domain__landing_order --> g_domain__state
     m_domain__landing_order --> m_domain__conflict_lane
+    m_domain__merge_hold --> g_domain__machine
 ```

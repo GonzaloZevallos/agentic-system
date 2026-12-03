@@ -22,9 +22,9 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
   - [domain: roles (parte 3)](classes-process-domain-roles-3.md)
   - [domain: roles (parte 4)](classes-process-domain-roles-4.md)
   - [domain: roles (parte 5)](classes-process-domain-roles-5.md)
-  - [domain: spec](classes-process-domain-spec.md)
   - [domain: state (parte 1)](classes-process-domain-state-1.md)
   - [domain: state (parte 10)](classes-process-domain-state-10.md)
+  - [domain: state (parte 11)](classes-process-domain-state-11.md)
   - [domain: state (parte 2)](classes-process-domain-state-2.md)
   - [domain: state (parte 3)](classes-process-domain-state-3.md)
   - [domain: state (parte 4)](classes-process-domain-state-4.md)
@@ -36,8 +36,6 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
 
 ```mermaid
 classDiagram
-    class landing__Slice["Slice"]
-    class landing__SliceInputs["SliceInputs"]
     class landing__SliceUnit["SliceUnit"]
     class landing_order__Member["Member"]
     class landing_order__Order["Order"]
@@ -48,6 +46,9 @@ classDiagram
     class merge_trust__LedgerEntry["LedgerEntry"]
     class merge_trust__MasterHealth["MasterHealth"]
     class merge_trust__TrustRecord["TrustRecord"]
+    class owner_decision__Comment["Comment"]
+    class owner_decision__Consumed["Consumed"]
+    class owner_decision__RouteVerdict["RouteVerdict"]
     class plan_view__PartEdge["PartEdge"]
     class pull_memo__Entry["Entry"]
     landing_order__Yield --> landing_order__Member

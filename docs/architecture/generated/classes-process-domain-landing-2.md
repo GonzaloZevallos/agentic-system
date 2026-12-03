@@ -22,9 +22,9 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
   - [domain: roles (parte 3)](classes-process-domain-roles-3.md)
   - [domain: roles (parte 4)](classes-process-domain-roles-4.md)
   - [domain: roles (parte 5)](classes-process-domain-roles-5.md)
-  - [domain: spec](classes-process-domain-spec.md)
   - [domain: state (parte 1)](classes-process-domain-state-1.md)
   - [domain: state (parte 10)](classes-process-domain-state-10.md)
+  - [domain: state (parte 11)](classes-process-domain-state-11.md)
   - [domain: state (parte 2)](classes-process-domain-state-2.md)
   - [domain: state (parte 3)](classes-process-domain-state-3.md)
   - [domain: state (parte 4)](classes-process-domain-state-4.md)
@@ -36,7 +36,6 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
 
 ```mermaid
 classDiagram
-    class cost_history__History["History"]
     class cost_history__Pair["Pair"]
     class cost_history__Raise["Raise"]
     class landing__ApiBreakAnswer["ApiBreakAnswer"]
@@ -50,9 +49,11 @@ classDiagram
     class landing__ScopeFacts["ScopeFacts"]
     class landing__ScopeStep["ScopeStep"]
     class landing__ScopeVerdict["ScopeVerdict"]
+    class landing__Slice["Slice"]
+    class landing__SliceInputs["SliceInputs"]
 ```
 
 ## Relaciones con otras páginas
 
-- [domain: state (parte 8)](classes-process-domain-state-8.md)
+- [domain: state (parte 9)](classes-process-domain-state-9.md)
   - `landing.ApiBreakAnswer` se asocia con `task.ReleasePatch`
