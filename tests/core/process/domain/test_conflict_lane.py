@@ -83,7 +83,8 @@ def _spellers(paths: list[Path]) -> list[Path]:
 
 def _turn_value_spellings(tree: ast.AST) -> list[ast.Constant]:
     """The spellings of the key that are a `Turn` value, not the mark: an element of a
-    `Literal[...]` subscript, or the value a `return` picks with a conditional expression."""
+    `Literal[...]` subscript, the value a `return` picks with a conditional expression, or
+    the right side of `turn == ...` (the one comparison on the turn)."""
     key = _mark_key()
     found: list[ast.AST] = []
     for node in ast.walk(tree):
@@ -91,6 +92,12 @@ def _turn_value_spellings(tree: ast.AST) -> list[ast.Constant]:
             found += [n for n in ast.walk(node.slice) if isinstance(n, ast.Constant)]
         elif isinstance(node, ast.Return) and isinstance(node.value, ast.IfExp):
             found.append(node.value.body)
+        elif (
+            isinstance(node, ast.Compare)
+            and getattr(node.left, "id", None) == "turn"
+            and all(isinstance(op, ast.Eq) for op in node.ops)
+        ):
+            found += node.comparators
     return [n for n in found if isinstance(n, ast.Constant) and n.value == key]
 
 
@@ -112,10 +119,19 @@ def test_the_key_is_spelled_only_where_the_plan_names_it():
     exception is `landing_order.py`, which may spell it only as a `Turn` value, never as an entry
     key (`_mark_spellings_beside_turn`)."""
     order_py = DOMAIN / "landing_order.py"
-    allowed = {DOMAIN / "conflict_lane.py", DOMAIN / "task.py", DOMAIN / "landing.py", order_py}
+    land_py = PACKAGE / "core" / "process" / "application" / "landing.py"
+    allowed = {
+        DOMAIN / "conflict_lane.py",
+        DOMAIN / "task.py",
+        DOMAIN / "landing.py",
+        order_py,
+        land_py,
+    }
     offenders = _spellers([p for p in sorted(PACKAGE.rglob("*.py")) if p not in allowed])
     assert [p.relative_to(ROOT).as_posix() for p in offenders] == []
     assert _mark_spellings_beside_turn(order_py) == []
+    assert _mark_spellings_beside_turn(land_py) == []
+    assert _turn_value_spellings(ast.parse(land_py.read_text())), "the lane turn is still compared"
     assert _turn_value_spellings(ast.parse(order_py.read_text())), "the Turn value is still read"
 
 
@@ -139,6 +155,15 @@ def test_the_landing_order_scan_rejects_the_key_read_as_an_entry_key(tmp_path, r
         f"    {read.format(key=key)}\n"
     )
     assert _mark_spellings_beside_turn(module) == [5]
+
+
+def test_the_scan_accepts_the_comparison_on_the_turn_and_rejects_any_other_use(tmp_path):
+    key = _mark_key()
+    module = tmp_path / "landing.py"
+    module.write_text(
+        f'def land(turn, entry):\n    lane = turn == "{key}"\n    return entry.get("{key}")\n'
+    )
+    assert _mark_spellings_beside_turn(module) == [3]
 
 
 def test_the_landing_order_scan_accepts_the_turn_value_alone(tmp_path):

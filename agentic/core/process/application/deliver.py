@@ -374,7 +374,7 @@ def _closed_landing(
     path: Path,
     ports: Ports,
     *,
-    lane: bool,
+    lane: bool | None = None,
 ) -> list[landing.LandingEntry]:
     """The `landing` list with its open last entry of the kind `lane` closed (GH-267):
     `resolve_open` as ever, unless `landing.sync_verdict` says the delivered head lacks the
@@ -384,7 +384,11 @@ def _closed_landing(
     way round."""
     at = datetime.now(UTC).isoformat(timespec="seconds")
     cost = state.get("cost_usd", 0.0)
-    of_kind = rules.live_lane_landing(state) if lane else rules.live_landing(state)
+    if lane is None:
+        lane = rules.lane_last(state)
+    # The view is taken over `entries` (the list being closed), under the state's own cut.
+    seen = {**state, "landing": entries}
+    of_kind = rules.live_lane_landing(seen) if lane else rules.live_landing(seen)
     if not of_kind:
         return landing.resolve_open(entries, at, cost, lane=lane)
     last = of_kind[-1]

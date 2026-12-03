@@ -29,7 +29,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal, NamedTuple, NoReturn, cast
+from typing import Any, Literal, NamedTuple, NoReturn, cast, get_args
 
 import anyio
 import yaml
@@ -305,7 +305,7 @@ def _legacy_crashed_message(task_id: str, ports: Ports) -> str:
     )
 
 
-LAND_TURNS: tuple[Turn, ...] = ("head", "conflict_lane")
+LAND_TURNS: tuple[Turn, ...] = tuple(turn for turn in get_args(Turn) if turn != "waiting")
 """The turns `agentic land --turn` takes: every `Turn` but `waiting`, which no land step runs."""
 
 
