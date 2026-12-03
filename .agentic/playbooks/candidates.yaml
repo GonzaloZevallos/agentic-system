@@ -3154,3 +3154,23 @@ candidates:
   - finding
   - return
   added_at: '2026-12-03T16:58:42.641+00:00'
+- slug: developer
+  category: process-suite-red
+  lesson: When you add a port, protocol or module, run the declared product checks that police inventories and generated docs (conformance scope, docs generator) before you deliver, and fix them in the same change.
+  confidence: medium
+  seen_in:
+  - GH-1086
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-03T17:18:43.004+00:00'
+- slug: developer
+  category: standard-seams
+  lesson: Do not edit enforcement artefacts (test caps, budgets, generator limits) outside the declared seams without recording the edit, its reason and the passing tests under Decisions and assumptions.
+  confidence: medium
+  seen_in:
+  - GH-1086
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-03T17:18:43.004+00:00'
