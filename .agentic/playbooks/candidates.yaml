@@ -3134,3 +3134,13 @@ candidates:
   sources:
   - finding
   added_at: '2026-12-03T09:28:24.922+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: When you widen an acceptance check or allow-list in a test, add a negative case for each branch you widened that it must still reject, so a looser rule or a typo fails.
+  confidence: medium
+  seen_in:
+  - GH-1374
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-03T14:19:02.641+00:00'
