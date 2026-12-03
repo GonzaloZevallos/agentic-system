@@ -86,7 +86,7 @@ async def final_validation(
     comparable = _comparable(design_block, started)
     try:
         ux_output, patch = await _ux_lead_final(
-            state, cfg, ports, task.path, (design_block, due, comparable), started
+            state, cfg, ports, task.path, (design_block, due, comparable), started, text
         )
         patch = apply(patch, _design_items_patch(UX_LEAD_FINAL.slug, ux_output))
         state = apply(state, patch)
@@ -207,6 +207,7 @@ async def _ux_lead_final(
     cwd: Path,
     screens: Screens,
     started: Started,
+    text: str,
 ) -> tuple[Output | None, TaskState]:
     design_block = screens[0]
     role = _final_lead(UX_LEAD_FINAL, design_block)
@@ -218,7 +219,16 @@ async def _ux_lead_final(
     )
     prompt = with_context(state, role, ports, cwd, facts)
     check = None if design_block is None else _drawing_check(state, None)
-    output, patch = await run_role(state, role, cfg, ports, check=check, cwd=cwd, prompt=prompt)
+    output, patch = await run_role(
+        state,
+        role,
+        cfg,
+        ports,
+        check=check,
+        cwd=cwd,
+        prompt=prompt,
+        extra_input=direction_facts(text),
+    )
     refusal = _refusal(started)
     if design_block is None or design_block.sample_app is None or refusal is not None:
         note = refusal if refusal is not None else NO_SAMPLE_APP_NOTE

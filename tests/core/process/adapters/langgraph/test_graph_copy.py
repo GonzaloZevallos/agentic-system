@@ -54,8 +54,9 @@ pytestmark = pytest.mark.anyio
 # sha256[:16] of every prompt this scenario hands its roles (the product directory
 # replaced by TMP), measured at 2e8b7d9, before the Tech Writer: the rendering today.
 # The last (`pm_final`) was re-pinned when it gained the delivered-diff fact (close-time pass).
-# The five design roles (ux_designer, ux_lead, ui_designer, ui_lead, ui_lead_final) were re-pinned
-# when they gained the owner's design direction section: this scenario has a ready record.
+# The six design roles (ux_designer, ux_lead, ui_designer, ui_lead, ux_lead_final, ui_lead_final)
+# were re-pinned when they gained the owner's design direction section: this scenario has a
+# ready record.
 TODAYS_PROMPTS = [
     "0e6577edeacb6edb",
     "72d73d6fa29dc6d8",
@@ -72,7 +73,7 @@ TODAYS_PROMPTS = [
     "1100e9b51ee48d53",
     "05b4da22f14d7947",
     "e632cbbd62d83b5c",
-    "27c14992def4ca06",
+    "c16c392326a4c2db",
     "86428bff8319eb7b",
     "7cc6dc3e35498fca",
 ]

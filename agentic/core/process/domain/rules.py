@@ -12,7 +12,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
-from typing import Any, Literal, NamedTuple, Protocol, TypedDict, assert_never, get_args
+from typing import Any, Final, Literal, NamedTuple, Protocol, TypedDict, assert_never, get_args
 
 from agentic.shared.configuration import DEFAULT_PLAN_SHAPE, ReviewMode
 from agentic.shared.owner_decisions import OWNER_DECISIONS
@@ -4871,14 +4871,19 @@ def auto_resumable(state: TaskState) -> ResumeKey | None:
 # How many design direction escalations a task raises before the next one is the cap, which
 # offers the owner only to commit the file or to drop the label.
 DESIGN_DIRECTION_ESCALATIONS_MAX = 3
+# The causes the cap counts: a design question (`design_option`) never spends it.
+DIRECTION_CAUSES: Final[frozenset[DesignCause]] = frozenset(
+    {"design_direction", "design_direction_cap"}
+)
 
 
 def design_cause_for(state: TaskState) -> DesignCause:
     """The `design_cause` of the design direction escalation about to be raised: `design_direction`
-    until the whole `pause_log` holds `DESIGN_DIRECTION_ESCALATIONS_MAX` entries carrying one,
-    then `design_direction_cap`. Every such entry counts, whatever the reading behind it: they are
+    until the whole `pause_log` holds `DESIGN_DIRECTION_ESCALATIONS_MAX` entries carrying a
+    `DIRECTION_CAUSES` one, then `design_direction_cap`; a `design_option` entry does not count and
+    this never returns it. Every direction entry counts, whatever the reading behind it: they are
     consecutive, since a `ready` reading ends the gate."""
-    asked = sum(1 for e in state.get("pause_log", []) if "design_cause" in e)
+    asked = sum(1 for e in state.get("pause_log", []) if e.get("design_cause") in DIRECTION_CAUSES)
     return (
         "design_direction_cap" if asked >= DESIGN_DIRECTION_ESCALATIONS_MAX else "design_direction"
     )

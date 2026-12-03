@@ -425,9 +425,11 @@ GateState = Literal["absent", "incomplete", "ready", "unread"]
 """What the design direction gate read: the three states of the product's design direction file
 (`absent`, `incomplete`, `ready`) plus `unread`, which only the gate node produces when it could
 not read the file at all. Only `ready` lets a UI task go on."""
-DesignCause = Literal["design_direction", "design_direction_cap"]
-"""Why a `questions` pause asks the owner for the design direction. Never a `MechanicalCause`:
-the poller must not retake it, so it never goes into `escalation_cause`."""
+DesignCause = Literal["design_direction", "design_direction_cap", "design_option"]
+"""Why a `questions` pause asks the owner about design: for the design direction file
+(`design_direction`, `design_direction_cap`) or to pick one of the options UI Designer offered
+(`design_option`). Never a `MechanicalCause`: the poller must not retake it, so it never goes
+into `escalation_cause`."""
 
 
 class DesignDirectionRecord(TypedDict):
@@ -436,6 +438,51 @@ class DesignDirectionRecord(TypedDict):
 
     commit: str | None
     state: GateState
+    # How many runs the state held when the gate last read (GH-1357); absent reads 0.
+    runs: NotRequired[int]
+
+
+Letter = Literal["A", "B", "C"]
+
+
+class DesignOption(TypedDict):
+    """One option of a design question: its `letter`, what it is and the `references` behind it."""
+
+    letter: Letter
+    text: str
+    references: list[str]
+
+
+class DesignAnswerRecord(TypedDict):
+    """The owner's choice for a design question: a `letter` and the option's `text`, or `None`
+    for both when the owner's rule closed it. `runs` is how many runs the state held then."""
+
+    letter: Letter | None
+    text: str | None
+    closed_by: Literal["letter", "owner_rule"]
+    runs: int
+
+
+class DesignQuestionRecord(TypedDict):
+    """A question UI Designer put to the owner, `state["design_questions"]`: its `number`, never
+    reused; the `choice`; its `options`; the `recommended` letter; and the commit it was asked
+    at. `answer` is absent while it is open; `malformed` means the owner's reply was."""
+
+    number: int
+    choice: str
+    options: list[DesignOption]
+    recommended: Letter
+    asked_commit: str | None
+    answer: NotRequired[DesignAnswerRecord]
+    malformed: NotRequired[Literal[True]]
+
+
+class DesignQuestionTombstone(TypedDict):
+    """A stored question whose number reads but the rest does not: kept so the number is never
+    reused. Every consumer tells it from a record by the `unreadable` key."""
+
+    number: int
+    unreadable: Literal[True]
 
 
 @dataclass(frozen=True)
@@ -2624,6 +2671,9 @@ class TaskState(TaskInput, total=False):
     # written only by the gate node, the cause by `rules.escalation` and cleared by `resumed`.
     design_direction: Annotated[DesignDirectionRecord, last]
     design_cause: Annotated[DesignCause | None, last]
+    # The design questions UI Designer asked the owner (GH-1357), written only by
+    # `design_answer` and read by nothing else yet.
+    design_questions: Annotated[list[DesignQuestionRecord | DesignQuestionTombstone], last]
     # Why a spec was refused and what it names (GH-594): written only by
     # `spec_route.refusal_escalation`, cleared by `rules.resumed`; never by `record_closure`.
     spec_refusal: Annotated[SpecRefusalRecord | None, last]

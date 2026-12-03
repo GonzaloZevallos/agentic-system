@@ -7,7 +7,7 @@ from typing import Any, cast, get_args
 
 import pytest
 
-from agentic.core.process.domain import document, rules
+from agentic.core.process.domain import design_answer, document, rules
 from agentic.core.process.domain.escalation_prompts import (
     ESCALATION_PROMPTS,
     AskedCause,
@@ -256,3 +256,143 @@ def test_a_hand_edited_record_that_is_not_whole_reads_as_absent(good: str, bad: 
     loaded = document.parse(text.replace(good, bad))
     assert ("design_cause" in loaded) == ("design_cause" not in bad)
     assert ("design_direction" in loaded) == ("design_cause" in bad)
+
+
+# -- design questions never spend the direction cap -------------------------------------------
+
+
+def _log(*causes: str) -> list[PauseEntry]:
+    return [
+        cast(PauseEntry, {**rules.escalation_entry("questions", AT), "design_cause": c})
+        for c in causes
+    ]
+
+
+@pytest.mark.parametrize(
+    ("causes", "expected"),
+    [
+        (["design_option"] * 3, "design_direction"),
+        (["design_option"] * 5 + ["design_direction"] * 2, "design_direction"),
+        (["design_option"] * 5 + ["design_direction"] * 3, "design_direction_cap"),
+        (["design_direction", "design_direction_cap", "design_option"], "design_direction"),
+        (["design_direction"] * 2 + ["design_direction_cap"], "design_direction_cap"),
+    ],
+)
+def test_design_cause_for_counts_only_the_direction_causes(causes: list[str], expected: str):
+    assert rules.design_cause_for(_state(pause_log=_log(*causes))) == expected
+
+
+def test_the_design_option_row_names_the_grammar_and_never_decision():
+    question, recommended, options = prompt_for("questions", "design_option")
+    assert "Design <n>: <A|B|C>" in recommended
+    assert all("Decision:" not in part for part in (question, recommended, *options))
+    assert len(options) == 2 and recommended in options
+    assert any("not planned" in option for option in options)
+
+
+# -- design_questions and design_direction.runs in the document -------------------------------
+
+
+def _question(number: int, **more: Any) -> dict[str, Any]:
+    options = [
+        {"letter": "A", "text": "Dense", "references": ["r1"]},
+        {"letter": "B", "text": "Cards", "references": []},
+    ]
+    base = {
+        "number": number,
+        "choice": "layout",
+        "options": options,
+        "recommended": "A",
+        "asked_commit": None,
+    }
+    return {**base, **more}
+
+
+def test_questions_and_runs_round_trip():
+    answered = _question(
+        1,
+        answer={"letter": "B", "text": "Cards", "closed_by": "letter", "runs": 2},
+    )
+    questions = [answered, _question(2, malformed=True, asked_commit="c" * 40)]
+    direction = {"commit": None, "state": "ready", "runs": 2}
+    text = document.render(_bare(design_direction=direction, design_questions=questions))
+    loaded = document.parse(text)
+    assert loaded["design_questions"] == questions
+    assert loaded["design_direction"] == direction
+    assert document.render(loaded | {"sections": {}}) == text
+
+
+def test_a_document_without_them_is_byte_identical():
+    text = document.render(_bare(design_direction={"commit": None, "state": "ready"}))
+    assert "  runs:" not in text and "design_questions" not in text
+    assert (
+        document.render(
+            _bare(design_direction={"commit": None, "state": "ready"}, design_questions=[])
+        )
+        == text
+    )
+    assert document.parse(text)["design_direction"] == {"commit": None, "state": "ready"}
+
+
+@pytest.mark.parametrize("bad", ["-1", "true", "'2'", "1.5"])
+def test_a_bad_runs_drops_only_the_runs(bad: str):
+    text = document.render(_bare(design_direction={"commit": None, "state": "ready", "runs": 2}))
+    loaded = document.parse(text.replace("runs: 2", f"runs: {bad}"))
+    assert loaded["design_direction"] == {"commit": None, "state": "ready"}
+
+
+def _loaded(raw: Any) -> list[Any]:
+    text = document.render(_bare(design_questions=[_question(1)]))
+    import yaml
+
+    front = yaml.safe_load(text.split("---\n")[1])
+    front["design_questions"] = raw
+    body = text.split("---\n", 2)[2]
+    return document.parse("---\n" + yaml.safe_dump(front, sort_keys=False) + "---\n" + body).get(
+        "design_questions", []
+    )
+
+
+@pytest.mark.parametrize("raw", ["x", 3, {"a": 1}, [None, 4, "x", {"choice": "c"}, {"number": 0}]])
+def test_broken_questions_never_crash_the_load(raw: Any):
+    assert _loaded(raw) == []
+
+
+def test_an_entry_with_a_readable_number_and_a_broken_rest_is_a_tombstone():
+    broken = _question(2, options=[{"letter": "Z", "text": "x", "references": []}])
+    got = _loaded([_question(1), broken, _question(3)])
+    assert got == [_question(1), {"number": 2, "unreadable": True}, _question(3)]
+    patch = design_answer.ask_patch(
+        cast(TaskState, {"design_questions": got}), "other", got[0]["options"], "A", None
+    )
+    assert patch is not None and patch["design_questions"][-1]["number"] == 4
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        {"choice": ""},
+        {"options": []},
+        {"options": [{"letter": "A", "text": "x", "references": "r"}]},
+        {
+            "options": [
+                {"letter": "B", "text": "x", "references": []},
+                {"letter": "A", "text": "y", "references": []},
+            ]
+        },
+        {"recommended": "C"},
+        {"asked_commit": 3},
+    ],
+)
+def test_each_broken_field_makes_a_tombstone(mutation: dict[str, Any]):
+    assert _loaded([_question(1, **mutation)]) == [{"number": 1, "unreadable": True}]
+
+
+def test_duplicate_numbers_drop_the_second_and_a_broken_answer_drops_only_the_answer():
+    bad = {"letter": "C", "text": "x", "closed_by": "letter", "runs": 1}
+    got = _loaded([_question(1), _question(1, choice="again"), _question(2, answer=bad)])
+    assert got == [_question(1), _question(2)]
+    for answer in ({"letter": None, "text": None, "closed_by": "owner_rule", "runs": 1},):
+        assert _loaded([_question(1, answer=answer)])[0]["answer"] == answer
+    assert "answer" not in _loaded([_question(1, answer={**bad, "closed_by": "x"})])[0]
+    assert "malformed" not in _loaded([_question(1, malformed=False)])[0]

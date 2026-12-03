@@ -19,6 +19,7 @@ RESUME_ESTIMATE: Final = "agentic resume --issue {issue} --estimate {usd}"
 RESUME_BUDGET: Final = "agentic resume --issue {issue} --task-budget {usd}"
 CLOSE_UNPLANNED: Final = "gh issue close {issue} --reason 'not planned'"
 DECIDE: Final = RESUME + " (after commenting `Decision: <your decision>` on the issue)"
+ANSWER_DESIGN: Final = RESUME + " (after commenting `Design <n>: <A|B|C>` on the issue)"
 
 Prompt = tuple[str, str, tuple[str, ...]]
 
@@ -28,13 +29,14 @@ AskedCause = Literal[
     "drawing_cap",
     "design_direction",
     "design_direction_cap",
+    "design_option",
 ]
 """The cause of a `questions` escalation the owner answers on the issue (GH-610): not a
 `MechanicalCause`, because the poller never retakes it by itself -- it waits for the answer.
 `drawing_departure` and `drawing_cap` (GH-766) are answered by number: `drawing_answer.prompt_cause`
 selects their rows and `drawing_answer.prompt_lines` builds the per-number `--drawing` commands.
-The two `DesignCause` values ask for the product's design direction file: the owner commits it
-and resumes."""
+Two `DesignCause` values ask for the product's design direction file: the owner commits it
+and resumes. `design_option` asks the owner to pick a letter per open design question."""
 FormatCause = Literal["format_refusal", "format_hold"]
 """The cause of a `failure` escalation that a format failure raised (GH-1019): `format_refusal`
 while the poller retakes it or when it escalates, `format_hold` once the task is held. Picked by
@@ -141,6 +143,11 @@ ESCALATION_PROMPTS[("questions", "design_direction_cap")] = (
     "`docs/product/design-direction.md` and resume, or remove the `agentic` label.",
     RESUME,
     (RESUME, _REMOVE_LABEL),
+)
+ESCALATION_PROMPTS[("questions", "design_option")] = (
+    "UI Designer offered design options. Pick one letter for each open design question.",
+    ANSWER_DESIGN,
+    (ANSWER_DESIGN, CLOSE_UNPLANNED),
 )
 ESCALATION_PROMPTS[("questions", "owner_decision")] = (
     "The decision was not applied: this task cannot be routed back automatically. Comment a new "
