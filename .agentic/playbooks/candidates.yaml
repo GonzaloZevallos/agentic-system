@@ -3088,3 +3088,22 @@ candidates:
   - finding
   - return
   added_at: '2026-12-03T06:34:09.823+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: Before you deliver, list each invariant and step the brief states, then grep or read the code to confirm none is violated, such as a check or read the brief says to do once but the code still repeats.
+  confidence: medium
+  seen_in:
+  - GH-1333
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-03T07:43:13.552+00:00'
+- slug: developer
+  category: spec-behaviour
+  lesson: When you add a batched read or call, issue it only for the cases whose result is consumed. Check the consumer's condition so no round pays for results it never uses.
+  confidence: medium
+  seen_in:
+  - GH-1333
+  sources:
+  - finding
+  added_at: '2026-12-03T07:43:13.552+00:00'
