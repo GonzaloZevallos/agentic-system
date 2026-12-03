@@ -16,7 +16,7 @@ from typing import Any
 from agentic.core.process.application.ports import IssueComment, OwnerRuleEntry
 from agentic.core.process.domain.task import OwnerRuleElsewhere
 
-from ...domain import knowledge, knowledge_index, owner_rules
+from ...domain import design_direction, knowledge, knowledge_index, owner_rules
 
 
 class FilesystemKnowledge:
@@ -97,15 +97,12 @@ class FilesystemKnowledge:
             root, standards="engineering" in families, product="product" in families
         ).files
 
-    def design(self, root: Path | None = None) -> str:
+    def design(self, root: Path | None = None, direction: str | None = None) -> str:
         """The product's `DESIGN_STANDARDS.md`, whole, or "" when it has none: the system
-        ships no default (ADR-0055)."""
+        ships no default (ADR-0055). A `direction` the caller read from committed bytes is
+        composed after it; it is never read from disk here."""
         text = _read((root or self.product_dir) / knowledge.DESIGN_STANDARDS)
-        if text is None:
-            return ""
-        return (
-            knowledge.DESIGN_HEADING + "\n\n" + knowledge.fenced(knowledge.DESIGN_STANDARDS, text)
-        )
+        return knowledge.design_block(text, direction)
 
     def writing(self, root: Path | None = None) -> str:
         """The product's `WRITING_STANDARDS.md`, whole, or "" when it has none: the system
@@ -119,7 +116,12 @@ class FilesystemKnowledge:
 
     def criteria_files(self) -> tuple[str, ...]:
         """The criteria documents the line cap measures (ADR-0055)."""
-        return (knowledge.STANDARDS, knowledge.DESIGN_STANDARDS, knowledge.WRITING_STANDARDS)
+        return (
+            knowledge.STANDARDS,
+            knowledge.DESIGN_STANDARDS,
+            knowledge.WRITING_STANDARDS,
+            design_direction.DESIGN_DIRECTION,
+        )
 
     def over_cap(self, texts: dict[str, str]) -> list[str]:
         """The criteria documents past the line cap, one message each (ADR-0055)."""
@@ -215,6 +217,11 @@ class FilesystemKnowledge:
                 raise ValueError(
                     f"definition {slug!r} resolves to an owner-decisions file; only the owner "
                     "writes there, and a definition never replaces it"
+                )
+            if design_direction.is_direction_path(f"{knowledge.PRODUCT_SUBDIR}/{slug}.md"):
+                raise ValueError(
+                    f"definition {slug!r} resolves to the design direction or its moodboard; "
+                    "only the owner writes there, and a definition never replaces it"
                 )
             knowledge.check_slug(slug)
         return {

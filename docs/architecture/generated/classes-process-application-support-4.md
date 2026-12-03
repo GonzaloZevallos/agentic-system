@@ -22,7 +22,6 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
-    class ports__Grant["Grant"]
     class ports__Heartbeats["Heartbeats"]
     class ports__HeldListMayBeCut["HeldListMayBeCut"]
     class ports__Inbox["Inbox"]
@@ -36,13 +35,16 @@ classDiagram
     class ports__LaunchAttempt["LaunchAttempt"]
     class ports__Launcher["Launcher"]
     class ports__ListMayBeCut["ListMayBeCut"]
+    class ports__ListedPullRequest["ListedPullRequest"]
+    class ports__LoadReader["LoadReader"]
 ```
 
 ## Relaciones con otras páginas
 
+- [application: checks](classes-process-application-checks.md)
+  - `presubmit.Readiness` se asocia con `ports.LoadReader`
 - [application: support (parte 6)](classes-process-application-support-6.md)
   - `ports.Ports` se asocia con `ports.Inbox`
 - [application: support (parte 8)](classes-process-application-support-8.md)
-  - `ports.SystemRepo` se asocia con `ports.Inbox`
-- [application: support (parte 9)](classes-process-application-support-9.md)
   - `ports.HeldListMayBeCut` hereda de `ports.TrackerCallFailed`
+  - `ports.SystemRepo` se asocia con `ports.Inbox`

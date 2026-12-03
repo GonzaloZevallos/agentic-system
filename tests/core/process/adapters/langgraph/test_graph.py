@@ -213,8 +213,8 @@ class _Rooted:
     def index_files(self, root, families):
         return self.inner.index_files(self.root, families)
 
-    def design(self, root=None):
-        return self.inner.design(self.root)
+    def design(self, root=None, direction=None):
+        return self.inner.design(self.root, direction=direction)
 
     def writing(self, root=None):
         return self.inner.writing(self.root)

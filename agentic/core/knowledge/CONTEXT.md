@@ -61,6 +61,14 @@ ADR-0055 y ADR-0061.
 _Avoid_: guía de estilo, design system (el sistema de diseño es el código; esto son los criterios)
 _Campo_: design standards
 
+**Dirección de diseño**:
+Lo que el dueño escribió sobre cómo debe verse el producto: `docs/product/design-direction.md`
+y las imágenes de su moodboard. `DesignDirectionReader` la lee de bytes commiteados de un commit
+completo, nunca del árbol de trabajo; cuenta como documento de criterio, así que entra en el
+tope de 300 líneas; y el bloque de diseño la compone solo si se la pasan.
+_Avoid_: guía de estilo, brief de diseño
+_Campo_: sin término de arte
+
 **Estándares de escritura**:
 Los criterios con que el producto escribe sus textos de cara a una persona: voz, tono, registro, vocabulario (las palabras del glosario que van en pantalla), límites de largo y patrones por clase de texto, y el catálogo de mensajes si lo tiene. Viven en `WRITING_STANDARDS.md`, en la raíz del producto. Los leen enteros solo Tech Writer y su revisión; el sistema no trae un default y el archivo queda fuera del índice de conocimiento. Sin él, Tech Writer lo dice y propone uno inicial como seguimiento en vez de inventar reglas. Ver ADR-0058.
 _Avoid_: guía de estilo, voz de marca (es un documento de criterios, no una identidad)

@@ -22,12 +22,6 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
-    class ports__Tracker["Tracker"]
-    class ports__TrackerCallFailed["TrackerCallFailed"]
-    class ports__TrackerRateLimited["TrackerRateLimited"]
-    class ports__TrackerRefused["TrackerRefused"]
-    class ports__TrackerTimedOut["TrackerTimedOut"]
-    class ports__TrackerTransient["TrackerTransient"]
     class ports__TrackerTurnRefused["TrackerTurnRefused"]
     class ports__TrackerUnreachable["TrackerUnreachable"]
     class ports__UnstageablePath["UnstageablePath"]
@@ -36,23 +30,34 @@ classDiagram
     class ports__Workspace["Workspace"]
     class preflight__RunsOnItsOwnCheckout["RunsOnItsOwnCheckout"]
     class preflight__ScratchInARepository["ScratchInARepository"]
-    ports__TrackerRateLimited --|> ports__TrackerCallFailed
-    ports__TrackerTimedOut --|> ports__TrackerCallFailed
-    ports__TrackerTransient --|> ports__TrackerCallFailed
-    ports__TrackerTurnRefused --|> ports__TrackerTransient
-    ports__TrackerUnreachable --|> ports__TrackerCallFailed
+    class run_role__Escalating["Escalating"]
+    class run_role__EstimateCapReached["EstimateCapReached"]
+    class run_role__EstimateStop["EstimateStop"]
+    class run_role__GuardChain["GuardChain"]
+    class run_role__Output["Output"]
+    class run_role__PromptFailure["PromptFailure"]
+    class run_role__RoleFailure["RoleFailure"]
+    run_role__EstimateCapReached --|> run_role__Escalating
+    run_role__PromptFailure --|> run_role__Escalating
+    run_role__RoleFailure --|> run_role__Escalating
 ```
 
 ## Relaciones con otras páginas
 
 - [application: landing](classes-process-application-landing.md)
   - `landing_plan.LandingContext` se asocia con `ports.Upstream`
+- [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
+  - `plan_carve_out.Judged` se asocia con `run_role.Output`
+- [application: support (parte 10)](classes-process-application-support-10.md)
+  - `run_role.TaskCapReached` hereda de `run_role.Escalating`
+- [application: support (parte 2)](classes-process-application-support-2.md)
+  - `run_role.Output` se asocia con `ports.CheckRuns`
 - [application: support (parte 3)](classes-process-application-support-3.md)
   - `ports.UnstageablePath` hereda de `ports.GitError`
-- [application: support (parte 4)](classes-process-application-support-4.md)
-  - `ports.HeldListMayBeCut` hereda de `ports.TrackerCallFailed`
 - [application: support (parte 6)](classes-process-application-support-6.md)
-  - `ports.Ports` se asocia con `ports.Tracker`
   - `ports.Ports` se asocia con `ports.Workspace`
+- [application: support (parte 7)](classes-process-application-support-7.md)
+  - `run_role.GuardChain` agrega a `ports.SchemaGuard`
 - [application: support (parte 8)](classes-process-application-support-8.md)
-  - `ports.SystemRepo` se asocia con `ports.Tracker`
+  - `ports.TrackerTurnRefused` hereda de `ports.TrackerTransient`
+  - `ports.TrackerUnreachable` hereda de `ports.TrackerCallFailed`

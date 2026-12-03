@@ -18,6 +18,7 @@ graph TD
     m_domain__stack_checks["domain.stack_checks"]
     m_domain__knowledge --> g_pkg__agentic__core__process
     m_domain__knowledge --> g_pkg__agentic__shared
+    m_domain__knowledge --> m_domain__design_direction
     m_domain__knowledge --> m_domain__owner_rules
     m_domain__knowledge_index --> g_pkg__agentic__core__process
     m_domain__knowledge_index --> m_domain__design_direction

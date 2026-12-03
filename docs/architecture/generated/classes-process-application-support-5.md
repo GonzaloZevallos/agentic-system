@@ -22,8 +22,6 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
-    class ports__ListedPullRequest["ListedPullRequest"]
-    class ports__LoadReader["LoadReader"]
     class ports__LockHeld["LockHeld"]
     class ports__LockRecord["LockRecord"]
     class ports__Mail["Mail"]
@@ -36,10 +34,8 @@ classDiagram
     class ports__Notifier["Notifier"]
     class ports__NotifyFailed["NotifyFailed"]
     class ports__NotifySettings["NotifySettings"]
+    class ports__NullGhCallLog["NullGhCallLog"]
+    class ports__OpenPullRequestRow["OpenPullRequestRow"]
+    class ports__OpenPullRequests["OpenPullRequests"]
     ports__LockHeld o-- ports__LockRecord
 ```
-
-## Relaciones con otras páginas
-
-- [application: checks](classes-process-application-checks.md)
-  - `presubmit.Readiness` se asocia con `ports.LoadReader`

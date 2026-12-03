@@ -37,6 +37,8 @@ from agentic.core.process.application.ports import (
     CiLogs,
     CommandResult,
     Commands,
+    DesignDirectionReader,
+    DesignDirectionUnreadable,
     ExperimentFile,
     FastForwardView,
     FlagVocabulary,
@@ -365,8 +367,10 @@ class MemoryKnowledge:
         self.index_families = tuple(families)
         return dict(self.index)
 
-    def design(self, root: Path | None = None) -> str:
-        return self.design_text
+    def design(self, root: Path | None = None, direction: str | None = None) -> str:
+        if direction is None:
+            return self.design_text
+        return knowledge.design_block(self.design_text or None, direction)
 
     def writing(self, root: Path | None = None) -> str:
         return self.writing_text
@@ -2847,6 +2851,22 @@ class FakeSpecReader:
             raise SpecUnreadable("missing") from None
 
 
+class FakeDesignDirectionReader:
+    """No test reads a real repo through the port. `read` answers what is mapped to the commit
+    and otherwise raises `DesignDirectionUnreadable("commit")`; it does no confinement."""
+
+    def __init__(self, found: Mapping[str, tuple[str | None, tuple[str, ...]]]) -> None:
+        self.found = dict(found)
+        self.calls: list[str] = []
+
+    def read(self, commit: str) -> tuple[str | None, tuple[str, ...]]:
+        self.calls.append(commit)
+        try:
+            return self.found[commit]
+        except KeyError:
+            raise DesignDirectionUnreadable("commit") from None
+
+
 class FakeSpecValidator:
     """GH-594: no test decides on a real spec through the port. `validate` answers `result` for
     every text and records each call as the tuple of its arguments, in `calls`."""
@@ -3259,6 +3279,7 @@ def memory_ports(
     load_reader: LoadReader | None = None,
     experiment: ExperimentFile | None = None,
     spec_reader: SpecReader | None = None,
+    design_direction_reader: DesignDirectionReader | None = None,
     spec_validator: SpecValidator | None = None,
     now: Callable[[], str] | None = None,
     format_filing: FormatFiler | None = None,
@@ -3302,6 +3323,7 @@ def memory_ports(
         load_reader=load_reader,
         experiment=experiment,
         spec_reader=spec_reader,
+        design_direction_reader=design_direction_reader,
         spec_validator=spec_validator,
         format_filing=format_filing,
         format_fixes=format_fixes,
