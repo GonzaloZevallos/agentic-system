@@ -131,13 +131,18 @@ options:
 ## `agentic land`
 
 ```text
-usage: agentic land [-h] --issue N [--product-dir PRODUCT_DIR] [--run-kind {land_checks,land_model}]
+usage: agentic land [-h] --issue N [--product-dir PRODUCT_DIR] [--turn {head,conflict_lane}]
+                    [--run-kind {land_checks,land_model}]
 
 options:
   -h, --help            show this help message and exit
   --issue N
   --product-dir PRODUCT_DIR
                         root of the product repo (AGENTIC_PRODUCT_DIR)
+  --turn {head,conflict_lane}
+                        whose turn the step is taken for: head (the default) or conflict_lane, the
+                        conflict-lane sync of a landing-order member that is not the head (GH-1303);
+                        the poller passes it only from GH-1335
   --run-kind {land_checks,land_model}
                         the kind this child registers under, set by the poller at spawn: land_checks
                         for a step that runs no model, land_model (the default) for any other

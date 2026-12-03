@@ -153,6 +153,7 @@ from .core.process.domain import landing as landing_rules
 from .core.process.domain import stack_review as stack_review_texts
 from .core.process.domain.gh_calls import GhConsumer
 from .core.process.domain.github_budget import Unmeasured
+from .core.process.domain.landing_order import Turn
 from .core.process.domain.playbook import Delta, Playbook
 from .core.process.domain.pull_memo import PullMemo
 from .core.process.domain.rate_limit import round_skip, skip_until
@@ -304,6 +305,10 @@ def _legacy_crashed_message(task_id: str, ports: Ports) -> str:
     )
 
 
+LAND_TURNS: tuple[Turn, ...] = ("head", "conflict_lane")
+"""The turns `agentic land --turn` takes: every `Turn` but `waiting`, which no land step runs."""
+
+
 @dataclass(frozen=True)
 class CommandTree:
     """The argparse tree of `agentic`, built without running anything: the root parser and
@@ -432,6 +437,14 @@ def build_parser() -> CommandTree:
     )
     land.add_argument("--issue", type=int, metavar="N", required=True)
     land.add_argument("--product-dir", help="root of the product repo (AGENTIC_PRODUCT_DIR)")
+    land.add_argument(
+        "--turn",
+        choices=LAND_TURNS,
+        default="head",
+        help="whose turn the step is taken for: head (the default) or conflict_lane, the "
+        "conflict-lane sync of a landing-order member that is not the head (GH-1303); the "
+        "poller passes it only from GH-1335",
+    )
     land.add_argument(
         "--run-kind",
         choices=("land_checks", "land_model"),
@@ -963,7 +976,9 @@ def main() -> None:
             )
         elif args.command == "land":
             task_id = ports.inbox.task_id(args.issue)
-            work = partial(_land, task_id, cfg, bind_task(ports, task_id), args.run_kind)
+            work = partial(
+                _land, task_id, cfg, bind_task(ports, task_id), args.run_kind, turn=args.turn
+            )
         elif args.command == "restore":
             if not _ARCHIVE_PREFIX.fullmatch(args.archive):
                 raise ValueError(f"--from {args.archive!r} is not an archive/run<N>-<sha> prefix")
@@ -3094,6 +3109,8 @@ async def _land(
     ports: Ports,
     run_kind: rules.RunKind = "land_model",
     gh_calls: GhCallLog | None = None,
+    *,
+    turn: Turn = "head",
 ) -> None:
     """`agentic land --issue N` (GH-239, ADR-0048): the step `landing_step` names for the
     refusal of the task's pull request, recorded under the task's run lock and then
@@ -3104,13 +3121,13 @@ async def _land(
     and exported (`_report_gh_budget`); `gh_calls` is the log, the process one when left out."""
     log = gh_calls if gh_calls is not None else composition.process_call_log()
     try:
-        await _land_step(task_id, cfg, ports, run_kind)
+        await _land_step(task_id, cfg, ports, run_kind, turn)
     finally:
         _report_gh_budget("land", log)
 
 
 async def _land_step(
-    task_id: str, cfg: Configuration, ports: Ports, run_kind: rules.RunKind
+    task_id: str, cfg: Configuration, ports: Ports, run_kind: rules.RunKind, turn: Turn
 ) -> None:
     lock = _lock_for(cfg)
     registry = _registry_for(cfg)
@@ -3149,7 +3166,7 @@ async def _land_step(
                 role_span=lambda role: telemetry.role_span(role.name, role.slug, product, arm=arm),
                 run_kind=run_kind,
                 await_resume=await_resume,
-                turn="head",
+                turn=turn,
             )
         except LockHeld as exc:
             raise CannotStart(f"{exc}: {LOCK_SCOPE}") from exc

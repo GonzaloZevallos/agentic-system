@@ -747,3 +747,87 @@ def test_the_notify_literal_guard_rejects_any_other_file(tmp_path):
         "composition.py",
         "core/process/adapters/smtp/notifier.py",
     ]
+
+
+# GH-1347, ADR-0118: the conflict-lane mark is written and read only through `conflict_lane.py`.
+LANE_MARK_HOME = Path("core") / "process" / "domain" / "conflict_lane.py"
+LANE_MARK_KEY = "conflict_lane"
+LANE_MARK_ACCESSORS = frozenset({"get", "pop", "setdefault"})
+
+
+def _is_lane_mark(node: ast.AST | None) -> bool:
+    return isinstance(node, ast.Constant) and node.value == LANE_MARK_KEY
+
+
+def conflict_lane_key_uses(source: str) -> list[int]:
+    """The lines of `source` that use the str constant "conflict_lane" as an entry key: a key of
+    a dict literal, the slice of a subscript, or the first positional argument of `.get`, `.pop`
+    or `.setdefault`. It does not catch `in` membership, a keyword argument or a computed key, and
+    `tests/` is outside the scan on purpose, because fixtures build raw documents. A comparison
+    operand, `Literal[...]`, `choices=` and a `return` value are the `Turn` value, never flagged."""
+    found: set[int] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Dict):
+            found.update(key.lineno for key in node.keys if key is not None and _is_lane_mark(key))
+        elif isinstance(node, ast.Subscript) and _is_lane_mark(node.slice):
+            found.add(node.slice.lineno)
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in LANE_MARK_ACCESSORS
+            and node.args
+            and _is_lane_mark(node.args[0])
+        ):
+            found.add(node.args[0].lineno)
+    return sorted(found)
+
+
+def _lane_mark_leaks(package: Path) -> list[str]:
+    return [
+        f"{path.relative_to(package).as_posix()}:{line}"
+        for path in sorted(package.rglob("*.py"))
+        if path != package / LANE_MARK_HOME
+        for line in conflict_lane_key_uses(path.read_text(encoding="utf-8"))
+    ]
+
+
+def test_the_conflict_lane_mark_is_never_an_entry_key_outside_its_module():
+    assert _lane_mark_leaks(PACKAGE) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'd["conflict_lane"]',
+        '{"conflict_lane": True}',
+        'x.get("conflict_lane")',
+        'x.pop("conflict_lane", None)',
+        'x.setdefault("conflict_lane", False)',
+    ],
+)
+def test_the_lane_mark_detector_flags_each_key_form(source):
+    assert conflict_lane_key_uses(source) == [1]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'x == "conflict_lane"',
+        'Literal["head", "conflict_lane"]',
+        'p.add_argument("--turn", choices=("head", "conflict_lane"))',
+        'def f():\n    return "conflict_lane"',
+        'x.get("other")',
+    ],
+)
+def test_the_lane_mark_detector_lets_the_turn_value_through(source):
+    assert conflict_lane_key_uses(source) == []
+
+
+def test_the_lane_mark_scan_rejects_a_module_that_writes_it_and_spares_the_home(tmp_path):
+    package = tmp_path / "agentic"
+    home = package / LANE_MARK_HOME
+    home.parent.mkdir(parents=True)
+    home.write_text('KEY = {"conflict_lane": True}\n')
+    (home.parent / "bad.py").write_text('x = 1\nentry["conflict_lane"] = True\n')
+    (home.parent / "fine.py").write_text('turn = "conflict_lane"\n')
+    assert _lane_mark_leaks(package) == ["core/process/domain/bad.py:2"]
