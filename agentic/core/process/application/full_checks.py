@@ -52,7 +52,6 @@ from pydantic import TypeAdapter
 from agentic.shared.configuration import Configuration
 
 from ..domain import ci, presubmit, rules, speculation
-from ..domain.check_schedule import CheckPriority
 from ..domain.ci import (
     CiCheck,
     CiReport,
@@ -62,6 +61,7 @@ from ..domain.ci import (
     FullTierVerdict,
 )
 from ..domain.ci_push import PushKind, push_failure_markdown
+from ..domain.gate_priority import gate_priority
 from ..domain.presubmit import CheckResult, CiCover, CiDispatch
 from ..domain.roles import DEVELOPER_INTEGRATOR
 from ..domain.task import (
@@ -484,7 +484,7 @@ async def _local_full_checks(
         _NOTHING_BEFORE,
         declared,
         cfg.check_timeout_s,
-        priority=CheckPriority.INTEGRATION,
+        priority=gate_priority(INTEGRATION, False, rules.lane_last(state)),
         wait_max_s=cfg.check_wait_max_s,
         witness=ports.stack.witness(base),
         parallel=ports.stack.parallel_checks(base),
