@@ -1,4 +1,4 @@
-"""The owner's design direction reaching the five design roles (GH-1356): the one helper and the
+"""The owner's design direction reaching the six design roles (GH-1356): the one helper and the
 nodes that feed it to a role's `extra_input`. Observed through the fake runner's recorded
 prompts, on the in-memory ports."""
 
@@ -72,7 +72,7 @@ def with_record(gate: GateState = "ready") -> TaskState:
 
 
 class Role:
-    """One of the five roles: the node that runs it and what the runner answers there."""
+    """One of the six roles: the node that runs it and what the runner answers there."""
 
     def __init__(self, slug: str, node: Node | None, queues: dict[str, list[Any]]) -> None:
         self.slug, self.node, self.queues = slug, node, queues
@@ -93,6 +93,15 @@ ROLES = [
     Role("ux_lead", ux_walk, {"ux_lead": [design_findings("approved")]}),
     Role("ui_designer", ui_screens, {"ui_designer": [design_draft()]}),
     Role("ui_lead", design_review, {"ui_lead": [design_findings("approved")]}),
+    Role(
+        "ux_lead_final",
+        None,
+        {
+            "ux_lead_final": [design_findings("approved")],
+            "ui_lead_final": [design_findings("approved")],
+            "pm_final": [final_verdict("approved")],
+        },
+    ),
     Role(
         "ui_lead_final",
         None,
