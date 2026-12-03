@@ -131,3 +131,90 @@ lectura de carga son de las subtareas siguientes de la misma tarea.
   los dos productos; (3) recién entonces apostrophe declara sus claves y hace que `compare.sh` salga
   con 75 cuando la app no está lista. Si un producto declara antes, sus corridas fallan al cargar
   porque las claves desconocidas se rechazan.
+
+## Adenda (2026-11-24, GH-1096): `run_check` corre bajo el plan afectado de la puerta
+
+`run_check` sobre un chequeo declarado deja de correr siempre el comando completo: corre bajo el
+mismo `AffectedPlan` que la puerta de entrega, y dice qué forma corrió. Es un cambio observable
+deliberado.
+
+- **Afectado primero, completo en rojo.** Un chequeo con forma afectada corre esa forma; si no
+  pasa, corre el comando completo en la misma llamada. Un afectado `not_ready` (salida 75) cae
+  directo al completo con causa `affected_red` y sin reintento propio; el reintento por `not_ready`
+  sigue siendo el del comando completo, como antes. La fila decisiva es la última de
+  `final_results(filas)`.
+- **Sin reintento ni compuerta de flakes.** La herramienta no recibe `rerun_forms` ni `flake_gate`:
+  el manejo de flakes de la herramienta queda como estaba (ADR-0066 vale sólo en la puerta).
+- **`stuck_full` propio.** La herramienta lleva su propio conjunto, separado del de la puerta: un
+  rojo sobre un árbol que todavía se edita no debe obligar al árbol entregado a correr completo.
+  Tras un rojo completo, la llamada siguiente corre completo con causa `stuck_full`. Sólo la
+  herramienta lo libera, y sólo cuando la fila decisiva es un completo que pasa; el
+  `_planned_rows` de la puerta nunca lo libera.
+- **HEAD actual más rutas pendientes.** Cada llamada lee `workspace.head` (nunca el `before` del
+  inicio del intento, que sólo decide `committed`) y, con el puerto `PendingPaths` cableado, las
+  rutas pendientes del árbol. Un archivo de glob de fallback o el del stack sin commitear da
+  `fallback_glob` o `stack_file` con su ruta. Una lectura que falla (`GitError` u `OSError`) da
+  `paths_unknown`: nunca un éxito vacío; y como el árbol no pudo leerse, el pase no se guarda
+  (`the tree could not be read`). Sin el puerto, se usa `is_clean`: `()` pendientes si está
+  limpio, `None` si no. `pending_paths` usa `--untracked-files=all`, más estricto que `is_clean`:
+  sólo puede negar un guardado, nunca permitir uno.
+- **Se guarda la fila decisiva, bajo su propio comando.** La clave sale del comando declarado de la
+  fila (`_declared_of`), no del completo. Esto corrige el defecto de que un pase afectado se
+  guardara bajo la clave del comando completo. Un pase afectado de la herramienta lo reutiliza la
+  puerta para el mismo comando afectado sobre el mismo árbol (el plan es el mismo objeto, armado una
+  vez en `develop.py`) y nunca cuando la puerta pide la forma completa.
+- **La línea `form:`.** La respuesta lleva, justo después de `check:`, `form: affected-only` o
+  `form: full (cause: <causa>)`, con `glob` y `path` cuando los hay. Un chequeo sin plan dice
+  `full (cause: no_affected_form)`. Una verificación no lleva la línea.
+- **Plazo de la llamada.** `timeout_s` cuenta las corridas por chequeo con `call_runs` (3 si tiene
+  forma afectada, 2 si no), en las dos ramas; sin plan da el número de antes.
+- **Formas registradas.** Las formas de la herramienta (`via: tool`) van en `RoleRun.forms` antes
+  de las de la puerta, en orden de llamada y con el tope de 50 (`cap_forms`). El alcance es la
+  invocación del nodo de desarrollo; un intento fallado no deja formas.
+- **Sin base avanzada.** La herramienta nunca lee ni escribe `green_heads` ni usa `advance_base`
+  (es de la puerta): su forma afectada se mide siempre contra la base del plan, y por eso nunca
+  produce un veredicto sostenido (`kept_green`).
+- **Costo.** Un `git status` (`pending_paths`) y un diff de nombres (`changed_paths`) por llamada
+  a un chequeo declarado; lineal en las rutas cambiadas.
+- **Convive con la negación de GH-1070.** `suite_refusal` se decide antes de correr nada: un chequeo de
+  entrega con forma afectada se rechaza salvo que esté en rojo, y entonces `run_check` corre bajo el
+  plan afectado (afectado primero, completo en rojo) con el `stuck_full` propio de la herramienta, que
+  empieza vacío. Por eso el aviso de la negación («`run_check` lo corre completo») vale sólo tras el
+  completo; la primera corrida de la herramienta es la forma afectada.
+
+## Adenda (2026-11-25): el Developer no corre a mano las suites que la puerta de entrega va a correr (GH-1070)
+
+**Decisión.** Una sola función pura, `suite_refusal` (`domain/run_check.py`), decide si se rechaza
+una corrida a mano de un chequeo declarado. La llaman `RunCheck.run` y el hook de Bash; ninguno
+guarda una lista propia de nombres.
+
+- Nunca se rechaza una verificación declarada, un chequeo fuera de `delivery_checks` (la puerta no
+  lo corre) ni un chequeo en el conjunto rojo.
+- Un chequeo de entrega con forma afectada se rechaza siempre: la respuesta trae el comando
+  afectado (con `{base}` y `{workers}` ya resueltos, `HAND_WORKERS = 1`), o un archivo o id de
+  test, para correr con Bash, y dice que `run_check` lo corre completo si la puerta falla en él.
+- Un chequeo de entrega sin forma afectada se rechaza sólo si el pase no se guardaría (árbol sin
+  commit o sucio): con commit y árbol limpio la corrida es la que la puerta reutiliza.
+- El conjunto rojo sale sólo de estado del sistema: las filas rojas de la última mirada de la puerta
+  (también las que se agotaron por tiempo) y los hallazgos `full_checks:` abiertos, de cualquier
+  subtarea. Nunca del texto ni de los argumentos del modelo.
+
+**Por qué se basa en el plan afectado y por si el pase se guardaría.** Lo que cuesta es repetir la
+suite que la puerta corre igual: con forma afectada, la corrida completa a mano nunca se reutiliza
+de forma útil; sin ella, sólo un pase guardado ahorra la segunda corrida.
+
+**Alcance por producto.** agentic-system declara formas afectadas, así que actúa sobre todo la
+primera rama; apostrophe, que casi no las declara, la segunda.
+
+**Relectura de GH-1009.** Sus 2 h 50 fueron tiempos agotados de la puerta y esperas de núcleos; su
+única corrida a mano fue una reproducción útil tras un tiempo agotado, que esta regla sigue
+permitiendo (el chequeo está en rojo).
+
+**Riesgo residual.** La negación de Bash cubre sólo la forma exacta declarada (`uv run pytest -x`
+pasa) y la rama sin forma afectada no se hace cumplir en Bash, que no lee el árbol. Un rojo de la
+puerta de una corrida anterior que no dejó fila `full_checks:` no abre la excepción.
+
+**Cómo verificarlo después.** En Langfuse, la proporción del tiempo de pared del Developer en spans
+de `run_check` y de Bash durante la semana siguiente a las corridas con este cambio. Nada se
+condiciona a esa lectura. Los hashes de los prompts del Developer y del integrador cambian, así que
+sus métricas no son comparables a través de este cambio.

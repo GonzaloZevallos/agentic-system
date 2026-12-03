@@ -689,6 +689,9 @@ def render(
         # value (even a malformed `{}`) is the record as written, so `stacking.parse_stack_parent`
         # judges the same record after a reload as before it.
         **({"stack_parent": p} if (p := state.get("stack_parent")) is not None else {}),
+        # The objects escalation (GH-1296), raw like the record above: `rules.objects_escalated`
+        # judges the same record after a reload as before it.
+        **({"objects_pause": p} if (p := state.get("objects_pause")) is not None else {}),
         # The split sweep's own record (GH-619), ISO UTC strings, each written only when set.
         **({"split_repointed_at": s} if (s := state.get("split_repointed_at")) else {}),
         **({"split_closed_at": s} if (s := state.get("split_closed_at")) else {}),
@@ -712,6 +715,7 @@ def render(
         # there is a row, so a document that was never stacked is byte-identical to one written
         # before; parsed back under the same names, nothing reads them to decide.
         **({"stack_restacks": r} if (r := state.get("stack_restacks")) else {}),
+        **({"reintegrations": r} if (r := state.get("reintegrations")) else {}),
         **({"stack_pauses": r} if (r := state.get("stack_pauses")) else {}),
         # The verdicts of the early size check: written only when there is a row, so every
         # document written before it is byte-identical; parsed back under the same name, and

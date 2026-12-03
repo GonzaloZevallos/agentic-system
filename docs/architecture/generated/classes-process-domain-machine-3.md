@@ -1,4 +1,4 @@
-Esta página muestra las clases públicas de los módulos del grupo `machine` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 3 de 4, con las clases en orden alfabético por módulo y clase.
+Esta página muestra las clases públicas de los módulos del grupo `machine` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 3 de 6, con las clases en orden alfabético por módulo y clase.
 
 - Padre: [Clases de domain](classes-process-domain.md)
 - Hermanas:
@@ -9,9 +9,12 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
+  - [domain: landing (parte 4)](classes-process-domain-landing-4.md)
   - [domain: machine (parte 1)](classes-process-domain-machine-1.md)
   - [domain: machine (parte 2)](classes-process-domain-machine-2.md)
   - [domain: machine (parte 4)](classes-process-domain-machine-4.md)
+  - [domain: machine (parte 5)](classes-process-domain-machine-5.md)
+  - [domain: machine (parte 6)](classes-process-domain-machine-6.md)
   - [domain: playbook (parte 1)](classes-process-domain-playbook-1.md)
   - [domain: playbook (parte 2)](classes-process-domain-playbook-2.md)
   - [domain: roles (parte 1)](classes-process-domain-roles-1.md)
@@ -21,6 +24,7 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
   - [domain: roles (parte 5)](classes-process-domain-roles-5.md)
   - [domain: state (parte 1)](classes-process-domain-state-1.md)
   - [domain: state (parte 10)](classes-process-domain-state-10.md)
+  - [domain: state (parte 11)](classes-process-domain-state-11.md)
   - [domain: state (parte 2)](classes-process-domain-state-2.md)
   - [domain: state (parte 3)](classes-process-domain-state-3.md)
   - [domain: state (parte 4)](classes-process-domain-state-4.md)
@@ -32,24 +36,27 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
-    class scratch__Orphans["Orphans"]
-    class scratch__Owner["Owner"]
-    class scratch__OwnerEntry["OwnerEntry"]
-    class scratch__OwnerRecord["OwnerRecord"]
-    class scratch__PartitionFolder["PartitionFolder"]
-    class scratch__PartitionListing["PartitionListing"]
-    class scratch__RecordFact["RecordFact"]
-    class scratch__Removal["Removal"]
-    class scratch__ScratchListing["ScratchListing"]
-    class scratch__SpaceReading["SpaceReading"]
-    class scratch__SweepDecision["SweepDecision"]
-    class scratch__TaskFolder["TaskFolder"]
-    class stage0_rotation__Green["Green"]
-    class stage0_rotation__Heartbeat["Heartbeat"]
-    class stage0_rotation__Keep["Keep"]
+    class issue_cache__IssueCacheEntry["IssueCacheEntry"]
+    class merge_probe__MergeProbe["MergeProbe"]
+    class notify__DigestEvent["DigestEvent"]
+    class notify__DigestKey["DigestKey"]
+    class notify__EventKey["EventKey"]
+    class notify__Judged["Judged"]
+    class notify__NotifiedRecord["NotifiedRecord"]
+    class notify__NotifyKinds["NotifyKinds"]
+    class notify__PartFact["PartFact"]
+    class notify__ReleaseEvent["ReleaseEvent"]
+    class notify__SplitFacts["SplitFacts"]
+    class notify__WaitingEvent["WaitingEvent"]
+    class notify_message__AcceptedDeparture["AcceptedDeparture"]
+    class notify_message__DigestRow["DigestRow"]
+    class notify_message__DigestView["DigestView"]
+    notify__DigestEvent --> notify__DigestKey
+    notify__ReleaseEvent --> notify__EventKey
+    notify__WaitingEvent --> notify__EventKey
 ```
 
 ## Relaciones con otras páginas
 
 - [domain: machine (parte 4)](classes-process-domain-machine-4.md)
-  - `stage0_rotation.Proceed` se asocia con `stage0_rotation.Green`
+  - `notify_message.DigestView` se asocia con `notify_message.WindowedSection`

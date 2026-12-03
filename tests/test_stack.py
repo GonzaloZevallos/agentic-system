@@ -408,6 +408,30 @@ def test_the_declared_parallel_checks_is_a_bool_the_gate_can_read():
     assert "ADR-0044" in STACK_YAML.read_text(encoding="utf-8")
 
 
+def test_this_repo_declares_stacking_on_and_the_gate_reads_a_real_bool():
+    """GH-858: agentic-system turns the stacked start on (apostrophe stays off by default),
+    read through the domain exactly as `GitStack.stacking` would, so a malformed value fails
+    here and not in the poller's launch judgement."""
+    data = yaml.safe_load(STACK_YAML.read_text(encoding="utf-8"))
+    assert stack.stacking(data, STACK_YAML) is True
+    assert stack.stacking({"checks": {"tests": "pytest"}}, STACK_YAML) is False
+
+
+def test_this_repos_stack_loads_through_the_three_footprint_loaders():
+    """GH-1230: this repo's real `.agentic/stack.yaml`, read through the domain exactly as
+    `GitStack` would. Its four append-only paths never enter a footprint, it names no hotspot
+    and leaves the admission switch at its default."""
+    data = yaml.safe_load(STACK_YAML.read_text(encoding="utf-8"))
+    # One string, so the guard of `test_affected_tests.py` does not read the paths as reads.
+    assert stack.footprint_ignore(data, STACK_YAML) == tuple(
+        "CONTEXT-MAP.md agentic/core/*/CONTEXT.md docs/adr/** docs/decisiones-del-dueño.md".split()
+    )
+    assert stack.hotspots(data, STACK_YAML) == ()
+    assert stack.footprint_admission(data, STACK_YAML) is True
+    assert "hotspots" not in data
+    assert "footprint_admission" not in data
+
+
 def test_the_declared_delivery_checks_are_this_repos_four_checks_and_docs_in_order():
     """This repo's own fast tier, read through the domain exactly as `GitStack` would; the
     reserved `docs` check joins it last because the stack declares `docs:` (ADR-0074)."""
@@ -1089,8 +1113,17 @@ def _default_mismatch(entry: stack.KeyReference) -> str | None:
     match entry.default:
         case stack.Disabled():
             return None if answer is None else f"{entry.name} is Disabled but reads {answer!r}"
-        case stack.Computed():
-            return f"{entry.name} is Computed but reads None" if answer is None else None
+        case stack.Computed(absent_as=absent_as):
+            if answer is None:
+                return f"{entry.name} is Computed but reads None"
+            if isinstance(answer, bool):
+                # The generated reference prints `false` for a bool unless `absent_as` says more.
+                printed = absent_as or "`false`"
+                if printed != f"`{str(answer).lower()}`":
+                    return (
+                        f"{entry.name} reads {answer!r} when absent but is documented as {printed}"
+                    )
+            return None
         case stack.DependsOn(key):
             changed = entry.reader({**MINIMAL, key: DECLARED[key]}, "stack.yaml")
             return None if changed != answer else f"{entry.name} does not change with {key}"

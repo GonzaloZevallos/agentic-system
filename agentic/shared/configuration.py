@@ -101,7 +101,7 @@ class Configuration(BaseModel):
     # which the in-flight hook counter and the pending-tool rule cover on their own, so
     # no cross-check against `check_timeout_s`. The floor is `domain.stall.STALL_FLOOR_S`
     # (600), written out because `shared` imports nothing of the project.
-    stall_timeout_s: float = Field(default=2400.0, ge=600.0)
+    stall_timeout_s: float = Field(default=1800.0, ge=600.0)
     # Roles that may run at once across the whole process (ADR-0004, fifth addendum).
     # With the review inside each branch of the fan-out, a wave of four subtasks puts
     # four Developers and four reviewers in flight, each reviewer with its own
@@ -114,6 +114,10 @@ class Configuration(BaseModel):
     # no environment that was valid before this field is refused, and one role per subtask
     # in flight means a review never waits for a slot behind a new Developer.
     max_parallel_subtasks: int | None = Field(default=None, ge=1)
+    # Conflict lanes the poller may open at once beside the head (GH-1303): a delivered pull
+    # request that conflicts with master resolves it on its own. Unset: as many as there are free
+    # slots; 0: off. Nothing reads it until the poller is wired.
+    max_conflict_lanes: int | None = Field(default=None, ge=0)
     # When a flaky test opens a tracker issue (GH-464): at least this many distinct tasks must
     # have recorded it within the last `flake_issue_days` days. Below it a flake is only a
     # record. Declared values, not measured ones.
@@ -262,10 +266,19 @@ class Configuration(BaseModel):
     # disk, outside every repository, built like `check_results_dir` but from the cache
     # home, since it is regenerable.
     scratch_dir: Path = Field(default_factory=lambda: _default_scratch_dir())
+    # Where the heal of a product checkout (GH-1295) keeps the empty git objects it moves
+    # aside, one partition per product. Under the data home, not the cache: nothing here is
+    # regenerable. It must lie outside every repository; the heal refuses one that does not.
+    quarantine_dir: Path = Field(default_factory=lambda: _default_quarantine_dir())
     # The free space, in MB, under which a volume holding scratch (the product's disk, or
     # `/tmp`) counts as full (GH-391, ADR-0069): the poller starts nothing below it.
     # Declared, not measured: a few parallel runs' worth of build and test scratch.
     scratch_floor_mb: int = Field(default=2048, ge=0)
+    # Where GitHub write turns are serialized: one file per machine under this directory. Every
+    # writer (the systemd poller, the shell `run`/`resume`, the merge and land children) must
+    # resolve the same cache root, `$XDG_CACHE_HOME` or `~/.cache`, or the spacing between
+    # writes splits across two files.
+    github_dir: Path = Field(default_factory=lambda: _default_github_dir())
     # Where the GitHub account's request budget is kept, one file per account (GH-1071): a
     # per-user cache, regenerable like scratch.
     github_budget_dir: Path = Field(default_factory=lambda: _default_github_budget_dir())
@@ -452,16 +465,31 @@ def _default_check_results_dir() -> Path:
     return root / "agentic" / "check-results"
 
 
-def _default_scratch_dir() -> Path:
+def _default_cache_root() -> Path:
+    """`$XDG_CACHE_HOME` when set and not empty, else `~/.cache`: the one root every cache of
+    the machine hangs from, so the writers that share a file under it resolve the same path."""
     base = os.environ.get("XDG_CACHE_HOME")
-    root = Path(base) if base else Path.home() / ".cache"
-    return root / "agentic" / "scratch"
+    return Path(base) if base else Path.home() / ".cache"
+
+
+def _default_scratch_dir() -> Path:
+    return _default_cache_root() / "agentic" / "scratch"
+
+
+def _default_quarantine_dir() -> Path:
+    """`$XDG_DATA_HOME/agentic/quarantine` when the variable is set and not empty, else
+    `~/.local/share/agentic/quarantine`; read when the configuration is built."""
+    base = os.environ.get("XDG_DATA_HOME")
+    root = Path(base) if base else Path.home() / ".local" / "share"
+    return root / "agentic" / "quarantine"
+
+
+def _default_github_dir() -> Path:
+    return _default_cache_root() / "agentic" / "github"
 
 
 def _default_github_budget_dir() -> Path:
-    base = os.environ.get("XDG_CACHE_HOME")
-    root = Path(base) if base else Path.home() / ".cache"
-    return root / "agentic" / "github" / "budget"
+    return _default_cache_root() / "agentic" / "github" / "budget"
 
 
 def _default_perf_lock_path() -> Path:

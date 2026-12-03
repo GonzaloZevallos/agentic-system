@@ -11,20 +11,19 @@ is not asked on every call; a token in the environment is read on every call."""
 from __future__ import annotations
 
 import hashlib
-import json
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 
 from ...application.github_budget import budget_for
-from ...application.ports import BudgetStore
+from ...application.ports import BudgetStore, GhCallLog
 from ...domain.github_budget import (
     BUDGET_TTL,
     UNKNOWN,
     Budget,
     budget_from_headers,
 )
-from .run import Run, run_gh
+from .run import RateLimitLatch, Run, read_rate_limit_document, run_gh
 
 _HOST = "github.com"
 
@@ -36,7 +35,10 @@ class AccountKeys:
         cwd: Path,
         environ: Mapping[str, str],
         clock: Callable[[], datetime],
+        *,
+        calls: GhCallLog,
     ):
+        self._calls = calls
         self._run = run
         self._cwd = cwd
         self._environ = environ
@@ -57,7 +59,7 @@ class AccountKeys:
         memo = self._memo
         if memo is not None and memo[0] <= now and now - memo[0] < BUDGET_TTL:
             return memo[1]
-        key = _key_of(_gh_token(self._run, self._cwd))
+        key = _key_of(_gh_token(self._run, self._cwd, calls=self._calls))
         self._memo = (now, key)
         return key
 
@@ -85,7 +87,7 @@ def _key_of(token: str | None) -> str | None:
     return f"{_HOST}-{hashlib.sha256(token.encode()).hexdigest()[:16]}"
 
 
-def _gh_token(run: Run, cwd: Path) -> str | None:
+def _gh_token(run: Run, cwd: Path, *, calls: GhCallLog) -> str | None:
     try:
         return run_gh(
             run,
@@ -94,26 +96,16 @@ def _gh_token(run: Run, cwd: Path) -> str | None:
             not_installed="gh is not installed",
             failed=lambda _: "gh auth token failed",
             log=lambda _: None,
+            latch=RateLimitLatch(),  # nothing reads it: a failed read is `None`
+            calls=calls,
         )
     except ValueError:
         return None
 
 
-def read_rate_limit(run: Run, cwd: Path) -> object | None:
+def read_rate_limit(run: Run, cwd: Path, *, calls: GhCallLog) -> object | None:
     """The `gh api rate_limit` document, `None` when `gh` failed or printed no JSON."""
-    try:
-        out = run_gh(
-            run,
-            ("api", "rate_limit"),
-            cwd=cwd,
-            not_installed="gh is not installed",
-            failed=lambda _: "gh api rate_limit failed",
-            log=lambda _: None,
-        )
-        document: object = json.loads(out)
-    except ValueError:
-        return None
-    return document
+    return read_rate_limit_document(run, cwd, calls=calls)
 
 
 class AccountBudget:
@@ -127,19 +119,22 @@ class AccountBudget:
         run: Run,
         cwd: Path,
         clock: Callable[[], datetime],
+        *,
+        calls: GhCallLog | None = None,
     ):
         self._store = store
         self._keys = keys
         self._run = run
         self._cwd = cwd
         self._clock = clock
+        self._calls = calls
 
     def current(self) -> Budget:
         """The budget, with the one `rate_limit` read `budget_for` allows per minute."""
         return budget_for(
             self._store,
             self._keys.key(),
-            lambda: read_rate_limit(self._run, self._cwd),
+            lambda: read_rate_limit_document(self._run, self._cwd, calls=self._calls),
             self._clock(),
         )
 

@@ -1,4 +1,4 @@
-Esta página muestra las clases públicas de los módulos del grupo `support` de `agentic.core.process.application` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 7 de 8, con las clases en orden alfabético por módulo y clase.
+Esta página muestra las clases públicas de los módulos del grupo `support` de `agentic.core.process.application` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 7 de 10, con las clases en orden alfabético por módulo y clase.
 
 - Padre: [Clases de application](classes-process-application.md)
 - Hermanas:
@@ -8,52 +8,42 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
   - [application: landing](classes-process-application-landing.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
+  - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - [application: reflection](classes-process-application-reflection.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
+  - [application: support (parte 10)](classes-process-application-support-10.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
   - [application: support (parte 3)](classes-process-application-support-3.md)
   - [application: support (parte 4)](classes-process-application-support-4.md)
   - [application: support (parte 5)](classes-process-application-support-5.md)
   - [application: support (parte 6)](classes-process-application-support-6.md)
   - [application: support (parte 8)](classes-process-application-support-8.md)
+  - [application: support (parte 9)](classes-process-application-support-9.md)
 
 ```mermaid
 classDiagram
-    class ports__Tracker["Tracker"]
-    class ports__TrackerCallFailed["TrackerCallFailed"]
-    class ports__TrackerRateLimited["TrackerRateLimited"]
-    class ports__TrackerRefused["TrackerRefused"]
-    class ports__TrackerTimedOut["TrackerTimedOut"]
-    class ports__TrackerTransient["TrackerTransient"]
-    class ports__TrackerUnreachable["TrackerUnreachable"]
-    class ports__UnstageablePath["UnstageablePath"]
-    class ports__Upstream["Upstream"]
-    class ports__UpstreamMerge["UpstreamMerge"]
-    class ports__Workspace["Workspace"]
-    class preflight__RunsOnItsOwnCheckout["RunsOnItsOwnCheckout"]
-    class preflight__ScratchInARepository["ScratchInARepository"]
-    class run_role__Escalating["Escalating"]
-    class run_role__EstimateCapReached["EstimateCapReached"]
-    ports__TrackerRateLimited --|> ports__TrackerCallFailed
-    ports__TrackerTimedOut --|> ports__TrackerCallFailed
-    ports__TrackerTransient --|> ports__TrackerCallFailed
-    ports__TrackerUnreachable --|> ports__TrackerCallFailed
-    run_role__EstimateCapReached --|> run_role__Escalating
+    class ports__QueueEntry["QueueEntry"]
+    class ports__RateLimitWatch["RateLimitWatch"]
+    class ports__RawResult["RawResult"]
+    class ports__RemergeDiffUnsupported["RemergeDiffUnsupported"]
+    class ports__RepoOrigin["RepoOrigin"]
+    class ports__RiskArea["RiskArea"]
+    class ports__RoleRunner["RoleRunner"]
+    class ports__RunLock["RunLock"]
+    class ports__RunProcess["RunProcess"]
+    class ports__RunRegistration["RunRegistration"]
+    class ports__RunRegistry["RunRegistry"]
+    class ports__RunStopped["RunStopped"]
+    class ports__SampleApp["SampleApp"]
+    class ports__SampleAppHandle["SampleAppHandle"]
 ```
 
 ## Relaciones con otras páginas
 
-- [application: landing](classes-process-application-landing.md)
-  - `landing_plan.LandingContext` se asocia con `ports.Upstream`
+- [application: support (parte 2)](classes-process-application-support-2.md)
+  - `ports.RawResult` se asocia con `ports.CheckRuns`
 - [application: support (parte 3)](classes-process-application-support-3.md)
-  - `ports.HeldListMayBeCut` hereda de `ports.TrackerCallFailed`
-  - `ports.UnstageablePath` hereda de `ports.GitError`
-- [application: support (parte 4)](classes-process-application-support-4.md)
-  - `ports.Ports` se asocia con `ports.Tracker`
-  - `ports.Ports` se asocia con `ports.Workspace`
+  - `ports.RemergeDiffUnsupported` hereda de `ports.GitError`
 - [application: support (parte 6)](classes-process-application-support-6.md)
-  - `ports.SystemRepo` se asocia con `ports.Tracker`
-- [application: support (parte 8)](classes-process-application-support-8.md)
-  - `run_role.PromptFailure` hereda de `run_role.Escalating`
-  - `run_role.RoleFailure` hereda de `run_role.Escalating`
-  - `run_role.TaskCapReached` hereda de `run_role.Escalating`
+  - `ports.Ports` se asocia con `ports.RoleRunner`
+  - `ports.Ports` se asocia con `ports.SampleApp`

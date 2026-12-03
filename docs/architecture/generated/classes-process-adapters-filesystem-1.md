@@ -5,8 +5,10 @@ Esta página muestra las clases públicas de los módulos del grupo `filesystem`
   - [adapters: claude_sdk](classes-process-adapters-claude_sdk.md)
   - [adapters: filesystem (parte 2)](classes-process-adapters-filesystem-2.md)
   - [adapters: git](classes-process-adapters-git.md)
-  - [adapters: github](classes-process-adapters-github.md)
+  - [adapters: github (parte 1)](classes-process-adapters-github-1.md)
+  - [adapters: github (parte 2)](classes-process-adapters-github-2.md)
   - [adapters: shell](classes-process-adapters-shell.md)
+  - [adapters: smtp](classes-process-adapters-smtp.md)
   - [adapters: toplevel](classes-process-adapters-toplevel.md)
 
 ```mermaid
@@ -20,4 +22,6 @@ classDiagram
     class filesystem__file_inbox__FileInbox["FileInbox"]
     class filesystem__free_space__StatvfsFreeSpace["StatvfsFreeSpace"]
     class filesystem__heartbeats__FilesystemHeartbeats["FilesystemHeartbeats"]
+    class filesystem__installed_products__SystemdUnitInstalledProducts["SystemdUnitInstalledProducts"]
+    class filesystem__issue_cache__FilesystemIssueReadCache["FilesystemIssueReadCache"]
 ```

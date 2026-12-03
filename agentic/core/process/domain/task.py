@@ -53,6 +53,7 @@ from .refusal import OutputRefusal as OutputRefusal
 from .refusal import RefusalRule as RefusalRule
 from .size_budget import ActualSize, PlanSize
 from .spec_delivery import SpecContract, SpecDraftRecord, SpecRefusalRecord
+from .stall import LastEvent
 from .task_path import Path as TaskPath
 from .task_path import PathCause, PathLabel, PromoteRequest, Promotion
 from .task_path import Size as TaskSize
@@ -925,6 +926,7 @@ ScopeCause = Literal[
     "first",
     "no_merge",
     "clean",
+    "regenerated",
     "resolved",
     "rewritten",
     "own_before_merge",
@@ -988,6 +990,56 @@ def add_stack_restacks(existing: list[StackRestack], new: list[StackRestack]) ->
     joined: dict[tuple[str, str], StackRestack] = {}
     for row in (*existing, *new):
         joined.setdefault((row["at"], row["upstream"]), row)
+    return list(joined.values())
+
+
+ReintegrationMode = Literal["mechanical", "session"]
+# `unknown` (GH-1248): the attempt could not tell what to do -- the probe was unread, or a git step
+# failed -- and the checkout was put back at the head. No reader matches on `cause`.
+ReintegrationCause = Literal[
+    "clean", "regenerated", "foreign_conflict", "generate_failed", "checks_red", "unknown"
+]
+
+
+class ReintegrationRecord(TypedDict):
+    """One attempt to bring a task up to date with its upstream (GH-994): `at` the ISO 8601 UTC
+    instant, `upstream` the master sha it was for, `mode` who did it, `cause` how it ended,
+    `attempt_s` how long the attempt took, `generate_s` how long the generation step took (absent
+    when none ran), `regeneration` the sha of the system regeneration commit it made (absent when
+    it made none) and `resumed` whether it continued an earlier session. `landing.reintegration_row`
+    guards writers against `mechanical` with `resumed`; the loader (`from_frontmatter`) does not
+    validate, so a reader must not assume that pair is impossible. Written only through
+    `add_reintegrations`; never a metric, a label or a span attribute."""
+
+    at: str
+    upstream: str
+    mode: ReintegrationMode
+    cause: ReintegrationCause
+    attempt_s: float
+    generate_s: NotRequired[float]
+    regeneration: NotRequired[str]
+    resumed: bool
+
+
+def _reintegration_key(row: ReintegrationRecord) -> tuple[str, str, str]:
+    """The identity of a reintegration row, shared by the reducer and the patch computation:
+    the `mechanical` and the `session` attempt for one `(at, upstream)` are two rows."""
+    return (row["at"], row["upstream"], row["mode"])
+
+
+def add_reintegrations(
+    existing: list[ReintegrationRecord], new: list[ReintegrationRecord]
+) -> list[ReintegrationRecord]:
+    """The reintegration rows of `existing` and `new` as one list: append-only, one row per
+    `_reintegration_key` (a retried write adds nothing), the first seen kept whole, in arrival
+    order. The only way `reintegrations` is ever written.
+
+    There is no cap, on purpose: a row with `regeneration` is the provenance of that commit, and
+    dropping it would make the commit count as a Developer's own commit. Any later cap must keep
+    every row with `regeneration`."""
+    joined: dict[tuple[str, str, str], ReintegrationRecord] = {}
+    for row in (*existing, *new):
+        joined.setdefault(_reintegration_key(row), row)
     return list(joined.values())
 
 
@@ -1117,6 +1169,16 @@ class LandedSlice(TypedDict, total=False):
     at: str
 
 
+class StallRecord(TypedDict):
+    """How a stalled attempt is told on its `Failure` (GH-978, ADR-0057): the silence in
+    whole seconds, the closed kind of the last event seen and whether a delivery hook was
+    in flight. Only these three, never a message or a log line."""
+
+    seconds: int
+    last_event: LastEvent
+    in_hook: bool
+
+
 class Failure(TypedDict):
     role: str
     attempt: int
@@ -1194,6 +1256,11 @@ class Failure(TypedDict):
     # Written only when something was reaped, so a document with no leak renders as it
     # always did; read with `.get("reaped", [])`.
     reaped: NotRequired[list[ReapedProcess]]
+    # How the stall was told (GH-978), off `AttemptFailed.stall`: written only when the
+    # recorded (narrowed) reason is `stall`; read with `.get("stall")`. Absent on any other
+    # failure and on one recorded before this field existed, which reads as unknown, never
+    # as 0.
+    stall: NotRequired[StallRecord]
     # When this attempt began and when its `AttemptFailed` was caught, ISO-8601 UTC, stamped
     # by `run_role` from its injected clock. Absent on a failure recorded before these fields
     # existed, which reads as unknown (`None`), never as 0.
@@ -1959,6 +2026,9 @@ class LandingEntry(TypedDict, total=False):
     api_break_decided: str
     rejected: str
     reasks: int
+    # GH-1304: True on an entry a conflict lane wrote (`conflict_lane.conflict_lane_entry`, the
+    # only writer; `conflict_lane.is_conflict_lane`, the only reader). Absent on a head's entry.
+    conflict_lane: bool
 
 
 class OutOfBoundsLine(TypedDict):
@@ -2294,11 +2364,14 @@ class MergeCiRecord(TypedDict):
 class MergeConflictRecord(TypedDict):
     """The conflict git found merging `head` with `master` (GH-492): full ids, `at` the ISO
     instant it was read. One row for the task, replaced whole on each write, and it holds only
-    for that exact pair (`merge_conflict.applies`). No free text."""
+    for that exact pair (`merge_conflict.applies`). No free text. `paths`, when present, is the
+    bounded, non-empty list of conflicting paths (`merge_conflict.paths_of` reads it, never an
+    empty list as "no paths"); a row without it names none."""
 
     head: str
     master: str
     at: str
+    paths: NotRequired[list[str]]
 
 
 class WorktreeReleaseLapse(TypedDict):
@@ -2340,6 +2413,15 @@ class StackUnfetchable(TypedDict):
 
     head: str
     since: str
+
+
+class ObjectsPause(TypedDict):
+    """The objects escalation of a checkout whose git object store could not be healed
+    (GH-1296): the repository's `common_dir` and the instant (ISO-8601 with an offset) it was
+    raised. Read only through `rules.objects_escalated`, never by parsing the escalation text."""
+
+    common_dir: str
+    at: str
 
 
 def add_merge_ci(existing: list[MergeCiRecord], new: list[MergeCiRecord]) -> list[MergeCiRecord]:
@@ -2626,11 +2708,16 @@ class TaskState(TaskInput, total=False):
     merge_ci: Annotated[list[MergeCiRecord], add_merge_ci]
     # The parent a stacked task was started on (GH-855). Absent for every task that was not
     # stacked; read only by `stacking.parse_stack_parent`, which decides on the key's presence.
-    stack_parent: StackParent
+    # `None` (GH-858, written only by `stacked_start`) is the form that clears the record: the
+    # document never writes the key for it.
+    stack_parent: StackParent | None
     # The wait on an unfetchable stacked head (GH-885); `None` (written by `record_closure`, which
     # cannot delete a key) reads as no record. Written only by `stacking.unfetchable_patch` and
     # read only through `stacking.parse_unfetchable`.
     stack_unfetchable: StackUnfetchable | None
+    # The objects escalation (GH-1296); written only by `rules.setup_unprepared` for
+    # `OBJECTS_STEP`, read only by `rules.objects_escalated`.
+    objects_pause: ObjectsPause
     # The conflict git found building a fresh pair (GH-492), one row replaced whole on each write
     # (`last`). Read with `.get("merge_conflict")`: a document written before it has none, which
     # reads as no record.
@@ -2854,6 +2941,11 @@ class TaskState(TaskInput, total=False):
     # `.get(..., [])`. Nothing reads them to decide; never a metric, a label or a span attribute.
     stack_restacks: Annotated[list[StackRestack], add_stack_restacks]
     stack_pauses: Annotated[list[StackPause], add_stack_pauses]
+    # The attempts to bring the task up to date with its upstream (GH-994,
+    # `ReintegrationRecord`), `add_reintegrations`: append-only, no cap. Read with
+    # `.get("reintegrations", [])`: a document written before it has none. Only
+    # `add_reintegrations` writes it; never a metric, a label or a span attribute.
+    reintegrations: Annotated[list[ReintegrationRecord], add_reintegrations]
     # The verdicts of the early size check (`EarlySplitRow`), `add_early_split`: append-only, at
     # most `EARLY_SPLIT_ROWS_MAX` rows. Read with `.get("early_split", [])` -- only through
     # `rules.early_measured`; a document written before it has none. The figures are read by no
@@ -3024,6 +3116,12 @@ def delta(before: TaskState, after: TaskState) -> TaskState:
                 r for r in value if (r["at"], r["upstream"]) not in held_restacks
             ]:
                 patch[key] = fresh_restacks
+        elif reducer is add_reintegrations:
+            held_reintegrations = {_reintegration_key(r) for r in old}
+            if fresh_reintegrations := [
+                r for r in value if _reintegration_key(r) not in held_reintegrations
+            ]:
+                patch[key] = fresh_reintegrations
         elif reducer is add_stack_pauses:
             held_pauses = {(r["parent"], r["cause"], r["at"]): r for r in old}
             if changed_pauses := [

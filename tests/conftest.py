@@ -3,10 +3,24 @@ from pathlib import Path
 
 import pytest
 
+from agentic.core.process.domain.gh_calls import GH_CALL_KINDS, GhCallKind
 from agentic.shared import stage0 as stage0_paths
 
 REAL_STAGE0_ROOT = stage0_paths.DEFAULT_ROOT
 """What `DEFAULT_ROOT` is on import, before `no_real_stage0_root` replaces it."""
+
+
+def zero_calls(**overrides: int) -> dict[GhCallKind, int]:
+    """Every `GhCallKind` at zero but the ones given; a name that is not a kind is an error,
+    so a test cannot pin a count under a kind that does not exist."""
+    unknown = set(overrides) - set(GH_CALL_KINDS)
+    if unknown:
+        raise KeyError(f"not gh call kinds: {sorted(unknown)}")
+    counts: dict[GhCallKind, int] = dict.fromkeys(GH_CALL_KINDS, 0)
+    for kind in GH_CALL_KINDS:
+        if kind in overrides:
+            counts[kind] = overrides[kind]
+    return counts
 
 
 @pytest.fixture
@@ -49,6 +63,17 @@ def isolated_env(monkeypatch):
     # Nor the collector's endpoint: a test never exports telemetry.
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
     monkeypatch.setattr("agentic.cli.load_dotenv", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def fresh_process_call_log():
+    """`composition.process_call_log` is cached for the process: each test starts with a new
+    one, so a count recorded by one test never reaches another (GH-990)."""
+    from agentic import composition
+
+    composition.process_call_log.cache_clear()
+    yield
+    composition.process_call_log.cache_clear()
 
 
 @pytest.fixture(autouse=True)

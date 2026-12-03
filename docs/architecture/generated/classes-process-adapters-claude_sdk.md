@@ -5,13 +5,16 @@ Esta página muestra las clases públicas de los módulos del grupo `claude_sdk`
   - [adapters: filesystem (parte 1)](classes-process-adapters-filesystem-1.md)
   - [adapters: filesystem (parte 2)](classes-process-adapters-filesystem-2.md)
   - [adapters: git](classes-process-adapters-git.md)
-  - [adapters: github](classes-process-adapters-github.md)
+  - [adapters: github (parte 1)](classes-process-adapters-github-1.md)
+  - [adapters: github (parte 2)](classes-process-adapters-github-2.md)
   - [adapters: shell](classes-process-adapters-shell.md)
+  - [adapters: smtp](classes-process-adapters-smtp.md)
   - [adapters: toplevel](classes-process-adapters-toplevel.md)
 
 ```mermaid
 classDiagram
     class claude_sdk__check_run_log__CheckRunLog["CheckRunLog"]
+    class claude_sdk__hooks__AttemptAbandon["AttemptAbandon"]
     class claude_sdk__hooks__HookActivity["HookActivity"]
     class claude_sdk__hooks__TurnCount["TurnCount"]
     class claude_sdk__printer__Printer["Printer"]

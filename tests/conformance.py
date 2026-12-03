@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from agentic.core.knowledge.adapters.spec_validator import DomainSpecValidator
+from agentic.core.process.adapters.github.gh_call_log import InProcessGhCallLog
 from agentic.core.process.application.limits import RunLimits
 from agentic.core.process.application.ports import (
     Board,
@@ -30,6 +31,7 @@ from agentic.core.process.application.ports import (
     FormatFiler,
     FormatFixReads,
     FreeSpace,
+    GhCallLog,
     Inbox,
     LabelTimeline,
     LandRecord,
@@ -42,6 +44,7 @@ from agentic.core.process.application.ports import (
     ProductKnowledge,
     ProductStack,
     Prompts,
+    RepoOrigin,
     RoleRunner,
     RunRegistry,
     RunStopped,
@@ -68,6 +71,7 @@ from tests.fakes import (
     FakeLandRecord,
     FakeLauncher,
     FakeLoadReader,
+    FakeOrigin,
     FakePerfLock,
     FakePerfRunner,
     FakeReaper,
@@ -117,12 +121,14 @@ _spec_reader: SpecReader = FakeSpecReader({})
 _spec_validator: SpecValidator = FakeSpecValidator()
 _domain_spec_validator: SpecValidator = DomainSpecValidator()
 _stop_flag: StopFlag = FakeStopFlag()
+_gh_call_log: GhCallLog = InProcessGhCallLog()
 _board: Board = FakeBoard()
 _board_sent: BoardSent = FakeBoardSent()
 _land_record: LandRecord = FakeLandRecord()
 _label_timeline: LabelTimeline = FakeLabelTimeline()
 _format_filer: FormatFiler = FakeFormatFiler()
 _format_fixes: FormatFixReads = FakeFormatFixReads()
+_repo_origin: RepoOrigin = FakeOrigin()
 
 
 def ports_of_doubles() -> Ports:
@@ -140,6 +146,7 @@ def ports_of_doubles() -> Ports:
         sample_app=_sample_app,
         reaper=_reaper,
         check_scheduler=_check_scheduler,
+        gh_calls=_gh_call_log,
         limits=RunLimits(),
         check_results=_check_results,
         scratch=_scratch,
@@ -177,12 +184,14 @@ COVERED: dict[str, type] = {
     "SpecReader": FakeSpecReader,
     "SpecValidator": FakeSpecValidator,
     "StopFlag": FakeStopFlag,
+    "GhCallLog": InProcessGhCallLog,
     "Board": FakeBoard,
     "BoardSent": FakeBoardSent,
     "LandRecord": FakeLandRecord,
     "LabelTimeline": FakeLabelTimeline,
     "FormatFiler": FakeFormatFiler,
     "FormatFixReads": FakeFormatFixReads,
+    "RepoOrigin": FakeOrigin,
 }
 
 
@@ -199,9 +208,24 @@ _INLINE = (
     "so only their member names are checked"
 )
 
+_INLINE_UNIMPLEMENTED = (
+    "nothing reads the port yet (GH-1056 part 4 wires it): the only stand-in is the inline stub "
+    "of the evaluation test, outside mypy's scope, so only its member names are checked"
+)
+_NOTIFIER_STAND_IN = ("tests/core/process/adapters/langgraph/test_graph_evaluation.py", "_Stub")
+
 UNCOVERED: dict[str, Uncovered] = {
+    "BoardSchema": Uncovered(
+        (("tests/core/process/application/test_board_schema_port.py", "StandInBoardSchema"),),
+        "no adapter yet (GhBoardSchema is #1200): a stand-in beside the port's own test",
+    ),
     "BudgetStore": Uncovered(
         (("agentic/core/process/adapters/filesystem/budget_store.py", "FilesystemBudgetStore"),),
+        "no fake implements it yet: nothing reads the port, and the real adapter is its only "
+        "implementation",
+    ),
+    "RateLimitWatch": Uncovered(
+        (("agentic/core/process/adapters/github/rate_limit_watch.py", "GhRateLimitWatch"),),
         "no fake implements it yet: nothing reads the port, and the real adapter is its only "
         "implementation",
     ),
@@ -274,6 +298,25 @@ UNCOVERED: dict[str, Uncovered] = {
     ),
     "FailurePolicy": Uncovered(
         (("tests/core/process/application/test_stage0_rotate.py", "Policy"),), _INLINE
+    ),
+    "Notifier": Uncovered((_NOTIFIER_STAND_IN,), _INLINE_UNIMPLEMENTED),
+    "Notified": Uncovered(
+        (
+            ("agentic/core/process/adapters/filesystem/notified.py", "FilesystemNotified"),
+            _NOTIFIER_STAND_IN,
+        ),
+        _INLINE_UNIMPLEMENTED,
+    ),
+    "Activity": Uncovered((_NOTIFIER_STAND_IN,), _INLINE_UNIMPLEMENTED),
+    "IssueReadCache": Uncovered(
+        (("agentic/core/process/adapters/filesystem/issue_cache.py", "FilesystemIssueReadCache"),),
+        "nothing reads the port yet (GH-1239 part 3 wires it): the only implementation is the "
+        "filesystem adapter, whose member names are checked",
+    ),
+    "MasterHealthStore": Uncovered(
+        (("agentic/core/process/adapters/filesystem/master_health.py", "FilesystemMasterHealth"),),
+        "nothing reads the port yet (landing trust part 5 wires it): the only implementation is "
+        "the filesystem adapter, whose member names are checked",
     ),
 }
 
@@ -363,3 +406,24 @@ def prompts_serve_spec_blocks(
         raise AssertionError(f"Prompts.spec_block({bad!r}) answered instead of raising ValueError")
     if prompts.spec_block_names() != ("../x", "alpha", "zeta"):
         raise AssertionError(f"Prompts.spec_block_names answered {prompts.spec_block_names()!r}")
+
+
+def tracker_queue_entries_agree_with_queue(tracker: Tracker) -> None:
+    """The `Tracker.queue_entries` contract (GH-1212), stated once: the entries are sorted
+    strictly ascending by number, every `updated_at` is a `str` (`""` when none is known,
+    never `None`), and the numbers are exactly those of `queue()`. Raises `AssertionError`
+    for a tracker that answers otherwise."""
+    entries = tracker.queue_entries()
+    numbers = [entry.number for entry in entries]
+    if numbers != sorted(set(numbers)):
+        raise AssertionError(f"Tracker.queue_entries not strictly ascending by number: {numbers}")
+    for entry in entries:
+        if not isinstance(entry.updated_at, str):
+            raise AssertionError(
+                f"Tracker.queue_entries gave #{entry.number} an updated_at of "
+                f"{entry.updated_at!r}, not a str"
+            )
+    if numbers != tracker.queue():
+        raise AssertionError(
+            f"Tracker.queue_entries numbers {numbers} differ from Tracker.queue() {tracker.queue()}"
+        )

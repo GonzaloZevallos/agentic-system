@@ -20,6 +20,13 @@ CiState = Literal["green", "red", "pending", "cancelled", "unknown"]
 """The CI state of one commit of the window. Translating `ci.CiVerdict` into `CiState`
 belongs to the later part that reads CI; this module does not import `domain/ci.py`."""
 
+StackReadCause = Literal["invalid", "unreadable", "other"]
+"""Why reading the stack at one commit of the window failed: `invalid` (a `ValueError` that is
+not an unreadable stack), `unreadable` (no such commit, not YAML, or no stack declared) or
+`other` (any other exception). The closed set is Process's; the adapter that reads the window
+is handed the function that classifies an exception, because the exception types are
+Knowledge's."""
+
 KeepCause = Literal[
     "pinned",
     "up_to_date",
@@ -151,6 +158,12 @@ class Stop:
     """A failure policy decided to end the adoption; `line` is what to print."""
 
     line: str
+
+
+def unavailable_line(cause: CandidateCause) -> str:
+    """The line a rotation that keeps `current` because a candidate was unavailable prints. The
+    cause is a value of the closed `CandidateCause`, never text a child or an exception wrote."""
+    return f"keep: unavailable ({cause})"
 
 
 def partial_name(sha: str) -> str:

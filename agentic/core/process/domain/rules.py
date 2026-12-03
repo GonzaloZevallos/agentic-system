@@ -24,8 +24,11 @@ from . import (
     drawing,
     escalation_prompts,
     exempt_queue,
+    footprint,
     format_retakes,
+    git_objects,
     hold,
+    instant,
     launch_order,
     merge_ci,
     presubmit,
@@ -36,6 +39,7 @@ from . import (
     task_path,
     tracker_items,
 )
+from .conflict_lane import is_conflict_lane
 from .copy import copy_location_parts
 from .denials import denial_for
 from .docs import Docs, conflict_line
@@ -123,8 +127,11 @@ from .task import (
     Subtask,
     TaskInput,
     TaskState,
+    TimeoutFact,
     TrackerPosted,
     apply,
+    returns,
+    timeout_rows,
 )
 
 # The return-limit decision and the count it reads live in `restart` (GH-593); every caller asks
@@ -163,8 +170,13 @@ def archivable_document(relative: str, task_id: str) -> bool:
     return relative == relative_path(task_id).as_posix()
 
 
-def record_return(state: TaskState, pair: Pair) -> dict[str, int]:
-    """The `returns` patch after one more return of `pair`."""
+def record_return(state: TaskState, pair: Pair, *, category: str | None = None) -> dict[str, int]:
+    """The `returns` patch after one more return of `pair`. A caller added from GH-1075 on passes
+    `category=`, the category of the finding behind the return: a category no finding can return
+    a subtask with (`task.returns`, the `SYSTEM_CATEGORIES`) is a `ValueError`, a programming
+    error. Without one it behaves as it always did."""
+    if category is not None and not returns(category):
+        raise ValueError(f"a {category!r} finding returns no subtask: it cannot count a return")
     return {pair.key: state.get("changes_requested", {}).get(pair.key, 0) + 1}
 
 
@@ -173,7 +185,10 @@ def change_entry(
 ) -> ChangesRequested:
     """One entry of the return history: who returned, in which category, and the reason,
     so README §3's "same motive between the same roles" is computable. `attempt` (GH-593) is
-    written only above 1, on a return of a restarted attempt (`restart.attempt`)."""
+    written only above 1, on a return of a restarted attempt (`restart.attempt`). A `category` no
+    finding can return a subtask with (`task.returns`) is a `ValueError`."""
+    if not returns(category):
+        raise ValueError(f"a {category!r} finding returns no subtask: it has no change entry")
     entry: ChangesRequested = {"pair": pair.key, "category": category, "reason": reason}
     if attempt > 1:
         entry["attempt"] = attempt
@@ -411,6 +426,7 @@ def findings_rows(state: TaskState) -> list[FindingRecord]:
     green = full_checks_green_version(state)
     plan_settled = _plan_settled_versions(state)
     restarted = _restart_settled_versions(state)
+    restarted_only = _restart_settled_versions(state, ("restarted",))
     rows: dict[tuple[str, str], FindingRecord] = {}
     open_records: dict[tuple[str, str], list[FindingRecord]] = {}
     for record in state.get("findings", []):
@@ -423,8 +439,15 @@ def findings_rows(state: TaskState) -> list[FindingRecord]:
             rows[key] = {**row, "subtask": f"{row['subtask']}, {record['subtask']}"}
 
     def discarded(record: FindingRecord) -> bool:
-        """A clean restart threw this record away: it is not a fix, so it never reads as one."""
-        return record["subtask"] in restarted and record["version"] < restarted[record["subtask"]]
+        """A clean restart threw this record away: it is not a fix, so it never reads as one. An
+        owner decision (GH-873) discards no `full_checks:` row: only `full_checks_settles` closes
+        those, as for a reviewer's word."""
+        bars = (
+            restarted_only
+            if _norm(record["location"]).startswith(FULL_CHECKS_PREFIX)
+            else restarted
+        )
+        return record["subtask"] in bars and record["version"] < bars[record["subtask"]]
 
     def closed(row: FindingRecord, key: tuple[str, str]) -> FindingStatus:
         """`fixed` when a reviewer, an approval or a check closed the row, `dismissed` when the
@@ -511,11 +534,16 @@ def _plan_settled_versions(state: TaskState) -> dict[tuple[str, str], int]:
     return settled
 
 
-def _restart_settled_versions(state: TaskState) -> dict[str, int]:
-    """The highest version per subtask a clean restart discarded (`restart.restart_patch`): the
-    open records of that subtask below it are closed, for the reason `restarted`."""
+def _restart_settled_versions(
+    state: TaskState, reasons: Collection[str] | None = None
+) -> dict[str, int]:
+    """The highest version per subtask a clean restart or an owner decision discarded
+    (`restart.settle_open`; only the rows of `reasons` when given): the open records of that
+    subtask below it are closed, for the reason the row carries."""
     settled: dict[str, int] = {}
     for row in state.get("restart_settled", []):
+        if reasons is not None and row.get("reason", "restarted") not in reasons:
+            continue
         settled[row["subtask"]] = max(settled.get(row["subtask"], 0), row["version"])
     return settled
 
@@ -1188,8 +1216,94 @@ def resumed_after_unmergeable(state: TaskState, subtask_id: str, branch: str, he
     )
 
 
+# The step a checkout whose git object store could not be healed fails at (GH-1296): not a
+# product's `setup` step but the system's own, so `setup_unprepared` words it differently.
+OBJECTS_STEP = "git objects"
+
+
+def objects_reason(common_dir: str, command: str, tail: str, retry_at: datetime) -> str:
+    """The one text of the objects escalation (GH-1296), for the human: the checkout's git
+    object store has objects the remote could not restore after a power cut, repair it by hand
+    and resume, and from `retry_at` on the heal looks again by itself. Ends with the fenced
+    `command` (the caller's: the checkout module alone spells it) and the fsck tail."""
+    return (
+        f"the checkout's git object store at {common_dir} has objects the remote could not "
+        f"restore after a power cut, so no role starts. Repair it by hand and resume; an "
+        f"answer alone changes nothing here. From {retry_at.isoformat(timespec='seconds')} on "
+        f"the heal checks again by itself."
+        f"\n\n```text\n$ {command}\n{presubmit.tail(tail)}\n```"
+    )
+
+
+def objects_retry_at(at: datetime) -> datetime:
+    """When the heal verifies again an escalation stamped at `at`."""
+    return at + timedelta(seconds=git_objects.HEAL_CORRUPT_RETRY_S)
+
+
+def objects_paused(state: TaskState) -> tuple[str, datetime] | None:
+    """The `(common_dir, at)` of the document's `objects_pause` (GH-1296), read with `get` and
+    nothing else: `None` when the key is missing, malformed or its instant unreadable."""
+    pause = state.get("objects_pause")
+    if not isinstance(pause, dict):
+        return None
+    common_dir = pause.get("common_dir")
+    at = instant.parse_instant(pause.get("at"))
+    if not isinstance(common_dir, str) or at is None:
+        return None
+    return common_dir, at
+
+
+def objects_escalated(state: TaskState, now: datetime) -> bool:
+    """Whether the objects escalation still holds at `now`: true only while `now` is before the
+    pause's `at` plus `HEAL_CORRUPT_RETRY_S`. False for a document with no readable pause: one
+    older than the key never holds a heal back."""
+    paused = objects_paused(state)
+    return paused is not None and now < objects_retry_at(paused[1])
+
+
+def setup_escalation(
+    branch: str,
+    step: str,
+    command: str,
+    output: str,
+    *,
+    common_dir: str | None = None,
+    at: datetime | None = None,
+) -> dict[str, Any]:
+    """The escalation half of `setup_unprepared`: the `setup` class and its text, with no status
+    and no role, for the caller whose task is not at the start of its road (`land`, GH-1296).
+
+    `OBJECTS_STEP` is worded by `objects_reason` and also writes `objects_pause`, the typed
+    record `objects_escalated` reads; no other step writes the key."""
+    if step == OBJECTS_STEP and common_dir is not None and at is not None:
+        text = objects_reason(common_dir, command, output.partition("\n")[2], objects_retry_at(at))
+        return {
+            **escalation("setup", text),
+            "objects_pause": {"common_dir": common_dir, "at": at.isoformat(timespec="seconds")},
+        }
+    return dict(
+        escalation(
+            "setup",
+            (
+                f"the product's setup step {step!r} failed on {branch!r}: the checkout "
+                f"has no environment to work in, so no role starts. Fix the step, or "
+                f"the product's `setup` in `.agentic/stack.yaml`, and resume; an answer "
+                f"alone changes nothing here."
+                f"\n\n```text\n$ {command}\n{presubmit.tail(output)}\n```"
+            ),
+        )
+    )
+
+
 def setup_unprepared(
-    role: Role, branch: str, step: str, command: str, output: str
+    role: Role,
+    branch: str,
+    step: str,
+    command: str,
+    output: str,
+    *,
+    common_dir: str | None = None,
+    at: datetime | None = None,
 ) -> dict[str, Any]:
     """The patch when the product's setup does not prepare a checkout the system just
     made. Not a role failure and not a return: no role has run, and an environment that
@@ -1200,16 +1314,7 @@ def setup_unprepared(
         # about to start, not whoever wrote last.
         "current_role": role.name,
         "status": WAITING_ON_HUMAN,
-        **escalation(
-            "setup",
-            (
-                f"the product's setup step {step!r} failed on {branch!r}: the checkout "
-                f"has no environment to work in, so no role starts. Fix the step, or "
-                f"the product's `setup` in `.agentic/stack.yaml`, and resume; an answer "
-                f"alone changes nothing here."
-                f"\n\n```text\n$ {command}\n{presubmit.tail(output)}\n```"
-            ),
-        ),
+        **setup_escalation(branch, step, command, output, common_dir=common_dir, at=at),
     }
 
 
@@ -2623,11 +2728,11 @@ def promotion_pending(state: TaskState) -> bool:
     role = _FIRST_ROLE.get(state.get("type", ""))
     if not promotion or role is None:
         return False
-    at = _instant(promotion.get("at"))
+    at = instant.parse_instant(promotion.get("at"))
     if at is None:
         return False
     for run in state.get("runs", []):
-        started = _instant(run.get("started_at"))
+        started = instant.parse_instant(run.get("started_at"))
         if run.get("role") == role and started is not None and started > at:
             return False
     return True
@@ -2720,8 +2825,41 @@ def after_validate(state: TaskState) -> str | None:
     if status == "returned":
         return definition_entry(state, "define", light=False)
     if status == "definition_ready":
-        return "plan" if skips_definition(state) else (design_step(state) or "plan")
+        return after_definition(state)
     return {"discarded": "discard"}.get(status)
+
+
+def _design_or_plan(state: TaskState) -> str:
+    """Where a task goes once PRD approval is settled: the plan on the light path, else the next
+    design node, else the plan. The one fall-through `after_definition` and `after_early_size`
+    share, so the early check never changes where the task goes when it does not split."""
+    return "plan" if skips_definition(state) else (design_step(state) or "plan")
+
+
+def after_definition(state: TaskState) -> str | None:
+    """Where a task whose PRD PM approved (`definition_ready`) goes: nowhere when escalated; the
+    plan on the light path; the early size check while it is due (`early_size_due`, ADR-0110);
+    else the design branch or the plan. The one function `after_validate` and `resume_target`
+    both read, so a resume lands where the live routing would have."""
+    if state.get("escalated"):
+        return None
+    if skips_definition(state):
+        return "plan"
+    if early_size_due(state):
+        return "early_size"
+    return _design_or_plan(state)
+
+
+def after_early_size(state: TaskState) -> str | None:
+    """Where the task goes after the early size check: nowhere when escalated (a task cap); the
+    split when it wrote parts and has no subtasks yet; else the design branch or the plan. It
+    never reads `after_definition`: one `sizer_failed` row leaves the check due, and that would
+    loop. The one retry is a later invocation's."""
+    if state.get("escalated"):
+        return None
+    if state.get("parts") and not state.get("subtasks"):
+        return "split"
+    return _design_or_plan(state)
 
 
 def after_ux_flow(state: TaskState) -> str | None:
@@ -2820,6 +2958,26 @@ def final_validation_due(state: TaskState) -> bool:
     if final_idx is None or final_idx < review_idx:
         return True
     return pm_final_approved_version(state) == 0
+
+
+@dataclass(frozen=True)
+class CarryRemit:
+    """The directories a head carried on a `carried` review scope must not touch for the
+    verifiers to be skipped (GH-1229): prefixes ending in `/`; empty means every carry stands."""
+
+    prefixes: tuple[str, ...] = ()
+
+
+def carry_remit(state: TaskState) -> CarryRemit:
+    """The remit of the verifiers that can carry over a carried head, composed from the same
+    predicates as `final_validation_due` and `copy_review_due`: empty on the light path;
+    `CAPABILITY_DIR` when `design_applies` (PM final validation). Tech Writer adds no prefix:
+    what is generated under `docs.paths` is never Tech Writer's (glossary Documentación
+    técnica) and a carried head holds only clean merges and regenerations under `docs.paths`.
+    `full_checks` and `qa_performance` never carry, so they have no remit."""
+    if task_path.path_of(state) == "light":
+        return CarryRemit()
+    return CarryRemit((CAPABILITY_DIR,) if design_applies(state) else ())
 
 
 def copy_review_due(state: TaskState) -> bool:
@@ -3864,20 +4022,79 @@ def restored(state: Mapping[str, object]) -> bool:
     return _restoration_cut(state) is not None
 
 
+def _landing_after_cut(state: Mapping[str, object]) -> list[object]:
+    """The raw `landing` entries after the last restoration's `landing_cut`, the whole list when
+    the task was never restored; a missing or malformed `landing` is empty. The one place that
+    applies the cut, to the raw list: the cut is a position in it, so it is applied before a
+    stray non-mapping row or a lane entry is dropped. Only `lane_last` and `lane_open` read it
+    directly: they compare across both kinds of entry."""
+    raw = state.get("landing")
+    entries: list[object] = raw if isinstance(raw, list) else []
+    cut = _restoration_cut(state)
+    return entries[max(cut, 0) :] if cut is not None else entries
+
+
 def live_landing(state: Mapping[str, object]) -> list[Mapping[str, object]]:
     """The `landing` entries of the run now living (GH-406): those after the last
-    restoration's `landing_cut`, the whole list when the task was never restored. The one
-    function that applies the cut -- every reader that decides a terminal, idempotency or
-    in-flight fact from `landing` takes its entries here; only the budget counters
-    (`important_pass_spent`, `passes`, `renumbers`) and the writers, which rewrite by index,
-    read the whole list. The cut is a position in the raw list, so it is applied before a
-    stray non-mapping row is dropped; a cut past the end leaves nothing and a negative one
-    nothing hidden. A missing or malformed `landing` reads as empty."""
-    raw = state.get("landing")
-    entries = raw if isinstance(raw, list) else []
-    cut = _restoration_cut(state)
-    kept = entries[max(cut, 0) :] if cut is not None else entries
-    return [entry for entry in kept if isinstance(entry, Mapping)]
+    restoration's `landing_cut`, the whole list when the task was never restored, without the
+    conflict lane's entries (GH-1304: `live_lane_landing` is the only view that returns them).
+    The one function that applies the cut (`_landing_after_cut`) -- every reader that decides a
+    terminal, idempotency or in-flight fact from `landing` takes its entries here; only the
+    budget counters (`important_pass_spent`, `passes`, `renumbers`) and the writers, which
+    rewrite by index, read the whole list. The cut is a position in the raw list, so it is
+    applied before a stray non-mapping row or a lane entry is dropped, and no reader derives a
+    live list from a list already stripped of lane entries; a cut past the end leaves nothing
+    and a negative one nothing hidden. A missing or malformed `landing` reads as empty. Only
+    `lane_last` and `lane_open` compare across both kinds of entry (ADR-0118)."""
+    return [
+        entry
+        for entry in _landing_after_cut(state)
+        if isinstance(entry, Mapping) and not is_conflict_lane(entry)
+    ]
+
+
+def live_lane_landing(state: Mapping[str, object]) -> list[Mapping[str, object]]:
+    """The conflict lane's `landing` entries of the run now living (GH-1304): the same cut as
+    `live_landing`, then only the lane entries. The only view that returns them."""
+    return [
+        entry
+        for entry in _landing_after_cut(state)
+        if isinstance(entry, Mapping) and is_conflict_lane(entry)
+    ]
+
+
+def conflict_lane_live(state: Mapping[str, object]) -> bool:
+    """A conflict lane session is in flight (GH-1304): the last live lane entry exists and is
+    not closed (`entry_closed`)."""
+    lane = live_lane_landing(state)
+    return bool(lane) and not entry_closed(lane[-1])
+
+
+def lane_last(state: TaskState) -> bool:
+    """Whether the last live `landing` entry, lane entries included, is a lane entry (GH-1303),
+    whatever its `resolved_at` or `closed_at`: the lane moved last. Reads through
+    `_landing_after_cut` only, so a restoration cut hides what it hides for every reader; a stray
+    non-mapping row is skipped as in `live_landing`. Never derived from `live_lane_landing`: that
+    stays true for ever once a lane entry exists."""
+    entries = [e for e in _landing_after_cut(state) if isinstance(e, Mapping)]
+    return bool(entries) and is_conflict_lane(entries[-1])
+
+
+def _unit_reopened(state: TaskState) -> bool:
+    """Whether some subtask is `returned`, `pending` or `delivered` awaiting its review: the unit
+    half of `landing_open` and `lane_open`."""
+    return any(
+        unit.get("status") in ("returned", "pending", "delivered")
+        for unit in state.get("subtasks", {}).values()
+    )
+
+
+def lane_open(state: TaskState) -> bool:
+    """The lane twin of `landing_open` (GH-1303): the last live entry is a lane entry
+    (`lane_last`) and either its session is in flight (`conflict_lane_live`) or some unit is
+    reopened (`_unit_reopened`), a resolved entry included. Part 2's poller will feed
+    `landing_order.Member.lane_open` from it; nothing feeds it yet."""
+    return lane_last(state) and (conflict_lane_live(state) or _unit_reopened(state))
 
 
 def landing_open(state: TaskState) -> bool:
@@ -3891,10 +4108,7 @@ def landing_open(state: TaskState) -> bool:
         return False
     if before_pr(entries[-1]):
         return False
-    return any(
-        unit.get("status") in ("returned", "pending", "delivered")
-        for unit in state.get("subtasks", {}).values()
-    )
+    return _unit_reopened(state)
 
 
 STAGE_REOPENING_STEPS: frozenset[str] = frozenset(
@@ -4024,13 +4238,13 @@ def stranded_tracker_only(document: Mapping[str, Any]) -> bool:
         elif entry.get("kind") == "resumed" and seen_estimate:
             resumed_at = entry.get("at")
             seen_estimate = False  # a later estimate opens a new pair: the last one counts
-    resumed = _instant(resumed_at)
+    resumed = instant.parse_instant(resumed_at)
     if resumed is None:
         return False
     for run in document.get("runs", []):
         if run.get("role") != TECH_LEAD.name:
             continue
-        started = _instant(run.get("started_at"))
+        started = instant.parse_instant(run.get("started_at"))
         if started is None or started > resumed:
             return False
     return True
@@ -4040,7 +4254,10 @@ def resume_target(state: TaskState) -> str | None:
     """Where a resumed task goes next, from the same facts the routing reads. A pull
     request ends the road unless the landing reopened the stage under it, or a stopped run
     still owes it the approved head (`publish_owed`, GH-373): that goes to `deliver`. A
-    re-plan owed (`plan_due`, GH-798) goes to `plan`, whatever the status says."""
+    re-plan owed (`plan_due`, GH-798) goes to `plan`, whatever the status says. An owner decision
+    routed (`owner_decision_route`, GH-873) goes back to PM (`define`, never `definition_entry`,
+    which would skip PM on `definition_ready`) or to the integration Developer (`integrate`), after
+    the pull request block on purpose: a stale route on a task with a pull request is never read."""
     if state.get("escalated"):
         return None
     if state.get("pull_request"):
@@ -4048,6 +4265,10 @@ def resume_target(state: TaskState) -> str | None:
             return "deliver"
         if not landing_pass_live(state):
             return None
+    if state.get("owner_decision_route") == "pm":
+        return "define"
+    if state.get("owner_decision_route") == "developer":
+        return "integrate"
     if state.get("plan_due"):
         return "plan"
     if state.get("status") == "split":
@@ -4080,13 +4301,11 @@ def resume_target(state: TaskState) -> str | None:
     if status == "returned":
         return definition_entry(state, "define", light=False)
     if status == "definition_ready":
-        # Through the design branch first, on a feature PM flagged `touches_ui`
-        # (ADR-0040): the same one function `after_validate` and every design node's
-        # own `after_*` already call, so a resume lands exactly where the live routing
-        # would have, however many lead returns or PRD versions came before the pause.
-        if skips_definition(state):
-            return "plan"
-        return design_step(state) or "plan"
+        # The early size check while it is due, then the design branch on a feature PM flagged
+        # `touches_ui` (ADR-0040): the same `after_definition` that `after_validate` calls, so a
+        # resume lands exactly where the live routing would have, however many lead returns or
+        # PRD versions came before the pause.
+        return after_definition(state)
     # `discarded` is an end like `pull_request`: nothing left to run.
     return {"defined": "validate"}.get(status)
 
@@ -4435,7 +4654,7 @@ def escalation_at(entries: Sequence[PauseEntry]) -> datetime | None:
     escalations = [entry for entry in entries if entry["kind"] == "escalation"]
     if not escalations:
         return None
-    at = _instant(escalations[-1].get("at"))
+    at = instant.parse_instant(escalations[-1].get("at"))
     return None if at is None else at.astimezone(UTC)
 
 
@@ -4555,8 +4774,113 @@ def auto_resumable(state: TaskState) -> ResumeKey | None:
     not `escalated`'s own text, not any `failures[].error`. It reads the current epoch
     (`current_epoch`) through `_resume_key`: an epoch of external failures, one whose every
     escalation carries a `MechanicalCause` (with no failure at all), or a mix of both. A pair at
-    its return limit, or any escalation with no cause that is not a `failure` one, is a human's."""
-    return _resume_key(current_epoch(state))
+    its return limit, or any escalation with no cause that is not a `failure` one, is a human's.
+
+    A `check_timeout` key (GH-1075) is returned only when `check_timeout_retake` holds over the
+    last such escalation's `timeouts` and `previous_timeouts`; `spent` counts the `check_timeout`
+    escalations of the whole `pause_log` strictly before it, `CHECK_TIMEOUT_RETAKES` of them or
+    more. `pause_kind` is unaffected: it reads `_resume_key`, so the pause stays external."""
+    key = _resume_key(current_epoch(state))
+    if key != "check_timeout":
+        return key
+    earlier = _check_timeout_escalations(state)
+    current = earlier.pop()
+    spent = len(earlier) >= CHECK_TIMEOUT_RETAKES
+    held = check_timeout_retake(
+        current.get("timeouts", []), current.get("previous_timeouts", []), spent
+    )
+    return key if held else None
+
+
+def poller_retakes(state: TaskState) -> bool:
+    """Whether the poller retakes this pause on its own, the one source of the board's
+    "se retoma sola" (GH-877): not held on its format retakes, `auto_resumable`, and not a
+    format key whose hold is already due.
+
+    Known limit: the `Auto-resumed:` count (`MECHANICAL_RETAKE_MAX`), a human comment after the
+    system's and `landing_plan.stranded` live in the issue's comments, which are not read here,
+    so a mechanical pause with its retakes spent still answers True."""
+    key = auto_resumable(state)
+    if format_held(state) or key is None:
+        return False
+    return not (key in FORMAT_REASONS and format_hold_due(state))
+
+
+# The retakes a task's `check_timeout` pauses get in all: the first is free, the second runs only
+# on changed evidence (`check_timeout_retake`), a third timeout always goes to a human.
+# `auto_resume_limit` returns the same number, so the poller's count of `Auto-resumed:` comments
+# and the escalations `auto_resumable` counts stop together.
+CHECK_TIMEOUT_RETAKES = 2
+
+
+def _check_timeout_escalations(state: TaskState) -> list[EscalationPauseEntry]:
+    """The `escalation` entries of the whole `pause_log` whose cause is `check_timeout`, oldest
+    first. The whole log: a `ResumedPauseEntry` cannot tell a human's resume from a retake."""
+    return [
+        entry
+        for entry in state.get("pause_log", [])
+        if entry["kind"] == "escalation" and entry.get("cause") == "check_timeout"
+    ]
+
+
+def check_timeout_retake(
+    current: Sequence[TimeoutFact], previous: Sequence[TimeoutFact], spent: bool
+) -> bool:
+    """Whether a pause caused by checks that timed out (GH-1075) is retaken. Facts are matched
+    by `(head, check)`: a previous fact of another head or another check is no match. It retakes
+    only when it is not `spent`, there is a current fact, and every one has no match, has unknown
+    workers on its side or its match's, or has workers different from its match's: the same head
+    with the same workers ran out the same way, which a retake would only repeat.
+
+    The cap is on the evidence: a second retake needs changed evidence, and `spent` only stops a
+    run of timeouts whose evidence keeps changing."""
+    if spent or not current:
+        return False
+    matches = {(fact["head"], fact["check"]): fact for fact in previous}
+    for fact in current:
+        match = matches.get((fact["head"], fact["check"]))
+        if match is None:
+            continue
+        workers = presubmit.workers_of(fact)
+        if workers is not None and workers == presubmit.workers_of(match):
+            return False
+    return True
+
+
+def _timeout_text(fact: TimeoutFact) -> str:
+    workers = presubmit.workers_of(fact)
+    shown = "unknown" if workers is None else workers
+    return f"{fact['check']} {fact['seconds']:g}s with {shown} workers"
+
+
+def check_timeout_escalation(
+    state: TaskState, timeouts: Sequence[TimeoutFact], target: str, *, at: str
+) -> dict[str, Any]:
+    """The patch that pauses `target` on checks that timed out (GH-1075), and nothing else: class
+    `ci`, cause `check_timeout`, composed through `logged`, and the `timeout_rows` of `target` in
+    `findings`. It writes no `full_checks` record, no return and no `change_history`: a timeout
+    says nothing about the branch. The `escalation` entry carries `timeouts` and
+    `previous_timeouts`, both ordered by check; `previous_timeouts` is the `timeouts` of the
+    latest earlier `check_timeout` escalation of the whole `pause_log`, `[]` when there is none,
+    never read from `state["full_checks"]`.
+
+    The whole log is read, not the log since a human's reset, because a `ResumedPauseEntry` cannot
+    tell a human's resume from the poller's retake. An empty `timeouts` is a `ValueError`."""
+    if not timeouts:
+        raise ValueError("a check_timeout escalation needs the checks that timed out")
+    ordered = sorted(timeouts, key=lambda fact: fact["check"])
+    earlier = _check_timeout_escalations(state)
+    previous = earlier[-1].get("timeouts", []) if earlier else []
+    reason = (
+        f"checks timed out: {', '.join(_timeout_text(fact) for fact in ordered)}; "
+        f"previous: {', '.join(_timeout_text(fact) for fact in previous) or 'none'}"
+    )
+    patch = logged({**escalation("ci", reason, cause="check_timeout")}, at=at)
+    entry = patch["pause_log"][-1]
+    entry["timeouts"] = ordered
+    entry["previous_timeouts"] = list(previous)
+    patch["findings"] = timeout_rows(target, ordered, state.get("findings", []))
+    return patch
 
 
 def pause_kind(entries: Sequence[PauseEntry]) -> Literal["external", "human"]:
@@ -4577,7 +4901,7 @@ def stated_reset(state: TaskState) -> datetime | None:
     entries without one, or with one that is not ISO-8601 with an offset, are ignored.
     `None` when none states a reset: the pause then follows its calendar as ever."""
     stated = [
-        _instant(entry.get("resets_at"))
+        instant.parse_instant(entry.get("resets_at"))
         for entry in current_epoch(state)
         if entry["kind"] == "failure" and entry["value"] in _RESET_STATING_REASONS
     ]
@@ -4658,7 +4982,14 @@ def auto_resume_limit(state: TaskState, reason: ResumeKey) -> int:
     chase on top of that is not this task's own risk to take -- six otherwise, the
     whole calendar. A `MechanicalCause` gets `MECHANICAL_RETAKE_MAX` (GH-593); GitHub's rate
     limit its whole minutely calendar (GH-989), whose own 12 h bound is `rate_limit`'s. A format
-    key (GH-1019) gets what `format_retakes.limit` leaves, which can be `0`: the hold is due."""
+    key (GH-1019) gets what `format_retakes.limit` leaves, which can be `0`: the hold is due.
+
+    `check_timeout` (GH-1075) gets `CHECK_TIMEOUT_RETAKES`, 2, ahead of the mechanical branch: the
+    poller's `resume_exhausted` stops at `prior >= limit`, `prior` counting the `Auto-resumed:`
+    comments, so a limit of 1 would block the second, evidence-based retake
+    `check_timeout_retake` allows, and the limit and `auto_resumable`'s `spent` agree on 2."""
+    if reason == "check_timeout":
+        return CHECK_TIMEOUT_RETAKES
     if reason in FORMAT_REASONS:
         return format_retakes.limit(state.get("format_retakes", {}), format_epoch_rules(state))
     if reason in MECHANICAL_CAUSES:
@@ -4679,24 +5010,12 @@ def auto_resume_limit(state: TaskState, reason: ResumeKey) -> int:
 CLOCK_TOLERANCE = timedelta(seconds=120)
 
 
-def _instant(value: object) -> datetime | None:
-    """`value` as an aware datetime, `None` when it is missing, not text, not ISO-8601
-    or carries no offset (it could not be compared with GitHub's own `createdAt`)."""
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo is not None else None
-
-
 def run_ends(state: TaskState) -> list[datetime] | None:
     """Every run's own `ended_at`, `None` when any is missing or unreadable: the caller
     then falls back to the whole-chase count, which fails toward the human."""
     ends: list[datetime] = []
     for run in state.get("runs", []):
-        end = _instant(run.get("ended_at"))
+        end = instant.parse_instant(run.get("ended_at"))
         if end is None:
             return None
         ends.append(end)
@@ -4707,7 +5026,7 @@ def round_starts(rounds: Sequence[RoleRun]) -> list[datetime] | None:
     """Every round's own `started_at`, `None` when any is missing or unreadable."""
     starts: list[datetime] = []
     for run in rounds:
-        start = _instant(run.get("started_at"))
+        start = instant.parse_instant(run.get("started_at"))
         if start is None:
             return None
         starts.append(start)
@@ -4805,8 +5124,8 @@ def blocker_resolved(state_reason: str | None, merged_into_checkout: bool) -> bo
 # for an issue with no native dependency at all -- the same shape as one that
 # genuinely has none, so the two are not told apart; both fall back to the body,
 # exactly like a native field GitHub never exposed (`None`). `blocker_numbers` is the
-# one place this product branches on `blocked_by` being `None` or `()`: no other site
-# does, `poll._blocker_numbers` included.
+# one place this product branches on `blocked_by` being `None` or `()` (through
+# `blocker_numbers_from`): no other site does, `poll._blocker_numbers` included.
 
 _BLOCKED_BY_LINE = re.compile(r"^Blocked by:\s*(#\d+(?:\s*,\s*#\d+)*)\s*$", re.IGNORECASE)
 _FENCE_OPENER = re.compile(r"^(`{3,}|~{3,})")
@@ -4932,9 +5251,18 @@ def blocker_numbers(native: tuple[int, ...] | None, body: Callable[[], str]) -> 
     extra `gh` call `poll._blocker_numbers` would otherwise always make -- and the
     read itself stays the caller's own I/O, never this function's (this module has
     none, by design)."""
+    return blocker_numbers_from(native, lambda: blockers_from_body(body()))
+
+
+def blocker_numbers_from(
+    native: tuple[int, ...] | None, body: Callable[[], tuple[int, ...]]
+) -> tuple[int, ...]:
+    """`blocker_numbers` over blockers the caller already parsed (GH-1320): `native` wins
+    whenever it is non-empty and `body` is never called; otherwise `body()` is the answer.
+    The one place that tests `native` for emptiness to choose between the two."""
     if native:
         return native
-    return blockers_from_body(body())
+    return body()
 
 
 @dataclass(frozen=True)
@@ -5184,7 +5512,7 @@ def spend_runs(runs: Sequence[Mapping[str, object]]) -> tuple[list[SpendRun], in
     out: list[SpendRun] = []
     skipped = 0
     for run in runs:
-        end = _instant(run.get("ended_at"))
+        end = instant.parse_instant(run.get("ended_at"))
         cost = run.get("cost_usd")
         if (
             end is None
@@ -5196,7 +5524,7 @@ def spend_runs(runs: Sequence[Mapping[str, object]]) -> tuple[list[SpendRun], in
             skipped += 1
             continue
         end = end.astimezone(UTC)
-        start = _instant(run.get("started_at"))
+        start = instant.parse_instant(run.get("started_at"))
         start = end if start is None else min(start.astimezone(UTC), end)
         out.append(SpendRun(start, end, float(cost)))
     return out, skipped
@@ -5301,6 +5629,9 @@ class PollAction:
     # The experiment arm a `launch` was assigned (GH-470); `None` for every other kind and for a
     # launch with no experiment.
     arm: str | None = None
+    # A `land` that is a conflict lane's turn (GH-1303), not the head's: the caller passes it to
+    # the land verb as `--turn conflict_lane`. `False` for every other action.
+    lane: bool = False
 
 
 @dataclass(frozen=True)
@@ -5516,6 +5847,7 @@ DeferredReason = Literal[
     "space_held",
     "schedule",
     "held",
+    "footprint_overlap",
 ]
 
 # The only pairs a `Deferred` may hold (GH-839): `land` and `merge` never carry `held`, a
@@ -5526,7 +5858,15 @@ DEFERRED_REASONS: Mapping[DeferredKind, frozenset[DeferredReason]] = MappingProx
         "land": frozenset({"no_slot", "land_queued", "exempt_busy", "pause_waiting"}),
         "orphan": frozenset({"no_slot", "held"}),
         "launch": frozenset(
-            {"held", "space_held", "schedule", "resume_waiting", "pacing", "no_slot"}
+            {
+                "held",
+                "space_held",
+                "schedule",
+                "resume_waiting",
+                "pacing",
+                "no_slot",
+                "footprint_overlap",
+            }
         ),
         "resume": frozenset({"held"}),
         "retake": frozenset({"held"}),
@@ -5551,18 +5891,32 @@ class Deferred:
     A `launch` (GH-836) is an unblocked candidate the plan did not start, with exactly one of
     `space_held` (the round is held by the free-space floor), `schedule` (its own attempt
     calendar has not come), `resume_waiting` (a resume of the product still waits out its
-    calendar), `pacing` (the spend pace does not admit it) or `no_slot`, in that precedence,
-    with `held` (GH-839, its issue carries the hold label) before them all. A `resume` or a
-    `retake` is deferred only as `held`; an `orphan` as `no_slot` or `held`. `DEFERRED_REASONS`
-    lists the legal pairs and a pair outside it raises."""
+    calendar), `no_slot`, `footprint_overlap` (its footprint overlaps a task in flight, see
+    `footprint`) or `pacing` (the spend pace does not admit it). The precedence is held >
+    space_held > schedule > resume_waiting > no_slot > footprint_overlap > pacing. A `resume`
+    or a `retake` is deferred only as `held`; an `orphan` as `no_slot` or `held`.
+    `DEFERRED_REASONS` lists the legal pairs and a pair outside it raises.
+
+    `blocker` is the issue in flight that holds a `footprint_overlap` launch back, and only
+    then: a positive `int` (never a `bool`) other than `issue`. Every other reason carries
+    `None`."""
 
     kind: DeferredKind
     issue: int
     reason: DeferredReason
+    blocker: int | None = None
 
     def __post_init__(self) -> None:
         if self.reason not in DEFERRED_REASONS[self.kind]:
             raise ValueError(f"no deferral of kind {self.kind!r} has the reason {self.reason!r}")
+        if self.reason == "footprint_overlap":
+            if type(self.blocker) is not int or self.blocker <= 0 or self.blocker == self.issue:
+                raise ValueError(
+                    f"a footprint_overlap deferral needs a positive blocker other than "
+                    f"#{self.issue}, got {self.blocker!r}"
+                )
+        elif self.blocker is not None:
+            raise ValueError(f"the reason {self.reason!r} carries no blocker")
 
 
 def holds_launches(deferred: Deferred) -> bool:
@@ -5584,6 +5938,8 @@ def holds_launches(deferred: Deferred) -> bool:
         case "backoff":
             return False
         case "pacing" | "resume_waiting" | "space_held" | "schedule" | "held":
+            return False
+        case "footprint_overlap":
             return False
         case _:
             assert_never(deferred.reason)
@@ -5644,6 +6000,9 @@ class PollPlan:
 
     actions: list[PollAction]
     deferred: list[Deferred]
+    # A report of the conflict lanes among `actions` (GH-1303), already subtracted from the slots
+    # inside `poll_plan`: no caller may subtract it again.
+    conflict_lane_slots: int = 0
 
 
 def account_paused(resumes: Sequence[ResumeCandidate], now: datetime) -> bool:
@@ -5687,6 +6046,96 @@ def sweeps_when_held(held: tuple[str, ...]) -> bool:
     return PRODUCT_VOLUME in held
 
 
+def _pace_admits(pace: SpendPace | None, *, started: int, launched: int, received: int) -> bool:
+    """Whether the spend pace lets one more launch go out, `launched` already decided this round."""
+    return pace is None or paced_launch_fits(
+        spent_usd=pace.spent_usd,
+        covered_s=pace.covered_s,
+        live_runs=pace.live_runs + started + launched,
+        ceiling=pace.live_runs + received,
+        pace_usd_per_h=pace.pace_usd_per_h,
+    )
+
+
+def conflict_lane_actions(
+    lanes: Sequence[int],
+    slots_left: int,
+    started: int,
+    received_slots: int,
+    others_landing: bool,
+    paused: bool,
+    pace: SpendPace | None,
+) -> list[PollAction]:
+    """The `land` actions of the conflict lanes (GH-1303), `lanes` in the order given. None while
+    `others_landing` or `paused` holds or no slot is left. Otherwise one `PollAction("land", n,
+    lane=True)` per lane while a slot remains and the spend pace admits it, `started` (retakes and
+    resumes) and the lanes already emitted counting as live runs; the first refusal ends them. A
+    lane that finds no room is dropped, never a `Deferred`."""
+    if others_landing or paused or slots_left <= 0:
+        return []
+    out: list[PollAction] = []
+    for issue in lanes:
+        if len(out) >= slots_left:
+            break
+        if not _pace_admits(pace, started=started, launched=len(out), received=received_slots):
+            break
+        out.append(PollAction("land", issue, lane=True))
+    return out
+
+
+def _launches_with_footprints(
+    due: Sequence[LaunchCandidate],
+    actions: list[PollAction],
+    live: footprint.Admission,
+    *,
+    slots_left: int,
+    started: int,
+    received_slots: int,
+    pace: SpendPace | None,
+) -> list[Deferred]:
+    """The launch loop of `poll_plan` when it was given an Admission: appends the launches to
+    `actions` and returns the deferrals of `due`, in order. See `poll_plan` for the rules."""
+    out: list[Deferred] = []
+    launched = 0
+    pace_closed = False
+    for position, c in enumerate(due):
+        if slots_left == 0:
+            out.extend(Deferred("launch", rest.issue, "no_slot") for rest in due[position:])
+            break
+        blocking = footprint.blocker(live, c.issue)
+        if blocking is not None:
+            out.append(Deferred("launch", c.issue, "footprint_overlap", blocker=blocking))
+            continue
+        if pace_closed or not _pace_admits(
+            pace, started=started, launched=launched, received=received_slots
+        ):
+            pace_closed = True
+            out.append(Deferred("launch", c.issue, "pacing"))
+            continue
+        actions.append(PollAction("launch", c.issue, arm=c.arm))
+        live = footprint.admitted(live, c.issue)
+        slots_left -= 1
+        launched += 1
+    if launched or slots_left == 0 or not out:
+        return out
+    if any(d.reason != "footprint_overlap" for d in out):
+        return out
+    # Fallback: nothing launched, a slot is free and every candidate waits on an overlap. Only
+    # the lowest-numbered one is tried (not `launch_key` order), and only if what holds it is
+    # a human; no other candidate is searched.
+    lowest = min(range(len(out)), key=lambda i: out[i].issue)
+    chosen = next(c for c in due if c.issue == out[lowest].issue)
+    holders = footprint.blockers(live, chosen.issue)
+    if not all(b.holder == "human" for b in holders):
+        return out
+    if not _pace_admits(pace, started=started, launched=0, received=received_slots):
+        out[lowest] = Deferred("launch", chosen.issue, "pacing")
+        return out
+    del out[lowest]
+    actions.append(PollAction("launch", chosen.issue, arm=chosen.arm))
+    return out
+
+
 def poll_plan(
     *,
     closes: Sequence[int],
@@ -5713,6 +6162,8 @@ def poll_plan(
     dependents: Mapping[int, int] = {},
     held_issues: frozenset[int] = frozenset(),
     holds_unread: bool = False,
+    footprints: footprint.Admission | None = None,
+    conflict_lanes: Sequence[int] = (),
 ) -> PollPlan:
     """This round's actions, in the order the Tech Lead plan fixes: every close first
     (merging freed the slot it used, if any, so closing never spends one); then what
@@ -5777,17 +6228,19 @@ def poll_plan(
     every `land_model` land is `Deferred(pause_waiting)` instead; pacing never gates a land.
     A `land_checks` land counts as the merge does not.
 
-    The children that do not count (`merge`, `land_checks`) are bounded together instead:
-    `live_exempt` is how many are live on the machine right now, and at most one is live
-    and at most one starts per round -- the one that has waited longest since its last attempt
-    (GH-500, `exempt_queue.ordered`; `exempt_attempts` holds the instants per `(issue, kind)`),
-    and with no record at all the lowest merge if there is one, otherwise the lowest
-    `land_checks` land. A merge that just refused has the latest attempt, so it goes to the
-    back. `backed_off_merges` are merges whose refusal still holds on their head and master:
-    each is `Deferred(backoff)` and never starts. `exempt_yield` is true while another
-    product's published wait outranks this product's (`exempt_queue.behind`): no exempt child
-    starts and every candidate is `exempt_busy`. They come last in `actions`, after every action
-    that takes a slot, so the wait for a child to register never delays a role action.
+    The children that do not count (`merge`, `land_checks`) are bounded per product instead
+    (GH-1226): `live_exempt` is how many of this product's are live right now, and at most
+    one is live and at most one starts per round -- the one that has waited longest since its
+    last attempt (GH-500, `exempt_queue.ordered`; `exempt_attempts` holds the instants per
+    `(issue, kind)`), and with no record at all the lowest merge if there is one, otherwise
+    the lowest `land_checks` land. A merge that just refused has the latest attempt, so it goes
+    to the back. `backed_off_merges` are merges whose refusal still holds on their head and master:
+    each is `Deferred(backoff)` and never starts. `exempt_yield` is true while the machine
+    cap (`exempt_queue.EXEMPT_SLOTS_MAX`) leaves no slot for this product, because it is full or
+    because other products' published waits that outrank this product's fill what is free
+    (`exempt_queue.behind`): no exempt child starts and every candidate is `exempt_busy`. They
+    come last in `actions`, after every action that takes a slot, so the wait for a child to
+    register never delays a role action.
 
     Everything held back is in `PollPlan.deferred`: a `land_model` land with no slot is
     `no_slot`, one held by an account-limit pause is `pause_waiting`; every merge or
@@ -5802,8 +6255,37 @@ def poll_plan(
     resumes are never gated, and a waiting pause still blocks every launch.
 
     Every unblocked launch candidate that does not start is `Deferred("launch", issue, reason)`
-    with one reason, by precedence: `space_held`, `schedule`, `resume_waiting`, then `pacing` or
-    `no_slot`. A blocked candidate is neither launched nor deferred here.
+    with one reason, by precedence: `space_held`, `schedule`, `resume_waiting`, `no_slot`,
+    `footprint_overlap`, then `pacing`. A blocked candidate is neither launched nor deferred here.
+
+    `footprints` (`footprint.Admission`; `None` is the behaviour above, no footprint function
+    is called and the first candidate the pace rejects ends the launches) adds the
+    `footprint_overlap` deferral. The Admission holds the tasks in flight; the retakes and
+    resumes this plan starts join it as live (`footprint.admitted`, taken from the actions
+    already appended, so a due resume that found no slot, or an unslotted orphan, blocks
+    nobody). A model land is not added: the Admission already holds it as landing. While a
+    resume still waits, every due candidate is `resume_waiting` and no footprint function is
+    called. Per due candidate, in the Orden de lanzamiento: (1) no slot left is `no_slot` for it
+    and every later one; (2) else `footprint.blocker` not `None` is `footprint_overlap` with that
+    blocker, spending no slot, pace or calendar attempt; (3) else the pace check. Once the pace
+    rejects, every later non-overlapping candidate is `pacing` (a closed state, the pace is not
+    asked again) and a later overlapping one is still `footprint_overlap`. A launched candidate
+    joins the live set. With five due candidates and a slot for each:
+
+    | # | situation | result |
+    |---|---|---|
+    | 10 | no overlap | launch |
+    | 11 | overlap | `footprint_overlap` |
+    | 12 | the pace rejects | `pacing` |
+    | 13 | overlap | `footprint_overlap` |
+    | 14 | no overlap | `pacing` |
+
+    Fallback: when nothing launched, a slot remains and every unlaunched due candidate is
+    `footprint_overlap`, only the lowest-numbered one (deliberately not `launch_key` order) is
+    tried again: it launches iff every one of its `footprint.blockers` is a `human` holder and
+    it passes the pace check, a pace rejection makes it `pacing` in place of its deferral, and
+    no other candidate is ever searched. Known risk: a candidate with an unknown (`None`)
+    footprint is admitted and blocks nobody, so two launches of one round can overlap.
 
     `orphan_retakes` (GH-403, `orphaned_run`) are the issues whose run left no lock: they are
     retakes in every respect (the same cap, the same closeness order, the same holds), with
@@ -5830,7 +6312,17 @@ def poll_plan(
     any other held resume's wait stops nobody. Closes and notices are never held; lands and
     merges are not this part's. `holds_unread` is true when the read failed: the plan is the
     closes and the notices alone, with nothing deferred. A round held by volumes (`held`)
-    wins over both."""
+    wins over both.
+
+    `conflict_lanes` (GH-1303) are the issues that resolve their own conflict beside the head,
+    oldest first (`landing_order.Order.conflict_lanes`); `()` is today's behaviour. After the head
+    land, the retakes and the resumes have taken their slots, `conflict_lane_actions` emits a
+    `PollAction("land", n, lane=True)` per lane that fits, before the launches. A lane takes a slot
+    from `slots_left` and counts as a started run for the launch pace check, so a launch it
+    displaces is `Deferred(no_slot)` as ever. A lane never enters `model_lands`, `land_plain`,
+    `land_on_headroom` or `land_total`, never uses `LAND_HEADROOM` and is never a `Deferred` of
+    kind `land`. `PollPlan.conflict_lane_slots` reports how many were emitted; it is subtracted
+    here, once."""
     actions = [PollAction("close", issue) for issue in sorted(closes)]
     actions += [PollAction("retakes_spent", issue) for issue in sorted(spent_retakes)]
     unblocked = sorted(
@@ -5912,6 +6404,12 @@ def poll_plan(
         elif action.reason == "orphaned":
             unslotted_orphans.append(action.issue)
     slots_left = max(received_slots - started - (1 if land_plain else 0), 0)
+    lane_actions = conflict_lane_actions(
+        conflict_lanes, slots_left, started, received_slots, others_landing, paused, pace
+    )
+    actions += lane_actions
+    slots_left -= len(lane_actions)
+    started += len(lane_actions)
 
     if paused:
         deferred.extend(Deferred("land", issue, "pause_waiting") for issue in model_lands)
@@ -5939,6 +6437,22 @@ def poll_plan(
     deferred.extend(Deferred("launch", c.issue, "schedule") for c in unblocked if c not in due)
     if some_resume_still_waiting:
         deferred.extend(Deferred("launch", c.issue, "resume_waiting") for c in due)
+    elif footprints is not None:
+        live = footprints
+        for action in actions:
+            if action.kind in ("retake", "resume"):
+                live = footprint.admitted(live, action.issue)
+        deferred.extend(
+            _launches_with_footprints(
+                due,
+                actions,
+                live,
+                slots_left=slots_left,
+                started=started,
+                received_slots=received_slots,
+                pace=pace,
+            )
+        )
     else:
         launched = 0
         for position, c in enumerate(due):
@@ -5986,7 +6500,7 @@ def poll_plan(
                 exempt_lands.remove(first.issue)
     deferred.extend(Deferred("merge", issue, "exempt_busy") for issue in exempt_merges)
     deferred.extend(Deferred("land", issue, "exempt_busy") for issue in exempt_lands)
-    return PollPlan(actions, deferred)
+    return PollPlan(actions, deferred, len(lane_actions))
 
 
 def _attempt_instants(
@@ -6105,6 +6619,7 @@ def head_reviewed(
 
 MergeRefusal = Literal[
     "not_ready",
+    "thread_unread",
     "open_escalation",
     "pr_not_open",
     "adr_number_taken",
@@ -6138,9 +6653,13 @@ MergeRefusal = Literal[
 """Why `auto_merge_decision` refuses, one reason per condition:
 
 - `not_ready`: the task is not `ready_for_review`.
+- `thread_unread`: the issue thread was needed to tell whether an escalation is open and could
+  not be read (`MergeFacts.thread_unread`). Right after `not_ready` and before
+  `open_escalation`, so an unreadable thread is never reported as an owner escalation. Not a
+  person's: the landing waits for the next read and writes nothing.
 - `open_escalation` (GH-784): an owner escalation is still open, or could not be shown closed
-  (`MergeFacts.open_escalation` is not `False`). Right after `not_ready`, so a paused status is
-  still `not_ready`. Left to the human: nothing in the landing resolves it.
+  (`MergeFacts.open_escalation` is not `False`). Right after `thread_unread`, so a paused status
+  is still `not_ready`. Left to the human: nothing in the landing resolves it.
 - `pr_not_open`: the pull request is merged, closed or unreadable. Second, so that a pull
   request that is not open is never reported as a review or findings problem.
 - `adr_number_taken` (GH-229): an ADR the branch's own commits added has a number master
@@ -6219,6 +6738,43 @@ MergeRefusal = Literal[
 - `stack_base_orphaned` (GH-855): the record is unreadable, or the parent closed without its
   recorded head reaching upstream (rebuilt, not planned, squashed). Left to the human.
 """
+
+
+# At most this many left-out local commits are named in the sentence.
+_LEFT_OUT_SHOWN = 10
+
+EvalSetUnread = Literal["no_sha", "upstream_note", "local_commits", "unparsable"]
+
+
+def local_commits_note(shas: Sequence[str]) -> str:
+    """The one sentence that says the product checkout has commits the upstream lacks (GH-1142):
+    the workspace's note, the poll's upstream line and the refusal comment all take it from
+    here, so the owner reads the same words wherever the cause shows."""
+    shown = ", ".join(shas[:_LEFT_OUT_SHOWN])
+    more = len(shas) - _LEFT_OUT_SHOWN
+    extra = f" and {more} more" if more > 0 else ""
+    noun = "commit" if len(shas) == 1 else "commits"
+    return (
+        f"the product checkout has {len(shas)} local {noun} not on the upstream: "
+        f"{shown}{extra}, left out of the base"
+    )
+
+
+def eval_set_unread_cause(
+    sha_known: bool, left_out: Sequence[str], failure: bool, parsed: bool
+) -> EvalSetUnread | None:
+    """Why the evaluation set could not be read, `None` when it could (GH-1142). `failure` is
+    any note of the upstream besides the left-out commits (no upstream, a failed fetch): it
+    wins over local commits, because then the base is not the plain fetched tip. Local commits
+    with a clean fetch are the cause the owner can act on; a declaration that does not parse
+    is the last."""
+    if not sha_known:
+        return "no_sha"
+    if failure:
+        return "upstream_note"
+    if left_out:
+        return "local_commits"
+    return None if parsed else "unparsable"
 
 
 @dataclass(frozen=True)
@@ -6304,6 +6860,9 @@ class MergeFacts:
     checks_passed: bool | None
     current_master: str | None
     open_escalation: bool | None
+    # True only when the issue thread was needed to judge `open_escalation` and the read failed;
+    # derived in one place, `poll._merge_facts`, and read only by `auto_merge_decision`.
+    thread_unread: bool = False
     merge_failures: int = 0
     merge_failure: MergeFailure | None = None
     ci_required: tuple[str, ...] = ()
@@ -6339,6 +6898,9 @@ class MergeFacts:
     ci_red_on_base: tuple[str, ...] = ()
     github_conflicting: bool = False
     close_docs: CloseDocs | None = None
+    # GH-1142: why `in_eval_set` is `None`, for the poll line and the refusal comment only;
+    # `auto_merge_decision` never reads it.
+    eval_set_unread: EvalSetUnread | None = None
     # GH-453: what the CI says about the jobs that cover the checks the latest `full_checks`
     # record of this very head deferred (`deferral_state`), `None` when it deferred none.
     deferral: ci.CoveringState | None = None
@@ -6658,10 +7220,10 @@ def ci_trusted(untrusted: bool | None, dispatched: bool | None) -> bool:
 def auto_merge_decision(facts: MergeFacts) -> MergeDecision:
     """The one place the conditions of an automatic merge live (GH-178, ADR-0045); no
     adapter, CLI or poller re-derives any of them. Checked in this order and refused at the
-    first that fails: `not_ready`, `open_escalation` (the fact is not `False`: `None` is never
-    clear, GH-784), `pr_not_open`, `adr_number_taken`, `not_approved`,
-    `head_not_reviewed`, `perf_unverified` (only when `perf_convened`), `drawing_unsettled`
-    (only when `drawing_checked`), `criteria_unreadable`
+    first that fails: `not_ready`, `thread_unread` (the flag is set), `open_escalation` (the fact
+    is not `False`: `None` is never clear, GH-784), `pr_not_open`, `adr_number_taken`,
+    `not_approved`, `head_not_reviewed`, `perf_unverified` (only when `perf_convened`),
+    `drawing_unsettled` (only when `drawing_checked`), `criteria_unreadable`
     (`criteria_regressed is None`), `criteria_over_cap` (it is not empty), `open_findings_blocking`,
     `open_findings`, `eval_set_unreadable`, `eval_set`, `stacking.refusal` (only when `stack` is
     not `None`: `stack_parent_unmerged`, `stack_restack_due` or `stack_base_orphaned`, GH-855; a
@@ -6691,6 +7253,8 @@ def auto_merge_decision(facts: MergeFacts) -> MergeDecision:
     of the last failure (`merge_failure`) is never read."""
     if facts.status != "ready_for_review":
         return MergeDecision("refuse", "not_ready")
+    if facts.thread_unread:
+        return MergeDecision("refuse", "thread_unread")
     if facts.open_escalation is not False:
         return MergeDecision("refuse", "open_escalation")
     if facts.pr_state != "OPEN":
@@ -7170,6 +7734,12 @@ def split_part_of(body: str) -> tuple[str, int, int] | None:
     return match.group(1), int(match.group(2)), int(match.group(3) or 1)
 
 
+def split_marker_ids(body: str) -> tuple[str, ...]:
+    """The task id of every `agentic-split` marker the body carries, in order. The stacking
+    judgement (GH-858) needs exactly one, so a body that holds two reads as ambiguous."""
+    return tuple(found.group(1) for found in _SPLIT_MARKER.finditer(body))
+
+
 # How a part is sliced (GH-592): the rules every slice of a split answers to. No number of the
 # size budget is repeated here; the budget is `size_budget.budget_text`.
 SLICING_RULES = (
@@ -7494,6 +8064,10 @@ class BlockerReport:
     open: tuple[int, ...] = ()
     closed_unresolved: tuple[tuple[int, BlockerReason], ...] = ()
     unknown: tuple[int, ...] = ()
+    # The one Ready same-split parent a stacked start would build on (GH-858, ADR-0103): an
+    # issue number, never a sha. Outside `__bool__` on purpose -- it is a reading, not a
+    # verdict: nothing resolves a blocker but `_blocker_verdict`'s merged-in-upstream check.
+    stacked_on: int | None = None
 
     def __bool__(self) -> bool:
         return bool(self.open or self.closed_unresolved or self.unknown)

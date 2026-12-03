@@ -1190,7 +1190,13 @@ def test_every_process_module_has_a_cluster_and_the_pages_fit_the_caps_and_the_b
     # splits in two.
     # 30 once notify.py (GH-1056 1a) joins the machine cluster: domain.machine splits in two.
     # 31 once budget_store.py (GH-1098) takes adapters.filesystem to 21 nodes: it splits in two.
-    assert len(pages) <= 31
+    # 32 once board_sync leaves lifecycle (GH-1165): its edge into the second lifecycle part
+    # (resume) took that page to 31 edges, and the cluster it joins takes one page more.
+    # 33 once adapters.smtp (GH-1057) is a package of its own: one page more.
+    # 34 once domain.merge_trust (GH-1228 1) joins the landing cluster: it splits in two.
+    # 35 once application.conflict_record (GH-1229 1b-ii) joins the checks cluster: one page more.
+    # 36 once adapters.github gets open_pull_requests.py (GH-1321 1): its page splits in three.
+    assert len(pages) <= 36
     texts = render.package_pages(pages)
     for path, text in texts.items():
         assert render.diagram_budget(text) == [], path

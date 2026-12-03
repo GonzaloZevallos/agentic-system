@@ -9,24 +9,35 @@ second product arrived and it is this repo (README.md, 8; ADR-0017).
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from ..domain.board import Field, FieldWrite
+from ..domain.board_schema import FieldNode, Step
 from ..domain.check_schedule import CheckPriority
 from ..domain.ci import CiReport, CiUnreadable, Containment, DispatchedRun, JobLog
 from ..domain.design import Design, NotReady, PrototypeListing
 from ..domain.docs import Ancestry, Docs
 from ..domain.exempt_queue import ExemptAttempt, ExemptCandidate, ExemptKind, ExemptWait
+from ..domain.gh_calls import GH_CALL_KINDS, DrainedCalls, GhCaller, GhCallKind
+from ..domain.git_objects import HealNote
+from ..domain.git_objects import HealReport as HealReport  # re-exported: dry_run builds one
+from ..domain.github_access import Turn as Turn
+from ..domain.github_access import WriteGate as WriteGate
 from ..domain.github_budget import Budget
+from ..domain.issue_cache import IssueCacheEntry
 from ..domain.landing import IssueRef
+from ..domain.merge_probe import MergeProbe
+from ..domain.merge_trust import MasterHealth
+from ..domain.notify import NotifiedRecord
 from ..domain.performance import Run, Scenario
 from ..domain.playbook import Playbook
 from ..domain.playbook_land import LandAttempt
 from ..domain.presubmit import ApiBreakLine, CheckResult, CiCover, CiDispatch, RerunForm
+from ..domain.rate_limit_wait import RateLimitReading
 from ..domain.reaping import ReapedProcess
 from ..domain.roles import Role
 from ..domain.rules import Commit, LandWait, MergeFailure, RunKind, SpendRun, motive
@@ -52,7 +63,7 @@ from ..domain.stage0_rotation import (
     Unreadable,
     WindowEntry,
 )
-from ..domain.stall import ChildActivity
+from ..domain.stall import ChildActivity, Stall
 from ..domain.suppressions import Forbidden
 from ..domain.task import (
     CheckRun,
@@ -205,6 +216,7 @@ class AttemptFailed(Exception):
         detail: str = "",
         repairs: Sequence[RefusalRepair] = (),
         value_len: int | None = None,
+        stall: Stall | None = None,
     ):
         super().__init__(motive(error, reason))
         self.cost_usd = cost_usd
@@ -264,6 +276,10 @@ class AttemptFailed(Exception):
         # The refusals this attempt repaired before the one that failed it (GH-1016): its own
         # record, never another attempt's; empty at every other site.
         self.repairs = list(repairs)
+        # How the stall was told (GH-978): the silence, the last event's kind and whether a
+        # hook was in flight, set only where `reason` is `stall` (the runner's watchdog);
+        # `None` at every other site.
+        self.stall = stall
         # The size of the refused value, measured by `run_role._refused` on the raw structured
         # output before `refusal_retry.clean_value` cut it (`format_issue.value_len`); `None`
         # at every other site and when the size is unknown.
@@ -359,6 +375,7 @@ class RoleRunner(Protocol):
         max_turns: int | None = None,
         declared_checks: Mapping[str, str] | None = None,
         now: Callable[[], str] | None = None,
+        refuse: Callable[[str], str | None] | None = None,
     ) -> RawResult: ...
 
 
@@ -678,6 +695,38 @@ class ProductStack(Protocol):
         file names. Raises `ValueError` when the key is there with any other value."""
         ...
 
+    def stacking(self, revision: str) -> bool:
+        """Whether the product lets a part start on its Ready same-split parent's branch
+        (`core.knowledge`, GH-858, ADR-0103), as the commit `revision` declares it. Opt-in:
+        `False` when the key is absent, the launch of today byte for byte. Raises `ValueError`
+        when the key is there but not a boolean."""
+        ...
+
+    def hotspots(self, revision: str) -> tuple[str, ...]:
+        """The globs that group paths for the footprint comparison (`core.knowledge`, GH-1230),
+        as the commit `revision` declares them, in file order. Empty when the key is absent.
+        Nothing reads it yet. Raises `ValueError` when the key is there but broken."""
+        ...
+
+    def footprint_ignore(self, revision: str) -> tuple[str, ...]:
+        """The globs of the paths that never enter a task's footprint (`core.knowledge`,
+        GH-1230), as the commit `revision` declares them, in file order. Empty when the key is
+        absent. Nothing reads it yet. Raises `ValueError` when the key is there but broken."""
+        ...
+
+    def footprint_admission(self, revision: str) -> bool:
+        """The switch of footprint-aware admission (`core.knowledge`, GH-1230), as the commit
+        `revision` declares it: `True` when the key is absent, which holds only while nothing
+        reads it. Raises `ValueError` when the key is there but not a boolean."""
+        ...
+
+    def merge_disjoint(self, revision: str) -> bool:
+        """Whether a merge may rely on the pull request's green checks when master's delta is
+        disjoint (`core.knowledge`), as the commit `revision` declares it. Opt-in: `False` when
+        the key is absent, the merge of today byte for byte. Raises `ValueError` when the key is
+        there but not a boolean."""
+        ...
+
     def risk_areas(self, revision: str) -> tuple[RiskArea, ...]:
         """The areas of risk the product declares for classification (`core.knowledge`), as the
         commit `revision` declares them, in file order. Empty when the key is absent. Raises
@@ -772,6 +821,12 @@ class RunStopped(BaseException):
     rejection, a flake or a line of the task document: the stop is not a verdict on the work."""
 
 
+class CheckAbandoned(BaseException):
+    """The attempt that asked for a share or a check was abandoned (a stall, or any exit of
+    the attempt). Not an `Exception`, for the reason `RunStopped` is not one. It is never a
+    verdict: no row, no flake, no refusal and no stored pass comes of it."""
+
+
 class StopFlag(Protocol):
     """Whether the run was told to stop. Only `run` and `resume` own one that can be set;
     every other verb gets one that never is."""
@@ -779,6 +834,68 @@ class StopFlag(Protocol):
     def is_set(self) -> bool: ...
 
     def set(self) -> None: ...
+
+
+class GhCallLog(Protocol):
+    """How many times the system launched `gh`, by kind (GH-990).
+
+    `record` counts one attempted launch: once per attempt, before the process starts, so a
+    missing `gh` counts too. It is not a GitHub request: a launch may make none, or several
+    (a GraphQL call, a paginated read).
+
+    `record` charges the current caller: the innermost open `caller` scope, `other` when
+    none is open. `caller` is a synchronous scope only: it follows the context of the code
+    that runs inside the `with` (including `asyncio.to_thread`), not a thread another
+    executor starts.
+
+    `drain_all` returns the counts since the last drain, every kind present and zeros
+    included, with the non-zero counts per (kind, caller), and resets them; `drain` returns
+    only the totals and resets as well. Exactly one consumer drains per log (the poller
+    round, or the merge, land and run children): a second would take counts the first
+    never sees.
+
+    The log is per process: it does not see the `gh` another process launches."""
+
+    def record(self, kind: GhCallKind) -> None: ...
+
+    def caller(self, c: GhCaller) -> AbstractContextManager[None]: ...
+
+    def drain(self) -> Mapping[GhCallKind, int]: ...
+
+    def drain_all(self) -> DrainedCalls: ...
+
+
+class NullGhCallLog:
+    """The `GhCallLog` of ports that launch no `gh`: it counts nothing and drains zeros."""
+
+    def record(self, kind: GhCallKind) -> None:
+        return None
+
+    def caller(self, c: GhCaller) -> AbstractContextManager[None]:
+        return nullcontext()
+
+    def drain(self) -> Mapping[GhCallKind, int]:
+        return dict.fromkeys(GH_CALL_KINDS, 0)
+
+    def drain_all(self) -> DrainedCalls:
+        return DrainedCalls(totals=self.drain(), by_caller={})
+
+
+class RateLimitWatch(Protocol):
+    """What the poller may ask about the GitHub rate limit (GH-1157), apart from the `Tracker`.
+
+    `take` returns whether a `gh` call, or a board request, ended rate-limited since the last
+    `take`, and clears the mark in the same atomic step: two threads never both see it, and a
+    mark set meanwhile is never lost. Until a consumer exists (all of this part) nobody takes,
+    so the mark stays set for the life of the process; the next part is the one that consumes
+    it.
+
+    `reading` asks `gh api rate_limit` and returns what it says, `None` when that failed. It
+    never marks: the read of the rate limit is not a rate-limited call."""
+
+    def take(self) -> bool: ...
+
+    def reading(self) -> RateLimitReading | None: ...
 
 
 class Commands(Protocol):
@@ -943,6 +1060,13 @@ class TrackerTransient(TrackerCallFailed):
     stderr."""
 
 
+class TrackerTurnRefused(TrackerTransient):
+    """A write's turn was refused (its wait was over the bound) or its wait was stopped, so
+    `gh` never launched and nothing reached GitHub. A `TrackerTransient`, so a caller that
+    treats a transient failure as a call to retry later absorbs it unchanged. The message
+    names the call and the bound, never stderr."""
+
+
 class TrackerRateLimited(TrackerCallFailed):
     """GitHub's rate limit held a `gh` call after its retries, or the wait for the reset it
     stated is longer than the policy's cap (GH-389). The message names the call and the
@@ -1010,6 +1134,19 @@ class UnstageablePath(GitError):
         super().__init__(f"paths the system never stages: {', '.join(self.paths)}")
 
 
+class CheckoutCorrupt(RuntimeError):
+    """`Workspace.heal_objects` could not heal the checkout (GH-1295): a person has to look.
+    Carries exactly what may leave the adapter -- the repository's `common_dir`, the capped
+    `fsck_tail` (never a quarantine path) and the `cause` -- and `str()` spells those three
+    and nothing else."""
+
+    def __init__(self, common_dir: Path, fsck_tail: str, cause: HealNote):
+        super().__init__(f"checkout corrupt at {common_dir} ({cause}): {fsck_tail}")
+        self.common_dir = common_dir
+        self.fsck_tail = fsck_tail
+        self.cause = cause
+
+
 @dataclass(frozen=True)
 class Upstream:
     """Where new work starts from and what the poller judges a merge against (GH-180):
@@ -1023,6 +1160,10 @@ class Upstream:
     # Why it is not the plain fetched upstream (no remote, fetch failed, local commits
     # left out), for the run's log and the poll round's output. None when nothing to say.
     note: str | None
+    # GH-1142: the short shas of the product checkout's commits the upstream lacks, and whether
+    # the fetch failed; the data behind `note`, so no caller ever parses the note's text.
+    left_out: tuple[str, ...] = ()
+    fetch_failed: bool = False
 
 
 @dataclass(frozen=True)
@@ -1118,7 +1259,10 @@ class Workspace(Protocol):
         of it included. None when `path` is in no repository, or when git is not there."""
         ...
 
-    def task_checkout(self, task_id: str) -> Checkout: ...
+    def task_checkout(self, task_id: str, start: Callable[[], str] | None = None) -> Checkout:
+        """The task's worktree on its branch. `start` is asked only when the branch does not
+        exist and returns the sha it starts at; without it, the fetched upstream."""
+        ...
 
     def subtask_checkout(self, task_id: str, subtask_id: str) -> Checkout: ...
 
@@ -1337,11 +1481,15 @@ class Workspace(Protocol):
         sha, and it never decides whether a replace is warranted: its caller does."""
         ...
 
-    def remote_tip(self, path: Path, branch: str) -> str | None:
+    def remote_tip(self, path: Path, branch: str, *, bounded: bool = False) -> str | None:
         """The full sha `origin` holds for `branch`, whose object is local afterwards (it
         is fetched into a private ref, never under `refs/heads/`); `None` only when the
         remote has no such branch. A failed read, an unreachable origin or a remote that
-        moved between the read and the fetch raises `GitError`: it is never "absent"."""
+        moved between the read and the fetch raises `GitError`: it is never "absent".
+        `bounded=True` (the stacking judgement, GH-858) runs each git step under
+        `FETCH_TIMEOUT_S`, a timeout being a `GitError` too, and fetches into
+        `refs/agentic/stacking-tips/<branch>` instead of `refs/agentic/remote-tips/<branch>`;
+        the default is the call every other caller makes."""
         ...
 
     def publish_ci_ref(self, path: Path, ref: str) -> None:
@@ -1474,6 +1622,14 @@ class Workspace(Protocol):
         oldest first, each with the ids of its parents, the first parent first (GH-408: what a
         resume reads to tell merges of approved subtasks from anything else). Read only.
         Raises `GitError` when git cannot answer, an unknown ref included."""
+        ...
+
+    def first_parent_since(self, last_green: str, tip: str, limit: int) -> tuple[str, ...] | None:
+        """The shas on the first-parent line of `tip` strictly newer than `last_green`, newest
+        first, `()` when they are the same commit; None when the span cannot be read whole:
+        an id that is not 40 lowercase hex, `limit` below 1, git failing, or `last_green` not
+        within `limit + 1` first-parent commits of `tip`. Never a prefix. Read only, and it
+        does not fetch."""
         ...
 
     def merge_resolution(self, merge: str) -> str:
@@ -1628,12 +1784,14 @@ class Workspace(Protocol):
         a caller can tell an unreadable base from a file the base does not hold."""
         ...
 
-    def merge_conflicts(self, head: str, master: str) -> bool | None:
-        """Whether the commit `head` conflicts when merged with the commit `master` (GH-255),
-        after fetching both shas: `True` is a definite conflict, `False` a clean merge, and
-        `None` anything that could not be read -- a sha that cannot be fetched, a git
-        failure, a timeout, a missing git. Never raises, and never writes a worktree, a
-        branch or the index. `None` is never a verdict: the caller treats it as unread."""
+    def merge_conflicts(self, head: str, master: str) -> MergeProbe | None:
+        """What merging the commit `head` with the commit `master` shows (GH-255, GH-1229),
+        after fetching both shas: `conflicts` `True` is a definite conflict, `False` a clean
+        merge, and `paths` the files whose contents conflict, `None` when git's output names
+        something else (`parse_merge_tree`). The whole answer is `None` for anything that
+        could not be read -- a sha that cannot be fetched, a git failure, a timeout, a
+        missing git. Never raises, and never writes a worktree, a branch or the index. `None`
+        is never a verdict: the caller treats it as unread."""
         ...
 
     def overlay(self, checkout: Path, sha: str, paths: Sequence[str]) -> None:
@@ -1648,6 +1806,21 @@ class Workspace(Protocol):
         `Upstream` with a `note`. The only place that fetches (never `pull`, `checkout`,
         `reset` or a fast-forward: the human's branch is theirs, ADR-0002) and the only
         one that picks a fallback when the fetch fails."""
+        ...
+
+    def heal_objects(self) -> HealReport:
+        """Heal the product checkout's empty loose objects (GH-1295): move each zero-byte
+        one aside, fetch, and check connectivity with `git fsck --connectivity-only`. A
+        healthy checkout answers `none` at the cost of one stat per loose object: no
+        subprocess, no lock, no write.
+
+        The contract for the caller. Raises `CheckoutCorrupt` only for a repository that
+        cannot be healed, and that is the only thing that asks for a person; no other
+        exception escapes (a `RuntimeError` only for a misconfigured workspace). `wait`,
+        `no_space` and `unreachable` are quiet results: the report says why and nothing
+        was lost; counting repeats and escalating belong to the caller. `healed` means
+        fsck found the connectivity sound, not that the content of any object was
+        verified."""
         ...
 
 
@@ -1666,13 +1839,17 @@ class IssueState:
     issue, when `gh` names one; `None` for an issue still open, one closed without a
     linked pull request, or one whose pull request never merged.
     `labels` is the names of the issue's labels (GH-328); `None` when they could not be read,
-    which no caller may take for "none": an unread label set is not a removed `needs-human`."""
+    which no caller may take for "none": an unread label set is not a removed `needs-human`.
+    `body_blocked_by` is `rules.blockers_from_body` over the body of the same payload (GH-1320),
+    as numbers only, never the text; `None` means the body was absent, null or blank, and the
+    reader must read live: it never means "no blockers"."""
 
     state: Literal["OPEN", "CLOSED"]
     state_reason: str
     blocked_by: tuple[int, ...] | None
     closing_merge_commit: str | None
     labels: tuple[str, ...] | None = None
+    body_blocked_by: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -1703,6 +1880,20 @@ class IssueComment:
 
 
 @dataclass(frozen=True)
+class QueueEntry:
+    """One queued issue as the queue call returns it (GH-1212): its `number` and the
+    `updated_at` stamp GitHub gave in that same call. `updated_at` is `""` when GitHub gave
+    none -- never `None` -- so a reader compares strings only. `labels` (GH-1277) are the label
+    names of that same call, in GitHub's order: `None` when it did not say (the field absent,
+    of the wrong type, or an entry without a text name) and never `()` for that, so a reader
+    compares it only with `is None`; `()` is an issue GitHub said has no labels."""
+
+    number: int
+    updated_at: str
+    labels: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
 class ListedPullRequest:
     """One pull request of the product as the playbook delivery reads it (ADR-0043):
     `state` is `OPEN`, `MERGED` or `CLOSED`, `merge_commit` the commit a merge made (empty
@@ -1727,6 +1918,33 @@ class BranchPullRequest:
     number: int
     state: Literal["OPEN", "CLOSED", "MERGED"]
     url: str
+
+
+Mergeable = Literal["MERGEABLE", "CONFLICTING", "UNKNOWN"]
+"""GitHub's own `mergeable` values of a pull request; any other value reads as `None`."""
+
+
+@dataclass(frozen=True)
+class OpenPullRequestRow:
+    """One open pull request as the paged listing reads it. `mergeable` is `None` when GitHub
+    said nothing this code knows, never a clean verdict."""
+
+    number: int
+    url: str
+    updated_at: str
+    head_oid: str
+    base_ref: str
+    base_oid: str
+    mergeable: Mergeable | None
+
+
+@dataclass(frozen=True)
+class OpenPullRequests:
+    """The open pull requests of the product in creation order, a snapshot of the round: a
+    pull request absent from it is not proof that it is closed. An unreadable listing is
+    `None` at the port, never an empty `rows`."""
+
+    rows: tuple[OpenPullRequestRow, ...]
 
 
 class Tracker(Protocol):
@@ -1860,6 +2078,13 @@ class Tracker(Protocol):
         index, which lags a body edit)."""
         ...
 
+    def open_pull_requests(self) -> OpenPullRequests | None:
+        """Every open pull request, read in at most five pages of a hundred. A snapshot of the
+        round: a pull request absent from it is not proof that it is closed. `None` means
+        unreadable (cut at five pages, a failed page, a malformed row or `pageInfo`), never an
+        empty listing."""
+        ...
+
     def pull_requests_on(self, branch: str) -> list[BranchPullRequest]:
         """Every pull request, any state, whose head branch is `branch`. Raises
         `ValueError` when the platform cannot answer, answers something unreadable, or
@@ -1902,6 +2127,14 @@ class Tracker(Protocol):
         what cannot be read is a `CiUnreadable` with its cause class."""
         ...
 
+    def ci_reports(self, references: Sequence[str]) -> Mapping[str, CiReport | CiUnreadable]:
+        """`ci_report` for many pull requests, read in batches: one entry per requested
+        reference, keyed by its exact text, and no other key. A reference that names no pull
+        request is `CiUnreadable('gh_unreadable')`; references naming the same number share one
+        read. A rate limit makes every reference not yet read unreadable and ends the calls.
+        Never raises. Read live on every call, never served from an earlier one."""
+        ...
+
     def branch_ci(self, branch: str) -> CiReport | CiUnreadable:
         """The CI of the latest commit of `branch` (GH-216), the master side of a red
         check's comparison. `base_ref`, `base_sha` and `opened_at` are None. Never raises:
@@ -1937,6 +2170,13 @@ class Tracker(Protocol):
         ascending (GH-137): the poller's own candidate pool, so "primero el número más
         bajo" is decided here and not left to however `gh issue list` happens to order
         a page today."""
+        ...
+
+    def queue_entries(self) -> list[QueueEntry]:
+        """The same pool as `queue()`, from the same single call, each issue with the
+        `updatedAt` stamp and label names that call returned (GH-1212, GH-1277): ascending by
+        number, `updated_at` `""` when GitHub gave none, `labels` `None` when it did not say.
+        `queue()` is these numbers."""
         ...
 
     def held_issues(self) -> frozenset[int]:
@@ -2191,6 +2431,16 @@ class RunRegistration:
 
 
 @dataclass(frozen=True)
+class StackHint:
+    """The Ready parent a stacked launch was judged to build on (GH-858, ADR-0103): its issue
+    and the approved head the judgement saw. It only names the parent: the start gate reads
+    the parent's facts afresh, so a hint never decides a base."""
+
+    parent: int
+    head: str
+
+
+@dataclass(frozen=True)
 class LaunchAttempt:
     """What a launch left behind when it tried but did not reach a registered run
     (GH-137, `launches/<product>-<issue>.json`): `since` and `prior` feed
@@ -2203,6 +2453,9 @@ class LaunchAttempt:
     # record, so a relaunch of the same issue keeps it and it counts until a document
     # exists. `None` for a launch with no experiment, which is every launch of today.
     arm: str | None = None
+    # The stacked-start hint of the launch (GH-858): rewritten by every `record_launch`, never
+    # inherited, so a launch that is not stacked leaves none.
+    stack_hint: StackHint | None = None
 
 
 class CheckResults(Protocol):
@@ -2267,12 +2520,19 @@ class RunRegistry(Protocol):
         ...
 
     def record_launch(
-        self, product: str, issue: int, when: datetime, arm: str | None = None
+        self,
+        product: str,
+        issue: int,
+        when: datetime,
+        arm: str | None = None,
+        stack_hint: StackHint | None = None,
     ) -> None:
         """Note one more launch attempt of `issue`, timestamped `when` (the poller's own
         clock, never read here): `prior` grows by one, `since` becomes `when`. `arm` (GH-470)
         is the arm assigned to this launch; `None` keeps the one the record already has, and a
-        record that never had one stays `{since, prior}` exactly."""
+        record that never had one stays `{since, prior}` exactly. `stack_hint` (GH-858) is the
+        parent of a stacked launch; unlike the arm it is rewritten every time: `None` clears
+        an old one."""
         ...
 
     def clear_launch(self, product: str, issue: int) -> None:
@@ -2522,10 +2782,14 @@ class IssueRow:
 @dataclass(frozen=True)
 class SentEntry:
     """What was last sent for one issue: the card's fingerprint and the fields that carried
-    a value, so a field that later has none knows there is something to clear."""
+    a value, so a field that later has none knows there is something to clear. `hecho_until` is
+    the last day it is a Hecho card (`None` for any other card) and `unread` counts the reads of
+    it that failed in a row."""
 
     fingerprint: str
     present: frozenset[Field]
+    hecho_until: date | None = None
+    unread: int = 0
 
 
 @dataclass(frozen=True)
@@ -2582,6 +2846,24 @@ class Board(Protocol):
         ...
 
 
+class BoardSchemaRejected(Exception):
+    """GitHub refused a schema change: its answer carried GraphQL errors. Plain on purpose,
+    not a `TrackerCallFailed` or `TrackerTransient`: nothing retries a schema write."""
+
+
+class BoardSchema(Protocol):
+    """The GitHub Project's schema (GH-1166): what `board migrate` reads and changes. Apart
+    from `Board`, which the poller holds and which can change nothing here."""
+
+    def fields(self) -> tuple[FieldNode, ...]:
+        """The Project's fields as they are now: one fresh read per call."""
+        ...
+
+    def apply(self, step: Step) -> None:
+        """Makes one step true on the Project. `BoardSchemaRejected` when GitHub refuses."""
+        ...
+
+
 class BoardSent(Protocol):
     """The mirror's memory on disk, one per product."""
 
@@ -2593,18 +2875,156 @@ class BoardSent(Protocol):
 
 
 @dataclass(frozen=True)
+class Mail:
+    """One message the notifier sends: a `subject` and a plain-text `body`."""
+
+    subject: str
+    body: str
+
+
+@dataclass(frozen=True)
+class ActivityRow:
+    """One merged pull request or closed issue the activity read found."""
+
+    number: int
+    title: str
+    url: str
+    instant: datetime
+
+
+class NotifyFailed(Exception):
+    """A send that did not go through. `cause` is the type name of the underlying error and
+    nothing else: the message of the original is never carried (GH-1056, ADR-0106)."""
+
+    def __init__(self, cause: str):
+        super().__init__(cause)
+        self.cause = cause
+
+    def __str__(self) -> str:
+        return self.cause
+
+
+@dataclass(frozen=True)
+class NotifySettings:
+    """What the notifier use case reads of the configuration (GH-1057), raw: `digest_hour` is the
+    hour as written and `events` the kind names as written, `None` for all kinds."""
+
+    digest_hour: str | None
+    events: tuple[str, ...] | None
+
+
+class RepoOrigin(Protocol):
+    """Where the product's repository says it lives (GH-1205), read for the notifier's links."""
+
+    def url(self) -> str | None:
+        """The text of the `origin` remote, `None` when it cannot be read. Never raises, and
+        nothing of a failure travels: a remote may carry credentials."""
+        ...
+
+
+class Notifier(Protocol):
+    """Sends the email notices (GH-1056)."""
+
+    def send(self, mail: Mail) -> None:
+        """Sends `mail`. Raises `NotifyFailed` when it did not go through."""
+        ...
+
+
+class Notified(Protocol):
+    """The notifier's memory of what it settled, on disk (GH-1056)."""
+
+    def load(self) -> NotifiedRecord:
+        """The record, empty when the file is missing or unreadable."""
+        ...
+
+    def save(self, record: NotifiedRecord) -> None: ...
+
+
+class IssueReadCache(Protocol):
+    """The poller's memory of issue reads, on disk (GH-1239). One writer: the poller."""
+
+    def load(self) -> dict[int, IssueCacheEntry]:
+        """The saved entries; empty when the file is missing, unreadable or of another version."""
+        ...
+
+    def save(self, entries: Mapping[int, IssueCacheEntry]) -> None: ...
+
+
+@dataclass(frozen=True)
+class ActivityPage:
+    """What one Activity read returned: `rows` oldest first, ordered by `(instant, number)`,
+    and `cut_at`, the instant of the first matching row that was not returned (the row
+    `limit + 1`, the contract of `domain.notify.advance_read_at`), `None` when none was cut.
+    Every instant is aware UTC; a page that is not is a `ValueError` at construction."""
+
+    rows: tuple[ActivityRow, ...]
+    cut_at: datetime | None
+
+    def __post_init__(self) -> None:
+        for row in self.rows:
+            if not _is_utc(row.instant):
+                raise ValueError("an activity row's instant is not aware UTC")
+        if self.cut_at is not None and not _is_utc(self.cut_at):
+            raise ValueError("an activity page's cut_at is not aware UTC")
+        keys = [(row.instant, row.number) for row in self.rows]
+        if keys != sorted(keys):
+            raise ValueError("an activity page's rows are not sorted by (instant, number)")
+        if self.cut_at is not None and self.rows and self.cut_at < self.rows[-1].instant:
+            raise ValueError("an activity page's cut_at is earlier than its last row")
+
+    @property
+    def cut(self) -> bool:
+        """Whether the read stopped at its limit with matching rows left."""
+        return self.cut_at is not None
+
+
+def _is_utc(instant: datetime) -> bool:
+    offset = instant.utcoffset()
+    return offset is not None and offset == timedelta(0)
+
+
+class ActivityFailed(Exception):
+    """An Activity read that did not go through. `cause` is the type name of the underlying
+    error and nothing else: no message, HTTP status or `gh` output is carried (GH-1056)."""
+
+    def __init__(self, cause: str):
+        super().__init__(cause)
+        self.cause = cause
+
+    def __str__(self) -> str:
+        return self.cause
+
+
+class Activity(Protocol):
+    """What happened in the product's repository, for the digest (GH-1056). Both reads return
+    an `ActivityPage` oldest first, ordered by `(instant, number)`, with `since` exclusive.
+    Both raise only `ActivityFailed`."""
+
+    def merged_prs(self, since: datetime, limit: int) -> ActivityPage:
+        """The pull requests merged after `since`, oldest first, at most `limit`."""
+        ...
+
+    def closed_issues(self, since: datetime, limit: int) -> ActivityPage:
+        """The issues closed after `since`, oldest first, at most `limit`."""
+        ...
+
+
+@dataclass(frozen=True)
 class CheckRequest:
     """A gate asking for a share of the machine's cores (GH-361, ADR-0070). `enqueued_at`
     and `token` are `None` on the gate's first call and are the grant's on every later one,
     so a gate keeps its place in the queue across calls. `wait_max_s` is how long this call
     may wait; `expires_after_s` is how long the share may be held before the ledger drops
-    it, whatever its holder says."""
+    it, whatever its holder says. `cancelled` is the abandonment flag of the attempt that
+    asks, or `None`: read on every pass of the wait, a set one leaves the queue by raising
+    `CheckAbandoned` instead of booking. It is no part of what the request says."""
 
     priority: CheckPriority
     wait_max_s: float
     expires_after_s: float
     enqueued_at: float | None = None
     token: str | None = None
+    cancelled: Callable[[], bool] | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -2726,6 +3146,10 @@ class Ports:
     reaper: ProcessReaper
     # The machine-wide scheduler of check suites (GH-361): the only way a gate gets cores.
     check_scheduler: CheckScheduler
+    # The log every `gh` adapter of these ports counts into (GH-1223): the same object, so a
+    # `caller` scope opened here is the one the adapters' `record` reads. No default: a
+    # construction that forgets it would charge every read to `other`.
+    gh_calls: GhCallLog
     # Not a port: the run as a process, shared by every branch of a fan-out, with
     # nothing outside it to talk to (`limits.py`). It rides here because `Ports` is
     # what a use case receives.
@@ -2771,6 +3195,24 @@ class Ports:
     # What the release of a format hold reads (GH-1067). `None` releases nothing and makes no
     # call, which is how every run went before it existed (dry-run, evaluation).
     format_fixes: FormatFixReads | None = None
+    # The email notifier (GH-1056): what sends, what it remembers and what it reads. `None` for
+    # all three, which is how every run goes until a later part wires them (dry-run, evaluation).
+    notifier: Notifier | None = None
+    notified: Notified | None = None
+    # The poller's issue-read cache (GH-1239). `None` reads every issue live, which no
+    # composition changes yet.
+    issue_cache: IssueReadCache | None = None
+    activity: Activity | None = None
+    # The product's master health (landing trust). `None` stores and reads none, which is how
+    # every run goes until a later part reads it.
+    master_health: MasterHealthStore | None = None
+    # The logs of the watched branch's red jobs, for the master-red flake cover (landing trust 5c).
+    # `None` covers nothing: every new red opens its issue, as before the cover existed.
+    master_ci_logs: CiLogs | None = None
+    # The digest hour and the kinds to mail, as configured (GH-1057). `None` with the notifier.
+    notify_settings: NotifySettings | None = None
+    # Where the notifier's links point (GH-1205). `None` with the notifier.
+    origin: RepoOrigin | None = None
     # The paths a checkout has pending against its HEAD. `None` reads none, which is how every
     # run went before it existed; nothing reads it yet.
     pending_paths: PendingPaths | None = None
@@ -3006,6 +3448,21 @@ class GithubBudget(Protocol):
     def stored(self) -> Budget:
         """What the store holds and nothing else: no claim, no put, no `gh` call; `UNKNOWN`
         when nothing is stored."""
+        ...
+
+
+class MasterHealthStore(Protocol):
+    """What was last read of a product's master CI (landing trust), one record per product.
+    Writers may be concurrent, so each `save` replaces the whole record; which of two reads
+    wins is the caller's rule, not the store's."""
+
+    def load(self) -> MasterHealth | None:
+        """The stored health; `None` when it is missing, unreadable or rejected by the
+        domain parser."""
+        ...
+
+    def save(self, health: MasterHealth) -> None:
+        """Writes `health` whole and atomically."""
         ...
 
 

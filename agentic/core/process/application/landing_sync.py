@@ -26,6 +26,8 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Literal, Protocol
 
+from agentic.shared.configuration import Configuration
+
 from ..domain import adr_dated, adr_numbers, landing, rules, spec_delivery, stacking
 from ..domain.adr_numbers import Renaming
 from ..domain.docs import Docs, conflict_line
@@ -42,7 +44,7 @@ from ..domain.task import (
     add_review_scopes,
     add_stack_restacks,
 )
-from . import docs_settlement, spec_guard
+from . import docs_settlement, review_scope, spec_guard
 from . import resume as resuming
 from .adr_collision import adr_collision
 from .checkouts import Checkout, SetupFailed, task_base, task_checkout
@@ -226,6 +228,16 @@ class Merges:
         return self._workspace.merge_upstream_into(self._path, sha)
 
 
+def landing_checkout(state: TaskState, cfg: Configuration, ports: Ports) -> Checkout:
+    """The task's checkout for a landing step that runs without a role (GH-1248): the one place a
+    step module outside this one reaches `task_checkout`, so the creator is traced here once.
+
+    Debt (GH-1248): this hides `landing_regenerate` from `tests/test_checkout_creators.py`. Part 2b
+    of GH-1229, where the lock-holding caller appears, lists the module in `ALLOWED`, adds its
+    RunLock trace to the ADR-0052 addendum, calls `task_checkout` directly and deletes this."""
+    return task_checkout(state, cfg, ports)
+
+
 @contextmanager
 def merges_cleared(
     workspace: Workspace, path: Path, owned: Callable[[str], bool]
@@ -375,7 +387,12 @@ def _synced(context: LandingContext, state: TaskState, unit: str, sha: str) -> R
                 merged = UpstreamMerge(True, (), ports.workspace.full_head(checkout.path))
         except GitError as failed:
             return _failed_reason(f"syncing {sha} failed", failed, sha), "returned"
-        if not _sync_carries(context, state, reviewed, merged):
+        scope = _sync_carries(context, state, unit, reviewed, merged, checkout.path)
+        if (
+            scope is None
+            or scope[0].scope != "carried"
+            or not landing.verifier_carry_ok(scope[0], rules.carry_remit(state))
+        ):
             return f"Master ({sha}) was merged into the branch; review the result as it is.", (
                 "delivered"
             )
@@ -404,7 +421,7 @@ def _synced(context: LandingContext, state: TaskState, unit: str, sha: str) -> R
         resolved = landing.resolve_open(written, _now(), cost)
         rows = _restacked(state, written, resolved)
         result = _carries(
-            state, unit, reviewed, merged.head, holds=True, cause="clean", ports=ports
+            state, unit, scope[1], merged.head, holds=True, cause=scope[0].cause, ports=ports
         )
         settled: TaskState = {
             **state,
@@ -485,23 +502,20 @@ def _carries(
 
 
 def _sync_carries(
-    context: LandingContext, state: TaskState, reviewed: str | None, merged: UpstreamMerge
-) -> bool:
-    """Whether the verdict on `reviewed` stands for the clean merge `merged`: the merge's first
-    parent, the pull request head, is one the Tech Lead accepted (`rules.head_reviewed`), and
-    `landing.review_scope` finds nothing after the merge to review. A unit never reviewed, or
-    a head not accepted, carries nothing."""
+    context: LandingContext,
+    state: TaskState,
+    unit: str,
+    reviewed: str | None,
+    merged: UpstreamMerge,
+    path: Path,
+) -> tuple[landing.ScopeVerdict, str | None] | None:
+    """What the review of the merged head `merged` covers, and the accepted tip it starts from,
+    from `review_scope.scope_of`, the only computer of scope (GH-976). `None` when the pull
+    request head the merge started from is not one the Tech Lead accepted
+    (`rules.head_reviewed`): such a unit carries nothing. Only a `carried` verdict carries."""
     if not reviewed or not rules.head_reviewed(reviewed, state.get("close_docs"), context.head):
-        return False
-    facts = landing.ScopeFacts(
-        reviewed=reviewed,
-        readable=True,
-        unreadable_cause=None,
-        reviewed_is_ancestor=True,
-        system_merge=True,
-        steps=(landing.ScopeStep(merged.head, "upstream_merge", ""),),
-    )
-    return landing.review_scope(facts).scope == "carried"
+        return None
+    return review_scope.scope_of(state, unit, merged.head, path, context.ports)
 
 
 def _message(moves: Sequence[tuple[str, str]]) -> str:

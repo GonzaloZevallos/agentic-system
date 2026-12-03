@@ -14,12 +14,19 @@ import pytest
 from agentic.core.process.adapters.filesystem.budget_store import FilesystemBudgetStore
 from agentic.core.process.adapters.github import run as run_module
 from agentic.core.process.adapters.github.account import AccountBudget, AccountKeys
+from agentic.core.process.adapters.github.gh_call_log import InProcessGhCallLog
 from agentic.core.process.adapters.github.run import (
     GH_DRAIN_S,
+    GH_EXEMPT_WAIT_MAX_S,
+    GH_RATE_WAIT_MAX_S,
     GH_TRANSIENT_STATUSES,
     GhRetry,
+    RateLimitLatch,
+    _rate_limit_reset,
     bounded_run,
     http_status,
+    parse_rate_limit,
+    read_rate_limit_document,
     run_gh,
 )
 from agentic.core.process.application.ports import (
@@ -28,14 +35,18 @@ from agentic.core.process.application.ports import (
     TrackerRefused,
     TrackerTimedOut,
     TrackerTransient,
+    TrackerTurnRefused,
     TrackerUnreachable,
+    Turn,
+    WriteGate,
 )
 from agentic.core.process.domain.github_access import GithubAccess
 from agentic.core.process.domain.github_budget import Budget, ResourceBudget
+from agentic.core.process.domain.rate_limit_wait import RateLimitReading
 from tests.core.process.adapters.github.gh_fake import StubGate, gh_response
 
 
-def _gh(run, *args, log=None, cwd=Path(".")):
+def _gh(run, *args, log=None, cwd=Path("."), latch=None):
     lines: list[str] = []
     return (
         lambda: run_gh(
@@ -45,6 +56,7 @@ def _gh(run, *args, log=None, cwd=Path(".")):
             not_installed="no gh",
             failed=lambda stderr: f"failed: {stderr}",
             log=log or lines.append,
+            latch=latch,
         ),
         lines,
     )
@@ -108,6 +120,7 @@ def test_run_gh_default_log_is_flushed_stdout(capsys):
             cwd=Path("."),
             not_installed="x",
             failed=str,
+            latch=None,
         )
     captured = capsys.readouterr()
     assert captured.out.startswith("agentic: gh pr list timed out after 60 s")
@@ -335,7 +348,9 @@ def _policy(clock, *, cap=900, stop=None):
     return GhRetry(max_wait_s=cap, sleep=clock.sleep, now=clock.now, stop=stop)
 
 
-def _retrying(run, clock, *, cap=900, stop=None, read=False, args=("issue", "comment", "7")):
+def _retrying(
+    run, clock, *, cap=900, stop=None, read=False, args=("issue", "comment", "7"), latch=None
+):
     lines: list[str] = []
     call = lambda: run_gh(  # noqa: E731
         run,
@@ -344,6 +359,7 @@ def _retrying(run, clock, *, cap=900, stop=None, read=False, args=("issue", "com
         not_installed="no gh",
         failed=lambda stderr: f"failed: {stderr}",
         log=lines.append,
+        latch=latch,
         retry=_policy(clock, cap=cap, stop=stop),
         retry_timeouts=read,
     )
@@ -614,6 +630,201 @@ def test_the_status_exceptions_still_build_from_a_message_alone():
     assert TrackerRefused("m", status=404).status == 404
 
 
+# --- the rate limit as TrackerRateLimited and the latch (GH-996) ---------------------------
+
+GRAPHQL_LIMITED = "GraphQL: API rate limit already exceeded for user ID 1."
+SECONDARY = "gh: You have exceeded a secondary rate limit. (HTTP 403)"
+UNREACHABLE = "error connecting to api.github.com\ncheck your internet connection"
+_LOG_LINE = (
+    "agentic: gh issue view met the GitHub rate limit; this read fails and the next round retries"
+)
+
+
+@pytest.mark.parametrize(
+    ("stderr", "code", "expected", "status"),
+    [
+        (RATE_LIMITED, 1, TrackerRateLimited, 403),
+        (GRAPHQL_LIMITED, 1, TrackerRateLimited, None),
+        (UNREACHABLE, 1, TrackerUnreachable, None),
+        (BAD_GATEWAY, 1, ValueError, 502),
+        (RATE_LIMITED, 4, ValueError, 403),
+        (SECONDARY, 1, ValueError, 403),
+    ],
+)
+def test_without_a_policy_only_a_rate_limit_is_tracker_rate_limited(stderr, code, expected, status):
+    latch = RateLimitLatch()
+    call, lines = _gh(_raising(_failed(stderr, code)), latch=latch)
+    with pytest.raises(ValueError) as raised:
+        call()
+    assert type(raised.value) is expected
+    assert getattr(raised.value, "status", status) == status
+    assert latch.take() is (expected is TrackerRateLimited)
+    if expected is TrackerRateLimited:
+        suffix = "" if status is None else f" (HTTP {status})"
+        assert str(raised.value) == f"gh issue view met the GitHub rate limit{suffix}"
+        assert lines == [_LOG_LINE]
+        assert "user ID" not in lines[0] + str(raised.value)
+    elif expected is TrackerUnreachable:
+        assert str(raised.value) == "gh issue view could not reach GitHub (error connecting to)"
+    else:
+        assert str(raised.value) == f"failed: {stderr} (HTTP {status})"
+        assert lines == []
+
+
+def _limits(reset):
+    return json.dumps({"resources": {"graphql": {"remaining": 0, "reset": reset}}})
+
+
+@pytest.mark.parametrize("cap", [GH_RATE_WAIT_MAX_S, GH_EXEMPT_WAIT_MAX_S, 30])
+def test_the_graphql_literal_waits_for_a_reset_within_each_cap(cap):
+    clock, latch = _Clock(1_000), RateLimitLatch()
+    run = _script(_failed(GRAPHQL_LIMITED), _limits(1_000 + cap), "done")
+    call, _ = _retrying(run, clock, cap=cap, latch=latch)
+    assert call() == "done"
+    assert sum(clock.sleeps) == pytest.approx(cap)
+    assert latch.take() is False  # a retried success never marks
+
+
+@pytest.mark.parametrize("cap", [GH_RATE_WAIT_MAX_S, GH_EXEMPT_WAIT_MAX_S, 30])
+def test_the_graphql_literal_with_a_reset_beyond_the_cap_raises_without_sleeping(cap):
+    clock, latch = _Clock(1_000), RateLimitLatch()
+    run = _script(_failed(GRAPHQL_LIMITED), _limits(1_000 + cap + 1))
+    call, _ = _retrying(run, clock, cap=cap, latch=latch)
+    with pytest.raises(TrackerRateLimited):
+        call()
+    assert clock.sleeps == []
+    assert latch.take() is True
+
+
+def test_every_ending_limit_marks_the_latch_and_a_stopped_wait_still_raises():
+    clock, latch = _Clock(1_000), RateLimitLatch()
+    # three attempts, each followed (but the last) by a failing rate_limit read: five calls
+    run = _script(*[_failed(RATE_LIMITED)] * 5)
+    call, _ = _retrying(run, clock, latch=latch)
+    with pytest.raises(TrackerRateLimited, match="on each of 3 attempts"):
+        call()
+    assert latch.take() is True and latch.take() is False
+
+    stopping = _Clock(1_000)
+    run = _script(_failed(GRAPHQL_LIMITED), _limits(1_050), "never")
+    call, _ = _retrying(run, stopping, stop=_Stop(after=1, clock=stopping), latch=latch)
+    with pytest.raises(TrackerRateLimited, match="stopped"):
+        call()
+    assert sum(stopping.sleeps) == 1 and latch.take() is True
+
+
+def test_a_failing_rate_limit_read_leaves_the_latch_clear_after_a_retried_success():
+    clock, latch = _Clock(), RateLimitLatch()
+    run = _script(_failed(GRAPHQL_LIMITED), _failed(RATE_LIMITED), "done")
+    call, _ = _retrying(run, clock, latch=latch)
+    assert call() == "done"
+    assert latch.take() is False
+
+
+def test_a_transient_that_runs_out_leaves_the_latch_clear():
+    latch = RateLimitLatch()
+    call, _ = _retrying(_script(*[_failed(BAD_GATEWAY)] * 3), _Clock(), latch=latch)
+    with pytest.raises(TrackerTransient):
+        call()
+    assert latch.take() is False
+
+
+def test_take_reads_and_clears_in_one_step():
+    latch = RateLimitLatch()
+    assert latch.take() is False
+    latch.mark()
+    latch.mark()
+    assert [latch.take(), latch.take()] == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("not json", None),
+        ("[]", None),
+        ('{"resources": {"core": {"remaining": 0}}}', None),
+        ('{"resources": {"core": {"remaining": 5, "reset": 1}}}', None),
+        (
+            '{"resources": {"core": {"remaining": 0, "reset": 40},'
+            ' "graphql": {"remaining": 0, "reset": 90}, "search": {"remaining": 3, "reset": 9}}}',
+            90.0,
+        ),
+    ],
+)
+def test_rate_limit_reset_keeps_its_results(raw, expected):
+    assert _rate_limit_reset(_script(raw), Path(".")) == expected
+
+
+def test_rate_limit_reset_counts_one_api_call_and_never_marks_a_latch():
+    calls = InProcessGhCallLog()
+    run = _script('{"resources": {"core": {"remaining": 0, "reset": 7}}}')
+    assert _rate_limit_reset(run, Path("."), calls) == 7.0
+    assert calls.drain()["api"] == 1
+    assert run.calls == [["gh", "api", "rate_limit"]]
+
+
+# --- the rate_limit document and its reading (GH-1157) -------------------------------------
+
+
+def test_parse_rate_limit_reads_every_resource():
+    document = {
+        "resources": {
+            "core": {"remaining": 0, "reset": 40, "limit": 5000},
+            "graphql": {"remaining": 12, "reset": 90.5},
+        }
+    }
+    assert parse_rate_limit(document) == RateLimitReading(
+        {"core": (0, 40.0), "graphql": (12, 90.5)}
+    )
+
+
+def test_parse_rate_limit_of_no_resources_is_an_empty_reading():
+    assert parse_rate_limit({"resources": {}}) == RateLimitReading({})
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        None,
+        "text",
+        [],
+        {},
+        {"resources": []},
+        {"resources": {"core": "x"}},
+        {"resources": {"core": {"reset": 1}}},
+        {"resources": {"core": {"remaining": 0}}},
+        {"resources": {"core": {"remaining": "0", "reset": 1}}},
+        {"resources": {"core": {"remaining": 0, "reset": "soon"}}},
+        {"resources": {"core": {"remaining": True, "reset": 1}}},
+        # One good resource does not save a document with a bad one.
+        {"resources": {"core": {"remaining": 0, "reset": 1}, "search": {"remaining": 1}}},
+    ],
+)
+def test_parse_rate_limit_rejects_a_malformed_document_whole(document):
+    assert parse_rate_limit(document) is None
+
+
+def test_read_rate_limit_document_runs_gh_api_rate_limit_once_and_counts_it():
+    run = _script('{"resources": {}}')
+    calls = InProcessGhCallLog()
+    assert read_rate_limit_document(run, Path("."), calls=calls) == {"resources": {}}
+    assert run.calls == [["gh", "api", "rate_limit"]]
+    assert calls.drain()["api"] == 1
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        "not json",
+        subprocess.CalledProcessError(1, ["gh"], stderr="API rate limit exceeded (HTTP 403)"),
+        FileNotFoundError(),
+        subprocess.TimeoutExpired(["gh"], 5),
+    ],
+)
+def test_read_rate_limit_document_is_none_when_gh_fails_or_prints_no_json(outcome):
+    assert read_rate_limit_document(_script(outcome), Path("."), calls=None) is None
+
+
 # --- the reset a rate limit carries (GH-1031) ----------------------------------------------
 
 
@@ -700,7 +911,6 @@ def _http_failed(status, headers, stderr, code=1):
 
 
 BAD_GATEWAY = "gh: HTTP 502"
-SECONDARY = "gh: You have exceeded a secondary rate limit. (HTTP 403)"
 
 
 def _accessing(run, clock, *, cap=900, read=False, access=None):
@@ -710,6 +920,7 @@ def _accessing(run, clock, *, cap=900, read=False, access=None):
         ("api", "-i", "/x"),
         cwd=Path("."),
         not_installed="no gh",
+        latch=None,
         failed=lambda stderr: f"failed: {stderr}",
         log=lines.append,
         retry=_policy(clock, cap=cap),
@@ -902,6 +1113,7 @@ def _observed(outcomes, read, access):
             ("api", "/x"),
             cwd=Path("."),
             not_installed="no gh",
+            latch=None,
             failed=lambda stderr: f"failed: {stderr}",
             log=lines.append,
             retry=_policy(clock),
@@ -924,6 +1136,357 @@ def test_access_on_stdout_that_is_not_http_changes_nothing(case):
     assert _observed(outcomes(), read, None) == _observed(outcomes(), read, GithubAccess())
 
 
+# --- the write turn (GH-1107, ADR-0107) ---------------------------------------------------
+
+
+class _FakeGate:
+    """A `WriteGate` that plays a scripted list of turns and records what each `take` got.
+    Its `take` moves the shared clock by the turn's wait, as a real gate's sleep would."""
+
+    def __init__(self, turns, cap_s=30.0, clock=None):
+        self._cap_s = cap_s
+        self.turns = list(turns)
+        self.remaining: list[float] = []
+        self.clock = clock
+
+    @property
+    def cap_s(self) -> float:
+        return self._cap_s
+
+    def take(self, remaining_s: float) -> Turn:
+        self.remaining.append(remaining_s)
+        turn = self.turns.pop(0) if self.turns else Turn("granted", 0.0)
+        if self.clock is not None:
+            self.clock.t += turn.waited_s
+        return turn
+
+
+def _gated(run, gate, *, args=("issue", "comment", "7"), write=None, cap=900, clock=None):
+    clock = _Clock() if clock is None else clock
+    lines: list[str] = []
+    writer: WriteGate = gate
+    call = lambda: run_gh(  # noqa: E731
+        run,
+        args,
+        cwd=Path("."),
+        not_installed="no gh",
+        latch=None,
+        failed=lambda stderr: f"failed: {stderr}",
+        log=lines.append,
+        retry=_policy(clock, cap=cap),
+        access=GithubAccess(gate=writer),
+        write=write,
+    )
+    return call, lines, clock
+
+
+def test_a_write_takes_a_turn_and_a_read_does_not():
+    gate = _FakeGate([])
+    call, _, _ = _gated(_script("ok"), gate)
+    assert call() == "ok" and gate.remaining == [30.0]
+    gate = _FakeGate([])
+    call, _, _ = _gated(_script("ok"), gate, args=("issue", "view", "7"))
+    assert call() == "ok" and gate.remaining == []
+
+
+def test_write_overrides_is_write_in_both_directions():
+    gate = _FakeGate([])
+    call, _, _ = _gated(_script("ok"), gate, args=("issue", "view", "7"), write=True)
+    call()
+    assert gate.remaining == [30.0]
+    gate = _FakeGate([])
+    call, _, _ = _gated(_script("ok"), gate, write=False)
+    call()
+    assert gate.remaining == []
+
+
+def test_a_retry_takes_a_new_turn_on_the_second_attempt():
+    gate = _FakeGate([])
+    run = _script(_failed(BAD_GATEWAY), "ok")
+    call, _, clock = _gated(run, gate)
+    assert call() == "ok"
+    assert gate.remaining == [30.0, 28.0] and len(run.calls) == 2 and sum(clock.sleeps) == 2
+
+
+@pytest.mark.parametrize("outcome", ["refused", "stopped"])
+def test_a_refused_or_stopped_turn_raises_without_calling_run(outcome):
+    gate = _FakeGate([Turn(outcome, 0.0)])
+    run = _script("never")
+    call, _, _ = _gated(run, gate)
+    with pytest.raises(TrackerTurnRefused) as raised:
+        call()
+    assert isinstance(raised.value, TrackerTransient)
+    assert run.calls == [] and raised.value.status is None
+
+
+def test_the_turn_log_lines_are_exact_and_a_zero_wait_logs_nothing():
+    call, lines, _ = _gated(_script("ok"), _FakeGate([Turn("granted", 0.0)]))
+    call()
+    assert lines == []
+    call, lines, _ = _gated(_script("ok"), _FakeGate([Turn("granted", 2.5)]))
+    call()
+    assert lines == ["agentic: gh issue comment waiting 2.5 s for its write turn"]
+    call, lines, _ = _gated(_script("never"), _FakeGate([Turn("refused", 0.0)], cap_s=30))
+    with pytest.raises(TrackerTurnRefused) as refused:
+        call()
+    assert lines == ["agentic: gh issue comment write turn refused: over the 30 s bound"]
+    assert str(refused.value) == "gh issue comment write turn refused: over the 30 s bound"
+    call, lines, _ = _gated(_script("never"), _FakeGate([Turn("stopped", 1.0)]))
+    with pytest.raises(TrackerTurnRefused):
+        call()
+    assert lines == ["agentic: gh issue comment write turn refused: the wait was stopped"]
+
+
+def test_one_calls_turn_waits_and_sleeps_stay_within_the_cap():
+    clock = _Clock()
+    gate = _FakeGate([Turn("granted", 10.0), Turn("granted", 3.0)], cap_s=30, clock=clock)
+    run = _script(_failed(BAD_GATEWAY), "ok")
+    call, _, _ = _gated(run, gate, clock=clock)
+    assert call() == "ok"
+    assert gate.remaining == [30.0, 18.0]  # 30, then 30 - 10 - 2
+    assert 10 + sum(clock.sleeps) + 3 <= gate.cap_s
+
+
+def test_a_backoff_over_the_remaining_time_raises_the_kinds_error_without_sleeping():
+    clock = _Clock()
+    gate = _FakeGate([Turn("granted", 25.0)], cap_s=30, clock=clock)
+    run = _script(_failed(BAD_GATEWAY), _failed(BAD_GATEWAY), "never")
+    # Attempt 1 waits 2 s; attempt 2 would wait 8 s with 30 - 25 - 2 = 3 s left.
+    call, lines, _ = _gated(run, gate, clock=clock)
+    with pytest.raises(TrackerTransient) as raised:
+        call()
+    assert str(raised.value) == (
+        "gh issue comment met a transient GitHub error; its wait is 8 s, "
+        "over the 3 s left of its 30 s write bound (HTTP 502)"
+    )
+    assert raised.value.status == 502 and not isinstance(raised.value, TrackerTurnRefused)
+    assert clock.sleeps == [1, 1] and len(run.calls) == 2
+    assert not any("retrying in 8" in line for line in lines)
+
+
+def test_a_backoff_with_nothing_left_refuses_before_any_sleep():
+    clock = _Clock()
+    gate = _FakeGate([Turn("granted", 30.0)], cap_s=30, clock=clock)
+    run = _script(_failed(BAD_GATEWAY), "never")
+    call, lines, _ = _gated(run, gate, clock=clock)
+    with pytest.raises(TrackerTransient) as raised:
+        call()
+    assert "over the 0 s left of its 30 s write bound" in str(raised.value)
+    assert clock.sleeps == [] and len(run.calls) == 1
+    assert not any("retrying" in line for line in lines)
+
+
+def test_a_rate_limit_over_the_remaining_time_carries_the_reset_it_read():
+    clock = _Clock(1_000)
+    gate = _FakeGate([], cap_s=30, clock=clock)
+    run = _script(_failed(RATE_LIMITED), _reset_json(1_100), "never")
+    call, lines, _ = _gated(run, gate, clock=clock)
+    with pytest.raises(TrackerRateLimited) as raised:
+        call()
+    assert raised.value.resets_at == datetime.fromtimestamp(1_100, UTC)
+    assert "its wait is 100 s, over the 30 s left of its 30 s write bound" in str(raised.value)
+    assert clock.sleeps == [] and len(run.calls) == 2
+    assert not any("retrying" in line for line in lines)
+
+
+def test_the_rate_limit_read_never_takes_a_turn():
+    clock = _Clock(1_000)
+    gate = _FakeGate([], cap_s=30, clock=clock)
+    run = _script(_failed(RATE_LIMITED), _reset_json(1_005), "ok")
+    call, _, _ = _gated(run, gate, clock=clock)
+    assert call() == "ok"
+    assert len(gate.remaining) == 2 and len(run.calls) == 3  # the read is the middle call
+
+
+def _observed_turnless(outcomes, read, access):
+    queue = list(outcomes)
+    calls: list[tuple[list[str], dict]] = []
+
+    def run(argv, **kwargs):
+        calls.append((list(argv), dict(kwargs)))
+        outcome = queue.pop(0)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return subprocess.CompletedProcess(argv, 0, stdout=outcome, stderr="")
+
+    clock = _Clock(1_000)
+    lines: list[str] = []
+    try:
+        result: object = run_gh(
+            run,
+            ("issue", "comment", "7"),
+            cwd=Path("."),
+            not_installed="no gh",
+            latch=None,
+            failed=lambda stderr: f"failed: {stderr}",
+            log=lines.append,
+            retry=_policy(clock),
+            retry_timeouts=read,
+            access=access,
+        )
+    except Exception as exc:
+        result = (
+            type(exc),
+            str(exc),
+            getattr(exc, "status", None),
+            getattr(exc, "resets_at", None),
+        )
+    return calls, lines, clock.sleeps, result
+
+
+_TURNLESS = {
+    "success": (lambda: ["ok"], False),
+    "refusal": (lambda: [_plain("gh: Not Found (HTTP 404)")], False),
+    "timeout": (lambda: [subprocess.TimeoutExpired(["gh"], 60)], False),
+    "exhausted retry": (lambda: [_plain(BAD_GATEWAY)] * 3, False),
+}
+
+
+@pytest.mark.parametrize("case", list(_TURNLESS))
+def test_without_a_gate_a_write_is_the_same_as_without_access(case):
+    outcomes, read = _TURNLESS[case]
+    assert _observed_turnless(outcomes(), read, None) == _observed_turnless(
+        outcomes(), read, GithubAccess()
+    )
+
+
+# --- the `call` label (GH-1089) --------------------------------------------------------
+
+
+def _labelled(run, args, *, call, retry=None, retry_timeouts=False, access=None):
+    lines: list[str] = []
+    runner = lambda: run_gh(  # noqa: E731
+        run,
+        args,
+        cwd=Path("."),
+        not_installed="no gh",
+        latch=None,
+        failed=lambda stderr: f"failed: {stderr}",
+        log=lines.append,
+        retry=retry,
+        retry_timeouts=retry_timeouts,
+        access=access,
+        call=call,
+    )
+    return runner, lines
+
+
+_API_ARGS = ("api", "-i", "-X", "POST", "repos/{owner}/{repo}/pulls", "-f", "title=t")
+
+
+def test_a_call_label_names_the_timeout_and_the_unreachable_message_and_line():
+    runner, lines = _labelled(
+        _raising(subprocess.TimeoutExpired(["gh"], 60)), _API_ARGS, call="pr create"
+    )
+    with pytest.raises(TrackerTimedOut) as timed_out:
+        runner()
+    assert str(timed_out.value) == "gh pr create timed out after 60 s"
+    assert lines == [
+        "agentic: gh pr create timed out after 60 s; this read fails and the next round retries"
+    ]
+    runner, lines = _labelled(
+        _raising(_failed("error connecting to api.github.com")), _API_ARGS, call="pr create"
+    )
+    with pytest.raises(TrackerUnreachable) as unreachable:
+        runner()
+    assert str(unreachable.value) == "gh pr create could not reach GitHub (error connecting to)"
+    assert lines == [
+        "agentic: gh pr create could not reach GitHub (error connecting to); "
+        "this read fails and the next round retries"
+    ]
+
+
+def test_a_call_label_names_the_retry_lines_and_the_exhaustion_message():
+    clock = _Clock()
+    run = _script(*[_failed(BAD_GATEWAY)] * 3)
+    runner, lines = _labelled(run, _API_ARGS, call="issue comment", retry=_policy(clock))
+    with pytest.raises(TrackerTransient) as raised:
+        runner()
+    assert str(raised.value).startswith("gh issue comment met a transient GitHub error on each of")
+    assert all(line.startswith("agentic: gh issue comment ") for line in lines)
+
+
+def test_a_call_label_names_the_write_turn_lines():
+    call, lines = _labelled(
+        _script("ok"),
+        _API_ARGS,
+        call="pr create",
+        access=GithubAccess(gate=_FakeGate([Turn("granted", 2.5)])),
+    )
+    call()
+    assert lines == ["agentic: gh pr create waiting 2.5 s for its write turn"]
+
+
+def test_a_call_label_does_not_change_how_the_failure_text_is_built():
+    runner, _ = _labelled(_raising(_failed("boom")), _API_ARGS, call="pr create")
+    with pytest.raises(ValueError, match="^failed: boom$"):
+        runner()
+
+
+def test_without_a_call_label_the_wording_is_the_first_two_arguments():
+    runner, lines = _labelled(_raising(subprocess.TimeoutExpired(["gh"], 60)), _API_ARGS, call=None)
+    with pytest.raises(TrackerTimedOut, match="^gh api -i timed out after 60 s$"):
+        runner()
+    assert lines == [
+        "agentic: gh api -i timed out after 60 s; this read fails and the next round retries"
+    ]
+
+
+# --- the GraphQL rate-limit message (GH-1214) -------------------------------------------
+
+GRAPHQL_RATE_LIMITED = "GraphQL: API rate limit already exceeded for user ID 123."
+
+
+@pytest.mark.parametrize(
+    "stderr", [RATE_LIMITED, GRAPHQL_RATE_LIMITED, GRAPHQL_RATE_LIMITED.upper()]
+)
+def test_both_rate_limit_messages_classify_as_rate_limited(stderr):
+    from agentic.core.process.adapters.github.run import _retryable_kind
+
+    assert _retryable_kind(1, stderr) == "rate_limited"
+
+
+def test_an_unrelated_message_is_not_rate_limited():
+    from agentic.core.process.adapters.github.run import _retryable_kind
+
+    assert _retryable_kind(1, "GraphQL: Could not resolve to a Repository") is None
+
+
+def test_the_graphql_message_waits_for_the_graphql_reset_alone():
+    from datetime import UTC, datetime
+
+    from agentic.core.process.application.ports import TrackerRateLimited
+
+    clock = _Clock(1_000)
+    only_graphql = json.dumps(
+        {
+            "resources": {
+                "core": {"remaining": 4_000, "reset": 1_050},
+                "graphql": {"remaining": 0, "reset": 1_200},
+            }
+        }
+    )
+    run = _script(_failed(GRAPHQL_RATE_LIMITED), only_graphql)
+    call, _ = _retrying(run, clock, cap=60, args=("issue", "list"))
+    with pytest.raises(TrackerRateLimited) as raised:
+        call()
+    assert raised.value.resets_at == datetime.fromtimestamp(1_200, UTC)
+
+
+def test_the_graphql_message_with_no_resource_at_zero_ends_with_no_reset():
+    from agentic.core.process.application.ports import TrackerRateLimited
+
+    clock = _Clock(1_000)
+    spent_nowhere = json.dumps({"resources": {"graphql": {"remaining": 9, "reset": 1_200}}})
+    run = _script(
+        *[_failed(GRAPHQL_RATE_LIMITED), spent_nowhere] * 2, _failed(GRAPHQL_RATE_LIMITED)
+    )
+    call, _ = _retrying(run, clock, args=("issue", "list"))
+    with pytest.raises(TrackerRateLimited) as raised:
+        call()
+    assert raised.value.resets_at is None
+
+
 # --- the header refresh of the budget (GH-1085) -------------------------------------------
 
 CAPTURES = Path(__file__).parents[2] / "domain" / "fixtures" / "github_access"
@@ -941,7 +1504,9 @@ def _seed(directory):
     """A store holding core and graphql at the capture's reset with a higher remaining."""
     reset = datetime.fromtimestamp(RESET, tz=UTC)
     store = FilesystemBudgetStore(directory)
-    keys = AccountKeys(bounded_run, Path("."), {"GH_TOKEN": TOKEN}, lambda: SEED_AT)
+    keys = AccountKeys(
+        bounded_run, Path("."), {"GH_TOKEN": TOKEN}, lambda: SEED_AT, calls=InProcessGhCallLog()
+    )
     account = keys.key()
     assert account is not None
     seeded = Budget(
@@ -966,6 +1531,7 @@ def _outcome(run, args, access, retry=None):
                 args,
                 cwd=Path("."),
                 not_installed="no gh",
+                latch=None,
                 failed=lambda stderr: f"failed: {stderr}",
                 log=lambda line: None,
                 retry=retry,

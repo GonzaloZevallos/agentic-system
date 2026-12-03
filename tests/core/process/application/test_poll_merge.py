@@ -9,6 +9,8 @@ import dataclasses
 from datetime import UTC, datetime
 from typing import Literal, get_args
 
+import pytest
+
 from agentic.core.process.adapters.github.tracker import pull_request_number
 from agentic.core.process.application import (
     landing,
@@ -89,10 +91,10 @@ def _ready(ports, number: int, checks: bool = True, **more) -> None:
     ports.documents.save(document)
 
 
-def _merges(ports, eval_set=frozenset(), master: str | None = MASTER, lock=None):
+def _merges(ports, eval_set=frozenset(), master: str | None = MASTER, lock=None, **more):
     lines: list[str] = []
     found = poll.gather_merges(
-        ports, eval_set, master, lock or _Locks(), lines, dry_run=False, memo=StackMemo()
+        ports, eval_set, master, lock or _Locks(), lines, dry_run=False, memo=StackMemo(), **more
     )
     return found, lines
 
@@ -271,6 +273,43 @@ def test_an_unreadable_eval_set_refuses_every_issue():
     assert lines[1] == "agentic: poll: auto-merge #6 -> waiting (unread) behind #5"
 
 
+def test_an_unreadable_eval_set_line_names_its_cause_and_a_readable_one_has_none():
+    """GH-1142: the poll line ends with the cause; the sentence itself is the round's one
+    upstream line, never one per pull request."""
+    _, lines = _merges(_ports(5, 6), eval_set=None, eval_set_unread="local_commits")
+    assert lines[0].endswith("left to the human: eval_set_unreadable (local_commits)")
+    assert "local commit" not in " ".join(lines)
+    _, plain = _merges(_ports(5), eval_set=None)
+    assert plain[0].endswith("left to the human: eval_set_unreadable")
+
+
+@pytest.mark.parametrize(
+    ("upstream", "eval_set", "cause"),
+    [
+        (Upstream("HEAD", None, "no base"), None, "no_sha"),
+        (Upstream("HEAD", MASTER, "fetch failed (x): starting from HEAD"), None, "upstream_note"),
+        (
+            Upstream("r", MASTER, "fetch failed: x; y", ("a1",), fetch_failed=True),
+            None,
+            "upstream_note",
+        ),
+        (Upstream("r", MASTER, "the sentence", ("a1",)), None, "local_commits"),
+        (Upstream("r", MASTER, None), None, "unparsable"),
+        (Upstream("r", MASTER, None), frozenset({5}), None),
+        (Upstream("r", MASTER, "the sentence", ("a1",)), frozenset(), None),
+    ],
+)
+def test_the_cause_of_an_unread_eval_set_comes_from_the_upstream_data(upstream, eval_set, cause):
+    assert poll.eval_set_unread_of(upstream, eval_set) == cause
+
+
+def test_the_upstream_line_says_the_product_checkout_has_local_commits():
+    note = rules.local_commits_note(["abc1234"])
+    lines = poll._upstream_notes(True, lambda: Upstream("r", MASTER, note, ("abc1234",)))
+    assert lines == [f"agentic: poll: upstream: {note}"]
+    assert "the product checkout has 1 local commit not on the upstream" in lines[0]
+
+
 def test_a_live_lock_skips_the_issue_without_a_line():
     # GH-588: a task at work is still the head, so the next one waits behind it.
     assert _merges(_ports(5, 6), lock=_Locks(alive={"GH-5"})) == (
@@ -391,14 +430,22 @@ def test_with_no_slot_left_the_merge_is_still_spawned(tmp_path):
     assert launcher.spawned == [_merge_argv(5, tmp_path)]
 
 
-def test_a_live_exempt_child_of_another_product_holds_the_merge_back(tmp_path):
-    # Invariant 7 (GH-263): one exempt child live on the machine, whatever its product.
+def test_a_live_exempt_child_of_the_same_product_holds_the_merge_back(tmp_path):
+    # GH-1226: one exempt child per product, so only this product's own live child holds it.
     ports = _ports(5)
-    live = RunRegistration(1, "h", "other", "GH-1", kind="merge")
+    live = RunRegistration(1, "h", ports.stack.product(), "GH-1", kind="merge")
     launcher = FakeLauncher()
     lines = _round(_cfg(tmp_path), ports, MemoryRunRegistry(entries=[live]), launcher, ESCALATED_AT)
     assert launcher.spawned == []
     assert lines != ["agentic: poll: merge #5 -> pid 4242"]
+
+
+def test_a_live_exempt_child_of_another_product_does_not_hold_the_merge_back(tmp_path):
+    ports = _ports(5)
+    live = RunRegistration(1, "h", "other", "GH-1", kind="merge")
+    launcher = FakeLauncher()
+    _round(_cfg(tmp_path), ports, MemoryRunRegistry(entries=[live]), launcher, ESCALATED_AT)
+    assert launcher.spawned == [_merge_argv(5, tmp_path)]
 
 
 def test_a_live_role_child_does_not_hold_the_merge_back_as_an_exempt_one(tmp_path):
@@ -993,7 +1040,7 @@ def _ci_no_verdict_world(**pair_over):
     ports.workspace.contains_answer = "no"
     ports = dataclasses.replace(ports, stack=MemoryStack(checks={"tests": "x"}, ci=("web",)))
     own = ci.CiCheck("web", "COMPLETED", "SUCCESS", "https://github.com/o/r/actions/runs/1/job/5")
-    ports.tracker.ci_reports = [
+    ports.tracker.ci_answers = [
         ci.CiReport(HEAD, "master", "9" * 40, "2026-11-03T09:00:00+00:00", (own,))
     ]
     return ports
@@ -1091,11 +1138,61 @@ def test_the_verb_merges_on_a_readable_thread_whose_last_mark_is_ready(tmp_path)
     assert len(ports.tracker.merge_calls) == 1
 
 
-def test_the_verb_refuses_open_escalation_when_the_comments_cannot_be_read(tmp_path):
+def test_the_verb_refuses_thread_unread_when_the_comments_cannot_be_read(tmp_path):
     ports = _ports(5)
     ports.tracker.__class__ = _UnreadableThread
-    assert _verb(ports, tmp_path) == merge.MergeResult("refused", "open_escalation")
+    before = dict(ports.documents.load("GH-5") or {})
+    assert _verb(ports, tmp_path) == merge.MergeResult("refused", "thread_unread")
     assert ports.tracker.merge_calls == []
+    # Nothing is commented, labelled or written: the next round reads the thread again.
+    assert ports.tracker.comments == []
+    assert ports.tracker.labels == []
+    after = ports.documents.load("GH-5") or {}
+    assert after == before
+    for absent in ("auto_merge_head", "merge_refusal", "merge_failures"):
+        assert absent not in after
+
+
+def test_the_verb_proceeds_to_merge_once_the_thread_is_readable_again(tmp_path):
+    ports = _ports(5)
+    ports.tracker.__class__ = _UnreadableThread
+    assert _verb(ports, tmp_path) == merge.MergeResult("refused", "thread_unread")
+    ports.tracker.__class__ = MemoryTracker
+    assert _verb(ports, tmp_path) == merge.MergeResult("merged", method="squash")
+    assert len(ports.tracker.merge_calls) == 1
+
+
+def test_the_verb_gives_neither_thread_unread_nor_open_escalation_when_the_thread_is_not_needed(
+    tmp_path,
+):
+    # The landing's own open question answers the hold, so the thread is not needed.
+    asked = _ports(5, escalated=True)
+    asked.tracker.__class__ = _UnreadableThread
+    assert _verb(asked, tmp_path).reason not in {"thread_unread", "open_escalation"}
+    # A task that is not ready is `not_ready` whatever the thread.
+    idle = _ports(5, status="developing")
+    idle.tracker.__class__ = _UnreadableThread
+    assert _verb(idle, tmp_path).reason == "not_ready"
+
+
+def test_the_poller_does_not_leave_an_unreadable_thread_to_the_human():
+    ports = _ports(5)
+    ports.tracker.__class__ = _UnreadableThread
+    found, lines = _merges(ports)
+    assert not any("open_escalation" in line for line in lines)
+    assert found == []
+    assert lines == ["agentic: poll: auto-merge #5 -> left to the human: thread_unread"]
+
+
+def test_the_poller_gives_neither_refusal_for_a_failed_read_the_hold_never_needed():
+    asked = _ports(5, escalated=True)
+    asked.tracker.__class__ = _UnreadableThread
+    _, lines = _merges(asked)
+    assert not any(r in line for line in lines for r in ("thread_unread", "open_escalation"))
+    idle = _ports(5, status="developing")
+    idle.tracker.__class__ = _UnreadableThread
+    _, lines = _merges(idle)
+    assert not any(r in line for line in lines for r in ("thread_unread", "open_escalation"))
 
 
 def test_the_verb_refuses_an_open_escalation_and_comments_it_once_per_head(tmp_path):

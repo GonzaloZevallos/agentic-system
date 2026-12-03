@@ -8,8 +8,9 @@ from pathlib import Path
 
 import pytest
 
+from agentic.core.process.adapters.github.tracker import pull_request_number
 from agentic.core.process.application import landing
-from agentic.core.process.application.ports import RawResult, Upstream
+from agentic.core.process.application.ports import RawResult, TrackerTurnRefused, Upstream
 from agentic.core.process.domain import ci
 from agentic.core.process.domain.ci import CiCheck, CiReport
 from agentic.core.process.domain.presubmit import ApiBreakLine
@@ -203,10 +204,10 @@ def _ci(ports, conclusion: str | None, status: str = "COMPLETED", head: str = SL
     ports.stack.declared_ci_all = ("ci",)
     _stale_pairs(ports)
     checks = (CiCheck("ci", status, conclusion, "link"),)
-    ports.tracker.ci_reports[SLICE_URL] = CiReport(head, None, None, "2026-10-22T00:00:00Z", checks)
+    ports.tracker.ci_answers[SLICE_URL] = CiReport(head, None, None, "2026-10-22T00:00:00Z", checks)
     # the task's own pull request is green on CI, so its budget (the sync attempts) is what ends
     green = (CiCheck("ci", "COMPLETED", "SUCCESS", "link"),)
-    ports.tracker.ci_reports[URL.format(5)] = CiReport(HEAD, "master", MASTER, NOW, green)
+    ports.tracker.ci_answers[URL.format(5)] = CiReport(HEAD, "master", MASTER, NOW, green)
 
 
 def test_a_slice_whose_ci_turns_red_after_opening_is_closed_and_its_entry_refused():
@@ -268,6 +269,33 @@ def test_a_slice_waiting_for_its_ci_stays_open_and_merges_the_same_pull_request_
     assert len(ports.workspace.slice_builds) == 1  # the same pull request, not rebuilt
     assert [s["units"] for s in _doc(ports)["landed_slices"]] == [["a", "b"]]
     assert _doc(ports)["landing"][-1]["resolved_at"]
+
+
+def test_a_refused_write_turn_on_the_slice_merge_refuses_nothing_and_the_next_round_merges():
+    ports = _world(frozenset({"integration.py"}))
+    real_merge = ports.tracker.merge
+    turn_refused = [True]
+
+    def merge(reference, head_sha, *, method=None):
+        pull_request_number(reference)
+        if turn_refused:
+            raise TrackerTurnRefused("gh pr merge write turn refused: over the 60 s bound")
+        return real_merge(reference, head_sha, method=method)
+
+    ports.tracker.merge = merge
+    _land(ports)
+
+    entry = _doc(ports)["landing"][-1]
+    assert entry["slice_pull_request"] == SLICE_URL
+    assert "resolved_at" not in entry and "closed_at" not in entry and "refused" not in str(entry)
+    assert ports.tracker.closed_pull_requests == []  # `_refuse` closes the slice: it was not called
+    assert _doc(ports).get("landed_slices", []) == []
+
+    turn_refused.clear()
+    _land(ports)
+
+    assert ports.tracker.merge_calls == [(SLICE_URL, SLICE_HEAD)]
+    assert [s["units"] for s in _doc(ports)["landed_slices"]] == [["a", "b"]]
 
 
 def test_a_crash_between_the_merge_and_the_record_does_not_land_the_slice_twice():
@@ -431,11 +459,11 @@ def _matrix_ci(ports, *, pending=(), completed: bool | None = True):
         )
         for name in names
     )
-    ports.tracker.ci_reports[SLICE_URL] = CiReport(
+    ports.tracker.ci_answers[SLICE_URL] = CiReport(
         SLICE_HEAD, None, None, "2026-10-22T00:00:00Z", checks, runs_completed=completed
     )
     green = tuple(CiCheck(name, "COMPLETED", "SUCCESS", "link") for name in names)
-    ports.tracker.ci_reports[URL.format(5)] = CiReport(HEAD, "master", MASTER, NOW, green)
+    ports.tracker.ci_answers[URL.format(5)] = CiReport(HEAD, "master", MASTER, NOW, green)
 
 
 def test_a_slice_whose_required_matrix_id_has_all_its_expansions_green_merges():
