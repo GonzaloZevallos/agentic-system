@@ -3125,3 +3125,12 @@ candidates:
   sources:
   - finding
   added_at: '2026-12-03T08:03:23.828+00:00'
+- slug: developer_integrator
+  category: standard-other
+  lesson: Write any prose you add to docs in the language the repository's docs standard asks for (Spanish for architecture docs); check the language of each new line before you deliver.
+  confidence: low
+  seen_in:
+  - GH-1350
+  sources:
+  - finding
+  added_at: '2026-12-03T09:28:24.922+00:00'
