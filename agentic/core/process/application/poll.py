@@ -1643,17 +1643,17 @@ def _conflict_lanes(
     by_number = {e.number: e for e in entries}
     probes: dict[int, str] = {}
     read: list[landing_order.Member] = []
-    for member in members:
-        entry = by_number.get(member.issue)
+    for seen in members:
+        entry = by_number.get(seen.issue)
         assessed = entry.outcome if entry is not None else None
-        if entry is None or not isinstance(assessed, MergeAssessment) or member.issue == head:
-            read.append(member)
+        if entry is None or not isinstance(assessed, MergeAssessment) or seen.issue == head:
+            read.append(seen)
             continue
         refusal = _conflict_refusal(assessed)
         pr_head = assessed.facts.pr_head
         read.append(
             replace(
-                member,
+                seen,
                 conflicts=assessed.facts.conflicts,
                 conflict_refusal=refusal,
                 backed_off=pr_head is not None
@@ -1663,7 +1663,7 @@ def _conflict_lanes(
             )
         )
         if assessed.facts.conflicts is True and refusal and pr_head is not None:
-            probes[member.issue] = pr_head
+            probes[seen.issue] = pr_head
     if not probes:
         return ()
     outcome = head_entry.outcome
@@ -2298,7 +2298,7 @@ def _lane_candidate(
         )
         return True
     turn = landing_order.turn_of(number, round_.head, round_.conflict_lanes)
-    if turn != "conflict_lane" or assessed.decision.kind != "refuse" or reason is None:
+    if turn == "waiting" or turn == "head" or assessed.decision.kind != "refuse" or reason is None:
         return False
     step = _landing_step(
         ports, cfg, entry.task_id, entry.raw, number, reason, assessed.facts, live, now, turn
