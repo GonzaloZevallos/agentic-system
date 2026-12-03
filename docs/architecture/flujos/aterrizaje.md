@@ -18,6 +18,7 @@ sequenceDiagram
     Merge->>GitHub: auto_merge_decision
     GitHub-->>Merge: refusal (CI, findings, master moved...)
     Poller->>Land: spawn land --issue N
+    Note over Land: --turn head (default); --turn conflict_lane (inert until GH-1335) skips recovery and release, takes only sync_master and marks its entry as the lane's
     Land->>Land: take run lock, register under the run kind
     Land->>Table: landing_step(refusal, facts, spent)
     Table-->>Land: one step within the budgets
