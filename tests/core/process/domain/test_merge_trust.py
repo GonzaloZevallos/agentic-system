@@ -16,6 +16,7 @@ from typing import Any, NamedTuple, get_args
 import pytest
 
 from agentic.core.process.domain import merge_trust
+from agentic.core.process.domain.ci import CiCheck, JobLog
 from agentic.core.process.domain.merge_trust import (
     _MODE_OF,
     DeltaCause,
@@ -23,6 +24,8 @@ from agentic.core.process.domain.merge_trust import (
     DeltaVerdict,
     delta_verdict,
 )
+from agentic.core.process.domain.presubmit import FAILED_IDS_MAX, FAILED_IDS_TAIL_BYTES, RerunForm
+from agentic.core.process.domain.task import JobLogCause
 
 DOCS = ["docs/architecture/generated/**", "docs/reference/**"]
 STACK = ".agentic/stack.yaml"
@@ -896,3 +899,122 @@ def test_ledger_of_three_commits_and_one_document_has_one_checked_and_two_manual
         "checked)",
         "manual)",
     ]
+
+
+# --- flake_covered (GH-1344): one row per rule of the cover -------------------------------------
+
+_STEP = "Run tests"
+_FORMS = {"tests": RerunForm("pytest --lf", r"(?m)^FAILED (\S[^\n]*?)(?= - |$)")}
+_LINK = "https://github.com/o/r/actions/runs/1/job/2"
+
+
+def _red(conclusion: str = "FAILURE", name: str = "check", link: str = _LINK) -> CiCheck:
+    return CiCheck(name, "COMPLETED", conclusion, link)
+
+
+def _log(
+    text: str | None = None,
+    *,
+    ids: tuple[str, ...] = ("t::a",),
+    steps: tuple[str, ...] = (_STEP,),
+    name: str = "check",
+    link: str = _LINK,
+    cause: JobLogCause = "read",
+    truncated: int = 0,
+) -> JobLog:
+    if text is None:
+        lines = [f"{name}\t{step}\t2026-12-02T18:00:00Z start" for step in steps]
+        lines += [f"{name}\t{steps[0]}\t2026-12-02T18:00:01Z FAILED {i} - boom" for i in ids]
+        text = "\n".join(lines)
+    return JobLog(name, link, text, len(text), cause, truncated)
+
+
+_BLOCKS = {"check": {"tests": ["t::a", "t::z"]}}
+
+
+def _covered(**over: Any) -> bool:
+    args: dict[str, Any] = {
+        "red": (_red(),),
+        "logs": [_log()],
+        "blocks": _BLOCKS,
+        "forms": _FORMS,
+    }
+    args.update(over)
+    return merge_trust.flake_covered(**args)
+
+
+def test_a_red_whose_ids_are_all_in_its_jobs_flake_block_is_covered() -> None:
+    assert _covered() is True
+
+
+@pytest.mark.parametrize(
+    ("what", "over"),
+    [
+        ("no red run", {"red": ()}),
+        ("no log of the job", {"logs": []}),
+        ("a second log of the job", {"logs": [_log(), _log()]}),
+        ("a log of another job", {"logs": [_log(name="other", link="x")]}),
+        ("a log that was not read", {"logs": [_log(cause="timed_out")]}),
+        ("a truncated log", {"logs": [_log(truncated=1)]}),
+        ("a timed out job", {"red": (_red("TIMED_OUT"),)}),
+        ("a cancelled job", {"red": (_red("CANCELLED"),)}),
+        ("two failed steps", {"logs": [_log(steps=(_STEP, "Other"))]}),
+        ("no step column", {"logs": [_log("FAILED t::a - boom")]}),
+        (
+            "an ERROR id line",
+            {"logs": [_log(_log().text + "\n=== short test summary info ===\nERROR t::e\n")]},
+        ),
+        ("no id at all", {"logs": [_log(ids=())]}),
+        ("an id outside the block", {"logs": [_log(ids=("t::a", "t::other"))]}),
+        ("no block for the job", {"blocks": {}}),
+        ("a block of another job", {"blocks": {"other": {"tests": ["t::a"]}}}),
+        ("a block naming no check with a form", {"blocks": {"check": {"e2e": ["t::a"]}}}),
+        ("no form", {"forms": {}}),
+        (
+            "ids at the cap (maybe more)",
+            {
+                "logs": [_log(ids=tuple(f"t::{n}" for n in range(FAILED_IDS_MAX)))],
+                "blocks": {"check": {"tests": [f"t::{n}" for n in range(FAILED_IDS_MAX)]}},
+            },
+        ),
+        ("one red run without log among two", {"red": (_red(), _red(name="e2e", link="y"))}),
+    ],
+)
+def test_flake_covered_refuses(what: str, over: dict[str, object]) -> None:
+    assert _covered(**over) is False, what
+
+
+def test_a_log_longer_than_the_tail_is_not_covered() -> None:
+    pad = "x" * (FAILED_IDS_TAIL_BYTES + 1)
+    assert (
+        _covered(logs=[_log(_log().text + "\n" + f"check\t{_STEP}\t2026-12-02T18:00:02Z {pad}")])
+        is False
+    )
+
+
+def test_every_red_run_must_be_covered() -> None:
+    other = _red(name="e2e", link="https://github.com/o/r/actions/runs/1/job/3")
+    logs = [_log(), _log(name="e2e", link=other.link)]
+    blocks = {**_BLOCKS, "e2e": {"tests": ["t::a"]}}
+    assert _covered(red=(_red(), other), logs=logs, blocks=blocks) is True
+    assert _covered(red=(_red(), other), logs=logs, blocks=_BLOCKS) is False
+
+
+def test_the_ids_of_every_check_the_block_names_are_read() -> None:
+    forms = {**_FORMS, "e2e": RerunForm("e2e", r"(?m)^FAILED (\S[^\n]*?)(?= - |$)")}
+    blocks = {"check": {"tests": ["t::a"], "e2e": ["t::b"]}}
+    logs = [_log(ids=("t::a", "t::b"))]
+    assert _covered(forms=forms, blocks=blocks, logs=logs) is True
+    assert _covered(forms=forms, blocks={"check": {"tests": ["t::a"]}}, logs=logs) is False
+
+
+def test_cover_in_force_lasts_master_red_cover_seconds() -> None:
+    at = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+    s = merge_trust.MASTER_RED_COVER_S
+    assert s == 3600
+    assert merge_trust.cover_in_force(at, at) is True
+    assert merge_trust.cover_in_force(at, at + timedelta(seconds=s - 1)) is True
+    assert merge_trust.cover_in_force(at, at + timedelta(seconds=s)) is False
+    assert (
+        merge_trust.cover_in_force(at, at - timedelta(seconds=1)) is False
+    )  # a clock that went back

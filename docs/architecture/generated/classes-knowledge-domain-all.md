@@ -4,6 +4,7 @@ Esta página muestra las clases públicas de todos los módulos de `agentic.core
 
 ```mermaid
 classDiagram
+    class design_direction__DirectionReading["DirectionReading"]
     class knowledge_index__KnowledgeIndex["KnowledgeIndex"]
     class owner_rules__Entry["Entry"]
     class owner_rules__OwnerRule["OwnerRule"]

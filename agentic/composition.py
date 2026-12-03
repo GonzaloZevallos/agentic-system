@@ -108,6 +108,7 @@ from .core.process.adapters.shell.stage0_candidate import ShellStage0Candidate
 from .core.process.adapters.smtp import config as smtp_config
 from .core.process.adapters.smtp.notifier import SmtpNotifier
 from .core.process.application.format_issue import FormatFiling
+from .core.process.application.master_health import MASTER_COVER_READ_S
 from .core.process.application.ports import (
     FailurePolicy,
     GhCallLog,
@@ -334,6 +335,19 @@ def poll_wiring(
     ports = default_ports(cfg, stop_flag, calls=calls, latch=latch, run=run)
     # GH-1239: the issue-read cache is the poller's alone; no other wiring sets it.
     ports = replace(ports, issue_cache=_ProductIssueCache(cfg, ports.stack))
+    # GH-1344: the master-red flake cover reads the watched branch's logs through a GhCiLogs of
+    # its own, with a short wait per read; land, merge and resume keep `None`.
+    stack = ports.stack
+    ports = replace(
+        ports,
+        master_ci_logs=GhCiLogs(
+            cfg.product_dir,
+            ports.tracker.watched_branch_ci,
+            declared=lambda: tuple(stack.ci("HEAD")),
+            calls=calls,
+            timeout_s=MASTER_COVER_READ_S,
+        ),
+    )
     reader = GhTracker(cfg.product_dir, latch=latch, calls=calls, run=run)
     return ports, GhRateLimitWatch(latch, reader)
 
