@@ -26,6 +26,7 @@ from agentic.core.process.domain.schemas import SLUG
 from agentic.shared.owner_decisions import OWNER_DECISIONS as _OWNER_DECISIONS
 
 from . import owner_rules
+from .design_direction import DESIGN_DIRECTION
 
 PRODUCT_SUBDIR = Path("docs/product")
 ADR_SUBDIR = Path("docs/adr")
@@ -235,6 +236,22 @@ def owner_over_cap(texts: dict[str, str]) -> list[str]:
 def fenced(name: str, text: str) -> str:
     # Fenced, so the files' own `##` headings never look like task sections.
     return f"`{name}`:\n\n````markdown\n{text.strip()}\n````"
+
+
+def design_block(standards: str | None, direction: str | None) -> str:
+    """The design block a design role reads: the standards, then the direction when one is given.
+
+    Both absent is "". Standards alone are exactly the heading and the fenced file; a direction
+    without standards still carries the heading, since the direction is part of the design
+    criteria."""
+    if standards is None and direction is None:
+        return ""
+    parts = [DESIGN_HEADING]
+    if standards is not None:
+        parts.append(fenced(DESIGN_STANDARDS, standards))
+    if direction is not None:
+        parts.append(fenced(DESIGN_DIRECTION, direction))
+    return "\n\n".join(parts)
 
 
 def upsert_terms(text: str | None, terms: dict[str, dict[str, str]], product_name: str) -> str:

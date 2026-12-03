@@ -22,9 +22,6 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
-    class ports__NotifySettings["NotifySettings"]
-    class ports__NullGhCallLog["NullGhCallLog"]
-    class ports__OpenPullRequestRow["OpenPullRequestRow"]
     class ports__OpenPullRequests["OpenPullRequests"]
     class ports__OwnerRuleEntry["OwnerRuleEntry"]
     class ports__PendingPaths["PendingPaths"]
@@ -36,6 +33,10 @@ classDiagram
     class ports__ProductKnowledge["ProductKnowledge"]
     class ports__ProductStack["ProductStack"]
     class ports__Prompts["Prompts"]
+    class ports__QueueEntry["QueueEntry"]
+    class ports__RateLimitWatch["RateLimitWatch"]
+    class ports__RawResult["RawResult"]
+    class ports__RemergeDiffUnsupported["RemergeDiffUnsupported"]
     ports__Ports --> ports__ProcessReaper
     ports__Ports --> ports__ProductKnowledge
     ports__Ports --> ports__ProductStack
@@ -54,16 +55,19 @@ classDiagram
   - `ports.Ports` se asocia con `limits.RunLimits`
 - [application: support (parte 2)](classes-process-application-support-2.md)
   - `ports.Ports` se asocia con `ports.CheckScheduler`
+  - `ports.RawResult` se asocia con `ports.CheckRuns`
 - [application: support (parte 3)](classes-process-application-support-3.md)
   - `ports.Ports` se asocia con `ports.Commands`
   - `ports.Ports` se asocia con `ports.FlagVocabulary`
   - `ports.Ports` se asocia con `ports.GhCallLog`
+  - `ports.RemergeDiffUnsupported` hereda de `ports.GitError`
 - [application: support (parte 4)](classes-process-application-support-4.md)
   - `ports.Ports` se asocia con `ports.Inbox`
 - [application: support (parte 7)](classes-process-application-support-7.md)
   - `ports.Ports` se asocia con `ports.RoleRunner`
   - `ports.Ports` se asocia con `ports.SampleApp`
-- [application: support (parte 9)](classes-process-application-support-9.md)
+- [application: support (parte 8)](classes-process-application-support-8.md)
   - `ports.Ports` se asocia con `ports.TaskDocuments`
   - `ports.Ports` se asocia con `ports.Tracker`
+- [application: support (parte 9)](classes-process-application-support-9.md)
   - `ports.Ports` se asocia con `ports.Workspace`

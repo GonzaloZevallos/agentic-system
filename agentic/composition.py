@@ -31,6 +31,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from .core.knowledge.adapters.filesystem import FilesystemFlags, FilesystemKnowledge
 from .core.knowledge.adapters.git import GitStack
+from .core.knowledge.adapters.git.design_direction_reader import GitDesignDirectionReader
 from .core.knowledge.adapters.git.spec_reader import GitSpecReader
 from .core.knowledge.adapters.spec_validator import DomainSpecValidator
 from .core.knowledge.domain.stack import StackUnreadable
@@ -876,6 +877,7 @@ def _ports(
         # GH-594, part 4b-4: a `Spec:` line in an issue body routes the task. The reader reads
         # the product's own repo, the validator is the pure Knowledge one; `honoured` needs both.
         spec_reader=GitSpecReader(cfg.product_dir),
+        design_direction_reader=GitDesignDirectionReader(cfg.product_dir),
         spec_validator=DomainSpecValidator(),
         # GH-1030: one filing per run, so its locks and filed pairs are the run's; it writes to
         # the system's own repo (`system_repo`), never the product's.
