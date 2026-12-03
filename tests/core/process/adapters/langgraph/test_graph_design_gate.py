@@ -1,0 +1,285 @@
+"""The design direction gate through the compiled graph (GH-1356, #1376): a UI feature whose
+direction is not `ready` stops with the owner before any design role runs; a bare resume reads
+the upstream again; any other task goes through the nodes it always did."""
+
+from __future__ import annotations
+
+import itertools
+
+import pytest
+from langgraph.types import Command
+
+from agentic import composition
+from agentic.core.process.application.ports import Upstream
+from agentic.core.process.domain import rules
+from agentic.core.process.domain.task import DirectionVerdict
+from tests.core.process.adapters.langgraph.test_graph import (
+    TASK,
+    Fakes,
+    compiled,
+    script_for,
+    technical,
+)
+from tests.fakes import (
+    FakeDesignDirectionJudge,
+    FakeDesignDirectionReader,
+    consolidation,
+    delivered,
+    design_draft,
+    design_findings,
+    final_validation,
+    measured,
+    reviewed,
+    verdict,
+)
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def config(tmp_path):
+    return {"configurable": {"product_dir": str(tmp_path), "thread_id": "GH-1"}}
+
+
+X, Y = "a" * 40, "b" * 40
+UI = {"touches_ui": True, "touches_copy": False}
+DESIGN_ROLES = {"ux_designer", "ux_lead", "ui_designer", "ui_lead", "pm_consolidator"}
+GAPS = DirectionVerdict("incomplete", ("Concepto", "Tokens"))
+BARE = Command(resume={"decision": None})
+
+
+def ui_script(**more):
+    return script_for(
+        pm=[verdict("approved", flags=UI)],
+        ux_designer=[design_draft()],
+        ux_lead=[design_findings("approved")],
+        ui_designer=[design_draft()],
+        ui_lead=[design_findings("approved")],
+        pm_consolidator=[consolidation("approved")],
+        ux_lead_final=[design_findings("approved")],
+        ui_lead_final=[design_findings("approved")],
+        pm_final=[final_validation("approved")],
+        **{**technical(), **more},
+    )
+
+
+def gate_app(script, *, tip=X, found=None, judge=None, note=None, **ports):
+    """The graph with the gate's own ports: `found` maps a commit to what the reader returns."""
+    fakes = Fakes()
+    fakes.workspace.upstream_answer = Upstream("origin/main", tip, note)
+    reader = FakeDesignDirectionReader(found if found is not None else {X: ("ready", ())})
+    ports = {
+        "design_direction_reader": reader,
+        "design_direction_judge": judge or FakeDesignDirectionJudge(),
+        **ports,
+    }
+    return compiled(script, fakes=fakes, design_ports=ports), fakes, reader
+
+
+def design_ran(script):
+    return DESIGN_ROLES & set(script.slugs)
+
+
+async def test_an_absent_direction_ends_escalated_with_no_design_role_run(config):
+    script = ui_script()
+    judge = FakeDesignDirectionJudge(default=DirectionVerdict("absent", ()))
+    app, _, _ = gate_app(script, found={X: (None, ())}, judge=judge)
+
+    paused = await app.ainvoke(TASK, config=config)
+
+    assert paused["design_direction"] == {"commit": X, "state": "absent"}
+    assert paused["escalation_class"] == "questions"
+    assert paused["design_cause"] == "design_direction"
+    assert "no design direction yet" in paused["escalated"]
+    assert not paused.get("questions_for_human")
+    assert not design_ran(script) and "ui_designer" not in script.slugs
+
+
+async def test_an_incomplete_direction_lists_its_headings(config):
+    script = ui_script()
+    judge = FakeDesignDirectionJudge(default=GAPS)
+    app, _, _ = gate_app(script, judge=judge)
+
+    paused = await app.ainvoke(TASK, config=config)
+
+    assert paused["design_direction"] == {"commit": X, "state": "incomplete"}
+    assert "`Concepto`, `Tokens`" in paused["escalated"]
+    assert not design_ran(script)
+
+
+async def test_a_failed_ux_designer_attempt_still_stops_at_the_gate(config):
+    script = ui_script()
+    app, _, _ = gate_app(script, judge=FakeDesignDirectionJudge(default=GAPS))
+    failure = {"role": "UX Designer", "reason": "other", "error": "boom"}
+
+    paused = await app.ainvoke({**TASK, "failures": [failure]}, config=config)
+
+    assert paused["design_direction"]["state"] == "incomplete"
+    assert paused["escalation_class"] == "questions"
+    assert "ux_designer" not in script.slugs
+
+
+async def test_four_unread_passes_end_in_the_cap(config):
+    script = ui_script()
+    app, _, _ = gate_app(script, design_direction_reader=None)
+
+    paused = await app.ainvoke(TASK, config=config)
+    causes = [paused["design_cause"]]
+    for _ in range(3):
+        paused = await app.ainvoke(BARE, config=config)
+        causes.append(paused["design_cause"])
+
+    assert causes == ["design_direction"] * 3 + ["design_direction_cap"]
+    assert paused["design_direction"]["state"] == "unread"
+    assert not design_ran(script)
+
+
+async def test_a_bare_resume_after_the_owner_commits_records_the_new_commit_and_goes_on(config):
+    script = ui_script()
+    judge = FakeDesignDirectionJudge({"gaps": GAPS})
+    app, fakes, reader = gate_app(script, found={X: ("gaps", ())}, judge=judge)
+    paused = await app.ainvoke(TASK, config=config)
+    assert paused["design_direction"] == {"commit": X, "state": "incomplete"}
+
+    # The owner commits a complete file: the upstream tip moves.
+    fakes.workspace.upstream_answer = Upstream("origin/main", Y, None)
+    reader.found[Y] = ("filled", ())
+    final = await app.ainvoke(BARE, config=config)
+
+    assert final["design_direction"] == {"commit": Y, "state": "ready"}
+    assert reader.calls == [X, Y]
+    assert not final.get("design_cause")
+    assert final["status"] == "ready_for_review"
+    first_design = script.slugs.index("ux_designer")
+    assert script.slugs[first_design : first_design + 5] == [
+        "ux_designer",
+        "ux_lead",
+        "ui_designer",
+        "ui_lead",
+        "pm_consolidator",
+    ]
+
+
+async def test_a_ready_direction_goes_straight_to_ux_flow(config):
+    script = ui_script()
+    app, _, reader = gate_app(script)
+
+    final = await app.ainvoke(TASK, config=config)
+
+    assert final["design_direction"] == {"commit": X, "state": "ready"}
+    assert script.slugs.index("pm") < script.slugs.index("ux_designer")
+    assert final["status"] == "ready_for_review"
+    assert reader.calls == [X]
+
+
+async def test_a_task_that_does_not_touch_ui_never_meets_the_gate(config):
+    script = script_for(
+        pm=[verdict("approved", flags={"touches_ui": False, "touches_copy": False})],
+        **technical(developer=[delivered()], tech_lead_review=[reviewed("approved")]),
+    )
+    app, fakes, reader = gate_app(script)
+
+    final = await app.ainvoke(TASK, config=config)
+
+    assert final["status"] == "ready_for_review"
+    assert not final.get("design_direction")
+    assert not design_ran(script)
+    assert reader.calls == []
+
+
+@pytest.mark.parametrize(
+    ("upstream", "reader", "why"),
+    [
+        (Upstream("HEAD", X, "detached HEAD"), "ok", "not a fetched remote branch"),
+        (Upstream("HEAD", None, "unborn"), "ok", "no upstream commit"),
+        (Upstream("origin/main", X, None), "raises", "could not be read (commit)"),
+        (Upstream("origin/main", X, None), "none", "reader is not wired"),
+    ],
+    ids=["upstream note", "no sha", "raising reader", "none reader"],
+)
+async def test_an_unread_direction_names_its_cause_and_keeps_the_sha(config, upstream, reader, why):
+    script = ui_script()
+    ports = {"design_direction_reader": None} if reader == "none" else {}
+    found = {X: ("ready", ())} if reader == "ok" else {}
+    app, fakes, _ = gate_app(script, found=found, **ports)
+    fakes.workspace.upstream_answer = upstream
+
+    paused = await app.ainvoke(TASK, config=config)
+
+    assert paused["design_direction"] == {"commit": upstream.sha, "state": "unread"}
+    assert why in paused["escalated"]
+    assert "missing" not in paused["escalated"]
+    assert not design_ran(script)
+
+
+# -- the declared edges ---------------------------------------------------------------------
+
+ROUTES = {
+    "validate": rules.after_validate,
+    "early_size": rules.after_early_size,
+    rules.DESIGN_GATE: rules.after_design_gate,
+    "ux_flow": rules.after_ux_flow,
+    "ux_walk": rules.after_ux_walk,
+    "ui_screens": rules.after_ui_screens,
+    "design_review": rules.after_design_review,
+    "consolidate": rules.after_consolidate,
+    "write_copy": rules.after_write_copy,
+    "pause": rules.resume_target,
+}
+RUNS = [
+    [],
+    [{"role": "UX Designer"}],
+    [{"role": "UX Designer"}, {"role": "UX Lead"}],
+    [{"role": "UX Designer"}, {"role": "UX Lead"}, {"role": "UI Designer"}, {"role": "UI Lead"}],
+]
+RECORDS = [None, {}, {"commit": X, "state": "absent"}, {"commit": X, "state": "ready"}]
+FLAGS = [
+    {},
+    {"touches_ui": True},
+    {"touches_copy": True},
+    {"touches_ui": True, "touches_copy": True},
+]
+
+
+def declared_edges() -> dict[str, set[str]]:
+    edges: dict[str, set[str]] = {}
+    for edge in composition.graph.compile().get_graph().edges:
+        edges.setdefault(edge.source, set()).add(edge.target)
+    return edges
+
+
+ENTRIES = {"validate", "early_size", "pause"}
+
+
+def states(node: str):
+    """The states a node's route reads. Past the entries, a design role has run before the route is
+    asked: `ux_flow` with no run escalates (`escalated`), it never routes on."""
+    for runs, record, flags, status in itertools.product(
+        RUNS, RECORDS, FLAGS, ["definition_ready", "defined", "approved"]
+    ):
+        if node not in ENTRIES and not runs:
+            continue
+        if node == rules.DESIGN_GATE and not (record and record["state"] == "ready"):
+            continue  # a gate that did not read `ready` escalates: its route never runs
+        extra = {} if record is None else {"design_direction": record}
+        yield measured({"type": "feature", "runs": runs, "flags": flags, "status": status, **extra})
+
+
+@pytest.mark.parametrize("node", ROUTES)
+def test_a_rule_that_returns_the_gate_has_it_as_a_declared_edge_of_its_node(node):
+    """Only the gate target is checked: the grid holds states no live run reaches, where the older
+    routes would name nodes their lists never had."""
+    reached = {t for s in states(node) if (t := ROUTES[node](s)) is not None}
+    assert rules.DESIGN_GATE not in reached or rules.DESIGN_GATE in declared_edges()[node]
+
+
+def test_the_gate_is_an_edge_only_of_the_nodes_that_can_reach_design_step_with_no_ux_run():
+    declared = declared_edges()
+    listing = {node for node, targets in declared.items() if rules.DESIGN_GATE in targets}
+    assert listing == {"validate", "early_size", "pause"}
+    reaching = {
+        node
+        for node, rule in ROUTES.items()
+        if any(rule(s) == rules.DESIGN_GATE for s in states(node))
+    }
+    assert reaching == listing
