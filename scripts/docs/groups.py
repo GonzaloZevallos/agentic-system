@@ -81,6 +81,7 @@ CLUSTERS: Mapping[str, str] = {
     "application.classify": "definition",
     "application.close_issues": "landing",
     "application.closed": "landing",
+    "application.conflict_lane_round": "checks",
     "application.conflict_record": "checks",
     "application.copy": "definition",
     "application.coverage_guard": "checks",

@@ -26,12 +26,21 @@ graph TD
     g_domain__roles["roles (grupo de domain)"]
     g_domain__state["state (grupo de domain)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
+    m_application__full_checks["application.full_checks"]
     m_application__master_health["application.master_health"]
     m_application__perf["application.perf"]
     m_application__presubmit["application.presubmit"]
     m_application__run_check["application.run_check"]
     m_application__schema_guard["application.schema_guard"]
     m_application__verifiers["application.verifiers"]
+    m_application__full_checks --> g_application__checks__1
+    m_application__full_checks --> g_application__support
+    m_application__full_checks --> g_domain__checks
+    m_application__full_checks --> g_domain__landing
+    m_application__full_checks --> g_domain__roles
+    m_application__full_checks --> g_domain__state
+    m_application__full_checks --> g_pkg__agentic__shared
+    m_application__full_checks --> m_application__presubmit
     m_application__master_health --> g_application__support
     m_application__master_health --> g_domain__checks
     m_application__master_health --> g_domain__landing
@@ -48,10 +57,10 @@ graph TD
     m_application__run_check --> g_domain__checks
     m_application__run_check --> m_application__presubmit
     m_application__schema_guard --> g_domain__roles
-    m_application__verifiers --> g_application__checks__1
     m_application__verifiers --> g_application__definition
     m_application__verifiers --> g_application__support
     m_application__verifiers --> g_domain__roles
     m_application__verifiers --> g_domain__state
     m_application__verifiers --> g_pkg__agentic__shared
+    m_application__verifiers --> m_application__full_checks
 ```

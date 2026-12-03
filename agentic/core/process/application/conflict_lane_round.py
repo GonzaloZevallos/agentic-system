@@ -12,14 +12,19 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
-from typing import Literal, get_args
+from typing import get_args
 
-from ..domain import landing, rules
+from ..domain import landing, landing_order, rules
 from ..domain.landing import LandingStep, LandingStepKind
+from ..domain.landing_order import Turn
 from ..domain.task import TaskState
 
 LANE_STEP: LandingStepKind = "sync_master"
 """The only step a conflict lane takes (`landing.step_for` with the `conflict_lane` turn)."""
+
+
+_PROBE = 0
+"""An issue number that stands for the lane member in `land_turn`'s question to `turn_of`."""
 
 
 @dataclass(frozen=True)
@@ -119,10 +124,13 @@ def issues(
     return [candidate.number for candidate in (*retaken, *new)]
 
 
-def land_turn(lane_action: bool, lane_open: bool) -> Literal["conflict_lane"] | None:
-    """The `--turn` of a `land`: `conflict_lane` for a lane action or a member whose lane entry is
-    open, nothing otherwise. The only place that decides it."""
-    return "conflict_lane" if lane_action or lane_open else None
+def land_turn(lane_action: bool, lane_open: bool) -> Turn | None:
+    """The `--turn` of a `land`: the conflict lane's for a lane action or a member whose lane entry
+    is open, nothing otherwise. The only place that decides it; the value is `landing_order`'s
+    own (`turn_of` for a member that is in `conflict_lanes` and not the head), never respelled."""
+    if not (lane_action or lane_open):
+        return None
+    return landing_order.turn_of(_PROBE, None, (_PROBE,))
 
 
 def lines(
