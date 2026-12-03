@@ -105,7 +105,9 @@ def test_a_letter_writes_the_answer_with_the_option_text_and_drops_malformed():
 
 def test_the_owner_rule_closes_without_a_letter():
     out = _patched(_state(_q(1)), {1: "owner_rule"})
-    assert out == [_q(1, answer={"letter": None, "text": None, "closed_by": "owner_rule", "runs": 3})]
+    assert out == [
+        _q(1, answer={"letter": None, "text": None, "closed_by": "owner_rule", "runs": 3})
+    ]
 
 
 @pytest.mark.parametrize("reading", ["malformed", "C"])

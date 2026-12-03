@@ -35,12 +35,17 @@ from .task import (
     CarveRecord,
     DepartureRecord,
     DesignCause,
+    DesignAnswerRecord,
     DesignDirectionRecord,
+    DesignOption,
+    DesignQuestionRecord,
+    DesignQuestionTombstone,
     FormatHold,
     FormatIssueRecord,
     FormatReleased,
     GateState,
     HoldCause,
+    Letter,
     RefusalRule,
     RoleRun,
     assumption_text,
@@ -414,7 +419,107 @@ def _design_direction(raw: object) -> DesignDirectionRecord | None:
     commit = raw.get("commit")
     if commit is not None and not _is_text(commit):
         return None
-    return {"commit": commit, "state": raw["state"]}
+    runs = raw.get("runs")
+    kept: DesignDirectionRecord = {"commit": commit, "state": raw["state"]}
+    if isinstance(runs, int) and not isinstance(runs, bool) and runs >= 0:
+        kept["runs"] = runs
+    return kept
+
+
+_LETTERS = get_args(Letter)
+
+
+def _design_options(raw: object) -> list[DesignOption] | None:
+    """The stored options of a design question, or `None` when they are not whole: one to three
+    maps, their letters strictly increasing from `A`, each `text` non-empty text and each
+    `references` a list of non-empty text."""
+    if not isinstance(raw, list) or not 1 <= len(raw) <= len(_LETTERS):
+        return None
+    options: list[DesignOption] = []
+    for item in raw:
+        if not (
+            isinstance(item, Mapping)
+            and item.get("letter") in _LETTERS
+            and _is_text(item.get("text"))
+            and isinstance(item.get("references"), list)
+            and all(_is_text(r) for r in item["references"])
+            and (not options or item["letter"] > options[-1]["letter"])
+        ):
+            return None
+        options.append(
+            {"letter": item["letter"], "text": item["text"], "references": list(item["references"])}
+        )
+    return options
+
+
+def _design_answer(raw: object, offered: set[str]) -> DesignAnswerRecord | None:
+    """The stored answer of a design question, or `None` when it is not whole: `closed_by` a
+    known value, `runs` a non-bool int >= 0 and, for a letter answer, a letter that was offered
+    with its text; an owner rule answer carries neither."""
+    if not (
+        isinstance(raw, Mapping)
+        and isinstance(raw.get("runs"), int)
+        and not isinstance(raw["runs"], bool)
+        and raw["runs"] >= 0
+    ):
+        return None
+    if raw.get("closed_by") == "owner_rule":
+        return {"letter": None, "text": None, "closed_by": "owner_rule", "runs": raw["runs"]}
+    if (
+        raw.get("closed_by") == "letter"
+        and raw.get("letter") in offered
+        and _is_text(raw.get("text"))
+    ):
+        return {
+            "letter": raw["letter"],
+            "text": raw["text"],
+            "closed_by": "letter",
+            "runs": raw["runs"],
+        }
+    return None
+
+
+def _design_question(raw: Mapping[str, Any], number: int) -> DesignQuestionRecord | None:
+    """One stored design question whole, or `None`: `choice` non-empty text, readable options, a
+    `recommended` letter among them and an `asked_commit` that is text or null. A broken `answer`
+    drops only the answer; `malformed` is kept only as `true`."""
+    options = _design_options(raw.get("options"))
+    commit = raw.get("asked_commit")
+    if (
+        options is None
+        or not _is_text(raw.get("choice"))
+        or raw.get("recommended") not in {o["letter"] for o in options}
+        or not (commit is None or _is_text(commit))
+    ):
+        return None
+    question: DesignQuestionRecord = {
+        "number": number,
+        "choice": raw["choice"],
+        "options": options,
+        "recommended": raw["recommended"],
+        "asked_commit": commit,
+    }
+    if answer := _design_answer(raw.get("answer"), {o["letter"] for o in options}):
+        question["answer"] = answer
+    if raw.get("malformed") is True:
+        question["malformed"] = True
+    return question
+
+
+def _design_questions(raw: object) -> list[DesignQuestionRecord | DesignQuestionTombstone]:
+    """The stored `design_questions`, in order. An entry whose number is not readable (an int >= 1,
+    a `bool` is not) is skipped, a repeated number is dropped at its second appearance, and an
+    entry with a readable number but anything else broken is kept as a tombstone, so a number is
+    never reused. Anything that is not a list reads as none."""
+    entries: list[DesignQuestionRecord | DesignQuestionTombstone] = []
+    seen: set[int] = set()
+    for item in raw if isinstance(raw, list) else []:
+        number = item.get("number") if isinstance(item, Mapping) else None
+        if not isinstance(number, int) or isinstance(number, bool) or number < 1 or number in seen:
+            continue
+        seen.add(number)
+        entries.append(_design_question(item, number) or {"number": number, "unreadable": True})
+    return entries
 
 
 def _format_released(raw: object) -> list[FormatReleased]:
@@ -557,6 +662,11 @@ def from_frontmatter(data: dict[str, Any], source: object = "document") -> dict[
             state["design_direction"] = direction
     if state.get("design_cause") not in get_args(DesignCause):
         state.pop("design_cause", None)
+    if "design_questions" in state:
+        if questions := _design_questions(state["design_questions"]):
+            state["design_questions"] = questions
+        else:
+            del state["design_questions"]
     if isinstance(state.get("pause_log"), list):
         state["pause_log"] = [_pause_entry(entry) for entry in state["pause_log"]]
     if "drawing_departures" in state:
@@ -873,8 +983,23 @@ def render(
         # What the design direction gate last read and why a pause asks for it, each written only
         # when set, so a document of a task that never met the gate is byte-identical.
         **(
-            {"design_direction": {"commit": e["commit"], "state": e["state"]}}
+            {
+                "design_direction": {"commit": e["commit"], "state": e["state"]}
+                | ({"runs": e["runs"]} if "runs" in e else {})
+            }
             if (e := state.get("design_direction"))
+            else {}
+        ),
+        # The design questions (GH-1357), written only when there are any; a tombstone as its
+        # number alone.
+        **(
+            {
+                "design_questions": [
+                    {"number": q["number"], "unreadable": True} if "unreadable" in q else q
+                    for q in e
+                ]
+            }
+            if (e := state.get("design_questions"))
             else {}
         ),
         **({"design_cause": e} if (e := state.get("design_cause")) else {}),
