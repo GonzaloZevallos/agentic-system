@@ -25,6 +25,9 @@ ALLOWED: dict[tuple[str, str], str] = {
     (f"{APPLICATION}/run_role.py", "run_role"): (
         "calls the module's own `escalation(exc)` wrapper above, not rules.escalation"
     ),
+    (f"{APPLICATION}/design_gate.py", "design_gate"): (
+        "the design direction pause of a UI task: a spec delivery never reaches the gate"
+    ),
     (f"{APPLICATION}/landing_fix.py", "_escalate"): (
         "delivery-mechanics questions (landing, CI, ADR collisions), not doubts about the "
         "spec's behaviour"
