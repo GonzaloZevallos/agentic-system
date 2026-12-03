@@ -4,6 +4,7 @@ Esta página muestra las clases públicas de todos los módulos de `agentic.core
 
 ```mermaid
 classDiagram
+    class design_direction_judge__DomainDesignDirectionJudge["DomainDesignDirectionJudge"]
     class filesystem__flags__FilesystemFlags["FilesystemFlags"]
     class filesystem__knowledge__FilesystemKnowledge["FilesystemKnowledge"]
     class git__design_direction_reader__GitDesignDirectionReader["GitDesignDirectionReader"]

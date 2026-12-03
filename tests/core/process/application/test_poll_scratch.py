@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from agentic.core.process.application import poll, scratch_sweep
-from agentic.core.process.application.ports import IssueComment, IssueState
+from agentic.core.process.application.ports import IssueComment, IssueState, Upstream
 from agentic.core.process.domain import scratch
 from agentic.core.process.domain.scratch import SpaceReading
 from agentic.core.process.domain.task import PullRequest
@@ -171,6 +171,7 @@ def _busy_ports(free: FakeFreeSpace):
     )
     tracker = _TrackerWithPullRequest({"https://github.com/o/r/pull/7": merged})
     ports = memory_ports(tracker=tracker, scratch=MemoryScratch(), free_space=free)
+    ports.workspace.upstream_answer = Upstream("HEAD", None, None)
     ports.documents.save({"id": "GH-3", "pull_request": "https://github.com/o/r/pull/7"})
     ports.documents.save(
         {

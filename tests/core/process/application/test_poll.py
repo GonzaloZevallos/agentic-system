@@ -440,6 +440,7 @@ def test_a_merged_pull_request_is_closed_only_once(tmp_path):
     )
     tracker = _TrackerWithPullRequest({"https://github.com/o/r/pull/7": merged})
     ports = memory_ports(tracker=tracker)
+    ports.workspace.upstream_answer = Upstream("HEAD", None, None)
     ports.documents.save({"id": "GH-3", "pull_request": "https://github.com/o/r/pull/7"})
     registry = MemoryRunRegistry()
     launcher = FakeLauncher()
@@ -625,6 +626,7 @@ def test_a_spawn_failure_does_not_stop_the_rounds_other_actions(tmp_path):
     prs = {f"https://github.com/o/r/pull/{n}": _merged_pr(n) for n in (7, 8, 9)}
     tracker = _TrackerWithPullRequest(prs)
     ports = memory_ports(tracker=tracker)
+    ports.workspace.upstream_answer = Upstream("HEAD", None, None)
     for issue, pr in zip((3, 4, 5), (7, 8, 9), strict=True):
         ports.documents.save(
             {"id": f"GH-{issue}", "pull_request": f"https://github.com/o/r/pull/{pr}"}
@@ -1539,6 +1541,7 @@ def test_the_pace_never_holds_back_a_close_while_it_holds_the_launch(tmp_path):
         merge_commit="c0ffee",
     )
     ports = memory_ports(tracker=_TrackerWithPullRequest({"https://github.com/o/r/pull/7": merged}))
+    ports.workspace.upstream_answer = Upstream("HEAD", None, None)
     ports.tracker._queue = [5]
     ports.tracker.states[5] = IssueState("OPEN", "", (), None)
     _seed_body(ports, 5)

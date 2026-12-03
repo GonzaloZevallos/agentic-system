@@ -3901,6 +3901,7 @@ async def test_poll_flushes_every_line_of_a_round_before_awaiting_the_wait(monke
     the time `_poll` awaits the wait to the next one. Checked through the `sleep`
     `_poll` now takes as a keyword, never a monkeypatch on `anyio` itself: that wait is
     `_poll`'s own seam, not `anyio.sleep`'s."""
+    from agentic.core.process.application.ports import Upstream
     from agentic.core.process.domain.task import PullRequest
     from agentic.shared.configuration import Configuration
     from tests.fakes import FakeLauncher, MemoryRunRegistry
@@ -3919,6 +3920,7 @@ async def test_poll_flushes_every_line_of_a_round_before_awaiting_the_wait(monke
         }
     )
     ports = memory_ports(tracker=tracker)
+    ports.workspace.upstream_answer = Upstream("HEAD", None, None)
     ports.documents.save({"id": "GH-3", "pull_request": "https://github.com/o/r/pull/7"})
     ports.documents.save({"id": "GH-4", "pull_request": "https://github.com/o/r/pull/8"})
 

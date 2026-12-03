@@ -16,6 +16,7 @@ from agentic.core.process.application.ports import (
     Ports,
     RunRegistration,
     SpaceReading,
+    Upstream,
 )
 from agentic.core.process.application.round_reads import LabelWrites
 from agentic.core.process.application.scratch_sweep import TMP_ROOT
@@ -110,6 +111,7 @@ class Round:
     ) -> None:
         self.order = Journal()
         self.workspace = Workspace(self.order, on_disk)
+        self.workspace.upstream_answer = Upstream("HEAD", None, None)
         self.tracker = Tracker()
         for number in closed:
             self.tracker.states[number] = CLOSED

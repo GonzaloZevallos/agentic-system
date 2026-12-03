@@ -25,6 +25,7 @@ classDiagram
     class ports__CommandResult["CommandResult"]
     class ports__Commands["Commands"]
     class ports__CommitCiReader["CommitCiReader"]
+    class ports__DesignDirectionJudge["DesignDirectionJudge"]
     class ports__DesignDirectionReader["DesignDirectionReader"]
     class ports__DesignDirectionUnreadable["DesignDirectionUnreadable"]
     class ports__ExperimentFile["ExperimentFile"]
@@ -36,7 +37,6 @@ classDiagram
     class ports__FreeSpace["FreeSpace"]
     class ports__GhCallLog["GhCallLog"]
     class ports__GitError["GitError"]
-    class ports__GithubBudget["GithubBudget"]
 ```
 
 ## Relaciones con otras páginas
@@ -47,6 +47,7 @@ classDiagram
   - `ports.Ports` se asocia con `ports.Commands`
   - `ports.Ports` se asocia con `ports.FlagVocabulary`
   - `ports.Ports` se asocia con `ports.GhCallLog`
+- [application: support (parte 7)](classes-process-application-support-7.md)
   - `ports.RemergeDiffUnsupported` hereda de `ports.GitError`
 - [application: support (parte 9)](classes-process-application-support-9.md)
   - `ports.UnstageablePath` hereda de `ports.GitError`
