@@ -3058,3 +3058,13 @@ candidates:
   sources:
   - finding
   added_at: '2026-12-03T00:24:39.962+00:00'
+- slug: developer
+  category: spec-behaviour
+  lesson: Build test fixtures the way production code writes them, with the real unit and location names. A made-up unit lets a test pass while the real case is broken.
+  confidence: medium
+  seen_in:
+  - GH-961
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-03T04:04:32.609+00:00'
