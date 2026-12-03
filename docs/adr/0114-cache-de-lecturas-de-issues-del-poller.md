@@ -125,8 +125,8 @@ que cachea el respaldo del cuerpo y las lecturas de los PR entregados. La invari
   `other`.
 - El informe de CI nunca se sirve de una ronda anterior. `gather_merges` arma un `CiRound`, local
   de la ronda y nunca en el arrastre del bucle, en un objeto ni en un memo, con una sola llamada
-  `ci_reports` bajo `pr_ci` para las referencias de los candidatos evaluables (sin llamada si no hay
-  ninguna). Una referencia que el lote no trae o que vuelve `CiUnreadable` se lee en vivo, sola,
+  `ci_reports` bajo `pr_ci` para las referencias de los candidatos evaluables cuya compuerta nombra checks (sin
+  llamada si no hay ninguna: un producto sin `ci:` no paga lecturas de más). Una referencia que el lote no trae o que vuelve `CiUnreadable` se lee en vivo, sola,
   con `ci_report` bajo `pr_ci`. Los abandonados y los rechazados antes del CI siguen en el lote:
   ensanchan la única llamada, no la multiplican. `land`, `merge`, `resume` y `restore` no reciben
   `CiRound` y leen en vivo.
