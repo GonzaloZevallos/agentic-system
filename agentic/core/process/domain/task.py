@@ -446,7 +446,7 @@ Letter = Literal["A", "B", "C"]
 
 
 class DesignOption(TypedDict):
-    """One option of a design question: its `letter`, what it is and the `references` it rests on."""
+    """One option of a design question: its `letter`, what it is and the `references` behind it."""
 
     letter: Letter
     text: str
