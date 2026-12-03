@@ -9,7 +9,7 @@ are the only owners of the comment grammar of the owner's answer, `flag_verdict`
 check for and `row_is_open` of whether a check row still blocks. `question_numbers` is the only
 reader of the interviewer's `**Qn**` markers and `question_ref` the only builder of a `Q<n>` ref;
 `unverified_lines` the only builder of the lines for questions whose drawing could not be compared;
-one private classifier reads every line of a comment or an interview. `interviewer_check` and
+one private classifier reads every line of a comment or an interview, through `comment_lines`. `interviewer_check` and
 `interview_check` are the pure rules of the definition interview's drawing checks. The module
 is a leaf: it imports neither `task`, `rules` nor `schemas`, not even inside a function.
 """
@@ -25,6 +25,7 @@ from fnmatch import fnmatchcase
 from types import MappingProxyType
 from typing import Literal, Protocol
 
+from .comment_lines import plain_lines
 from .design import Capture, Design
 from .refusal import OutputRefusal
 
@@ -174,7 +175,6 @@ progress): the next one is `drawing_cap`. Read by the escalation (GH-814)."""
 _VERDICT_LINE = re.compile(r"^\s*Drawing ([0-9]{1,6}): (accept|reject)\s*$", re.IGNORECASE)
 _DRAWING_SHAPED = re.compile(r"^\s*Drawing\s*[0-9]", re.IGNORECASE)
 _QUESTION_HEAD = re.compile(r"^\s*(?:\u2753\ufe0f?\s*)?\*\*Q([0-9]{1,6})\*\*")
-_FENCE = re.compile(r"^\s*(```|~~~)")
 
 
 @dataclass(frozen=True)
@@ -201,14 +201,7 @@ def _classify(text: str) -> list[_Line]:
     block and a quote (first non-blank character `>`), in order. Whole lines only; number 0 is
     never a verdict nor a question head."""
     out: list[_Line] = []
-    fence: str | None = None
-    for line in text.splitlines():
-        marker = _FENCE.match(line)
-        if marker:
-            fence = None if fence == marker.group(1) else (fence or marker.group(1))
-            continue
-        if fence is not None or line.lstrip().startswith(">") or not line.strip():
-            continue
+    for line in plain_lines(text):
         verdict = _VERDICT_LINE.match(line)
         head = _QUESTION_HEAD.match(line)
         if verdict and int(verdict.group(1)) > 0:
