@@ -1317,8 +1317,8 @@ def _member(
     refusal is not known and nothing is read; the document alone says whether it is a person's.
     `busy` is whether the task is at work (a live child of the product or a live run lock): the
     caller judged it once (`_landing_candidates`), and nothing asks the lock again here. The
-    head-budget facts (GH-621) are read from the document and the assessment; nothing is derived from them
-    here (`landing_order` does) and nothing is written."""
+    head-budget facts (GH-621) are read from the document and the assessment; nothing is derived
+    from them here (`landing_order` does) and nothing is written."""
     now = now or datetime.now(UTC)
     live_pass = landing_rules.landing_pass_live(raw)
     facts = assessed.facts if assessed is not None else None
