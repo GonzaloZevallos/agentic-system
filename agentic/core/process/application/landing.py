@@ -17,7 +17,7 @@ from typing import Any, Literal, assert_never
 
 from agentic.shared.configuration import Configuration
 
-from ..domain import instant, merge_ci, rules
+from ..domain import conflict_lane, instant, merge_ci, rules
 from ..domain import landing as landing_rules
 from ..domain.landing import LandingStepKind
 from ..domain.landing_order import Turn
@@ -198,8 +198,15 @@ def _land(
         return _refused(task_id, loaded, run_kind, "recovery", None, log)
     raw: TaskState = _freed(task_id, loaded, ports, log, clock)
     reference = raw["pull_request"]
-    recovered = _recover(
-        task_id, raw, str(reference), ports, log, clock, resume, run_kind, await_resume
+    # GH-1347: the one comparison on the turn. A lane turn never recovers the head's reopened
+    # pass, never releases an escalation and takes only a `sync_master`: those are the head's.
+    lane = turn == "conflict_lane"
+    recovered = (
+        None
+        if lane
+        else _recover(
+            task_id, raw, str(reference), ports, log, clock, resume, run_kind, await_resume
+        )
     )
     if recovered is not None:
         return recovered
@@ -253,13 +260,18 @@ def _land(
             turn=turn,
             non_code=landing_plan.non_code_state(ports, raw, decision.reason, facts),
         )
+    if lane and step.kind != "sync_master":
+        log(f"agentic: land: {task_id}: {head} {step.kind}: no conflict to sync, lane has no turn")
+        return LandResult("skipped", "lane_no_sync", step.kind)
     try:
         now: datetime | None = datetime.fromisoformat(clock())
     except ValueError:
         now = None
     released: ReleasePatch = {}
     outcome: landing_plan.Release | None = None
-    if landing_plan.release_asked(raw, step.kind, refusal=decision.reason, facts=facts):
+    if not lane and landing_plan.release_asked(
+        raw, step.kind, refusal=decision.reason, facts=facts
+    ):
         outcome = landing_plan.release(ports, cfg, task_id, raw, number, head=head, upstream=master)
         if not outcome.released:
             if not landing_rules.run_kind_admits(run_kind, step.kind, step.refusal):
@@ -398,6 +410,8 @@ def _land(
             pair = merge_ci.latest(raw.get("merge_ci", []), head)
             if pair is not None and "cause" in pair:
                 entry["cause"] = pair["cause"]
+    if lane:
+        entry = conflict_lane.conflict_lane_entry(entry)
     if decision_at is not None:
         entry["decision_at"] = decision_at
     elif step.kind == "apply_adr_decision":
@@ -430,12 +444,14 @@ def _land(
                 f"agentic: land: {task_id}: {head} {step.kind}: "
                 "escalation released by a human decision"
             )
-    elif resumed is None and not _is_unstarted_entry(current, head, step.kind):
+    elif resumed is None and (lane or not _is_unstarted_entry(current, head, step.kind)):
         # An `unstarted` pass (GH-450) keeps its entry: the executor stamps it, no pass is
-        # counted twice.
+        # counted twice. A lane turn always appends: an `unstarted` entry is the head's.
         ports.documents.record_closure(
             task_id, {"landing": [*landing_plan.all_entries(current), entry]}
         )
+    elif not lane:
+        _stamp_head_turn(task_id, ports)
     context = LandingContext(
         task_id,
         cfg,
@@ -451,6 +467,7 @@ def _land(
         role_span=role_span,
         await_resume=await_resume,
         clock=clock,
+        lane=lane,
     )
     try:
         _dispatch(context)
@@ -460,6 +477,21 @@ def _land(
         log(f"agentic: land: {task_id}: {head} {step.kind}: git failed: {exc}")
         return LandResult("stopped", f"git_error: {exc}", step.kind)
     return LandResult("dispatched", step=step.kind)
+
+
+def _stamp_head_turn(task_id: str, ports: Ports) -> None:
+    """A head turn that reuses its last head entry (a resumed slice or fix, an `unstarted` pass)
+    appends nothing, so a lane entry written after it would still read as the last one
+    (`rules.lane_last`): the head's entry is stamped with the lane entries seen (GH-1347,
+    ADR-0118). Read again here, under the run lock and right before the write, never from the
+    state the verb read first, so a lane entry written in between is kept; nothing is written
+    when the lane did not move last."""
+    fresh: Any = ports.documents.load(task_id)
+    if fresh is None or not rules.lane_last(fresh):
+        return
+    ports.documents.record_closure(
+        task_id, {"landing": landing_rules.stamp_head_turn(landing_plan.all_entries(fresh))}
+    )
 
 
 def _is_unstarted_entry(document: TaskState, head: str, kind: LandingStepKind) -> bool:
