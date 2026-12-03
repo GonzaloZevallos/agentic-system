@@ -2078,3 +2078,6 @@ tasks:
     cost_usd: 0.0447
   GH-1363@review:
     cost_usd: 0.0256
+  GH-1367@review:
+    cost_usd: 0.0
+    attempts: 1
