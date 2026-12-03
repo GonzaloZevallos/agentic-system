@@ -28,6 +28,7 @@ graph TD
     m_adapters__filesystem__experiment_file["adapters.filesystem.experiment_file"]
     m_adapters__filesystem__file_inbox["adapters.filesystem.file_inbox"]
     m_adapters__filesystem__free_space["adapters.filesystem.free_space"]
+    m_adapters__filesystem__github_cache["adapters.filesystem.github_cache"]
     m_adapters__filesystem__heartbeats["adapters.filesystem.heartbeats"]
     m_adapters__filesystem__installed_products["adapters.filesystem.installed_products"]
     m_adapters__filesystem__issue_cache["adapters.filesystem.issue_cache"]
@@ -42,6 +43,7 @@ graph TD
     m_adapters__filesystem__documents --> g_pkg__domain
     m_adapters__filesystem__file_inbox --> g_pkg__domain
     m_adapters__filesystem__free_space --> g_pkg__domain
+    m_adapters__filesystem__github_cache --> g_pkg__domain
     m_adapters__filesystem__heartbeats --> g_pkg__domain
     m_adapters__filesystem__installed_products --> g_pkg__domain
     m_adapters__filesystem__issue_cache --> g_pkg__domain

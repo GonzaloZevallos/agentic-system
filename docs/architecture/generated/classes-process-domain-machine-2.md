@@ -36,6 +36,7 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
+    class git_objects__HealMarker["HealMarker"]
     class git_objects__HealReport["HealReport"]
     class github_access__ApiCall["ApiCall"]
     class github_access__BudgetObserver["BudgetObserver"]
@@ -50,5 +51,4 @@ classDiagram
     class github_budget__Start["Start"]
     class github_budget__Unmeasured["Unmeasured"]
     class github_budget__Wait["Wait"]
-    class issue_cache__CachedRead["CachedRead"]
 ```

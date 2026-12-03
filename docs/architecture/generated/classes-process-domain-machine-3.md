@@ -36,6 +36,7 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
+    class issue_cache__CachedRead["CachedRead"]
     class issue_cache__IssueCacheEntry["IssueCacheEntry"]
     class merge_probe__MergeProbe["MergeProbe"]
     class notify__DigestEvent["DigestEvent"]
@@ -50,13 +51,7 @@ classDiagram
     class notify__WaitingEvent["WaitingEvent"]
     class notify_message__AcceptedDeparture["AcceptedDeparture"]
     class notify_message__DigestRow["DigestRow"]
-    class notify_message__DigestView["DigestView"]
     notify__DigestEvent --> notify__DigestKey
     notify__ReleaseEvent --> notify__EventKey
     notify__WaitingEvent --> notify__EventKey
 ```
-
-## Relaciones con otras páginas
-
-- [domain: machine (parte 4)](classes-process-domain-machine-4.md)
-  - `notify_message.DigestView` se asocia con `notify_message.WindowedSection`

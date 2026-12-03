@@ -40,6 +40,7 @@ classDiagram
     class conflict_memo__Conflict["Conflict"]
     class conflict_memo__ConflictMemo["ConflictMemo"]
     class conflict_memo__Unread["Unread"]
+    class etag_cache__CacheEntry["CacheEntry"]
     class exempt_queue__ExemptAttempt["ExemptAttempt"]
     class exempt_queue__ExemptCandidate["ExemptCandidate"]
     class exempt_queue__ExemptFacts["ExemptFacts"]
@@ -50,5 +51,4 @@ classDiagram
     class footprint__Candidate["Candidate"]
     class footprint__Row["Row"]
     class gh_calls__DrainedCalls["DrainedCalls"]
-    class git_objects__HealMarker["HealMarker"]
 ```
