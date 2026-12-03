@@ -3144,3 +3144,13 @@ candidates:
   - finding
   - return
   added_at: '2026-12-03T14:19:02.641+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: 'Before you deliver, check that each test you wrote can fail: snapshot mutable state deeply, not by shallow copy, and compare against the real limit the brief names, not a number you derived.'
+  confidence: medium
+  seen_in:
+  - GH-1335
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-03T16:58:42.641+00:00'
