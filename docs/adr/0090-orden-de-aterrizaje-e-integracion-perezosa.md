@@ -97,6 +97,33 @@ Riesgos conocidos:
 - `role` cuenta como integrando de más, igual que los pases de `land_model` que no sincronizan (`re_review`, `fix`, `diagnose`); cada uno cuesta como mucho una sincronización.
 - Uso esperado bajo: casi toda tarea toca `CONTEXT.md` o `docs/adr/`, así que `paths overlap` será frecuente. Se mide en las líneas del poller, comparando `paths overlap` con `fast lane`.
 
+## Adenda GH-975: el Carril rápido admite saltos que piden evidencia fresca
+
+Con la integración perezosa (GH-588), un pull request que espera no contiene el master actual, así que `rules.auto_merge_decision` le da `ci_run` (con `ci:`) o `run_checks` (sin `ci:`), nunca `merge`, y el carril de GH-681 no lo veía: el 18-nov la Cabeza en re-integración retuvo hasta seis pull requests limpios y aprobados durante horas. El carril admite ahora `landing_order.LANE_DECISIONS`, un conjunto cerrado de pares `(kind, reason)`: `("merge", None)`, `("ci_run", None)` y `("run_checks", None)`. Ningún `refuse` (tampoco `ci_untrusted_no_dispatch`, `ci_stale_exhausted` ni `ci_no_verdict`) y ningún `wait` entra; `lane_decision_of` es el único que admite.
+
+- **Qué se reemplaza.** «Un merge por movimiento de master, sin cadena» pasa a **un merge por ronda, con la evidencia del verbo de merge sobre el par (head, master actual)**. El predicado deja de exigir que la rama contenga el master (`holds_master` queda como hecho informativo): exige `clean is True` contra el master actual de la ronda, y la seguridad no cambia, porque el hijo `merge` corre la misma puerta de siempre (ADR-0045, adenda GH-463): `merge_ci` fresco sobre el par con `ci:`, los chequeos locales sobre el par sin él. A lo sumo hay un merge por ronda (la corrida exenta es una sola) y el siguiente se juzga contra el master nuevo en la ronda siguiente.
+- **Quién decide.** Todo vive en `domain/landing_order.py` (`LANE_DECISIONS`, `lane_ready`, `lane_reason`, `_lane`). `Member.merge_now` pasa a `Member.lane_decision` (`merge`, `ci_run`, `run_checks` o `None`: no admitido) y un `Member.not_candidate` (`not_merge_ready`, `backed_off`) dice por qué un miembro limpio no es candidato; las dos son razones nuevas de `LaneReason` y salen de hechos que la ronda ya calculó, sin lecturas de git. `holds_master_unknown` y `lacks_master` quedan en el tipo para no romper datos ya escritos, pero ningún miembro las tiene ya como obstáculo.
+- **Se mantienen** `paths_overlap`, `stack_held` (un hijo apilado nunca salta a su padre, GH-838), `waits_on_human`, `INTEGRATING_KINDS`, `LANE_SYNCS_MIN` = 2 sobre `LANDING_SYNCS_MAX` = 6 y el presupuesto de la Cabeza. La cadena de saltos la corta sola `head_sync_budget`: cada salto le cuesta una `sync_master`, y el carril se cierra cuando le quedan menos de 2.
+- **La Cabeza conserva su lugar.** Ocupada no cede (`over_budget`). Al entregar, su hijo integrador termina y el carril se cierra en esa ronda (`head_not_integrating`); la Cabeza es la siguiente en mergear y espera, como mucho, el único salto que ya estaba vivo. Ningún salto produce una cesión (`head_yields`).
+
+Qué hijos de la Cabeza abren carril:
+
+| Hijo de la Cabeza | ¿Abre carril? |
+|---|---|
+| `land_model`: `sync_master`, `fix`, `re_review`, `diagnose`, `apply_adr_decision` | sí (integra) |
+| `role` tras un conflicto | sí (integra) |
+| `merge` | nunca: juzga un par fijo |
+| `land_checks`, `rerun`, `fix_pr_body` | nunca |
+| una Cabeza que solo espera CI | nunca: sin hijo vivo no mantiene el turno |
+
+Costo de la Cabeza: a lo sumo un salto vivo al entregar, una sola vez por entrega. Las lecturas locales de git (`is_ancestor`, `touched_paths`) crecen linealmente con los candidatos: una o dos por candidato y ronda.
+
+Riesgos conocidos:
+
+- `paths_overlap` puede seguir dominando: casi toda tarea toca `CONTEXT.md` o `docs/adr/`. Una regla de «misma ruta, pero git une limpio» sería otra tarea con otro ADR.
+- Un salto le cuesta a la Cabeza una `sync_master`, que puede chocar con su resolución en curso.
+- La evidencia del 18-nov no traía razones: no se pudo confirmar retroactivamente qué condición dominó.
+
 ## Adenda GH-885/GH-895: la nota de rechazo del poller
 
 Un pull request de una persona nunca es Cabeza y el verbo de merge no lo toca mientras espera, de modo que una negativa que solo una persona puede resolver quedaba muda. En el bloque `refuse` de `gather_merges` (`poll.py`), el poller comenta ahora las cuatro razones de `refusal_note.POLLER_NOTED` (`perf_unverified`, `criteria_unreadable`, `criteria_over_cap`, `stack_base_orphaned`), una vez por par (head, razón), para la Cabeza y para un pull request que espera y es de una persona.
@@ -106,3 +133,46 @@ Un pull request de una persona nunca es Cabeza y el verbo de merge no lo toca mi
 - **Sin línea `Landing:`**: el poller nunca publica una línea `Landing:` ni llama a `_announce_step` o `_landing_step`. El paso sale de `landing_plan.step_for` con el `turn` de la propia fila y la frase de cierre solo de `closing_for`; bajo `verdict_sync_due` el comentario no lleva cierre y el poller no anuncia el paso.
 - **Memoria**: el hilo del issue es la memoria; `refusal_noted` solo evita la lectura. El poller salta con `said` (cualquier comentario previo del par, siempre); el verbo de merge solo cuenta el último comentario de negativa. Son dos reglas distintas y deliberadas: con las razones A, B, A en el mismo head hay dos comentarios y tres registros. Un comentario borrado no se repone para un par ya registrado.
 - **Costo**: cero llamadas mientras el par no cambia; una ráfaga única en la primera ronda tras el despliegue, lineal en los pull requests de personas que tienen una de las cuatro razones; después, una lectura por par cambiado y, como mucho, un comentario del poller por razón y head. Una lectura o un comentario fallido se reintenta en la ronda siguiente, a lo sumo una lectura y un comentario por pull request de persona y ronda.
+
+## Adenda GH-1213: hasta tres carriles
+
+El carril de GH-681 y GH-975 casi nunca se abría: el predicado exigía que la Cabeza mantuviera el turno con un hijo vivo que integra, y en el poller de apostrophe, en 24 h, la razón `head not integrating` apareció 1274 veces (contra 140 `clean`, unas 130 `paths overlap` y 103 `not merge ready`). El resultado fue un aterrizaje de un pull request cada una hora y media a dos por producto. Esta adenda reemplaza dos cosas de esas adendas: la condición de una Cabeza que integra (`head_not_integrating`) y el carril único. Todo lo demás de GH-681 y GH-975 se mantiene: las decisiones que entran (`LANE_DECISIONS`), la evidencia fresca del verbo de merge sobre el par (head, master actual), `stack_parent_unmerged`, `waits_on_human` y el registro informativo.
+
+- **Hasta `LANES_MAX` (3) carriles.** `landing_order.lanes` elige, en orden de `(queued_at, issue)`, los miembros que son `lane_ready` y cuyas rutas son disjuntas de las de la Cabeza y de la unión de los carriles ya elegidos (`Order.lanes`). Una ruta desconocida nunca es disjunta. Quien se queda fuera dice por qué con los valores nuevos de `LaneReason`: `lane_overlap` (sus rutas chocan con otro carril ya elegido) y `lanes_full` (ya hay `LANES_MAX`), además de `no_head` y `head_merging`.
+- **Cuándo se abren carriles.** Ya no importa qué hace la Cabeza, sino qué puede todavía hacerle al master (`_head_obstacle`):
+
+| Estado de la Cabeza | ¿Abre carriles? | Razón que dicen los miembros |
+|---|---|---|
+| no hay Cabeza | no | `no_head` |
+| rutas de la Cabeza desconocidas | no | `head_paths_unknown` |
+| le quedan menos de `LANE_SYNCS_MIN` sincronizaciones | no | `head_sync_budget` |
+| `Member.head_merging`: su decisión de merge es una de `LANE_DECISIONS` | no | `head_merging` |
+| un hijo `merge` o `land_checks` suyo en `lands` | no | `head merging` (`lanes_open` con `head_exempt`) |
+| ocupada integrando (`land_model` o `role`) | sí | |
+| ociosa (sin hijo vivo, por ejemplo esperando CI) | sí | |
+
+- **Serialización por la única Corrida exenta.** Los carriles no agregan concurrencia de merges: cada merge sigue siendo un hijo `merge` exento del tope, a lo sumo uno vivo por máquina y uno arrancado por ronda (Cola exenta). Con tres carriles abiertos, los otros esperan su ronda y cada uno se juzga contra el master nuevo en la ronda siguiente.
+- **Protección de la Cabeza.** Si el propio merge de la Cabeza es el hijo exento de la ronda, ningún carril se abre, para que no se lo coma. `poll.py` arma `head_exempt` con `Member.head_merging` (el verbo está por actuar sobre su decisión) o con un hijo suyo en `lands` que `rules.counts_against_cap` dice que no cuenta (`merge`, `land_checks`); `landing_order.lanes_open(lane_issues, head_exempt)` devuelve entonces `()` y los miembros dicen `waiting (clean, head merging) behind #H`.
+- **`LANE_SYNCS_MIN` para toda Cabeza.** El mínimo de dos sincronizaciones ya no es solo de la Cabeza que integra: cada merge de un carril le cuesta una `sync_master`, esté ocupada u ociosa, y otra queda para su propio movimiento. La cadena de saltos la sigue cortando `head_sync_budget`.
+- **Costo.** Lineal en los miembros que esperan (una o dos lecturas locales de git por candidato y ronda: `is_ancestor`, `touched_paths`), más la lectura del pull request de la Cabeza que ya había por ronda. La admisión se refresca por cada par `(pr_head, master)`. Sin candidato no se lee nada.
+- **Observabilidad.** Solo texto del poller, ninguna métrica y ningún documento nuevo. La línea de un carril abierto es `fast lane beside #H (<hijo de la Cabeza>|idle, <decisión admitida>)` (reemplaza a `fast lane behind busy #H`); un miembro limpio sin carril dice `waiting (clean, <texto>) behind #H`, con el texto de `LANE_TEXT` para cada `LaneReason`. `head_not_integrating`, `holds_master_unknown` y `lacks_master` se conservan en el tipo para leer lo ya escrito, pero ya nada las produce.
+
+Riesgos conocidos:
+
+- Rutas disjuntas pueden romperse juntas: con tres carriles en vez de uno, el CI de la Cabeza en su `sync_master` ve más cambios a la vez y el riesgo crece con el número.
+- `paths_overlap` puede seguir dominando: casi toda tarea toca `CONTEXT.md` o `docs/adr/`, y los carriles solo ayudan cuando las rutas realmente no chocan.
+- Cada merge de un carril le cuesta a la Cabeza una `sync_master`, que puede chocar con su resolución en curso; el tope lo pone `LANE_SYNCS_MIN`.
+
+## Adenda GH-1229 (parte 1b-ii): el poller registra el conflicto de cualquier miembro del orden
+
+El poller escribe `merge_conflict` (con las rutas en conflicto) para cualquier miembro del orden entregado, no solo para la Cabeza, con un solo caso de uso (`application/conflict_record.py`): sondea con `Workspace.merge_conflicts` hasta `CONFLICT_PROBES_MAX` pares `(head, master)` nuevos por ronda y registra los que chocan, así un pull request entregado se entera de su conflicto minutos después de que se mueva master y no cuando llega a ser Cabeza.
+
+- **Es un hecho, no un paso.** Un miembro que espera no queda integrado, revisado ni aterrizado por esa escritura. `landing_order` no la lee; ninguna decisión lee el registro ni el memo salvo a través de `rules.merge_conflicts_from`.
+- **El memo.** Los veredictos sondeados (limpio, conflicto, no leído) viven en el acarreo del bucle del poller, como `TerminalMemo`; nunca en un archivo ni en el documento. Lo no leído nunca se sirve como limpio y vence tras `UNREAD_TTL_ROUNDS`. `read_conflicts` sirve del memo un veredicto del par exacto (fuente `probe`) y el carril de merge toma así su chequeo de limpio sin sondear de nuevo.
+- **La guarda.** No hay lock nuevo: el lock muerto de un comando nuevo se leería como Corrida interrumpida y gastaría retomas. La escritura corre dentro de `registry.exclusive()`, después de los pases de decisión y antes de `execute`, y salta la tarea con un hijo vivo, con cualquier registro de lock (vivo o muerto) o con una acción en la ronda. El documento se recarga antes de escribir; un registro que ya aplica al par solo se reemplaza para sumarle `paths`, y el de otro par se reemplaza. Una ronda retenida o en seco no sondea ni escribe: solo poda el memo.
+- **Exclusión de mejor esfuerzo.** Frente a un `run` o `merge` manual en la ventana de milisegundos es la misma exposición que ya tienen los demás escritores del poller: el peor caso es una escritura perdida, que la ronda siguiente repite.
+- **Costo.** Hasta 10 `fetch` (solo de los shas que faltan) más `merge-tree` y hasta 10 `record_closure` por ronda, lineal en los pull requests entregados cuyo par es nuevo tras un movimiento de master; ninguna llamada `gh`, ninguna señal de medición nueva, solo líneas `agentic: poll: conflicts: …` con contadores.
+
+## Adenda GH-1311: el carril de conflicto
+
+Un miembro que no es la Cabeza y choca con master puede resolver su propio conflicto en paralelo; ver el [ADR-0117](0117-carril-de-conflicto-entradas-en-landing-y-vistas-separadas.md).

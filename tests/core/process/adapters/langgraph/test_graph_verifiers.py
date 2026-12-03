@@ -36,7 +36,9 @@ from tests.core.process.adapters.langgraph.test_graph_full_checks import (
 from tests.fakes import (
     FakePerfLock,
     FakePerfRunner,
+    Measured,
     MemoryCommands,
+    MemoryInbox,
     MemorySampleApp,
     MemoryStack,
     consolidation,
@@ -192,19 +194,22 @@ def _performance_graph(script, stack, perf):
         return replace(
             real,
             runner=runner,
+            # These tests pin the flow, not the draft Spec: no validator, so no draft is owed.
+            spec_validator=None,
             workspace=fakes.workspace,
             tracker=fakes.tracker,
             knowledge=_Rebased(knowledge, cfg.product_dir),
             stack=stack,
             commands=MemoryCommands(),
             sample_app=MemorySampleApp(),
+            inbox=MemoryInbox(unseeded_body="Issue body."),
             check_results=None,
             perf_runner=perf,
             perf_lock=FakePerfLock(),
         )
 
     graph = build_graph(ports_for, NoTelemetry(), arm_for=composition._arm_for)
-    return graph.compile(checkpointer=InMemorySaver()), runner
+    return Measured(graph.compile(checkpointer=InMemorySaver())), runner
 
 
 async def test_two_verifiers_that_return_reopen_one_unit_with_both_reasons(config):

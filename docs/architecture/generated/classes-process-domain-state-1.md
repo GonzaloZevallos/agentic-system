@@ -9,9 +9,13 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
+  - [domain: landing (parte 4)](classes-process-domain-landing-4.md)
   - [domain: machine (parte 1)](classes-process-domain-machine-1.md)
   - [domain: machine (parte 2)](classes-process-domain-machine-2.md)
   - [domain: machine (parte 3)](classes-process-domain-machine-3.md)
+  - [domain: machine (parte 4)](classes-process-domain-machine-4.md)
+  - [domain: machine (parte 5)](classes-process-domain-machine-5.md)
+  - [domain: machine (parte 6)](classes-process-domain-machine-6.md)
   - [domain: playbook (parte 1)](classes-process-domain-playbook-1.md)
   - [domain: playbook (parte 2)](classes-process-domain-playbook-2.md)
   - [domain: roles (parte 1)](classes-process-domain-roles-1.md)
@@ -19,6 +23,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
   - [domain: roles (parte 3)](classes-process-domain-roles-3.md)
   - [domain: roles (parte 4)](classes-process-domain-roles-4.md)
   - [domain: roles (parte 5)](classes-process-domain-roles-5.md)
+  - [domain: spec](classes-process-domain-spec.md)
   - [domain: state (parte 10)](classes-process-domain-state-10.md)
   - [domain: state (parte 2)](classes-process-domain-state-2.md)
   - [domain: state (parte 3)](classes-process-domain-state-3.md)
@@ -37,12 +42,13 @@ classDiagram
     class drawing_answer__Due["Due"]
     class drawing_answer__Exhausted["Exhausted"]
     class drawing_answer__PlanSplit["PlanSplit"]
+    class early_split__Verdict["Verdict"]
     class experiment__Arm["Arm"]
     class experiment__Experiment["Experiment"]
     class experiment__InvalidExperiment["InvalidExperiment"]
+    class hold_record__HoldUnknown["HoldUnknown"]
+    class hold_record__LabelEvent["LabelEvent"]
+    class hold_record__Unreadable["hold_record.Unreadable"]
     class lead_time__Known["Known"]
-    class lead_time__Unreadable["Unreadable"]
-    class owner_decision__Comment["Comment"]
-    class owner_decision__Consumed["Consumed"]
-    class owner_decision__RouteVerdict["RouteVerdict"]
+    class lead_time__Unreadable["lead_time.Unreadable"]
 ```

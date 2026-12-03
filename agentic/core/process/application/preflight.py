@@ -36,6 +36,8 @@ PLACEHOLDERS = {
     "split_part": "",
     "plan_shape_rule": rules.plan_shape_text("free"),
     "size_budget": size_budget.budget_text(size_budget.UNPROVEN_RATIO),
+    # How a slice is cut: the one text every sizer and the plan prompt cut a split by.
+    "slicing_rules": rules.SLICING_RULES,
     # Empty for a product that declares no `docs`, so the gate renders the prompts as they ship.
     "docs_plan": docs.plan_text(None),
     "docs_review": docs.review_text(None),
@@ -166,7 +168,8 @@ def declared_stack(ports: Ports, revision: str = "HEAD") -> dict[str, str]:
     no task yet at preflight. `checks`, `witness`, `parallel_checks`, `affected_checks`,
     `affected_fallback` (ADR-0046), `delivery_checks`, `rerun_checks` (ADR-0066),
     `check_budgets`, `verifications`, `check_timeouts`, `not_ready_exit` (GH-451), `merge_inert`
-    (GH-353), `generated` (GH-592), `risk_areas` (GH-591), `adr_naming` (GH-611), `forbidden` and
+    (GH-353), `generated` (GH-592), `risk_areas` (GH-591), `adr_naming` (GH-611), `hotspots`,
+    `footprint_ignore` and `footprint_admission` (GH-1230), `forbidden` and
     `design` are all loaded here for validation only, so a broken one fails here and not when a
     worktree is born or a Developer delivers halfway through the run (issues #36, #37, #38;
     ADR-0040) -- the
@@ -186,6 +189,10 @@ def declared_stack(ports: Ports, revision: str = "HEAD") -> dict[str, str]:
     ports.stack.generated(revision)
     ports.stack.risk_areas(revision)
     ports.stack.adr_naming(revision)
+    ports.stack.hotspots(revision)
+    ports.stack.footprint_ignore(revision)
+    ports.stack.footprint_admission(revision)
+    ports.stack.merge_disjoint(revision)
     ports.stack.forbidden(revision)
     ports.stack.design(revision)
     ports.stack.ci(revision)

@@ -87,6 +87,30 @@ es el aviso inicial, las líneas de la ronda, las notas `would ...` y una línea
 `dry-run: unclassified <Puerto>.<nombre>` por cada rechazo. Termina con 0; con 1 si hubo algún
 rechazo o si el tracker falló (`TrackerCallFailed`, `round ended early`).
 
+Cada ronda de `agentic/cli.py:_poll` que corre (una ronda saltada por el límite de GitHub, más abajo, no
+imprime la línea ni corre el paso) termina, en un `finally` (también tras `TrackerCallFailed` o
+cualquier otra excepción) y antes del sleep, con la línea `agentic: poll: graphql budget: ...` (GH-939).
+La arma `agentic/core/process/application/budget_round.py:budget_round`: drena el registro de
+llamadas `gh`, lee `gh api rate_limit` con `agentic/composition.py:budget_read` (acotada a
+`BUDGET_READ_TIMEOUT_S` = 5 s y nunca contada en ningún `GhCallLog` real) y calcula los puntos de
+la ronda con `agentic/core/process/domain/github_budget.py:round_points`. Solo corre si `main` pasa `budget_read` y
+`gh_calls`; sin alguno de los dos, `_poll` no imprime ni drena nada. La lectura es síncrona y puede
+frenar el lazo hasta unos 5 s, igual que las demás llamadas `gh` de la ronda.
+
+Límite de GraphQL de GitHub (GH-1214): `gh issue list` imprime `GraphQL: API rate limit already
+exceeded`, y `agentic/core/process/adapters/github/run.py:_retryable_kind` lo clasifica como
+`rate_limited` junto al mensaje REST, con la tupla `GH_RATE_LIMIT_MARKERS` (minúsculas). La política
+de reintento espera el reset y, pasado su tope, levanta `TrackerRateLimited(resets_at=...)`. Si una
+ronda de `_poll` termina en esa excepción, el lazo fija su local `rate_limited_until` con
+`agentic/core/process/domain/rate_limit.py:skip_until` (el `governing_reset` del producto, con tope
+`RATE_LIMIT_WAIT_MAX` desde ahora; `None` sin `resets_at`). Mientras
+`rate_limit.py:round_skip` devuelva ese instante (`ahora < until <= ahora + RATE_LIMIT_WAIT_MAX`), la
+ronda solo escribe los latidos `start` y `end`, imprime `agentic: poll: round skipped: GitHub rate
+limit until <ISO>` y duerme `interval_s`: no llama a `gh`, ni a `upstream()`, ni a `run_once`, ni al
+paso del presupuesto. `_reexec` y `_reap_inherited` sí corren antes del chequeo. Una ronda saltada
+nunca escribe ni extiende `rate_limited_until`; cuando `round_skip` da `None` el local se limpia y la
+ronda corre como siempre. El local vive solo en memoria (fila en `tests/test_poll_inventory.py`).
+
 Al final de cada ronda, `poll.run_once` corre el barrido de worktrees (GH-824): borra los
 checkouts bajo `.agentic/worktrees` de las tareas cuyo issue está CLOSED, nunca las ramas. Corre
 después de `execute` y antes de `board_sync.mirror`, fuera de `registry.exclusive()`, y solo si la
@@ -97,6 +121,39 @@ guarda la memoria del barrido y `held_said`; reiniciar el poller los pierde. La 
 corridas vivas de este producto (`registry.live()` fresco) y la tarea de toda acción de la ronda,
 cierres incluidos. Una ronda retenida con carry dice una sola vez por proceso
 `agentic: poll: worktrees: not swept while held`.
+
+Justo después del barrido y antes de `board_sync.mirror` (GH-1296), también fuera de
+`registry.exclusive()` y nunca en dry run, `poll.run_once` sirve la curación de los objetos de git
+del checkout del producto, solo si recibe un `poll.HealCarry`: el lazo de `cli._poll` crea uno como
+local por proceso y lo pasa en cada ronda como `heal_carry`, y `_dry_round` no pasa ninguno;
+reiniciar el poller lo pierde (fila en `tests/test_poll_inventory.py`). El carry nace con `due`
+verdadero, así que la primera ronda del proceso llama a `Workspace.heal_objects()`; después `due`
+solo vuelve a subir en `HealCarry.observe` cuando la ronda pasa de no fallar a fallar, de modo que
+un episodio de fallo cuesta una curación. Que la ronda falló lo decide `poll.round_failed` con tres
+hechos estructurados, nunca con el texto de una nota: el `fetch_failed` del `Upstream` que la
+ronda leyó (el local `read_upstream` de `run_once` lo recuerda; no usa `cache_info`),
+`ParentMemo.origin_failed` del juicio del padre apilado y `StackMemo.fetch_failed`, que
+`poll._adr_collision` levanta solo cuando `fetch_commit` lanza `GitError` (un `False` no cuenta).
+`poll._heal_checkout` nunca escala: ante `CheckoutCorrupt`, o un resultado `unreachable` o
+`no_space`, imprime por stderr una sola vez por proceso y causa
+`agentic: poll: checkout objects unhealed (<causa>)`, con una palabra cerrada de `HealNote` (o el
+nombre del resultado) y nunca una ruta ni la cola de fsck. La escalada de setup es de los checkouts
+y del aterrizaje, no del poller.
+
+La admisión por huella (GH-1291, ADR-0115) corre dentro de la misma ronda, en dos tiempos. Antes
+de `registry.exclusive()`, `poll.run_once` llama a `footprint_round.read_round` (vía
+`poll._read_footprints`): las lecturas de git (`changed_paths`) y de documentos van todas antes
+del candado, solo en una ronda que puede lanzar y solo si algún candidato puede tener huella
+(`poll._footprint_matters`); un fallo deja `admission_off` con la causa `stack_unreadable` y la
+ronda sigue. Dentro del candado, y antes de `rules.poll_plan`, `footprint_round.assemble` arma el
+`Admission` sin ningún llamado a git ni a gh: la clase de cada tarea en vuelo la decide solo
+`footprint_round.holder_of` con los `HolderFacts` que arma `poll._holder_facts`. El
+`footprint_round.FootprintCarry` es un local por proceso de `cli._poll`, pasado en cada ronda como
+`footprint_carry`; `_dry_round` no pasa ninguno y reiniciar el poller lo pierde (la ronda siguiente
+relee los diffs). Las líneas nuevas son tres y cerradas, con palabras de `FootprintCause` o de
+`footprint_overlap`, nunca el texto de una excepción: `launch #N waiting (footprint_overlap #M)`,
+`footprints unknown (<causas>)` y `footprints off (stack_unreadable|admission_refused)`. Con
+`footprint_admission: false` la ronda no lee ni imprime nada y el plan es el de siempre.
 
 ## El clon stage0
 

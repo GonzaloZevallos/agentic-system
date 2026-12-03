@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from ..application.ports import IssueComment, ProductStack, Tracker, Workspace
+from ..domain.git_objects import HealReport
 from ..domain.landing import IssueRef
 from ..domain.task import TaskInput, TrackerFailure
 
@@ -51,14 +52,17 @@ class EvaluationTracker:
             "branch_ci",
             "changed_files",
             "ci_report",
+            "ci_reports",
             "dispatched_ci",
             "issue_created_at",
             "issue_state",
             "list_pull_requests",
+            "open_pull_requests",
             "pull_request",
             "pull_request_body",
             "pull_requests_on",
             "queue",
+            "queue_entries",
             "watched_branch_ci",
         }
     )
@@ -109,6 +113,9 @@ class EvaluationTracker:
         return None
 
     def drop_label(self, task_id: str, label: str) -> TrackerFailure | None:
+        return None
+
+    def put_label(self, task_id: str, label: str) -> TrackerFailure | None:
         return None
 
     def open_issue(
@@ -170,6 +177,7 @@ class EvaluationWorkspace:
             "fetch_commit",
             "fetched_upstream",
             "first_parent_commits",
+            "first_parent_since",
             "full_head",
             "gain_paths",
             "git_version",
@@ -246,6 +254,10 @@ class EvaluationWorkspace:
         raise EvaluationWrite(
             f"workspace.delete_remote_ref({ref}): an evaluation run deletes no remote ref"
         )
+
+    def heal_objects(self) -> HealReport:
+        """An evaluation root's checkouts are the run's own and never healed: nothing to do."""
+        return HealReport("none", 0, "")
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):

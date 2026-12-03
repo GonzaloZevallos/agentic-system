@@ -15,10 +15,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from difflib import SequenceMatcher
 from itertools import zip_longest
-from typing import Any, Literal, Protocol, get_args
+from typing import Any, Literal, NamedTuple, Protocol, get_args
 
-from . import ci, merge_ci, presubmit, pull_request, rules, stacking
+from . import ci, conflict_lane, merge_ci, presubmit, pull_request, rules, stacking
 from .adr_numbers import Ambiguous, Renaming
+from .docs import Docs, owned
 from .document import HUMAN
 from .landing_order import Turn
 from .roles import LANDING_DIAGNOSER
@@ -39,6 +40,9 @@ from .task import (
     LandingEntry,
     MergeCiRecord,
     OutOfBoundsLine,
+    ReintegrationCause,
+    ReintegrationMode,
+    ReintegrationRecord,
     ReleasePatch,
     RenumberCause,
     RenumberMode,
@@ -70,6 +74,7 @@ LandingStepKind = Literal[
     "apply_adr_decision",
     "fix_pr_body",
     "escalate_api_break",
+    "regenerate_master",
     "escalate",
     "none",
 ]
@@ -93,7 +98,10 @@ lines it cannot decide, a model step charged to neither `LANDING_PASSES_MAX` nor
 `none` (nothing the system can do: the human's). `fix_pr_body` (GH-610: the product's required
 body line is missing and the task recorded the reason: edit the body, close and reopen the pull
 request so a fresh `pull_request` run reads it; no model, no pass, once per head) and
-`escalate_api_break` (the same failure with no recorded reason: ask the owner once per head)."""
+`escalate_api_break` (the same failure with no recorded reason: ask the owner once per head).
+`regenerate_master` (GH-1249, ADR-0048): a conflict with master that the product's generated docs
+can settle is settled by regenerating them, with no model; chosen only by `_regenerate_or_sync`,
+once per (task, upstream sha) (`LANDING_REGENERATIONS_MAX`), spends no pass and no sync."""
 
 
 RestartWhy = Literal["single_unit", "no_clean_slice", "slice_refused", "unreadable"]
@@ -181,6 +189,7 @@ def run_kind_of(step: LandingStepKind | None, refusal: rules.MergeRefusal | None
             | "escalate_adr"
             | "fix_pr_body"
             | "escalate_api_break"
+            | "regenerate_master"
         ):
             return "land_checks"
         case "apply_adr_decision":
@@ -273,6 +282,13 @@ LANDING_UNSYNCED_MAX = 2
 """`sync_master` passes closed without their upstream (`lacks`) per upstream sha; declared, not
 measured. The second is the `diagnose`: a branch that cannot take master in is not retried."""
 
+LANDING_REGENERATIONS_MAX = 1
+"""`regenerate_master` entries per (task, upstream sha) (GH-1249), counted in
+`LandingSpent.regenerations_for_upstream` over every one of that sha, open or closed, whatever its
+outcome, and never keyed by head: the regeneration commit moves the head and must not hand the
+quota back. Spends none of `LANDING_PASSES_MAX`, `LANDING_SYNCS_MAX`,
+`LANDING_CONFLICT_SYNCS_MAX` or `LANDING_UNSYNCED_MAX`; declared, not measured."""
+
 entry_closed = rules.entry_closed
 """Whether a `landing` entry is finished, re-exported from `rules`, which owns the reading."""
 
@@ -363,6 +379,17 @@ class LandingSpent:
     # GH-611: `renumber` entries of the current head that ended `declined` (a dated rename that
     # cannot be made on this head: final, the owner is asked).
     declined_on_head: int = 0
+    # GH-1249: `regenerate_master` entries of the current upstream sha, open or closed, whatever
+    # their outcome (`LANDING_REGENERATIONS_MAX`); never keyed by head.
+    regenerations_for_upstream: int = 0
+    # GH-1249: a `regenerate_master` entry of the current head was closed without `resolved_at`: the
+    # one attempt that head gets failed, whatever the upstream is now.
+    regeneration_failed_on_head: bool = False
+    # GH-1304: the conflict lane's own session counters (`conflict_lane_sessions`): lane
+    # `sync_master` entries of the current upstream sha, and over the whole list. No other counter
+    # of the spent budgets counts a lane entry.
+    conflict_lane_sessions_on_sha: int = 0
+    conflict_lane_sessions: int = 0
 
     @property
     def unlandable(self) -> bool:
@@ -501,6 +528,7 @@ def landing_step(
     adr_decision_due: bool = False,
     adr_auto_due: bool = False,
     non_code: NonCodeState | None = None,
+    regenerable: bool = False,
 ) -> LandingStep:
     """The step for `refusal`. `ledger_only` (`plan_settlement.ledger_only`), `pending`
     (`plan_settlement.pending`) and `escalated` (an `escalate_ledger` entry for this head and
@@ -531,7 +559,15 @@ def landing_step(
     for every other refusal, so it never reaches a budget, a pass, a slice or a restart.
     `non_code` (GH-610) is the failure that is not code (`non_code_failure`) and the facts its
     step reads: while its `cause` is not `None`, `exhausted()` never ends in a `diagnose` or a
-    `land_slice`, and `ci_failed` takes the step that fixes `pr_body` before any `rerun`."""
+    `land_slice`, and `ci_failed` takes the step that fixes `pr_body` before any `rerun`.
+    The `conflict_lane` turn (GH-1304) is a non-head member of the landing order resolving its
+    own conflict with master in parallel. Its branch answers only `none`, `wait` or
+    `sync_master`, never a `diagnose`, `restart`, `land_slice`, `re_review`, `fix`, `escalate`
+    or `regenerate_master`. It reads the lane caps first (`conflict_lane_sessions_on_sha`,
+    `conflict_lane_sessions`: spent is `none`), then only what `_sync` reads; so the task's own
+    head sync budgets (`syncs`, `unsynced_for_upstream`, `conflicting_syncs_for_upstream`) and
+    `unlandable` also freeze the lane, by decision: stricter, never looser. A conflict refusal
+    is the `sync_master`; every other refusal is exactly the `waiting` answer."""
 
     # Whatever the caller computed, only this refusal is ledger state (invariant: every other
     # refusal keeps its output).
@@ -587,12 +623,33 @@ def landing_step(
     def pass_(kind: LandingStepKind, units: tuple[str, ...] = ()) -> LandingStep:
         return step(kind, units) if spent.passes < LANDING_PASSES_MAX else exhausted()
 
+    def waiting_answer() -> LandingStep:
+        return step("none") if refusal in HUMAN_OWNED_REFUSALS | {"not_ready"} else step("wait")
+
     if spent.unlandable:
         return step("none")
+    if turn == "conflict_lane":
+        # GH-1304: a lane resolves its conflict with master and nothing else; the caps first.
+        if (
+            spent.conflict_lane_sessions_on_sha >= conflict_lane.CONFLICT_LANE_SESSIONS_PER_SHA
+            or spent.conflict_lane_sessions >= conflict_lane.CONFLICT_LANE_SESSIONS_MAX
+        ):
+            return step("none")
+        if refusal in ("merge_conflict", "ci_blocked_by_conflict") or (
+            refusal == "checks_failed" and facts.failed_step == "conflict"
+        ):
+            return _regenerate_or_sync(
+                step,
+                lambda: step("none"),
+                spent,
+                regenerable=False,
+                conflicting=refusal != "ci_blocked_by_conflict",
+            )
+        return waiting_answer()
     if turn == "waiting":
         # GH-588: only the head of the order is integrated and landed. Placed before the
         # planning defect below, which escalates, and a waiting task escalates nothing.
-        return step("none") if refusal in HUMAN_OWNED_REFUSALS | {"not_ready"} else step("wait")
+        return waiting_answer()
     if refusal == "ci_unknown_names":
         # GH-485: a planning defect, never a failed check. One `escalate` per (head, names)
         # (`names_escalated`), then nothing; it spends no budget and never goes to
@@ -619,7 +676,9 @@ def landing_step(
             # a second one for the same pair is the diagnose.
             if spent.conflict_ci_syncs_on_pair >= 1:
                 return exhausted()
-            return _sync(step, exhausted, spent, conflicting=False)
+            return _regenerate_or_sync(
+                step, exhausted, spent, regenerable=regenerable, conflicting=False
+            )
         case "ci_stale_exhausted":
             # GH-463: master overtook the fresh runs of this head; it takes master in instead.
             return _sync(step, exhausted, spent, conflicting=False)
@@ -661,12 +720,16 @@ def landing_step(
             return step("rerun") if spent.reruns_on_head == 0 else pass_("fix", blocking_owners)
         case "checks_failed":
             if facts.failed_step == "conflict":
-                return _sync(step, exhausted, spent, conflicting=True)
+                return _regenerate_or_sync(
+                    step, exhausted, spent, regenerable=regenerable, conflicting=True
+                )
             if spent.checks_rerun_on_head:
                 return pass_("fix", blocking_owners)
             return step("rerun") if spent.reruns_on_head == 0 else pass_("fix", blocking_owners)
         case "merge_conflict":
-            return _sync(step, exhausted, spent, conflicting=True)
+            return _regenerate_or_sync(
+                step, exhausted, spent, regenerable=regenerable, conflicting=True
+            )
         case "attempts_exhausted":
             return _sync(step, exhausted, spent, conflicting=False)
         case "adr_number_taken":
@@ -703,6 +766,11 @@ def landing_step(
             # GH-859: one merge of master into the child, never a rebase (the parent's commits
             # stay where they are); past the sync budgets it is the escalation (`exhausted`).
             return _sync(step, exhausted, spent, conflicting=False)
+        case "thread_unread":
+            # The issue thread could not be read this round: nobody's to act on, nothing to spend
+            # or write (no landing entry, no backoff). The next round reads it again; a Head whose
+            # read keeps failing yields by `HEAD_BUDGET`.
+            return step("wait")
         case _:
             # Only a refusal of `HUMAN_OWNED_REFUSALS` gets here (answered above); a new refusal
             # that is neither listed nor given a case fails `test_every_none_refusal_is_owned`.
@@ -741,6 +809,28 @@ def _sync(
     ):
         return exhausted()
     return step("sync_master")
+
+
+def _regenerate_or_sync(
+    step: Callable[..., LandingStep],
+    exhausted: Callable[[], LandingStep],
+    spent: LandingSpent,
+    *,
+    regenerable: bool,
+    conflicting: bool,
+) -> LandingStep:
+    """The step of a confirmed conflict (GH-1249): `regenerate_master` while the caller can
+    regenerate, the sha's quota (`LANDING_REGENERATIONS_MAX`) is not spent and the head has no
+    failed regeneration of its own; otherwise exactly the `_sync` it was. The one place that
+    chooses it and lists what falls through (a failed or spent regeneration, whatever the cause:
+    `generate_failed`, `checks_red`, `mixed`, `unknown`). It reads none of the sync budgets."""
+    if (
+        regenerable
+        and spent.regenerations_for_upstream < LANDING_REGENERATIONS_MAX
+        and not spent.regeneration_failed_on_head
+    ):
+        return step("regenerate_master")
+    return _sync(step, exhausted, spent, conflicting=conflicting)
 
 
 def _verdict_sync(
@@ -828,14 +918,23 @@ RESOLUTION_LINES_MAX = 600
 `full` with cause `over_cap`: the text is never truncated. Declared, not measured."""
 
 
+StepKind = Literal["upstream_merge", "own_commit", "foreign_merge", "regeneration"]
+"""What one commit of the chain is: an upstream merge, the branch's own commit, a merge of
+something else, or a one-parent commit the system recorded as a regeneration (GH-976)."""
+
+
 @dataclass(frozen=True)
 class ScopeStep:
     """One commit on the first-parent chain from the accepted tip to the head. `text` is the
-    remerge-diff of a merge, or the diff of an own commit; `""` when there is none."""
+    remerge-diff of a merge, or the diff of an own commit; `""` when there is none. `paths` are
+    the paths the step adds beyond git's own merge of its parents: for a merge the paths of its
+    remerge-diff (empty when clean), for a one-parent commit the paths it touches. A step with
+    `text` and no `paths` is one whose paths could not be told, and is never covered."""
 
     sha: str
-    kind: Literal["upstream_merge", "own_commit", "foreign_merge"]
+    kind: StepKind
     text: str
+    paths: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -845,7 +944,8 @@ class ScopeFacts:
     `unreadable_cause` then names why; `reviewed_is_ancestor` says the accepted tip is an
     ancestor of the head; `system_merge` says the system made the merge of the upstream
     itself (informational: a clean merge carries whoever made it); `steps` is the
-    first-parent chain from the accepted tip to the head, oldest first."""
+    first-parent chain from the accepted tip to the head, oldest first; `docs` is the
+    product's docs block at the task base, `None` when it declares none or no step needed it."""
 
     reviewed: str | None
     readable: bool
@@ -853,27 +953,72 @@ class ScopeFacts:
     reviewed_is_ancestor: bool
     system_merge: bool
     steps: tuple[ScopeStep, ...]
+    docs: Docs | None = None
+
+
+_DIFF_HEADER = "diff --git "
+
+
+def diff_paths(text: str) -> tuple[str, ...] | None:
+    """The paths a diff names, from its `diff --git a/X b/Y` headers: both sides of each, once,
+    in first-seen order; `()` for the empty text. `None` when a path cannot be told for sure: a
+    header with a quoted path, one whose ` b/` split is ambiguous or absent, or a non-empty
+    text with no header at all."""
+    if not text:
+        return ()
+    found: dict[str, None] = {}
+    headers = 0
+    for line in text.splitlines():
+        if not line.startswith(_DIFF_HEADER):
+            continue
+        headers += 1
+        rest = line[len(_DIFF_HEADER) :]
+        splits = [m.start() for m in re.finditer(" b/", rest)]
+        if '"' in rest or not rest.startswith("a/") or len(splits) != 1:
+            return None
+        found[rest[2 : splits[0]]] = None
+        found[rest[splits[0] + 3 :]] = None
+    return tuple(found) if headers else None
 
 
 @dataclass(frozen=True)
 class ScopeVerdict:
     """What a review pass covers: `scope`, the single `cause` that gave it, and for
-    `resolution` the text the reviewer reads (`""` otherwise)."""
+    `resolution` the text the reviewer reads (`""` otherwise). `touched` is the paths the
+    chain's steps touch, filled only by `review_scope` and only for `carried` (`()` otherwise)."""
 
     scope: ReviewScope
     cause: ScopeCause
     text: str
+    touched: tuple[str, ...] = ()
+
+
+def verifier_carry_ok(verdict: ScopeVerdict, remit: rules.CarryRemit) -> bool:
+    """Whether a verifier may be skipped on a head carried on `verdict` (GH-1229): only a
+    `carried` verdict, and only when none of the paths it touched falls under the verifier's
+    remit. The one place that compares paths against a remit (string prefix); pure, it
+    reads neither git nor any recorded `review_scopes` row."""
+    if verdict.scope != "carried":
+        return False
+    return not any(path.startswith(prefix) for path in verdict.touched for prefix in remit.prefixes)
 
 
 def _full(cause: ScopeCause) -> ScopeVerdict:
     return ScopeVerdict("full", cause, "")
 
 
+def _covered(step: ScopeStep, docs: Docs | None) -> bool:
+    """Whether the step adds nothing but what the docs command owns: it has paths and every
+    one is under `docs.paths`. The one place `docs.owned` is applied to a step's paths."""
+    return docs is not None and bool(step.paths) and all(owned(docs, p) for p in step.paths)
+
+
 def review_scope(facts: ScopeFacts) -> ScopeVerdict:
-    """What the review of a head covers (GH-589, ADR-0089): the only place that decides
+    """What the review of a head covers (GH-589, GH-976, ADR-0089): the only place that decides
     carried / resolution / full. The first condition that holds wins, each one names one
-    cause. The text of a `resolution` is never truncated: above `RESOLUTION_LINES_MAX` the
-    pass is `full`."""
+    cause. An effective own commit is an own commit, or a regeneration that is not covered; a
+    chain whose only steps with text are covered carries as `regenerated`. The text of a
+    `resolution` is never truncated: above `RESOLUTION_LINES_MAX` the pass is `full`."""
     steps = facts.steps
     kinds = [step.kind for step in steps]
     if facts.reviewed is None:
@@ -882,15 +1027,34 @@ def review_scope(facts: ScopeFacts) -> ScopeVerdict:
         return _full(facts.unreadable_cause or "unreadable")
     if not facts.reviewed_is_ancestor:
         return _full("rewritten")
-    if "upstream_merge" not in kinds:
+    if not steps or (
+        "upstream_merge" not in kinds and any(kind != "regeneration" for kind in kinds)
+    ):
         return _full("no_merge")
     if "foreign_merge" in kinds:
         return _full("foreign_merge")
-    if "own_commit" in kinds and kinds.index("own_commit") < kinds.index("upstream_merge"):
+    effective = [
+        step.kind == "own_commit"
+        or (step.kind == "regeneration" and not _covered(step, facts.docs))
+        for step in steps
+    ]
+    if "upstream_merge" in kinds and any(effective[: kinds.index("upstream_merge")]):
         return _full("own_before_merge")
-    if "own_commit" not in kinds and not any(step.text for step in steps):
-        return ScopeVerdict("carried", "clean", "")
-    shown = [step for step in steps if step.text or step.kind == "own_commit"]
+    texted = [step for step in steps if step.text]
+    touched = tuple(dict.fromkeys(path for step in steps for path in step.paths))
+    if not any(effective) and not texted:
+        return ScopeVerdict("carried", "clean", "", touched)
+    if (
+        not any(effective)
+        and facts.docs is not None
+        and all(_covered(s, facts.docs) for s in texted)
+    ):
+        return ScopeVerdict("carried", "regenerated", "", touched)
+    shown = [
+        step
+        for step, own in zip(steps, effective, strict=True)
+        if step.text or step.kind == "own_commit" or own
+    ]
     text = "\n".join(
         f"## {step.sha[:12]} ({step.kind})\n{step.text or '(no changes)'}".rstrip("\n")
         for step in shown
@@ -1179,6 +1343,7 @@ def slice_facts(
         # GH-784: a slice lands only from the task's own landing, which the merge decision of the
         # task already held when an owner escalation was open; the slice adds no read of it.
         open_escalation=False,
+        # A slice reads no thread, so `thread_unread` keeps its default `False`.
         reviewed_unit_approved=approved,
         reviewed_head=slice_head if reviewed else None,
         open_blocking=sum(1 for row in owned if row["severity"] == "blocking"),
@@ -1672,6 +1837,8 @@ def entry_of(raw: Mapping[str, object]) -> LandingEntry:
         out["delivered"] = delivered
     if raw.get("before_pr") is True:
         out["before_pr"] = True
+    if conflict_lane.is_conflict_lane(raw):  # GH-1304: a rewrite never makes a lane entry a head's
+        out["conflict_lane"] = True
     if isinstance(passed := raw.get("checks_passed"), bool):
         out["checks_passed"] = passed
     if isinstance(work := raw.get("integration_work"), bool):
@@ -1851,6 +2018,34 @@ def live_entries(raw: Mapping[str, object]) -> list[Mapping[str, object]]:
     under the landing's own name. What came before a restoration is not among them. The
     readers of a terminal, idempotency or in-flight fact take their entries here."""
     return rules.live_landing(raw)
+
+
+class LaneSessions(NamedTuple):
+    """The lane's `sync_master` sessions: `on_sha` those of one upstream sha, `total` all."""
+
+    on_sha: int
+    total: int
+
+
+def conflict_lane_sessions(
+    entries: Iterable[Mapping[str, object]], upstream: str | None
+) -> LaneSessions:
+    """The conflict lane's sessions in `entries`, the document's whole raw `landing` list: only
+    the lane entries of step `sync_master` count, a `regenerate_master` never does. `total` is
+    over the whole list -- archived runs included, and a restoration never resets it. `on_sha`
+    is those whose `upstream` equals `upstream`, 0 when it is `None`, so with no upstream only
+    `total` caps the lane. The only counter of the lane's sessions."""
+    sessions = [
+        entry
+        for entry in entries
+        if conflict_lane.is_conflict_lane(entry) and entry.get("step") == "sync_master"
+    ]
+    on_sha = (
+        sum(1 for entry in sessions if entry.get(UPSTREAM_KEY) == upstream)
+        if upstream is not None
+        else 0
+    )
+    return LaneSessions(on_sha=on_sha, total=len(sessions))
 
 
 def diagnose_attempts(raw: Mapping[str, object]) -> list[LandingEntry]:
@@ -2528,50 +2723,113 @@ def resume_owed(raw: Mapping[str, object], now: datetime) -> bool:
     return True
 
 
+def _last_index(entries: Sequence[Mapping[str, object]], lane: bool) -> int | None:
+    """The index of the last entry of `entries` of the kind `lane` (a conflict-lane entry when
+    true, a head entry when false), or `None` when there is none. The one place the five
+    last-entry functions below pick their index."""
+    for index in range(len(entries) - 1, -1, -1):
+        if conflict_lane.is_conflict_lane(entries[index]) == lane:
+            return index
+    return None
+
+
 def with_cost_base(
     entries: Sequence[Mapping[str, object]],
     head: str,
     step: str,
     cost_base: float,
     runs_base: int,
+    *,
+    lane: bool = False,
 ) -> list[LandingEntry]:
     """`entries` with `cost_base` and `runs_base` (the task's `len(runs)` read with the same
     state as the cost, GH-897) set on the last entry, when it is keyed `(head, step)`; an earlier
-    entry is never written to (GH-267)."""
+    entry is never written to (GH-267). `lane` picks the last entry of that kind (the last lane
+    entry, or the last head entry); the other kind is never written to."""
     out = [entry_of(entry) for entry in entries]
-    if out and out[-1].get("head") == head and out[-1].get("step") == step:
-        out[-1]["cost_base"] = cost_base
-        out[-1]["runs_base"] = runs_base
+    index = _last_index(out, lane)
+    if index is not None and out[index].get("head") == head and out[index].get("step") == step:
+        out[index]["cost_base"] = cost_base
+        out[index]["runs_base"] = runs_base
     return out
 
 
 def resolve_open(
-    entries: Sequence[Mapping[str, object]], at: str, cost_now: float
+    entries: Sequence[Mapping[str, object]], at: str, cost_now: float, *, lane: bool = False
 ) -> list[LandingEntry]:
-    """`entries` with the last one, when unresolved, closed at `at`: its `cost_usd` is
-    `cost_now` less the `cost_base` it was written with. An already closed last entry,
-    or none, leaves the list as it was."""
+    """`entries` with the last one of the kind `lane`, when unresolved, closed at `at`: its
+    `cost_usd` is `cost_now` less the `cost_base` it was written with. An already closed last
+    entry, or none, leaves the list as it was."""
     out = [entry_of(entry) for entry in entries]
-    if not out or entry_closed(out[-1]):
+    index = _last_index(out, lane)
+    if index is None or entry_closed(out[index]):
         return out
-    out[-1]["resolved_at"] = at
-    out[-1]["cost_usd"] = _spent_since_base(out[-1], cost_now)
+    out[index]["resolved_at"] = at
+    out[index]["cost_usd"] = _spent_since_base(out[index], cost_now)
     return out
 
 
 def close_unsynced(
-    entries: Sequence[Mapping[str, object]], at: str, cost_now: float, lacks: str
+    entries: Sequence[Mapping[str, object]],
+    at: str,
+    cost_now: float,
+    lacks: str,
+    *,
+    lane: bool = False,
 ) -> list[LandingEntry]:
     """`resolve_open`'s twin for a sync whose delivered head lacks its upstream (GH-267): the
-    last entry, when not closed, gets `closed_at`, `lacks` and its `cost_usd`; never
-    `resolved_at`."""
+    last entry of the kind `lane`, when not closed, gets `closed_at`, `lacks` and its `cost_usd`;
+    never `resolved_at`."""
     out = [entry_of(entry) for entry in entries]
-    if not out or entry_closed(out[-1]):
+    index = _last_index(out, lane)
+    if index is None or entry_closed(out[index]):
         return out
-    out[-1]["closed_at"] = at
-    out[-1]["lacks"] = lacks
-    out[-1]["cost_usd"] = _spent_since_base(out[-1], cost_now)
+    out[index]["closed_at"] = at
+    out[index]["lacks"] = lacks
+    out[index]["cost_usd"] = _spent_since_base(out[index], cost_now)
     return out
+
+
+def close_failed(
+    entries: Sequence[Mapping[str, object]], at: str, cost_now: float, *, lane: bool = False
+) -> list[LandingEntry]:
+    """`close_unsynced`'s twin for a `regenerate_master` that did not settle the conflict
+    (GH-1249): the last entry of the kind `lane`, when not closed, gets `closed_at` and its
+    `cost_usd`; never `lacks` (it is no sync that missed its upstream) and never `resolved_at`."""
+    out = [entry_of(entry) for entry in entries]
+    index = _last_index(out, lane)
+    if index is None or entry_closed(out[index]):
+        return out
+    out[index]["closed_at"] = at
+    out[index]["cost_usd"] = _spent_since_base(out[index], cost_now)
+    return out
+
+
+def regeneration_unsettled(
+    entries: Sequence[Mapping[str, object]],
+    reintegrations: Sequence[Mapping[str, object]],
+    head: str | None,
+    *,
+    lane: bool = False,
+) -> bool:
+    """Whether a `regenerate_master` was cut after its push (GH-1249): the last `landing` entry
+    of the kind `lane` is an open `regenerate_master` and `head` is the `regeneration` commit of
+    a `mechanical` reintegration row, so the commit exists and only the entry's close is missing.
+    A row that is not a mapping or whose `regeneration` is not a string is skipped, never a
+    match."""
+    index = _last_index(entries, lane)
+    if index is None:
+        return False
+    last = entries[index]
+    if last.get("step") != "regenerate_master" or entry_closed(last):
+        return False
+    return any(
+        isinstance(row, Mapping)
+        and row.get("mode") == "mechanical"
+        and isinstance(regeneration := row.get("regeneration"), str)
+        and rules.same_commit(regeneration, head)
+        for row in reintegrations
+    )
 
 
 def restack_row(
@@ -2604,6 +2862,37 @@ def restack_row(
             for key, count in counted.items() if isinstance(counted, Mapping) else ():
                 tokens[key] = tokens.get(key, 0) + count
         row["tokens"] = tokens
+    return row
+
+
+def reintegration_row(
+    *,
+    at: str,
+    upstream: str,
+    mode: ReintegrationMode,
+    cause: ReintegrationCause,
+    attempt_s: float,
+    resumed: bool,
+    generate_s: float | None = None,
+    regeneration: str | None = None,
+) -> ReintegrationRecord:
+    """The `ReintegrationRecord` of one reintegration attempt (GH-994). A `mechanical` attempt
+    never continues a session, so `mechanical` with `resumed` raises `ValueError`. `generate_s`
+    and `regeneration` are left out of the row when `None` (not measured / no commit made)."""
+    if mode == "mechanical" and resumed:
+        raise ValueError("a mechanical reintegration cannot be resumed")
+    row: ReintegrationRecord = {
+        "at": at,
+        "upstream": upstream,
+        "mode": mode,
+        "cause": cause,
+        "attempt_s": attempt_s,
+        "resumed": resumed,
+    }
+    if generate_s is not None:
+        row["generate_s"] = generate_s
+    if regeneration is not None:
+        row["regeneration"] = regeneration
     return row
 
 
@@ -2795,11 +3084,14 @@ FLAKE_LOCK_WAIT_S = 10
 
 @dataclass(frozen=True)
 class IssueRef:
-    """An open tracker issue as the flake path reads it: its URL, title and body."""
+    """An open tracker issue as the flake path reads it: its URL, title and body. `labels` is the
+    names of its labels (GH-1019: the poller's `needs-human` safety net reads them off the same
+    read), `None` when the tracker did not say."""
 
     url: str
     title: str
     body: str
+    labels: tuple[str, ...] | None = None
 
 
 def flake_issue_for(issues: Sequence[IssueRef], check: str) -> IssueRef | None:

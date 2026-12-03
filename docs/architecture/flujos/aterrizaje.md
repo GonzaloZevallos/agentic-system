@@ -49,9 +49,15 @@ sequenceDiagram
    `agentic/core/process/domain/rules.py:auto_merge_decision` si mergear. Cuando dice que no,
    el motivo es uno de los rechazos de la tabla del ADR-0048: CI sin terminar o roto,
    hallazgos abiertos, cabeza no revisada, master movido, intentos agotados.
-   Uno de ellos es `open_escalation` (GH-784): una escalación al dueño sigue abierta o no se pudo
-   mostrar cerrada (`agentic/core/process/application/merge.py:escalation_hold`). Es del humano:
+   Uno de ellos es `open_escalation` (GH-784): una pausa de tracker, `owner_decision_unbuilt` o un
+   `Escalated:` vivo (`agentic/core/process/application/merge.py:escalation_hold`). Es del humano:
    el aterrizaje no hace nada y el poller imprime `left to the human: open_escalation`.
+   Un hilo del issue que no se pudo leer ya no es `open_escalation`: da `thread_unread`
+   (`agentic/core/process/domain/rules.py:auto_merge_decision`, que lo arma una sola vez en
+   `agentic/core/process/application/poll.py:_merge_facts` solo si el hilo hacía falta). Esa tarea
+   no es de nadie: `agentic/core/process/domain/landing.py:landing_step` da `wait`, no escribe
+   ninguna entrada y la ronda siguiente vuelve a leer; una Cabeza cuya lectura sigue fallando cede
+   por `HEAD_BUDGET`.
    La excepción: mientras el propio aterrizaje tiene una pregunta abierta (el documento está
    `escalated`, o su última escalación no tiene `released_at`) la retención no actúa, porque el
    aterrizaje la libera por el rechazo que la causó.
@@ -120,24 +126,59 @@ sequenceDiagram
    dice una sola línea `landing order #N -> yielded` después de escribir; una ronda retenida no
    observa nada. Los demás PR esperan aprobados, con una
    sola línea `waiting`, y un `merge-tree` limpio no pide ningún pase (ADR-0090). La excepción es
-   el Carril rápido (ADR-0090, adenda GH-681): con la Cabeza reteniendo el turno y un hijo vivo
-   que integra (`land_model` o `role`, `landing_order.py:integrates`), `evaluate_landing_order`
-   lee los hechos con `agentic/core/process/application/landing_lane.py:lane_facts` y vuelve a
-   llamar a `landing_order.py:order`; lo que sale va en `LandingRound.lane` y `lane_reasons`
-   (el predicado y las razones son de `landing_order.py:lane_ready` y `lane_reason`). A lo sumo
-   un miembro, `lane`, entra en `found` junto a la Cabeza con la línea
-   `fast lane behind busy #H` y sigue el camino normal de merge; un miembro limpio sin carril
-   dice la razón en su línea: `waiting (clean, <texto>) behind #H`. Fuera de las decisiones,
+   el Carril rápido (ADR-0090, adenda GH-681; GH-1213 parte 1): con las rutas de la Cabeza conocidas
+   y la Cabeza sin merge en curso (`landing_order.py:_head_obstacle`), `evaluate_landing_order`
+   lee los hechos con `agentic/core/process/application/landing_lane.py:lane_facts` y llama a
+   `landing_order.py:lanes`; lo que sale va en `LandingRound.lanes` y `lane_reasons`
+   (el predicado, el tope `LANES_MAX` y las razones son solo de `landing_order.py`). Hasta tres
+   miembros disjuntos entre sí y de la Cabeza entran en `found` junto a ella, y `lanes_open`
+   los deja fuera si la Cabeza es exenta o está mergeando. La línea es
+   `fast lane beside #H (<hijo de la Cabeza>|idle, <decisión admitida>)` (la decisión es una de
+   `landing_order.py:LANE_DECISIONS`) y sigue el camino normal de merge, de a un merge por ronda;
+   un miembro limpio sin carril dice la razón en su línea: `waiting (clean, <texto>) behind #H`.
+   Fuera de las decisiones,
    en una ronda no retenida `agentic/core/process/application/landing_lane.py` deja un registro
    informativo que ninguna decisión lee (ADR-0090, adenda GH-681, parte 2): `admit` escribe
    `lane_admitted` en el documento del miembro del carril, `record_lane_merges` agrega el merge a
    `lane_merges` del documento de la Cabeza y marca `lane_recorded` en el del miembro, y
-   `clear_admissions` borra la admisión de quien dejó de ser el carril. Ninguno escribe el
+   `clear_admissions` borra la admisión de quien no está entre los carriles abiertos. Ninguno escribe el
    documento de una tarea con un hijo vivo o un lock, ni una clave `head_*`, ni la lista
    `landing`. Luego
    `agentic/core/process/application/poll.py:execute` lanza `agentic land --issue N`. El
    verbo es `agentic/cli.py:_land`; corre bajo el lock de la tarea y registrado con el tipo
    de corrida con que se lo lanzó (`land_checks` si no gasta modelo, `land_model` si sí).
+
+   **La salud de master (GH-1244, parte 2).** Una vez por ronda, `poll.py:run_once` llama a
+   `agentic/core/process/application/master_health.py:observe` con el upstream ya conocido y antes
+   de `registry.exclusive()` (y por tanto de `execute`). El paso corre solo si la ronda no es
+   `dry_run`, el volumen no está retenido (`held` es la retención del volumen, nunca
+   `starts_nothing` ni `holds_unread`: una lectura fallida de `agentic-hold` no lo detiene), existe
+   el puerto `MasterHealthStore`, el tip es un sha de 40 hex, el fetch anduvo, no queda un commit
+   local fuera, la ref no es `HEAD` y el stack declara `merge_disjoint` en ese tip. Si corre, lee el
+   CI de la rama vigilada en el tip (`watched_branch_ci`, todo `gh` dentro de
+   `GhCallLog.caller('master_health')`), lo pliega en la `MasterHealth` del producto con una tabla
+   cerrada sobre `ci.ci_state` y `runs_completed` y la guarda: es el único llamador de
+   `MasterHealthStore.save`, y guarda antes de la lectura fresca de issues abiertos. Una ronda que
+   no pudo leer el CI no guarda nada ni toca `last_seen`; un verde de menos de
+   `MASTER_HEALTH_REFRESH_S` en el mismo tip se salta la lectura. Mientras master está rojo dice
+   `agentic: poll: trust held: master red at <sha>, last green <sha>` y abre a lo sumo un issue de
+   arreglo por producto: su cuerpo sale solo de `merge_trust.fix_issue_body` y su título es la frase
+   fija `Master is red at <12 primeros del sha>`, de modo que ningún texto de commit, log, documento
+   ni error de `gh` entra en él; si la lista de issues abiertos ya trae uno
+   (`merge_trust.master_red_open`) no llama a `open_issue`, y tras `issues_cut` o `tracker_unread` no
+   repite la lectura del mismo sha antes de `MASTER_RED_RETRY_S` (`MasterRedCarry`, en proceso). Todo
+   fallo es una línea cerrada `agentic: poll: master health: <ci_unread|git_unread|tracker_unread|
+   issues_cut|save_failed>` y nada se propaga a `run_once`. Todavía no hay cobertura de flakes
+   (GH-1344): cada rojo nuevo abre su issue.
+
+   Los carriles rápidos (ADR-0090, adenda GH-1213) se abren junto a la Cabeza sea cual sea su
+   estado, ociosa incluida. Ninguno se abre cuando el propio merge de la Cabeza es el hijo exento
+   de la ronda: `lanes_open` (en `agentic/core/process/domain/landing_order.py`), con el `head_exempt` que
+   arma `agentic/core/process/application/poll.py` a partir de `Member.head_merging` y de
+   `rules.counts_against_cap`, no devuelve ninguno, y esos miembros dicen
+   `waiting (clean, head merging) behind #H`; los que sí se abren dicen
+   `fast lane beside #H (<hijo de la Cabeza>|idle, <decisión admitida>)`. Toda Cabeza necesita
+   `LANE_SYNCS_MIN` sincronizaciones restantes, porque cada merge de un carril le cuesta una.
 3. **Un solo paso, elegido por una tabla.**
    `agentic/core/process/domain/landing.py:landing_step` es el único lugar que decide *qué
    hacer en vez de* mergear. El paso queda en la lista `landing` del documento antes de

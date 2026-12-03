@@ -46,6 +46,7 @@ from ...application.ports import (
     AddedLine,
     Checkout,
     FastForwardView,
+    FreeSpace,
     MergeConflict,
     MergeFailed,
     MergeRefusal,
@@ -58,9 +59,17 @@ from ...application.ports import UnstageablePath as UnstageablePath
 from ...domain import rules
 from ...domain.ci import Containment
 from ...domain.docs import Ancestry
-from ...domain.scratch import KEPT_DIR, LEGACY_SCRATCH_DIR
+from ...domain.git_objects import HealReport
+from ...domain.merge_probe import MergeProbe, parse_merge_tree
+from ...domain.scratch import KEPT_DIR, LEGACY_SCRATCH_DIR, kept_path_for
 from ...domain.size_budget import NumstatRow
 from ...domain.task import DependencyState, MergeOutcome
+from ...domain.worktree_sweep import task_of
+from . import object_heal
+from .guard import ForeignCheckout, require_checkout
+from .object_heal import FSCK_TIMEOUT_S as FSCK_TIMEOUT_S
+from .object_heal import REFETCH_GRACE_S as REFETCH_GRACE_S
+from .object_heal import REFETCH_TIMEOUT_S as REFETCH_TIMEOUT_S
 
 WORKTREES = Path(".agentic/worktrees")
 # The glob covers SQLite's journal next to the file. `LOGS_DIR`: every invocation's log
@@ -98,6 +107,18 @@ EXCLUDES = (
 # How long `git fetch` may take before its whole process group is killed (GH-180): the
 # network blinking must cost a run a fallback and a note, never a hang.
 FETCH_TIMEOUT_S: float = 30
+# The empty-object heal's own bounds (GH-1295): `REFETCH_TIMEOUT_S` and `REFETCH_GRACE_S`
+# (one `git fetch --refetch` and the wait between its SIGTERM and SIGKILL) and
+# `FSCK_TIMEOUT_S` (one `fsck --connectivity-only`) are defined in `object_heal`, which uses
+# them. Declared, not measured.
+# How long a `moving` marker is trusted to belong to a heal still running: the longest one
+# takes (two fetches, a refetch and its grace, two fscks), computed here and nowhere else.
+HEAL_WINDOW_S: float = (
+    2 * FETCH_TIMEOUT_S + REFETCH_TIMEOUT_S + REFETCH_GRACE_S + 2 * FSCK_TIMEOUT_S
+)
+# Where the stacking judgement fetches a parent's task branch (GH-858): a namespace of its own,
+# apart from the `refs/agentic/remote-tips/` ref `deliver` reads, and never under `refs/heads/`.
+STACKING_TIPS_REF = "refs/agentic/stacking-tips/"
 # How long one `git merge-tree` may take (GH-255). Declared, not measured: it bounds one
 # serial poll round, so a hung probe costs a conflict left unread, never a hung poller.
 MERGE_TREE_TIMEOUT_S: float = 30
@@ -124,8 +145,10 @@ _LOCK_ERROR = re.compile(r"Unable to create '[^']*\.lock': File exists|cannot lo
 _C_LOCALE = {"LC_ALL": "C"}
 # What git says of a `push --delete` whose ref a racing delete already removed: nothing left to do.
 _REMOTE_REF_GONE = "remote ref does not exist"
-# At most this many left-out local commits are named in a note.
-_LEFT_OUT_SHOWN = 10
+
+
+# How long reading the `origin` URL may take (GH-1205): a hung read costs the notifier a round.
+ORIGIN_TIMEOUT_S: float = 10
 
 
 # Prefix of the line that names a commit in `git log --format`: a control character no
@@ -135,6 +158,7 @@ _COMMIT = "\x01"
 _PLAIN = ("-c", "core.quotepath=off")
 _NUMBER = re.compile("[0-9]{4}")
 _GIT_VERSION = re.compile(r"git version (\d+)\.(\d+)")
+_SHA40 = re.compile(r"[0-9a-f]{40}")
 
 
 # Where the tree a checkout's setup ran on is recorded, in the worktree's own git dir
@@ -143,12 +167,71 @@ SETUP_TREE_FILE = "agentic-setup-tree"
 _OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
+def parse_pending_paths(stdout: str) -> tuple[str, ...]:
+    """The paths of `git status --porcelain=v1 -z` output, unstripped: records are
+    `XY<space><path>`, and a rename or copy is followed by a record holding the original
+    path. Anything else is a `GitError`."""
+    records = stdout.split("\0")
+    if records and records[-1] == "":
+        records.pop()
+    found: dict[str, None] = {}
+    pending = iter(records)
+    for record in pending:
+        if len(record) < 4 or record[2] != " ":
+            raise GitError(f"git status gave a malformed record: {record!r}")
+        found[record[3:]] = None
+        if "R" in record[:2] or "C" in record[:2]:
+            original = next(pending, "")
+            if not original:
+                raise GitError(f"git status gave no original path for {record!r}")
+            found[original] = None
+    return tuple(found)
+
+
+class GitRepoOrigin:
+    """`RepoOrigin` over `git remote get-url origin` in the product checkout (GH-1205). Reads, never
+    writes, and never raises: any failure is `None`, and neither git's stderr, the command nor an
+    exception message leaves it, because a remote may carry credentials."""
+
+    def __init__(self, product_dir: Path):
+        self.product_dir = product_dir
+
+    def url(self) -> str | None:
+        try:
+            result = subprocess.run(
+                ["git", "remote", "get-url", "origin"],
+                cwd=self.product_dir,
+                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=ORIGIN_TIMEOUT_S,
+            )
+        except (subprocess.TimeoutExpired, OSError, ValueError):
+            return None
+        return result.stdout.strip() if result.returncode == 0 else None
+
+
 class GitWorkspace:
-    def __init__(self, product_dir: Path, identity: Mapping[str, str]):
+    def __init__(
+        self,
+        product_dir: Path,
+        identity: Mapping[str, str],
+        *,
+        quarantine: Path | None = None,
+        free_space: FreeSpace | None = None,
+        floor_bytes: int | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ):
         # `identity` is `Configuration.git_identity`, handed in by the composition root:
         # the one place that decides how the system signs, no default of its own here.
         self.product_dir = product_dir
         self.identity = dict(identity)
+        # What `heal_objects` needs (GH-1295); a workspace built without them cannot heal.
+        self._quarantine = quarantine
+        self._free_space = free_space
+        self._floor_bytes = floor_bytes
+        self._clock = clock or (lambda: datetime.now(UTC))
 
     # -- the repository ---------------------------------------------------------
 
@@ -159,6 +242,7 @@ class GitWorkspace:
         # Absolute before anything: `-C` is read from the process's directory, and so
         # would a relative answer be, which are not the same place.
         target = path.resolve()
+        require_checkout(target, self.product_dir / WORKTREES)
         try:
             result = self._run("-C", str(target), "rev-parse", "--git-common-dir")
         except OSError:
@@ -175,9 +259,12 @@ class GitWorkspace:
 
     # -- checkouts --------------------------------------------------------------
 
-    def task_checkout(self, task_id: str) -> Checkout:
+    def task_checkout(self, task_id: str, start: Callable[[], str] | None = None) -> Checkout:
+        """`start`, when given, is asked only for a branch that does not exist yet and returns
+        the sha it starts at (GH-858): already decided, so nothing slow runs under git's lock.
+        Without it the branch starts at the fetched upstream, as always."""
         return self._checkout(
-            rules.task_branch(task_id), WORKTREES / task_id, start=self._new_task_base
+            rules.task_branch(task_id), WORKTREES / task_id, start=start or self._new_task_base
         )
 
     def subtask_checkout(self, task_id: str, subtask_id: str) -> Checkout:
@@ -197,12 +284,46 @@ class GitWorkspace:
             self._note_base(branch, base)
         # The worktree on disk and not the branch decides `created`: the directory is
         # what the product's setup prepares, and a branch may exist with no worktree
-        # after a `cleanup` or a resume.
+        # after a `cleanup` or a resume. A folder that is not a valid checkout (its `.git`
+        # file lost, GH-1142) is no worktree: it is moved aside and rebuilt.
         created = not path.is_dir()
+        rebuilt = False
+        if not created and not self._is_checkout(path):
+            self._move_aside(path)
+            created = rebuilt = True
         if created:
             path.parent.mkdir(parents=True, exist_ok=True)
+            if rebuilt:
+                # The admin entry of the folder just moved still names its branch.
+                self._git_locked("worktree", "prune")
             self._git_locked("worktree", "add", str(path), branch)
+            if rebuilt and not self._is_checkout(path):
+                raise ForeignCheckout(path, "missing")
         return Checkout(branch=branch, path=path, base=self._base_of(branch), created=created)
+
+    def _is_checkout(self, path: Path) -> bool:
+        """The folder has a gitfile and git, run from it, reports it as its own toplevel."""
+        try:
+            top = self._run("rev-parse", "--show-toplevel", cwd=path)
+        except ForeignCheckout:
+            return False
+        return top.returncode == 0 and Path(top.stdout.strip()).resolve() == path.resolve()
+
+    def _move_aside(self, path: Path) -> None:
+        """Move an invalid task folder to `.agentic/kept/<task>/orphaned-<name>-<stamp>`:
+        nothing in it is deleted (ADR-0011, GH-1142). A move that cannot be made leaves the
+        folder where it is and raises `ForeignCheckout`: no git runs from it."""
+        name = path.name
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        task = task_of(name) or name
+        destination = self.product_dir / kept_path_for(task) / f"orphaned-{name}-{stamp}"
+        try:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(path, destination)
+        except OSError as error:
+            reason = "not_a_file" if (path / ".git").exists() else "missing"
+            raise ForeignCheckout(path, reason) from error
+        print(f"agentic: moved invalid worktree {path} to {destination}", file=sys.stderr)
 
     def head(self, path: Path) -> str:
         return self._git("rev-parse", "--short", "HEAD", cwd=path)
@@ -248,6 +369,14 @@ class GitWorkspace:
 
     def is_clean(self, path: Path) -> bool:
         return not self._git("status", "--porcelain", cwd=path)
+
+    def pending_paths(self, path: Path) -> tuple[str, ...]:
+        # `_run`, never `_git`: `_git` strips, and the first record of an unstaged edit starts
+        # with a space (` M path`), which would then read as malformed.
+        result = self._run("status", "--porcelain=v1", "-z", "--untracked-files=all", cwd=path)
+        if result.returncode != 0:
+            raise GitError(f"git status failed: {result.stderr.strip()}")
+        return parse_pending_paths(result.stdout)
 
     def differs_outside(self, path: Path, verified: str, head: str, excluded: str) -> bool:
         result = self._run("diff", "--quiet", verified, head, "--", ".", f":!{excluded}", cwd=path)
@@ -586,7 +715,9 @@ class GitWorkspace:
         # the lease to whatever the remote holds now and defeat it.
         self._git("push", "-u", f"--force-with-lease=refs/heads/{branch}:{lease}", "origin", branch)
 
-    def remote_tip(self, path: Path, branch: str) -> str | None:
+    def remote_tip(self, path: Path, branch: str, *, bounded: bool = False) -> str | None:
+        if bounded:
+            return self._remote_tip_bounded(path, branch)
         listed = self._git("ls-remote", "--heads", "origin", f"refs/heads/{branch}", cwd=path)
         if not listed:
             return None
@@ -594,6 +725,25 @@ class GitWorkspace:
         private = f"refs/agentic/remote-tips/{branch}"
         self._git("fetch", "origin", f"+refs/heads/{branch}:{private}", cwd=path)
         fetched = self._git("rev-parse", private, cwd=path)
+        if fetched != observed:
+            raise GitError(
+                f"remote {branch} moved between ls-remote ({observed}) and fetch ({fetched})"
+            )
+        return fetched
+
+    def _remote_tip_bounded(self, path: Path, branch: str) -> str | None:
+        """`remote_tip` for the stacking judgement (GH-858): the same read, each git step under
+        `FETCH_TIMEOUT_S` (a hang is a `GitError`, never a wait without end) and the fetch into
+        `refs/agentic/stacking-tips/`, so it never rewrites the ref `deliver` keeps."""
+        listed = self._git_bounded(
+            "ls-remote", "--heads", "origin", f"refs/heads/{branch}", cwd=path
+        )
+        if not listed:
+            return None
+        observed = listed.split()[0]
+        private = f"{STACKING_TIPS_REF}{branch}"
+        self._git_bounded("fetch", "origin", f"+refs/heads/{branch}:{private}", cwd=path)
+        fetched = self._git_bounded("rev-parse", private, cwd=path)
         if fetched != observed:
             raise GitError(
                 f"remote {branch} moved between ls-remote ({observed}) and fetch ({fetched})"
@@ -760,20 +910,28 @@ class GitWorkspace:
             raise GitError(f"git merge-base {left} {right} failed: a commit is not available")
         return self._git("merge-base", left, right)
 
-    def merge_conflicts(self, head: str, master: str) -> bool | None:
+    def merge_conflicts(self, head: str, master: str) -> MergeProbe | None:
         """See `Workspace.merge_conflicts`: both shas are fetched first, then `git
-        merge-tree --write-tree` merges them in the object database alone -- no worktree,
-        branch or index is touched. Only its own two exits mean something: 0 is clean,
-        1 is a conflict. Anything else is `None`, which the caller counts as unread.
-        Every git call here is bounded (`fetch_commit` is not: its `cat-file` has no
-        timeout), so a stuck git costs a conflict left unread, never a hung poller."""
+        merge-tree --write-tree --name-only -z` merges them in the object database alone --
+        no worktree, branch or index is touched. It runs under `LC_ALL=C` and its stdout is
+        captured as bytes: `parse_merge_tree` is the only place they become text. Only its
+        own two exits mean something: 0 is clean, 1 is a conflict. Anything else is `None`,
+        which the caller counts as unread. Every git call here is bounded (`fetch_commit` is
+        not: its `cat-file` has no timeout), so a stuck git costs a conflict left unread,
+        never a hung poller.
+
+        `--write-tree` needs git 2.38; older git exits 129, which reads as `None`. Each
+        probe writes the merged tree objects (and the conflicted blobs) into the object
+        database, unreachable from any ref: `git gc` prunes them."""
         try:
             if not (self._commit_bounded(head) and self._commit_bounded(master)):
                 return None
-            result = self._run_timed("merge-tree", "--write-tree", "--quiet", master, head)
+            result = self._run_bytes(
+                "merge-tree", "--write-tree", "--name-only", "-z", master, head
+            )
         except (GitError, OSError, subprocess.SubprocessError):
             return None
-        return {0: False, 1: True}.get(result.returncode)
+        return parse_merge_tree(result.stdout, result.returncode)
 
     def _commit_bounded(self, sha: str) -> bool:
         """`fetch_commit` with every git call under a timeout: a timeout raises."""
@@ -888,6 +1046,33 @@ class GitWorkspace:
             raise GitError(f"git rev-list {older}..{newer} failed: {result.stderr.strip()}")
         lines = (line.split() for line in result.stdout.splitlines() if line.strip())
         return tuple(rules.Commit(sha, tuple(parents)) for sha, *parents in lines)
+
+    def first_parent_since(self, last_green: str, tip: str, limit: int) -> tuple[str, ...] | None:
+        """The shas on the first-parent line of `tip` strictly newer than `last_green`, newest
+        first, or None. Read only, one `git rev-list` over at most `limit + 1` commits, and it
+        does not fetch: a tip that is not here is unreadable. The answer is the whole span or
+        None, never a prefix: None when an id is not 40 lowercase hex, `limit` is not an int of
+        at least 1 (a bool is not), git fails or prints anything else than shas, or
+        `last_green` is not within the window (reachable only through a second parent, not an
+        ancestor, unknown, or further back than `limit`). `last_green == tip` gives `()`."""
+        if not (
+            isinstance(limit, int)
+            and not isinstance(limit, bool)
+            and limit >= 1
+            and _SHA40.fullmatch(last_green)
+            and _SHA40.fullmatch(tip)
+        ):
+            return None
+        try:
+            result = self._run("rev-list", "--first-parent", "-n", str(limit + 1), tip)
+        except (GitError, OSError, subprocess.SubprocessError):
+            return None
+        if result.returncode != 0:
+            return None
+        lines = result.stdout.splitlines()
+        if not all(_SHA40.fullmatch(line) for line in lines) or last_green not in lines:
+            return None
+        return tuple(lines[: lines.index(last_green)])
 
     def git_version(self) -> tuple[int, int] | None:
         try:
@@ -1042,11 +1227,16 @@ class GitWorkspace:
         except OSError:
             return False
 
+    def _git_env(self) -> dict[str, str]:
+        """The environment of every bounded git call: the identity, and no prompt for a
+        credential a stuck remote could wait on."""
+        return {**os.environ, **self.identity, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": ""}
+
     def _run_bounded(self, *args: str) -> None:
         subprocess.run(
             ["git", *args],
             cwd=self.product_dir,
-            env={**os.environ, **self.identity, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": ""},
+            env=self._git_env(),
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -1057,10 +1247,23 @@ class GitWorkspace:
         return subprocess.run(
             ["git", *args],
             cwd=self.product_dir,
-            env={**os.environ, **self.identity, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": ""},
+            env=self._git_env(),
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            timeout=MERGE_TREE_TIMEOUT_S,
+        )
+
+    def _run_bytes(self, *args: str) -> subprocess.CompletedProcess[bytes]:
+        """`_run_timed` under `LC_ALL=C` with stdout and stderr left as bytes, for output a
+        parser decodes itself (`parse_merge_tree`)."""
+        return subprocess.run(
+            ["git", *args],
+            cwd=self.product_dir,
+            env={**self._git_env(), **_C_LOCALE},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=False,
             timeout=MERGE_TREE_TIMEOUT_S,
         )
 
@@ -1111,16 +1314,74 @@ class GitWorkspace:
         failure = self._fetch(remote)
         tip = self._run("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").stdout.strip()
         if failure is None and tip:
-            return Upstream(ref, tip, _left_out_note(self._left_out(ref), None))
+            left_out = self._left_out(ref)
+            return Upstream(ref, tip, _left_out_note(left_out, None), tuple(left_out))
         reason = failure or f"{ref} is not there after the fetch"
         # A failed fetch learnt nothing new about the remote: the last one we did is used
         # only when HEAD is behind it or diverged from it; a HEAD ahead of it, or no last
         # fetch at all, stays as it is today.
         if tip and self._run("merge-base", "--is-ancestor", tip, head).returncode != 0:
+            left_out = self._left_out(ref)
             return Upstream(
-                ref, tip, _left_out_note(self._left_out(ref), f"fetch failed: {reason}")
+                ref,
+                tip,
+                _left_out_note(left_out, f"fetch failed: {reason}"),
+                tuple(left_out),
+                fetch_failed=True,
             )
         return Upstream("HEAD", head, f"fetch failed ({reason}): starting from HEAD")
+
+    def heal_objects(self) -> HealReport:
+        """See `Workspace.heal_objects`; the walk, the marker and the moves are
+        `object_heal.heal`'s. Refused before anything is touched when the workspace was
+        built without what a heal needs."""
+        for name, value in (
+            ("quarantine", self._quarantine),
+            ("free_space", self._free_space),
+            ("floor_bytes", self._floor_bytes),
+        ):
+            if value is None:
+                raise RuntimeError(f"GitWorkspace.heal_objects needs {name}, built without it")
+        assert self._quarantine is not None
+        assert self._free_space is not None
+        assert self._floor_bytes is not None
+        return object_heal.heal(
+            self.product_dir,
+            quarantine=self._quarantine,
+            free_space=self._free_space,
+            floor_bytes=self._floor_bytes,
+            window_s=HEAL_WINDOW_S,
+            env=self._git_env,
+            remote=self._tracked_remote,
+            fetch=self._fetch,
+            git=self._git_timed,
+            clock=self._clock,
+        )
+
+    def _git_timed(self, *args: str, timeout: float) -> subprocess.CompletedProcess[str]:
+        """`git <args>` in the product checkout under `timeout`: no stdin, `_git_env`, and a
+        timeout raises `subprocess.TimeoutExpired`."""
+        return subprocess.run(
+            ["git", *args],
+            cwd=self.product_dir,
+            env=self._git_env(),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+
+    def _tracked_remote(self) -> str | None:
+        """The remote the current branch tracks; None with none (detached, no upstream, or a
+        local one), or when git cannot say."""
+        try:
+            branch = self._run("symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
+            if not branch:
+                return None
+            _, remote = self._tracking(branch)
+        except (GitError, OSError, subprocess.SubprocessError):
+            return None
+        return remote if remote and remote != "." else None
 
     def _tracking(self, branch: str) -> tuple[str, str]:
         """The upstream ref `branch` tracks and the remote it comes from; empty when none."""
@@ -1247,14 +1508,23 @@ class GitWorkspace:
         return self._run_with_env({}, *args, cwd=cwd)
 
     def _run_with_env(
-        self, env: Mapping[str, str], *args: str, cwd: Path | None = None
+        self,
+        env: Mapping[str, str],
+        *args: str,
+        cwd: Path | None = None,
+        timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
+        if cwd is not None:
+            # Before any git runs: a task folder without its `.git` would walk up to the
+            # product checkout (GH-1142, ADR-0002).
+            require_checkout(cwd, self.product_dir / WORKTREES)
         return subprocess.run(
             ["git", *args],
             cwd=cwd or self.product_dir,
             env={**os.environ, **self.identity, **env},
             capture_output=True,
             text=True,
+            timeout=timeout,
         )
 
     def _run_locked(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
@@ -1283,6 +1553,18 @@ class GitWorkspace:
         if result.returncode != 0:
             raise GitError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
         return result.stdout
+
+    def _git_bounded(self, *args: str, cwd: Path | None = None) -> str:
+        """`_git` under `FETCH_TIMEOUT_S`: a timeout is a `GitError`, like any failed step."""
+        try:
+            result = self._run_with_env({}, *args, cwd=cwd, timeout=FETCH_TIMEOUT_S)
+        except subprocess.TimeoutExpired as exc:
+            raise GitError(f"git {' '.join(args)} timed out after {FETCH_TIMEOUT_S:g} s") from exc
+        if result.returncode != 0:
+            raise GitError(
+                f"git {' '.join(args)} failed: {result.stderr.strip()}", stderr=result.stderr
+            )
+        return result.stdout.strip()
 
     def _git(
         self, *args: str, cwd: Path | None = None, env: Mapping[str, str] | None = None
@@ -1341,10 +1623,7 @@ def _left_out_note(left_out: list[str], failure: str | None) -> str | None:
     where a local commit went finds it named; None when there is nothing to say."""
     parts = [failure] if failure else []
     if left_out:
-        shown = ", ".join(left_out[:_LEFT_OUT_SHOWN])
-        more = len(left_out) - _LEFT_OUT_SHOWN
-        extra = f" and {more} more" if more > 0 else ""
-        parts.append(f"local commits not on the upstream are left out of the base: {shown}{extra}")
+        parts.append(rules.local_commits_note(left_out))
     return "; ".join(parts) or None
 
 

@@ -15,21 +15,36 @@ import re
 import select
 import signal
 import subprocess
+import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
 from ...application.ports import (
+    GhCallLog,
     StopFlag,
     TrackerCallFailed,
     TrackerRateLimited,
     TrackerRefused,
     TrackerTimedOut,
     TrackerTransient,
+    TrackerTurnRefused,
     TrackerUnreachable,
+    WriteGate,
 )
+from ...domain.gh_calls import kind_of
+from ...domain.github_access import (
+    GithubAccess,
+    HttpResponse,
+    NotAnHttpResponse,
+    is_write,
+    split_response,
+    wait_from,
+)
+from ...domain.rate_limit_wait import RateLimitReading
 
 # Declared, not measured: a healthy call takes about a second. One constant to change if a
 # real incident shows 60 s too long (no Configuration field, like FETCH_TIMEOUT_S).
@@ -69,8 +84,12 @@ _HTTP_STATUS = re.compile(
 # captured failure; if `gh`'s wording changes the classifier does not retry, the safe side.
 GH_TRANSIENT_STATUSES: frozenset[int] = frozenset({502, 503, 504})
 # What `gh` prints when the primary rate limit is spent ("API rate limit exceeded ... (HTTP
-# 403)"); the wait for it comes from `gh api rate_limit`, never from this text.
-GH_RATE_LIMIT_MARKER = "api rate limit exceeded"
+# 403)") or when a GraphQL call hits it ("GraphQL: API rate limit already exceeded ..."); the
+# wait for it comes from `gh api rate_limit`, never from this text. Used only in this module.
+GH_RATE_LIMIT_MARKERS: tuple[str, ...] = (
+    "api rate limit exceeded",
+    "api rate limit already exceeded",
+)
 # The longest one retry wait or rate-limit wait may be: for `run`/`resume`, and for the
 # `merge`/`land` children, which must not hold the lane of the runs exempt from the cap for
 # more than a minute (GH-389, ADR-0050 addendum).
@@ -82,6 +101,37 @@ _SLICE_S: float = 1
 GH_EXIT_AUTH = 4
 
 Run = Callable[..., subprocess.CompletedProcess[str]]
+
+
+class RateLimitLatch:
+    """A fact that crosses threads and must be read exactly once: a call or board request
+    ended rate-limited. `mark` sets it; `take` returns it and clears it in one step."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._marked = False
+
+    def mark(self) -> None:
+        with self._lock:
+            self._marked = True
+
+    def take(self) -> bool:
+        with self._lock:
+            marked, self._marked = self._marked, False
+            return marked
+
+
+def graphql_rate_limited(errors: Iterable[object]) -> bool:
+    """Whether any error of a GraphQL response carries the `RATE_LIMITED` code: GitHub answers
+    it as HTTP 200, so no `gh` text says it."""
+    for error in errors:
+        if not isinstance(error, dict):
+            continue
+        extensions = error.get("extensions")
+        code = extensions.get("code") if isinstance(extensions, dict) else None
+        if error.get("type") == "RATE_LIMITED" or code == "RATE_LIMITED":
+            return True
+    return False
 
 
 def print_line(line: str) -> None:
@@ -287,7 +337,7 @@ def _retryable_kind(returncode: int, stderr: str) -> _Kind | None:
     if returncode == GH_EXIT_AUTH:
         return None
     lowered = stderr.lower()
-    if GH_RATE_LIMIT_MARKER in lowered:
+    if any(marker in lowered for marker in GH_RATE_LIMIT_MARKERS):
         return "rate_limited"
     if http_status(stderr) in GH_TRANSIENT_STATUSES or any(
         marker in lowered for marker in GH_TRANSIENT_MARKERS
@@ -298,10 +348,13 @@ def _retryable_kind(returncode: int, stderr: str) -> _Kind | None:
     return None
 
 
-def _rate_limit_reset(run: Run, cwd: Path) -> float | None:
-    """The largest `reset` (epoch seconds) among the resources `gh api rate_limit` says are
-    spent; `None` when the read fails or none is. Called with no policy: a rate-limited read
-    must not wait on itself."""
+def read_rate_limit_document(run: Run, cwd: Path, *, calls: GhCallLog | None) -> object | None:
+    """The `gh api rate_limit` document; `None` when `gh` failed, was not found, timed out or
+    printed no JSON. The only place that launches `("api", "rate_limit")` and the only
+    `json.loads` of its output (GH-1157): it passes `latch=None` and `access=None` explicitly,
+    so the read never marks a latch and is never gated, serialized, budgeted or cached,
+    whatever the caller's access. No policy: a rate-limited read must not wait on itself. It
+    counts as one `api` call in `calls` (GH-990)."""
     try:
         raw = run_gh(
             run,
@@ -310,38 +363,143 @@ def _rate_limit_reset(run: Run, cwd: Path) -> float | None:
             not_installed="gh is not installed",
             failed=lambda stderr: "gh api rate_limit failed",
             log=lambda line: None,
+            latch=None,
+            access=None,
+            calls=calls,
         )
-        resources = json.loads(raw)["resources"]
-        resets = [
-            float(resource["reset"])
-            for resource in resources.values()
-            if resource["remaining"] == 0
-        ]
-    except (ValueError, KeyError, TypeError, AttributeError):
+        document: object = json.loads(raw)
+    except ValueError:
         return None
+    return document
+
+
+def parse_rate_limit(document: object) -> RateLimitReading | None:
+    """The reading of a `gh api rate_limit` document. Pure, no policy: a document or a
+    resource that is not what `gh` prints (a missing `remaining` or `reset`, a value that is
+    not a number) makes the whole reading `None`, never a partial one."""
+    if not isinstance(document, dict):
+        return None
+    resources = document.get("resources")
+    if not isinstance(resources, dict):
+        return None
+    parsed: dict[str, tuple[int, float]] = {}
+    for name, resource in resources.items():
+        if not isinstance(name, str) or not isinstance(resource, dict):
+            return None
+        remaining = resource.get("remaining")
+        reset = resource.get("reset")
+        if isinstance(remaining, bool) or not isinstance(remaining, int):
+            return None
+        if isinstance(reset, bool) or not isinstance(reset, int | float):
+            return None
+        parsed[name] = (remaining, float(reset))
+    return RateLimitReading(parsed)
+
+
+def _rate_limit_reset(run: Run, cwd: Path, calls: GhCallLog | None = None) -> float | None:
+    """The largest `reset` (epoch seconds) among the resources `gh api rate_limit` says are
+    spent; `None` when the read fails or none is. The read is `read_rate_limit_document`'s:
+    it decides the wait, so it is never gated and counts as one `api` call in `calls`."""
+    reading = parse_rate_limit(read_rate_limit_document(run, cwd, calls=calls))
+    if reading is None:
+        return None
+    resets = [reset for remaining, reset in reading.resources.values() if remaining == 0]
     return max(resets) if resets else None
 
 
+def _response_of(exc: subprocess.CalledProcessError) -> HttpResponse | None:
+    """The HTTP response `gh api -i` printed on a failed call; `None` when stdout is not text
+    or has no headers. Never raises: the one exception caught is `NotAnHttpResponse`."""
+    if not isinstance(exc.stdout, str):
+        return None
+    try:
+        return split_response(exc.stdout)
+    except NotAnHttpResponse:
+        return None
+
+
+@dataclass(frozen=True)
+class _Wait:
+    """What `_retry_wait` decided: `seconds` to sleep, or `giving_up` (the reason) instead,
+    and the `reset` (epoch seconds) `gh api rate_limit` stated on this call, `None` when none."""
+
+    seconds: float
+    giving_up: str | None
+    reset: float | None
+
+
 def _retry_wait(
-    kind: _Kind, attempt: int, retry: GhRetry, run: Run, cwd: Path, call: str
-) -> tuple[float, str | None]:
-    """Seconds to wait before the next attempt, or the reason to give up instead."""
+    kind: _Kind,
+    attempt: int,
+    retry: GhRetry,
+    run: Run,
+    cwd: Path,
+    call: str,
+    response: HttpResponse | None,
+    calls: GhCallLog | None = None,
+) -> _Wait:
+    """Seconds to wait before the next attempt, or the reason to give up instead, and the
+    reset read on this call. The only place that decides to wait or to give up. `response` is
+    what the failed call printed as HTTP headers (`None` without `access` or without headers):
+    a transient error waits as `wait_from` says; a rate limit reads `gh api rate_limit` first
+    and falls to `wait_from` only when that read gave nothing, never setting a reset."""
     if attempt >= retry.attempts:
-        return 0, f"gh {call} {_PHRASES[kind]} on each of {retry.attempts} attempts"
-    if kind != "rate_limited":
-        return retry.backoff(attempt), None
-    reset = _rate_limit_reset(run, cwd)
-    if reset is None:
-        return retry.backoff(attempt), None
-    seconds = max(reset - retry.now(), 0)
+        return _Wait(0, f"gh {call} {_PHRASES[kind]} on each of {retry.attempts} attempts", None)
+    reset: float | None = None
+    if kind in ("timed_out", "unreachable"):
+        return _Wait(retry.backoff(attempt), None, None)
+    if kind == "rate_limited":
+        reset = _rate_limit_reset(run, cwd, calls)
+        if reset is not None:
+            seconds = max(reset - retry.now(), 0)
+            if seconds > retry.max_wait_s:
+                return _Wait(
+                    0,
+                    (
+                        f"gh {call} {_PHRASES[kind]}; its reset is {seconds:g} s away, "
+                        f"over the {retry.max_wait_s:g} s bound"
+                    ),
+                    reset,
+                )
+            return _Wait(seconds, None, reset)
+    if response is None:
+        return _Wait(retry.backoff(attempt), None, reset)
+    seconds = wait_from(response, retry.now(), retry.backoff(attempt))
     if seconds > retry.max_wait_s:
-        return 0, (
-            f"gh {call} {_PHRASES[kind]}; its reset is {seconds:g} s away, "
-            f"over the {retry.max_wait_s:g} s bound"
+        return _Wait(
+            0,
+            (
+                f"gh {call} {_PHRASES[kind]}; GitHub asked to wait {seconds:g} s, "
+                f"over the {retry.max_wait_s:g} s bound"
+            ),
+            None,
         )
-    return seconds, None
+    return _Wait(seconds, None, None)
 
 
+def _take_turn(gate: WriteGate, call: str, remaining: float, log: Callable[[str], None]) -> float:
+    """One write turn for `call`: the seconds it waited when granted. A refused or stopped turn
+    writes one line and raises `TrackerTurnRefused`; `gh` is never launched. No line holds
+    anything `gh` printed."""
+    turn = gate.take(remaining)
+    if turn.outcome == "granted":
+        if turn.waited_s > 0:
+            log(f"agentic: gh {call} waiting {turn.waited_s:g} s for its write turn")
+        return turn.waited_s
+    reason = (
+        f"over the {gate.cap_s:g} s bound" if turn.outcome == "refused" else "the wait was stopped"
+    )
+    message = f"gh {call} write turn refused: {reason}"
+    log(f"agentic: {message}")
+    raise TrackerTurnRefused(message)
+
+
+# What stays on a subcommand (GH-1089): `pr merge`, `pr close`, `pr reopen`, `pr edit`,
+# `pr view`, `issue close`, `issue create`, `issue edit --add-label/--remove-label`, `issue
+# view`, `run list`, `run rerun`, `workflow run` and `label create` print no HTTP headers, so
+# they get only the backoff of `run_gh`, never a `retry-after` or `x-ratelimit-reset` wait. The
+# writes that went to `gh api -i` (`pr create`, `issue comment`, `issue edit --body-file`) pass
+# their subcommand name as `call=`.
 def run_gh(
     run: Run,
     args: Sequence[str],
@@ -349,9 +507,14 @@ def run_gh(
     cwd: Path,
     not_installed: str,
     failed: Callable[[str], str],
+    latch: RateLimitLatch | None,
     log: Callable[[str], None] = print_line,
     retry: GhRetry | None = None,
     retry_timeouts: bool = False,
+    access: GithubAccess | None = None,
+    write: bool | None = None,
+    call: str | None = None,
+    calls: GhCallLog | None = None,
 ) -> str:
     """One `gh <args>` call through `run`, its stdout stripped. Every failure is a
     `ValueError`: `not_installed` when there is no `gh`, `failed(stderr)` when it exits
@@ -369,12 +532,59 @@ def run_gh(
     `TrackerUnreachable`, `TrackerTimedOut` or `TrackerRateLimited` (also when the reset is
     over `retry.max_wait_s`, with no sleep, or the stop flag ends the wait).
 
+    A `TrackerRateLimited` carries `resets_at` (GH-1031), the aware UTC instant of a reset
+    read from `gh api rate_limit`, never from stderr, on exactly two paths: the reset just
+    read is over `retry.max_wait_s`, and the attempts ran out (the last reset read). A stopped
+    wait, a read that failed and every other kind carry `None`. No extra call is made.
+
     When `gh` printed an HTTP status (`http_status`), the refusal and the exhaustion message
     end with ` (HTTP nnn)` and the exception carries it as `status` (GH-438); nothing else
-    `gh` printed is added."""
-    call = " ".join(args[:2])
+    `gh` printed is added.
+
+    A rate limit that ends the call (no policy, attempts exhausted, reset over the cap, wait
+    stopped) marks `latch` before it raises `TrackerRateLimited`; a retried success never
+    does. `latch` is `None` only for the `rate_limit` read.
+
+    `access` (GH-1091, ADR-0107) is how the caller reaches GitHub; `None` is the path above,
+    unchanged. With one, a retried gateway error or rate limit also reads the HTTP headers
+    `gh api -i` left in stdout (`split_response`); a stdout with none falls to today's wait.
+    A gateway error then waits what `wait_from` says (`retry-after`, then
+    `x-ratelimit-reset`, then the backoff). A rate limit still reads `gh api rate_limit` first
+    (`resets_at` comes only from that read) and uses the headers only when it gave nothing. A
+    header wait over `retry.max_wait_s` neither sleeps nor clamps: it ends as the kind's error
+    saying GitHub asked to wait that long. A timeout always waits the backoff. The kind is
+    decided from stderr alone, so a secondary 403 or a 429 stays a refusal.
+
+    `write` says whether the call may change GitHub; `None` lets `is_write(args)` decide. Only
+    with `access.gate` and a write does the call take a turn (`gate.take`), on every attempt,
+    right before `gh` launches: a retry takes a new turn. The call's wait is bounded by
+    `gate.cap_s` in all, turn waits and retry sleeps together; a retry wait longer than what is
+    left is never shortened, it ends as the kind's error with no sleep. A turn that is refused
+    or whose wait was stopped writes one line and raises `TrackerTurnRefused`, and `gh` never
+    launches. No such line holds `gh` output, and no metric, label or span attribute is added.
+    With no gate, or for a read, every path is the one above.
+
+    `call` (GH-1089) is the name of the call in every log line, turn line and message this
+    function writes; `None` is the first two arguments, as before. A write moved to `gh api`
+    passes its subcommand name (`pr create`), so its wording does not become `api -i`.
+
+    `calls` (GH-990) counts each attempt by `kind_of(args)`, once, immediately before `run`
+    (after the write turn, so a refused or stopped turn records nothing), with or without a
+    retry policy; a rate-limit probe counts as `api`. `None` records nothing and changes
+    nothing."""
+    if call is None:
+        call = " ".join(args[:2])
     attempt = 1
+    last_reset: float | None = None
+    gate = access.gate if access is not None else None
+    if gate is not None and not (write if write is not None else is_write(args)):
+        gate = None
+    waited = 0.0
     while True:
+        if gate is not None:
+            waited += _take_turn(gate, call, max(gate.cap_s - waited, 0.0), log)
+        if calls is not None:
+            calls.record(kind_of(args))
         try:
             result = run(["gh", *args], cwd=cwd, capture_output=True, text=True, check=True)
         except FileNotFoundError as exc:
@@ -382,7 +592,20 @@ def run_gh(
         except subprocess.CalledProcessError as exc:
             stderr = exc.stderr.strip()
             status = http_status(stderr)
-            kind = None if retry is None else _retryable_kind(exc.returncode, stderr)
+            kind = _retryable_kind(exc.returncode, stderr)
+            if retry is None and kind == "rate_limited":
+                if latch is not None:
+                    latch.mark()
+                message = f"gh {call} {_PHRASES[kind]}"
+                log(f"agentic: {message}; this read fails and the next round retries")
+                raise TrackerRateLimited(_with_status(message, status), status=status) from exc
+            if retry is None:
+                kind = None
+            response = (
+                _response_of(exc)
+                if access is not None and kind in ("transient", "rate_limited")
+                else None
+            )
             if kind is None:
                 marker = _unreachable_marker(exc.returncode, stderr)
                 if marker is not None and retry is None:
@@ -402,21 +625,66 @@ def run_gh(
                 raise TrackerTimedOut(message) from exc
             kind = "timed_out"
             status = None
+            response = None
             cause = exc
         else:
             return result.stdout.strip()
         assert retry is not None  # only a policy reaches a retryable kind
-        seconds, giving_up = _retry_wait(kind, attempt, retry, run, cwd, call)
+        wait = _retry_wait(kind, attempt, retry, run, cwd, call, response, calls)
+        seconds, giving_up = wait.seconds, wait.giving_up
+        if wait.reset is not None:
+            last_reset = wait.reset
+        if giving_up is None and gate is not None:
+            left = max(gate.cap_s - waited, 0.0)
+            if seconds > left:
+                giving_up = (
+                    f"gh {call} {_PHRASES[kind]}; its wait is {seconds:g} s, "
+                    f"over the {left:g} s left of its {gate.cap_s:g} s write bound"
+                )
         if giving_up is None:
             log(
                 f"agentic: gh {call} {_PHRASES[kind]}; "
                 f"retrying in {seconds:g} s (attempt {attempt}/{retry.attempts})"
             )
             if retry.wait(seconds):
+                waited += seconds
                 attempt += 1
                 continue
             giving_up = f"gh {call} {_PHRASES[kind]}; the wait was stopped"
+        elif kind == "rate_limited" and last_reset is not None:
+            # Over the cap, or the attempts ran out: the one reset GitHub stated.
+            if latch is not None:
+                latch.mark()
+            raise TrackerRateLimited(
+                _with_status(giving_up, status),
+                status=status,
+                resets_at=datetime.fromtimestamp(last_reset, tz=UTC),
+            ) from cause
+        if kind == "rate_limited" and latch is not None:
+            latch.mark()
         raise _ERRORS[kind](_with_status(giving_up, status), status=status) from cause
+
+
+def stream_gh(
+    args: Sequence[str],
+    *,
+    cwd: Path | str | None,
+    max_bytes: int,
+    timeout_s: float,
+    tail: bool = False,
+    calls: GhCallLog | None = None,
+) -> StreamRead:
+    """`bounded_stream` of `gh <args>` (GH-990): `args` excludes `gh`, which this function
+    prepends, so a caller that already wrote it gets a `ValueError`. Records one call by
+    `kind_of(args)` before the process starts. stderr stays closed (`bounded_stream` sends it
+    to DEVNULL), so a streamed read cannot be classified as rate-limited here."""
+    if args and args[0] == "gh":
+        raise ValueError("stream_gh takes the arguments without the leading gh")
+    if calls is not None:
+        calls.record(kind_of(args))
+    return bounded_stream(
+        ["gh", *args], cwd=cwd, max_bytes=max_bytes, timeout_s=timeout_s, tail=tail
+    )
 
 
 __all__ = [
@@ -429,10 +697,15 @@ __all__ = [
     "GH_TRANSIENT_STATUSES",
     "GH_UNREACHABLE_MARKERS",
     "GhRetry",
+    "RateLimitLatch",
     "StreamRead",
     "bounded_run",
     "bounded_stream",
+    "graphql_rate_limited",
     "http_status",
+    "parse_rate_limit",
     "print_line",
+    "read_rate_limit_document",
     "run_gh",
+    "stream_gh",
 ]

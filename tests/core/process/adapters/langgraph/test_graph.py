@@ -45,6 +45,7 @@ from agentic.shared.configuration import Configuration
 from tests.fakes import (
     REPORTS,
     BlockingRunner,
+    Measured,
     MemoryCommands,
     MemoryInbox,
     MemoryKnowledge,
@@ -61,6 +62,7 @@ from tests.fakes import (
     design_draft,
     design_findings,
     diagnosed,
+    early_sized,
     final_validation,
     finding,
     memory_ports,
@@ -154,6 +156,7 @@ def compiled(
     inbox=None,
     prompts_for=None,
     now=None,
+    early_check=False,
 ):
     """The graph with the real ports over the temporary product, the scripted runner in
     place of the SDK, git and GitHub in memory, and a checkpointer, as the CLI compiles
@@ -172,6 +175,8 @@ def compiled(
         return replace(
             real,
             runner=script,
+            # These tests pin the flow, not the draft Spec: no validator, so no draft is owed.
+            spec_validator=None,
             workspace=fakes.workspace,
             tracker=fakes.tracker,
             knowledge=_Rooted(knowledge, cfg.product_dir),
@@ -182,14 +187,17 @@ def compiled(
             # pass one run stored cannot show up as a reused row in the next run's prompt.
             check_results=None,
             sample_app=sample_app,
-            **({"inbox": inbox} if inbox is not None else {}),
+            # GH-1104: delivery reads the issue body now; the default inbox answers one.
+            inbox=inbox if inbox is not None else MemoryInbox(unseeded_body="Issue body."),
             **({"prompts": prompts_for(cfg)} if prompts_for is not None else {}),
             **({"now": now} if now is not None else {}),
         )
 
-    return build_graph(ports_for, telemetry, arm_for=composition._arm_for).compile(
+    graph = build_graph(ports_for, telemetry, arm_for=composition._arm_for).compile(
         checkpointer=saver or InMemorySaver()
     )
+    # The early size check is answered unless the test is about it (`early_check=True`).
+    return graph if early_check else Measured(graph)
 
 
 class _Rooted:
@@ -375,6 +383,60 @@ async def test_a_stored_plan_with_parts_and_a_checklist_ends_in_a_split_that_pos
     assert final["tracker_checklist_posted"]["hash"] == rules.tracker_hash(
         final["tracker_checklist"]
     )
+
+
+# The early size check (GH-999, ADR-0110): between PM's approval and the design branch.
+
+BRIEF = "Exports must be reachable from the reports page."
+EARLY_PARTS = [
+    {"title": "Catalogue", "body": f"Export, #1.\n\n> {BRIEF}", "depends_on": []},
+    {"title": "Screens", "body": f"Pick, #1.\n\n> {BRIEF}", "depends_on": [1]},
+]
+CLEARLY_OVER = {"hand_files": 100, "hand_lines": 5000, "test_lines": 100}
+
+
+def test_the_graph_builds_with_early_size_among_validates_targets():
+    graph = compiled(ScriptedRunner(), early_check=True).get_graph()
+    edges = {(e.source, e.target) for e in graph.edges}
+    assert {("validate", "early_size"), ("early_size", "split"), ("early_size", "plan")} <= edges
+
+
+async def test_a_clearly_oversized_feature_splits_before_the_design_branch_or_the_plan(config):
+    fakes = Fakes()
+    fakes.tracker.issue_numbers_from = 101
+    script = script_for(
+        pm=[
+            verdict(
+                "approved",
+                reason=BRIEF,
+                flags={"touches_ui": True, "touches_copy": False},
+            )
+        ],
+        definition_sizer=[early_sized(parts=EARLY_PARTS, **CLEARLY_OVER)],
+    )
+    graph = compiled(script, fakes=fakes, inbox=MemoryInbox(open_issues=[]), early_check=True)
+    final = await graph.ainvoke(TASK, config=config)
+
+    assert final["status"] == "split" and not final.get("escalated")
+    assert [r["verdict"] for r in final["early_split"]] == ["split"]
+    assert [title for title, _ in fakes.tracker.opened_issues] == ["Catalogue", "Screens"]
+    assert script.slugs.count("definition_sizer") == 1
+    assert not {"ux_designer", "tech_lead_ephemeral", "tech_lead"} & set(script.slugs)
+
+
+async def test_the_early_check_runs_once_across_a_returned_prd(config):
+    script = script_for(
+        product_analyst=[defined(1), defined(2)],
+        pm=[verdict("returned", "missing empty state"), verdict("approved")],
+        definition_sizer=[early_sized()],
+        **technical(),
+    )
+    final = await compiled(script, early_check=True).ainvoke(TASK, config=config)
+
+    assert final["status"] == "ready_for_review"
+    assert script.slugs.count("definition_sizer") == 1
+    assert script.slugs.index("definition_sizer") > script.slugs.index("pm", 6)
+    assert [r["cause"] for r in final["early_split"]] == ["fits"]
 
 
 # The definition-side design branch (ADR-0040): only reached when PM validates with
@@ -720,7 +782,7 @@ async def test_questions_for_the_human_escalate_with_the_list(config):
 
 async def test_approving_a_feature_without_definitions_is_retried_then_escalated(config, tmp_path):
     empty = verdict("approved", definitions=[])
-    script = script_for(pm=[empty, empty])
+    script = script_for(pm=[empty, empty, empty])
     final = await run_graph(script, config)
     assert final["status"] == WAITING_ON_HUMAN
     assert "without `definitions`" in final["escalated"]
@@ -1071,7 +1133,7 @@ async def test_the_task_cap_escalates_once_during_a_fan_out(config):
 
 
 async def test_escalating_during_a_fan_out_saves_the_document_with_every_branch(config, tmp_path):
-    # Both Developers leave their tree dirty twice and escalate in the same superstep.
+    # Both Developers leave their tree dirty three times and escalate in the same superstep.
     # Each branch saves its own view of the document, so whichever writes last loses
     # the other's failures; `escalate` saves the merged state, and the document ends
     # with both whatever the order.
@@ -1080,20 +1142,20 @@ async def test_escalating_during_a_fan_out_saves_the_document_with_every_branch(
         {MemoryWorkspace.ROOT / "GH-1.api", MemoryWorkspace.ROOT / "GH-1.domain"}
     )
     plan = planned({"id": "domain", "title": "Domain", "brief": "b", "seams": ["x"]})
-    script = script_for(**technical(tech_lead=[plan], developer=[delivered()] * 4))
+    script = script_for(**technical(tech_lead=[plan], developer=[delivered()] * 6))
     final = await run_graph(script, config, fakes=fakes)
 
     assert final["status"] == WAITING_ON_HUMAN
-    assert final["escalated"].startswith("Developer failed 2 times: structured output invalid")
-    assert len(final["failures"]) == 4
+    assert final["escalated"].startswith("Developer failed 3 times: structured output invalid")
+    assert len(final["failures"]) == 6
     doc = FilesystemTaskDocuments(tmp_path).load("GH-1")
-    assert len(doc["failures"]) == 4
+    assert len(doc["failures"]) == 6
     assert doc["status"] == WAITING_ON_HUMAN and doc["escalated"] == final["escalated"]
     assert len(fakes.tracker.comments) == 1
 
 
 async def test_a_branch_that_escalates_does_not_lose_the_sister_that_delivered(config, tmp_path):
-    # `domain` leaves its tree dirty twice and escalates; `api` is approved in the same
+    # `domain` leaves its tree dirty three times and escalates; `api` is approved in the same
     # wave. Before the fan-in this was not testable: both branches saved the document
     # and both wrote `status`, so whether the run ended `developing` or
     # `waiting_on_human`, and whether `api`'s approval survived, was the event loop's
@@ -1105,22 +1167,23 @@ async def test_a_branch_that_escalates_does_not_lose_the_sister_that_delivered(c
         **technical(
             tech_lead=[plan],
             developer__api=[delivered("api")],
-            developer__domain=[delivered()] * 2,
+            developer__domain=[delivered()] * 3,
             tech_lead_review__api=[reviewed("approved")],
         )
     )
     final = await run_graph(script, config, fakes=fakes)
 
     assert final["status"] == WAITING_ON_HUMAN
-    assert final["escalated"].startswith("Developer failed 2 times")
+    assert final["escalated"].startswith("Developer failed 3 times")
     assert final["subtasks"]["api"]["status"] == "approved"
     assert final["subtasks"]["domain"]["status"] == "pending"
     assert "Tech Lead: review api" in final["sections"]
     doc = FilesystemTaskDocuments(tmp_path).load("GH-1")
     assert doc["status"] == WAITING_ON_HUMAN and doc["escalated"] == final["escalated"]
     assert doc["subtasks"]["api"]["status"] == "approved"
-    # Told once, however many branches came back.
-    assert fakes.tracker.labels == [("GH-1", "needs-human")]
+    # Told once, however many branches came back. The failure is a format one with its retakes
+    # left (GH-1019), which the poller retakes: no `needs-human` until they are spent.
+    assert fakes.tracker.labels == []
     assert len(fakes.tracker.comments) == 1
 
 
@@ -1257,6 +1320,7 @@ def test_exported_graph_uses_the_default_ports():
         "define",
         "diagnose",
         "validate",
+        "early_size",
         "ux_flow",
         "ux_walk",
         "ui_screens",
@@ -1324,6 +1388,7 @@ async def test_a_crash_in_a_node_still_finishes_the_roles_span(config):
             return replace(
                 default_ports(cfg),
                 runner=script,
+                spec_validator=None,  # pins the flow, not the draft Spec
                 knowledge=BrokenKnowledge(),
                 workspace=MemoryWorkspace(),
                 stack=MemoryStack(),

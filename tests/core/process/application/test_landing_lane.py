@@ -41,8 +41,11 @@ def _member(issue: int) -> landing_order.Member:
     return landing_order.Member(issue=issue, queued_at=None, live_pass=False, waits_on_human=False)
 
 
-def _head(*, integrating: bool = True, landing=()) -> LaneHead:
-    return LaneHead(7, URL.format(7), {"landing": list(landing)}, integrating)
+def _head(
+    *, integrating: bool = True, landing=(), pr_head: str | None = None, busy: bool = True
+) -> LaneHead:
+    """By default a busy head the round did not assess: its pull request is read for the sha."""
+    return LaneHead(7, URL.format(7), {"landing": list(landing)}, integrating, pr_head, busy)
 
 
 def _sync(head: str, at: str = "2026-11-10T10:00:00+00:00") -> dict[str, object]:
@@ -52,7 +55,8 @@ def _sync(head: str, at: str = "2026-11-10T10:00:00+00:00") -> dict[str, object]
 def _facts(ports, *, head: LaneHead | None = None, candidates=None):
     members = (_member(7), _member(5), _member(6))
     given = {5: MEMBER_HEAD} if candidates is None else candidates
-    result = lane_facts(ports, PRODUCT, MASTER, members, head or _head(), given)
+    decisions = {issue: "merge" for issue in given}
+    result = lane_facts(ports, PRODUCT, MASTER, members, head or _head(), given, decisions)
     return {m.issue: m for m in result}
 
 
@@ -68,7 +72,7 @@ def test_a_candidates_facts_and_the_heads_are_read():
     assert head.integrating is True
     assert head.paths == frozenset({"a.py", "b.py"})
     assert head.head_syncs_left == landing_rules.LANDING_SYNCS_MAX - 1
-    assert (member.merge_now, member.clean, member.holds_master) == (True, True, True)
+    assert (member.lane_decision, member.clean, member.holds_master) == ("merge", True, True)
     assert member.paths == frozenset({"c.py"})
     assert ports.workspace.ancestor_checks == [(PRODUCT, MASTER, MEMBER_HEAD)]
 
@@ -80,35 +84,53 @@ def test_a_member_that_is_not_a_candidate_is_returned_unchanged():
 
     assert by_issue[6] == _member(6)
     assert [
-        m.issue for m in lane_facts(ports, PRODUCT, MASTER, (_member(7), _member(5)), _head(), {})
+        m.issue
+        for m in lane_facts(ports, PRODUCT, MASTER, (_member(7), _member(5)), _head(), {}, {})
     ] == [
         7,
         5,
     ]
 
 
-def test_an_ancestor_read_that_fails_is_unknown_and_reads_nothing_else_of_that_member():
+def test_an_ancestor_read_that_fails_is_unknown_and_the_paths_are_still_read():
     ports = _ports()
     ports.workspace.ancestor_ref_errors.add(MEMBER_HEAD)
+    ports.workspace.touched_by[(MASTER, MEMBER_HEAD)] = ("c.py",)
 
     member = _facts(ports)[5]
 
     assert member.holds_master is None
-    assert member.paths is None
-    assert (member.merge_now, member.clean) == (True, True)
-    assert ports.workspace.touched_reads == [(MASTER, HEAD_OID)]  # the head's alone
+    assert member.paths == frozenset({"c.py"})
+    assert (member.lane_decision, member.clean) == ("merge", True)
+    assert ports.workspace.touched_reads == [(MASTER, HEAD_OID), (MASTER, MEMBER_HEAD)]
     assert ports.workspace.fetched_commits == []
     assert ports.workspace.contains_calls == []
 
 
-def test_a_member_that_lacks_master_reads_no_paths():
+def test_a_member_that_lacks_master_still_reads_its_paths_and_keeps_the_fact():
     ports = _ports()  # MEMBER_HEAD is not scripted as holding MASTER
+    ports.workspace.touched_by[(MASTER, MEMBER_HEAD)] = ("c.py",)
 
     member = _facts(ports)[5]
 
     assert member.holds_master is False
-    assert member.paths is None
-    assert (MASTER, MEMBER_HEAD) not in ports.workspace.touched_reads
+    assert member.paths == frozenset({"c.py"})
+    assert ports.workspace.touched_reads.count((MASTER, MEMBER_HEAD)) == 1
+
+
+@pytest.mark.parametrize("decision", ["merge", "ci_run", "run_checks"])
+def test_the_decision_the_caller_passes_is_transcribed_and_none_is_made_up(decision):
+    ports = _ports()
+    members = (_member(7), _member(5), _member(6))
+
+    result = lane_facts(
+        ports, PRODUCT, MASTER, members, _head(), {5: MEMBER_HEAD, 6: OTHER_OID}, {5: decision}
+    )
+
+    by_issue = {m.issue: m for m in result}
+    assert by_issue[5].lane_decision == decision
+    assert by_issue[6] == _member(6)  # listed as a candidate with no decision: left as it was
+    assert by_issue[7].lane_decision is None
 
 
 def test_a_member_whose_paths_cannot_be_read_has_none_and_holds_master_stays_true():
@@ -170,16 +192,37 @@ def test_a_head_diff_that_fails_gives_no_paths_and_fetches_no_commit():
     assert ports.workspace.ancestor_checks == []
 
 
-def test_a_head_that_does_not_integrate_reads_nothing_at_all():
+def test_a_head_that_does_not_integrate_is_read_like_any_other():
     ports = _ports()
+    ports.workspace.touched_by[(MASTER, HEAD_OID)] = ("a.py",)
 
     by_issue = _facts(ports, head=_head(integrating=False))
 
     assert by_issue[7].integrating is False
-    assert (by_issue[7].paths, by_issue[7].head_syncs_left) == (None, None)
-    assert (by_issue[5].merge_now, by_issue[5].clean) == (True, True)
-    assert (by_issue[5].holds_master, by_issue[5].paths) == (None, None)
+    assert by_issue[7].paths == frozenset({"a.py"})
+    assert by_issue[7].head_syncs_left == landing_rules.LANDING_SYNCS_MAX
+    assert (by_issue[5].lane_decision, by_issue[5].clean) == ("merge", True)
+    assert by_issue[5].paths is not None
+
+
+def test_a_head_the_round_assessed_is_read_without_asking_the_pull_request():
+    ports = _ports()
+    ports.workspace.touched_by[(MASTER, OTHER_OID)] = ("x.py",)
+
+    by_issue = _facts(ports, head=_head(integrating=False, pr_head=OTHER_OID, busy=False))
+
+    assert by_issue[7].paths == frozenset({"x.py"})
     assert ports.tracker.events == []
+
+
+def test_an_idle_head_without_an_assessed_sha_has_unknown_paths_and_no_candidate_is_read():
+    ports = _ports()
+
+    by_issue = _facts(ports, head=_head(busy=False))
+
+    assert (by_issue[7].paths, by_issue[7].head_syncs_left) == (None, None)
+    assert (by_issue[5].lane_decision, by_issue[5].clean) == ("merge", True)
+    assert (by_issue[5].holds_master, by_issue[5].paths) == (None, None)
     assert ports.workspace.touched_reads == []
     assert ports.workspace.ancestor_checks == []
 
@@ -238,7 +281,7 @@ def test_the_result_is_a_copy_in_the_order_given():
     ports = _ports()
     members = (_member(7), _member(5))
 
-    result = lane_facts(ports, PRODUCT, MASTER, members, _head(), {5: MEMBER_HEAD})
+    result = lane_facts(ports, PRODUCT, MASTER, members, _head(), {5: MEMBER_HEAD}, {5: "merge"})
 
     assert [m.issue for m in result] == [7, 5]
     assert members == (_member(7), _member(5))
@@ -286,7 +329,7 @@ def _work(*busy: str):
     return lambda task_id: task_id in busy
 
 
-def _admit(ports, now=NOW, busy=(), out=None, pr_head=MEMBER_HEAD):
+def _admit(ports, now=NOW, busy=(), out=None, pr_head=MEMBER_HEAD, decision="merge"):
     landing_lane.admit(
         ports,
         "GH-5",
@@ -294,6 +337,7 @@ def _admit(ports, now=NOW, busy=(), out=None, pr_head=MEMBER_HEAD):
         7,
         pr_head,
         MASTER,
+        decision,
         now,
         _work(*busy),
         [] if out is None else out,
@@ -323,12 +367,64 @@ def test_an_admission_is_written_once_and_keeps_its_instant_on_the_same_sha():
         "head_issue": 7,
         "pr_head": MEMBER_HEAD,
         "master": MASTER,
+        "decision": "merge",
         "at": NOW.isoformat(),
     }
     _admit(ports, now=LATER)
     assert _admission(ports)["at"] == NOW.isoformat()
     _admit(ports, now=LATER, pr_head=OTHER_OID)
     assert _admission(ports)["at"] == LATER.isoformat()
+
+
+def test_an_admission_is_rewritten_with_a_fresh_instant_when_only_the_master_moved():
+    ports = _lane_ports(5, 7)
+    _admit(ports)
+    moved = "d" * 40
+    landing_lane.admit(
+        ports, "GH-5", ports.documents.load("GH-5"), 7, MEMBER_HEAD, moved, "merge", LATER,
+        _work(), [],
+    )  # fmt: skip
+    assert _admission(ports) == {
+        "head_issue": 7,
+        "pr_head": MEMBER_HEAD,
+        "master": moved,
+        "decision": "merge",
+        "at": LATER.isoformat(),
+    }
+    before = dict(ports.documents.closures)
+    landing_lane.admit(
+        ports, "GH-5", ports.documents.load("GH-5"), 7, MEMBER_HEAD, moved, "merge", LATER,
+        _work(), [],
+    )  # fmt: skip
+    assert dict(ports.documents.closures) == before
+
+
+def test_two_admitted_lanes_one_merges_and_the_other_is_readmitted_on_the_new_master_and_records():
+    ports = _lane_ports(5, 6, 7)
+    other_head, moved = "e" * 40, "d" * 40
+    for task_id, pr_head in (("GH-5", MEMBER_HEAD), ("GH-6", other_head)):
+        landing_lane.admit(
+            ports, task_id, ports.documents.load(task_id), 7, pr_head, MASTER, "merge", NOW,
+            _work(), [],
+        )  # fmt: skip
+    _merged(ports)  # #5 merges on its admitted pair and moves master
+    assert _record(ports, open_ids=("GH-5", "GH-6", "GH-7")) == []
+    assert ports.documents.load("GH-5")["lane_recorded"] is not None
+
+    landing_lane.admit(
+        ports, "GH-6", ports.documents.load("GH-6"), 7, other_head, moved, "merge", LATER,
+        _work(), [],
+    )  # fmt: skip
+    ports.documents.record_closure(
+        "GH-6",
+        {
+            "auto_merge_head": other_head,
+            "auto_merge_master": moved,
+            "auto_merged_at": (LATER + timedelta(minutes=1)).isoformat(),
+        },
+    )
+
+    assert landing_order.lane_merge_verdict(ports.documents.load("GH-6")) == "record"
 
 
 def test_an_admission_is_not_written_while_the_member_is_at_work():
@@ -349,9 +445,9 @@ def test_an_admission_is_cleared_when_the_member_is_no_longer_the_lane():
     ports = _lane_ports(5, 7)
     _admit(ports)
     out: list[str] = []
-    landing_lane.clear_admissions(ports, [("GH-5", 5)], None, _work("GH-5"), out)
+    landing_lane.clear_admissions(ports, [("GH-5", 5)], set(), _work("GH-5"), out)
     assert _admission(ports) is not None  # at work: not written
-    landing_lane.clear_admissions(ports, [("GH-5", 5)], None, _work(), out)
+    landing_lane.clear_admissions(ports, [("GH-5", 5)], set(), _work(), out)
     assert _admission(ports) is None and out == []
 
 
@@ -362,7 +458,7 @@ def test_a_member_that_is_still_the_lane_keeps_its_admission_and_the_head_is_unt
     _admit(ports)
     before = (_admission(ports), dict(ports.documents.closures))
     out: list[str] = []
-    landing_lane.clear_admissions(ports, [("GH-5", 5), ("GH-7", 7)], 5, _work(), out)
+    landing_lane.clear_admissions(ports, [("GH-5", 5), ("GH-7", 7)], {5}, _work(), out)
     assert (_admission(ports), dict(ports.documents.closures)) == before
     assert out == []
 
@@ -371,14 +467,14 @@ def test_clearing_never_takes_an_admission_a_merge_followed():
     ports = _lane_ports(5, 7)
     _admit(ports)
     _merged(ports)
-    landing_lane.clear_admissions(ports, [("GH-5", 5)], None, _work(), [])
+    landing_lane.clear_admissions(ports, [("GH-5", 5)], set(), _work(), [])
     assert _admission(ports) is not None
 
 
 def test_a_cleared_admission_is_never_credited_when_the_member_later_merges_as_head():
     ports = _lane_ports(5, 7)
     _admit(ports)
-    landing_lane.clear_admissions(ports, [("GH-5", 5)], None, _work(), [])
+    landing_lane.clear_admissions(ports, [("GH-5", 5)], set(), _work(), [])
     _merged(ports)
     assert _record(ports) == []
     assert "lane_merges" not in ports.documents.load("GH-7")
@@ -390,7 +486,13 @@ def test_a_merge_on_the_admitted_sha_is_appended_once_and_then_marks_the_member(
     _admit(ports)
     _merged(ports)
     assert _record(ports) == []
-    merge = {"issue": 5, "pr_head": MEMBER_HEAD, "master": MASTER, "merged_at": MERGED}
+    merge = {
+        "issue": 5,
+        "pr_head": MEMBER_HEAD,
+        "master": MASTER,
+        "merged_at": MERGED,
+        "decision": "merge",
+    }
     assert ports.documents.load("GH-7")["lane_merges"] == [merge]
     assert ports.documents.load("GH-5")["lane_recorded"] == LATER.isoformat()
     _record(ports)

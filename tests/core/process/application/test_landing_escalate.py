@@ -37,7 +37,7 @@ def _world(monkeypatch, *, on_base: tuple[str, ...]):
         _ports(5, checks=False), stack=MemoryStack(checks={"tests": "t"}, ci=("web",))
     )
     ports.tracker.failed_runs = [HEAD_RUN]
-    ports.tracker.ci_reports = [
+    ports.tracker.ci_answers = [
         _report(dataclasses.replace(_check(conclusion="FAILURE"), link=HEAD_RUN))
     ]
     ports.tracker.branch_reports["master"] = _report(
@@ -90,7 +90,7 @@ def _matrix_world():
         _ports(5, checks=False), stack=MemoryStack(checks={"tests": "t"}, ci=("pytest",))
     )
     ports.tracker.failed_runs = [HEAD_RUN]
-    ports.tracker.ci_reports = [
+    ports.tracker.ci_answers = [
         _report(
             dataclasses.replace(
                 _check("pytest (a)", conclusion="FAILURE"), link=HEAD_RUN + "/job/1"
@@ -129,7 +129,7 @@ def _recorded_world(monkeypatch, declared: str, recorded: str, on_base: tuple[st
         _ports(5, checks=False), stack=MemoryStack(checks={"tests": "t"}, ci=(declared,))
     )
     ports.tracker.failed_runs = [HEAD_RUN]
-    ports.tracker.ci_reports = [
+    ports.tracker.ci_answers = [
         _report(dataclasses.replace(_check(recorded, conclusion="FAILURE"), link=HEAD_RUN))
     ]
     ports.tracker.branch_reports["master"] = _report(
@@ -258,7 +258,7 @@ class _Tracker(MemoryTracker):
 
 def _ci_world(base: ci.CiReport | ci.CiUnreadable | None, *, comments=(), labels=()):
     ports = memory_ports(tracker=_Tracker(), stack=MemoryStack(checks={"tests": "t"}, ci=("web",)))
-    ports.tracker.ci_reports = {gh374.REFERENCE: gh374.report(gh374.web("FAILURE"))}
+    ports.tracker.ci_answers = {gh374.REFERENCE: gh374.report(gh374.web("FAILURE"))}
     if base is not None:
         ports.tracker.branch_reports["master"] = base
     ports.tracker.timestamped["GH-374"] = [

@@ -194,7 +194,7 @@ def test_a_red_ci_is_rerun_once_then_the_second_red_is_a_fix(tmp_path):
         _ports(5, checks=False), stack=MemoryStack(checks={"tests": "t"}, ci=("web",))
     )
     ports.tracker.failed_runs = ["https://github.com/o/r/actions/runs/1"]
-    ports.tracker.ci_reports = [_report(_check(conclusion="FAILURE"))] * 3
+    ports.tracker.ci_answers = [_report(_check(conclusion="FAILURE"))] * 3
 
     first, _ = _land(ports, tmp_path)
     assert first.step == "rerun"
@@ -807,7 +807,7 @@ def _ci_world(*reports):
         _ports(5, checks=False), stack=MemoryStack(checks={"tests": "t"}, ci=("web",))
     )
     ports.tracker.failed_runs = ["https://github.com/o/r/actions/runs/1"]
-    ports.tracker.ci_reports = list(reports)
+    ports.tracker.ci_answers = list(reports)
     return ports
 
 
@@ -833,7 +833,7 @@ def test_acceptance_a_red_ci_that_turns_green_after_a_rerun_is_below_the_thresho
     driver = _Driver(ports, tmp_path)
 
     _tick(ports, tmp_path, driver)
-    ports.tracker.ci_reports = [_report(_check())]
+    ports.tracker.ci_answers = [_report(_check())]
     _tick(ports, tmp_path, driver)
 
     assert ports.tracker.merge_calls == [(URL.format(5), HEAD)]
@@ -850,7 +850,7 @@ def test_acceptance_a_red_ci_that_turns_green_after_a_rerun_files_the_flake_at_t
 
     _tick(ports, tmp_path, driver)
     assert len(ports.tracker.rerun_calls) == 1 and ports.tracker.merge_calls == []
-    ports.tracker.ci_reports = [_report(_check())]
+    ports.tracker.ci_answers = [_report(_check())]
     _tick(ports, tmp_path, driver)
 
     assert ports.tracker.merge_calls == [(URL.format(5), HEAD)]
@@ -867,7 +867,7 @@ def test_acceptance_an_open_flake_issue_for_the_check_is_not_filed_twice(tmp_pat
     driver = _Driver(ports, tmp_path)
 
     _tick(ports, tmp_path, driver)
-    ports.tracker.ci_reports = [_report(_check())]
+    ports.tracker.ci_answers = [_report(_check())]
     _tick(ports, tmp_path, driver)
 
     assert ports.tracker.opened_issues == [] and len(ports.tracker.merge_calls) == 1
@@ -879,7 +879,7 @@ def test_acceptance_a_red_ci_that_stays_red_after_the_rerun_is_fixed_then_merges
 
     _tick(ports, tmp_path, driver)  # rerun
     _tick(ports, tmp_path, driver)  # still red: fix, resume
-    ports.tracker.ci_reports = [_report(_check(), head=NEW_HEAD)]
+    ports.tracker.ci_answers = [_report(_check(), head=NEW_HEAD)]
     _tick(ports, tmp_path, driver)  # the re-delivery is green
 
     assert [a[1] for a in driver.spawned] == ["land", "land", "resume", "merge"]

@@ -49,6 +49,7 @@ class Row(NamedTuple):
 # allowances covers.
 WALKERS = (
     "tests/test_architecture.py",
+    "tests/test_rate_limit_reader.py",
     "tests/test_language.py",
     "tests/test_checkout_creators.py",
     "tests/test_arm_input_single_source.py",
@@ -58,9 +59,13 @@ WALKERS = (
     "tests/core/process/domain/test_reaping.py",
     "tests/core/process/domain/test_returns.py",
     "tests/core/process/domain/test_escalation_spec_guard.py",
+    "tests/core/process/domain/test_conflict_lane.py",
     "tests/core/process/application/test_release.py",
     "tests/core/process/application/test_prompt_placeholder_scan.py",
     "tests/test_owner_decision.py",
+    "tests/core/process/application/test_master_health.py",
+    "tests/core/process/application/test_notify.py",
+    "tests/test_open_pull_requests.py",
 )
 KNOWLEDGE = "agentic.core.knowledge.domain"
 TABLE: tuple[Row, ...] = (
@@ -83,15 +88,119 @@ TABLE: tuple[Row, ...] = (
         "it lists docs/adr and asserts the ADR of the poller's re-exec exists once, by slug",
     ),
     Row(
+        "agentic/core/process/domain/regenerate.py",
+        ("tests/core/process/domain/test_regenerate.py",),
+        "no module imports it until part 2b of GH-1229 wires `landing_regenerate` into the "
+        "landing table, so the import graph does not reach its test",
+    ),
+    Row(
+        "agentic/core/process/application/landing_regenerate.py",
+        (
+            "tests/core/process/application/test_landing_regenerate.py",
+            "tests/core/process/application/test_landing_regenerate_for_real.py",
+        ),
+        "no module imports it until part 2b of GH-1229 wires it into the landing table, so the "
+        "import graph does not reach its tests",
+    ),
+    Row(
         "agentic/core/process/adapters/filesystem/heartbeats.py",
         (
             "tests/core/process/adapters/filesystem/test_perf_lock.py",
             "tests/core/process/adapters/filesystem/test_prompts.py",
             "tests/core/process/adapters/shell/test_perf_runner.py",
+            "tests/core/process/adapters/test_evaluation.py",
+            "tests/core/process/adapters/github/test_tracker.py",
+            "tests/core/process/application/test_dry_run.py",
             "tests/test_conformance_scope.py",
         ),
         "no module imports it until the rollback of #738 wires it, and these scan the adapter "
         "directory or name it as the stand-in of the `Heartbeats` port",
+    ),
+    Row(
+        "agentic/core/process/adapters/filesystem/budget_store.py",
+        (
+            "tests/core/process/adapters/filesystem/test_perf_lock.py",
+            "tests/core/process/adapters/filesystem/test_prompts.py",
+            "tests/core/process/adapters/shell/test_perf_runner.py",
+            "tests/core/process/adapters/test_evaluation.py",
+            "tests/core/process/adapters/github/test_tracker.py",
+            "tests/core/process/application/test_dry_run.py",
+            "tests/test_conformance_scope.py",
+        ),
+        "`tests/conformance.py` names it as the only implementation of the `BudgetStore` "
+        "port, and these import `tests/conformance.py` or read it with the stand-in check",
+    ),
+    Row(
+        "agentic/core/process/adapters/github/rate_limit_watch.py",
+        (
+            "tests/core/process/adapters/filesystem/test_perf_lock.py",
+            "tests/core/process/adapters/filesystem/test_prompts.py",
+            "tests/core/process/adapters/shell/test_perf_runner.py",
+            "tests/core/process/adapters/test_evaluation.py",
+            "tests/core/process/adapters/github/test_tracker.py",
+            "tests/core/process/application/test_dry_run.py",
+            "tests/test_conformance_scope.py",
+        ),
+        "`tests/conformance.py` names it as the only implementation of the `RateLimitWatch` "
+        "port, and these import `tests/conformance.py` or read it with the stand-in check",
+    ),
+    Row(
+        "agentic/core/process/adapters/filesystem/notified.py",
+        (
+            "tests/core/process/adapters/filesystem/test_perf_lock.py",
+            "tests/core/process/adapters/filesystem/test_prompts.py",
+            "tests/core/process/adapters/shell/test_perf_runner.py",
+            "tests/core/process/adapters/test_evaluation.py",
+            "tests/core/process/adapters/github/test_tracker.py",
+            "tests/core/process/application/test_dry_run.py",
+            "tests/test_conformance_scope.py",
+        ),
+        "`tests/conformance.py` names it as a stand-in of the `Notified` port, and these import "
+        "`tests/conformance.py` or read it with the stand-in check",
+    ),
+    Row(
+        "agentic/core/process/adapters/filesystem/issue_cache.py",
+        (
+            "tests/core/process/adapters/filesystem/test_perf_lock.py",
+            "tests/core/process/adapters/filesystem/test_prompts.py",
+            "tests/core/process/adapters/shell/test_perf_runner.py",
+            "tests/core/process/adapters/test_evaluation.py",
+            "tests/core/process/adapters/github/test_tracker.py",
+            "tests/core/process/application/test_dry_run.py",
+            "tests/test_conformance_scope.py",
+        ),
+        "`tests/conformance.py` names it as the only implementation of the `IssueReadCache` "
+        "port, and these import `tests/conformance.py` or read it with the stand-in check",
+    ),
+    Row(
+        "agentic/core/process/adapters/filesystem/master_health.py",
+        (
+            "tests/core/process/adapters/filesystem/test_perf_lock.py",
+            "tests/core/process/adapters/filesystem/test_prompts.py",
+            "tests/core/process/adapters/shell/test_perf_runner.py",
+            "tests/core/process/adapters/test_evaluation.py",
+            "tests/core/process/adapters/github/test_tracker.py",
+            "tests/core/process/application/test_dry_run.py",
+            "tests/test_conformance_scope.py",
+        ),
+        "`tests/conformance.py` names it as the only implementation of the `MasterHealthStore` "
+        "port, and these import `tests/conformance.py` or read it with the stand-in check",
+    ),
+    Row(
+        "agentic/core/process/adapters/git/workspace.py",
+        (
+            "tests/core/process/adapters/filesystem/test_perf_lock.py",
+            "tests/core/process/adapters/filesystem/test_prompts.py",
+            "tests/core/process/adapters/shell/test_perf_runner.py",
+            "tests/core/process/adapters/test_evaluation.py",
+            "tests/core/process/adapters/git/test_workspace_merge.py",
+            "tests/core/process/adapters/github/test_tracker.py",
+            "tests/core/process/application/test_dry_run.py",
+            "tests/test_conformance_scope.py",
+        ),
+        "`tests/conformance.py` names it as the only implementation of the `PendingPaths` "
+        "port, and these import `tests/conformance.py` or read it with the stand-in check; "
+        "`test_workspace_merge.py` holds the real-git fixtures of the merge-tree probe",
     ),
     Row(
         "agentic/core/process/application/landing*.py",
@@ -197,9 +306,24 @@ TABLE: tuple[Row, ...] = (
         "the recorded page of the issues listing GhIssueListing parses",
     ),
     Row(
+        "tests/core/process/adapters/github/fixtures/*_[0-9][0-9][0-9]*.json",
+        ("tests/core/process/adapters/github/test_tracker.py",),
+        "the answers of `gh api -i` the moved writes (pr create, comment, edit) are run against",
+    ),
+    Row(
         "tests/core/process/adapters/github/fixtures/commit_ci_synthetic.json",
         ("tests/core/process/adapters/github/test_commit_ci.py",),
         "the synthetic answer to COMMIT_CI_QUERY the by-sha CI reader is run against",
+    ),
+    Row(
+        "tests/core/process/domain/fixtures/github_access/*",
+        ("tests/core/process/domain/test_github_access.py",),
+        "the recorded and synthetic `gh api -i` responses and their sidecars the table tests read",
+    ),
+    Row(
+        "tests/core/process/domain/fixtures/github_access/.gitattributes",
+        ("tests/test_owner_decisions.py",),
+        "the guard that reads every .gitattributes in the tree; this one keeps the CRLF bytes",
     ),
     Row(
         "tests/fixtures/presubmit/*",
@@ -259,6 +383,53 @@ TABLE: tuple[Row, ...] = (
         "the six spec-path schemas as rendered before the spec subclasses: the golden test and "
         "the sync test read it",
     ),
+    # Scripts that left `affected_fallback` (GH-1068): the targets are the tests that run each
+    # one. The scripts no test runs have no Row: a change to one of them is refused with 9,
+    # which is the full suite.
+    Row(
+        "scripts/ci_flakes.py",
+        ("tests/test_ci_flakes.py",),
+        "that test runs the script as a process over junit fixtures",
+    ),
+    Row(
+        "scripts/docs/check.py",
+        ("tests/test_docs.py",),
+        "that test runs the checker as a process; the other modules of scripts/docs have no Row",
+    ),
+    Row(
+        "scripts/docs/groups.py",
+        ("tests/test_docs.py", "tests/test_docs_classes.py", "tests/test_docs_layers.py"),
+        "those tests load the cluster tables and check them against the process modules",
+    ),
+    Row(
+        "scripts/docs/generate.py",
+        ("tests/test_docs.py",),
+        "that test loads the generator and runs it as a process over a temporary root",
+    ),
+    Row(
+        "scripts/gate_concurrency.py",
+        ("tests/test_gate_concurrency.py",),
+        "that test loads the script by path and runs it over recorded transcripts",
+    ),
+    Row(
+        "scripts/poll_waits.py",
+        ("tests/test_poll_waits.py",),
+        "that test loads the script by path and runs it over journal text",
+    ),
+    Row(
+        "scripts/install-poller.sh",
+        ("tests/test_install_poller.py",),
+        "that test runs the installer, and the copy of this script it renders from, in a temp dir",
+    ),
+    Row(
+        "scripts/systemd/*",
+        (
+            "tests/core/process/domain/test_poller_units.py",
+            "tests/test_install_poller.py",
+        ),
+        "the first renders the poller unit template; the second copies the directory and "
+        "renders every template through the installer",
+    ),
 )
 # Paths no test reads (the guard asserts it); a change to them selects nothing.
 IGNORE: tuple[str, ...] = (
@@ -294,6 +465,19 @@ class Empty:
 @dataclass(frozen=True)
 class Refusal:
     reason: str
+
+
+@dataclass(frozen=True)
+class Options:
+    """What the caller asked pytest to run with: `-n <workers>` and `--dist load`, each only
+    when it was given. Nothing else passes through to pytest."""
+
+    workers: int | None
+    dist: str | None
+
+
+RunPytest = Callable[[Sequence[str], Path, Options], int]
+WORKERS = re.compile(r"[1-9][0-9]*", re.ASCII)
 
 
 class Undecided(Exception):
@@ -491,8 +675,28 @@ def select(
     return Selection(chosen)
 
 
-def _run_pytest(files: Sequence[str], root: Path) -> int:
-    argv = [sys.executable, "-m", "pytest", "-m", "not llm and not slow", *files]
+def closure_fraction(glob_files: Iterable[str], graph_: Graph) -> float:
+    """The share of the graph's test files that reaching selects for the worst file of a
+    glob: its import closure. A file outside the graph contributes 0.0, and so do an empty
+    glob and a graph with no tests. The loaders and the Rows are not counted: `select` adds
+    them."""
+    total = sum(1 for path in graph_.paths.values() if is_test(path))
+    if not total:
+        return 0.0
+    return max(
+        (
+            len(reaching([module_name(path)], graph_)) / total
+            for path in glob_files
+            if in_graph(path)
+        ),
+        default=0.0,
+    )
+
+
+def _run_pytest(files: Sequence[str], root: Path, options: Options) -> int:
+    given = [] if options.workers is None else ["-n", str(options.workers)]
+    given += [] if options.dist is None else ["--dist", options.dist]
+    argv = [sys.executable, "-m", "pytest", "-m", "not llm and not slow", *given, *files]
     return subprocess.run(argv, cwd=root, check=False).returncode
 
 
@@ -500,15 +704,37 @@ def _say(kind: str, reason: str) -> None:
     sys.stderr.write(f"affected-tests: {kind}: {' '.join(reason.split())}\n")
 
 
+def parse_options(words: Sequence[str]) -> Options | None:
+    """`[-n <int >= 1>] [--dist load]`, in that form and that order, and nothing else: no
+    prefix, no `=` form, no `auto`. By hand, because argparse would accept those."""
+    rest = list(words)
+    workers: int | None = None
+    dist: str | None = None
+    if rest[:1] == ["-n"]:
+        if len(rest) < 2 or not WORKERS.fullmatch(rest[1]):
+            return None
+        workers = int(rest[1])
+        rest = rest[2:]
+    if rest[:2] == ["--dist", "load"]:
+        dist = "load"
+        rest = rest[2:]
+    return Options(workers, dist) if not rest else None
+
+
 def main(
     argv: Sequence[str],
     *,
     root: Path | None = None,
-    run_pytest: Callable[[Sequence[str], Path], int] = _run_pytest,
+    run_pytest: RunPytest = _run_pytest,
 ) -> int:
     top = root if root is not None else Path(__file__).resolve().parent.parent
-    if len(argv) != 1 or not argv[0] or argv[0].startswith("-"):
-        _say("refused", "expected one base revision that does not start with '-'")
+    options = parse_options(argv[1:])
+    if not argv or not argv[0] or argv[0].startswith("-") or options is None:
+        _say(
+            "refused",
+            "expected one base revision that does not start with '-', then optionally "
+            "-n <integer >= 1> and --dist load, in that form",
+        )
         return REFUSED
     try:
         paths = changed(argv[0], top)
@@ -526,7 +752,7 @@ def main(
     if isinstance(result, Empty):
         _say("empty", result.reason)
         return EMPTY
-    return run_pytest(result.files, top)
+    return run_pytest(result.files, top, options)
 
 
 if __name__ == "__main__":

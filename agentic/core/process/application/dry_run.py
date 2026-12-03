@@ -29,6 +29,7 @@ from typing import Any
 
 from agentic.core.process.application.ports import (
     GitError,
+    HealReport,
     Launcher,
     Ports,
     RunLock,
@@ -106,18 +107,19 @@ def _names(text: str) -> frozenset[str]:
 # git objects, so they are writes below.
 READS = {
     "Tracker": _names(
-        """branch_ci changed_files ci_report dispatched_ci held_issues issue_comments
-        issue_created_at issue_state list_pull_requests pull_request pull_request_body
-        pull_requests_on queue timestamped_comments watched_branch_ci"""
+        """branch_ci changed_files ci_report ci_reports dispatched_ci held_issues issue_comments
+        issue_created_at issue_state list_pull_requests open_pull_requests pull_request
+        pull_request_body
+        pull_requests_on queue queue_entries timestamped_comments watched_branch_ci"""
     ),
     "TaskDocuments": _names("flakes_since ids ids_touched_since load path_for text"),
     "Workspace": _names(
         """added_adrs added_lines adr_first_date ancestry base_of branch_head branches
         changed_lines changed_paths checkout_names checkout_path commit_date commit_messages
         dependency_state differs_outside fast_forward_view fetched_upstream first_parent_commits
-        full_head gain_paths git_version head introduced_paths is_ancestor is_checkout is_clean
-        is_committed is_ignored merge_head merge_in_progress merge_resolution numstat owned_drift
-        paths_naming remote_dispatch_refs remote_refs
+        first_parent_since full_head gain_paths git_version head introduced_paths is_ancestor
+        is_checkout is_clean is_committed is_ignored merge_head merge_in_progress
+        merge_resolution numstat owned_drift paths_naming remote_dispatch_refs remote_refs
         repository_at setup_tree show touched_paths tree tree_changes tree_names upstream
         worktrees"""
     ),
@@ -129,8 +131,9 @@ READS = {
     "ProductStack": _names(
         """adr_naming affected_checks affected_fallback api_break_line check_budgets
         check_timeouts checks ci ci_covers ci_dispatch delivery_checks design docs docs_pathspecs
-        forbidden generated merge_inert not_ready_exit parallel_checks performance product
-        rerun_checks risk_areas setup verifications witness"""
+        footprint_admission footprint_ignore forbidden generated hotspots merge_disjoint merge_inert
+        not_ready_exit parallel_checks performance product prototype_files rerun_checks
+        risk_areas setup stacking verifications witness"""
     ),
     "ExperimentFile": _names("read"),
     "Launcher": frozenset(),
@@ -140,7 +143,7 @@ READS = {
 NONE_WRITES = {
     "Tracker": _names(
         """close_issue close_pull_request comment comment_on_issue dispatch_ci drop_label
-        ensure_label label note reopen_pull_request rerun_ci_run unlabel update_issue_body
+        ensure_label label note put_label reopen_pull_request rerun_ci_run unlabel update_issue_body
         update_pull_request_body"""
     ),
     "TaskDocuments": _names("write_into"),
@@ -185,6 +188,8 @@ WRITES_VALUED: dict[str, dict[str, Factory]] = {
         "contains": lambda inner, args: "unknown",
         "merge_conflicts": lambda inner, args: None,
         "fetch_commit": lambda inner, args: False,
+        # Moves files and takes a lock, so a write; a dry round heals nothing.
+        "heal_objects": lambda inner, args: HealReport("none", 0, ""),
         "merge_base": _unreadable_base,  # its Protocol answer is a sha or a `GitError`
     },
     "Launcher": {"spawn": lambda inner, args: 0},
@@ -201,8 +206,26 @@ UNREACHED = {
     "Scratch": _names("ensure_kept open"),
 }
 
-# Ports that are not ports: `Ports` carries the run's limits and its clock beside them.
-_NOT_PORTS = frozenset({"limits", "now"})
+# Ports that are not ports: `Ports` carries the run's limits and its clock beside them. The
+# filing of format refusals (GH-1030) and the reads that release a format hold (GH-1067) are
+# dropped, not wrapped: a dry round files nothing and releases nothing. The notifier's five
+# (GH-1056, GH-1205) are dropped too: a dry round sends no mail and writes no record. The call
+# log (GH-1223) is a counter, not a port: the dry round keeps the very object the adapters count
+# into.
+_NOT_PORTS = frozenset(
+    {
+        "limits",
+        "gh_calls",
+        "now",
+        "format_filing",
+        "format_fixes",
+        "notifier",
+        "notified",
+        "activity",
+        "origin",
+        "notify_settings",
+    }
+)
 _LABELS = {
     "documents": "TaskDocuments",
     "stack": "ProductStack",
@@ -239,7 +262,18 @@ def read_only_ports(
         if f.name not in _NOT_PORTS and getattr(ports, f.name) is not None
     }
     return (
-        _replace(ports, **wrapped),
+        # GH-1030: a dry round files no issue of a format refusal, whatever the ports carry.
+        _replace(
+            ports,
+            **wrapped,
+            format_filing=None,
+            format_fixes=None,
+            notifier=None,
+            notified=None,
+            activity=None,
+            origin=None,
+            notify_settings=None,
+        ),
         _wrap(registry, "RunRegistry", log),
         _wrap(lock, "RunLock", log),
         _wrap(launcher, "Launcher", log),

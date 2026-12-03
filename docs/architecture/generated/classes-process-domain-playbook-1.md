@@ -9,15 +9,20 @@ Esta página muestra las clases públicas de los módulos del grupo `playbook` d
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
+  - [domain: landing (parte 4)](classes-process-domain-landing-4.md)
   - [domain: machine (parte 1)](classes-process-domain-machine-1.md)
   - [domain: machine (parte 2)](classes-process-domain-machine-2.md)
   - [domain: machine (parte 3)](classes-process-domain-machine-3.md)
+  - [domain: machine (parte 4)](classes-process-domain-machine-4.md)
+  - [domain: machine (parte 5)](classes-process-domain-machine-5.md)
+  - [domain: machine (parte 6)](classes-process-domain-machine-6.md)
   - [domain: playbook (parte 2)](classes-process-domain-playbook-2.md)
   - [domain: roles (parte 1)](classes-process-domain-roles-1.md)
   - [domain: roles (parte 2)](classes-process-domain-roles-2.md)
   - [domain: roles (parte 3)](classes-process-domain-roles-3.md)
   - [domain: roles (parte 4)](classes-process-domain-roles-4.md)
   - [domain: roles (parte 5)](classes-process-domain-roles-5.md)
+  - [domain: spec](classes-process-domain-spec.md)
   - [domain: state (parte 1)](classes-process-domain-state-1.md)
   - [domain: state (parte 10)](classes-process-domain-state-10.md)
   - [domain: state (parte 2)](classes-process-domain-state-2.md)
@@ -31,9 +36,15 @@ Esta página muestra las clases públicas de los módulos del grupo `playbook` d
 
 ```mermaid
 classDiagram
+    class board_schema__FieldNode["FieldNode"]
+    class board_schema__OptionNode["OptionNode"]
+    class board_schema__RenameField["RenameField"]
+    class board_schema__ReplaceOptions["ReplaceOptions"]
+    class board_schema__SchemaRefusal["SchemaRefusal"]
     class playbook__Applied["Applied"]
     class playbook__Archived["Archived"]
     class playbook__Backing["Backing"]
+    class playbook__CitationFacts["CitationFacts"]
     class playbook__Delta["Delta"]
     class playbook__Demotion["Demotion"]
     class playbook__Evidence["Evidence"]
@@ -49,3 +60,4 @@ classDiagram
 
 - [domain: playbook (parte 2)](classes-process-domain-playbook-2.md)
   - `playbook.Refusal` se asocia con `playbook.Delta`
+  - `playbook.Scored` se asocia con `playbook.Playbook`

@@ -9,15 +9,20 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
+  - [domain: landing (parte 4)](classes-process-domain-landing-4.md)
   - [domain: machine (parte 1)](classes-process-domain-machine-1.md)
   - [domain: machine (parte 2)](classes-process-domain-machine-2.md)
   - [domain: machine (parte 3)](classes-process-domain-machine-3.md)
+  - [domain: machine (parte 4)](classes-process-domain-machine-4.md)
+  - [domain: machine (parte 5)](classes-process-domain-machine-5.md)
+  - [domain: machine (parte 6)](classes-process-domain-machine-6.md)
   - [domain: playbook (parte 1)](classes-process-domain-playbook-1.md)
   - [domain: playbook (parte 2)](classes-process-domain-playbook-2.md)
   - [domain: roles (parte 1)](classes-process-domain-roles-1.md)
   - [domain: roles (parte 3)](classes-process-domain-roles-3.md)
   - [domain: roles (parte 4)](classes-process-domain-roles-4.md)
   - [domain: roles (parte 5)](classes-process-domain-roles-5.md)
+  - [domain: spec](classes-process-domain-spec.md)
   - [domain: state (parte 1)](classes-process-domain-state-1.md)
   - [domain: state (parte 10)](classes-process-domain-state-10.md)
   - [domain: state (parte 2)](classes-process-domain-state-2.md)
@@ -31,6 +36,9 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
 
 ```mermaid
 classDiagram
+    class roles__Prompt["Prompt"]
+    class roles__Role["Role"]
+    class schemas__Answers["Answers"]
     class schemas__CapabilityFile["CapabilityFile"]
     class schemas__CarveOutOutput["CarveOutOutput"]
     class schemas__Classification["Classification"]
@@ -41,23 +49,24 @@ classDiagram
     class schemas__CopyFinding["CopyFinding"]
     class schemas__CopyReview["CopyReview"]
     class schemas__CritiqueFinding["CritiqueFinding"]
+    class schemas__DefinitionSize["DefinitionSize"]
     class schemas__DefinitionTurn["DefinitionTurn"]
-    class schemas__Delivery["Delivery"]
-    class schemas__DesignDraft["DesignDraft"]
-    class schemas__DesignItem["DesignItem"]
     schemas__ConsultationWithAssumptions --|> schemas__Consultation
 ```
 
 ## Relaciones con otras páginas
 
+- [domain: roles (parte 1)](classes-process-domain-roles-1.md)
+  - `roles.Interview` se asocia con `roles.Role`
+  - `roles.Pair` se asocia con `roles.Role`
 - [domain: roles (parte 3)](classes-process-domain-roles-3.md)
   - `schemas.DefinitionTurn` hereda de `schemas.InterviewTurn`
 - [domain: roles (parte 4)](classes-process-domain-roles-4.md)
+  - `schemas.Answers` hereda de `schemas.RoleOutput`
   - `schemas.CarveOutOutput` hereda de `schemas.RoleOutput`
   - `schemas.Classification` hereda de `schemas.RoleOutput`
   - `schemas.Consolidation` hereda de `schemas.RoleOutput`
   - `schemas.Consultation` hereda de `schemas.RoleOutput`
   - `schemas.CopyDraft` hereda de `schemas.RoleOutput`
   - `schemas.CopyReview` hereda de `schemas.RoleOutput`
-  - `schemas.Delivery` hereda de `schemas.RoleOutput`
-  - `schemas.DesignDraft` hereda de `schemas.RoleOutput`
+  - `schemas.DefinitionSize` hereda de `schemas.PlanSize`

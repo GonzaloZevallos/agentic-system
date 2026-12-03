@@ -32,6 +32,7 @@ from tests.core.process.adapters.langgraph.test_graph_full_checks import (
     _Rebased,
 )
 from tests.fakes import (
+    Measured,
     MemoryCommands,
     MemoryDocuments,
     MemoryInbox,
@@ -100,6 +101,8 @@ def build(tmp_path, comments, stack=None, system_file=False, commands=None, scri
         return replace(
             real,
             runner=script,
+            # These tests pin the flow, not the draft Spec: no validator, so no draft is owed.
+            spec_validator=None,
             workspace=fakes.workspace,
             tracker=fakes.tracker,
             knowledge=_Owned(knowledge, cfg.product_dir),
@@ -107,11 +110,11 @@ def build(tmp_path, comments, stack=None, system_file=False, commands=None, scri
             commands=commands or MemoryCommands(),
             sample_app=MemorySampleApp(),
             check_results=None,
-            inbox=MemoryInbox(),
+            inbox=MemoryInbox(unseeded_body="Issue body."),
         )
 
     graph = build_graph(ports_for, NoTelemetry(), arm_for=composition._arm_for)
-    return graph.compile(checkpointer=InMemorySaver()), fakes
+    return Measured(graph.compile(checkpointer=InMemorySaver())), fakes
 
 
 def config_of(tmp_path, owner=OWNER):

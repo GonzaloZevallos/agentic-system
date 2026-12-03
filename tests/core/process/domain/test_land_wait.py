@@ -33,7 +33,14 @@ HOLDS = {
     "resume_waiting": False,
     "space_held": False,
     "schedule": False,
+    "held": False,
+    "footprint_overlap": False,
 }
+
+
+def _deferred(kind: rules.DeferredKind, reason: rules.DeferredReason) -> rules.Deferred:
+    """A Deferred, with the blocker only footprint_overlap carries."""
+    return rules.Deferred(kind, 4, reason, blocker=1 if reason == "footprint_overlap" else None)
 
 
 def test_every_deferred_reason_is_classed_explicitly():
@@ -41,14 +48,18 @@ def test_every_deferred_reason_is_classed_explicitly():
     assert set(reasons) == set(HOLDS)
 
 
-@pytest.mark.parametrize(("reason", "holds"), sorted(HOLDS.items()))
-def test_a_deferred_land_holds_launches_only_for_the_reasons_that_open_a_wait(reason, holds):
-    assert rules.holds_launches(rules.Deferred("land", 4, reason)) is holds
+LAND_REASONS = sorted(rules.DEFERRED_REASONS["land"])
+LAUNCH_REASONS = sorted(rules.DEFERRED_REASONS["launch"])
 
 
-@pytest.mark.parametrize("reason", sorted(HOLDS))
+@pytest.mark.parametrize("reason", LAND_REASONS)
+def test_a_deferred_land_holds_launches_only_for_the_reasons_that_open_a_wait(reason):
+    assert rules.holds_launches(rules.Deferred("land", 4, reason)) is HOLDS[reason]
+
+
+@pytest.mark.parametrize("reason", LAUNCH_REASONS)
 def test_a_deferred_launch_never_opens_a_wait(reason):
-    assert rules.holds_launches(rules.Deferred("launch", 4, reason)) is False
+    assert rules.holds_launches(_deferred("launch", reason)) is False
 
 
 def test_a_deferred_merge_never_opens_a_wait():

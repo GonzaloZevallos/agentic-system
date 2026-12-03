@@ -205,3 +205,111 @@ dueños de una tarea** pueden pedir reintentos.
   `ValueError` sin política) y el de agotamiento terminan en ` (HTTP nnn)`, y la excepción lo
   trae en `status` (`TrackerRefused` y todo `TrackerCallFailed`; `None` por defecto). Nada
   más de lo que imprimió `gh` se agrega.
+
+## Adenda (GH-989): una espera de límite de tasa agotada pausa la tarea en vez de fallar
+
+El mecanismo es el de la adenda de GH-381 del ADR-0039 (una pausa externa que el poller retoma
+sola, sin `needs-human`), reutilizado para el límite de tasa de GitHub: cuando un nodo recibe
+`TrackerRateLimited` tras agotar la espera, la tarea queda pausada con el motivo
+`github_rate_limit` (`rate_limit.rate_limit_pause_patch`, que arma
+`run_role.rate_limit_paused`) en lugar de escalar. `GH_RATE_WAIT_MAX_S` (`adapters/github/run.py`, 900 s) no cambia: sigue siendo
+la cota de una espera dentro de una llamada; la de 12 h (`rate_limit.RATE_LIMIT_WAIT_MAX`) es la
+de la pausa entera y es de otra capa.
+
+Nodos que convierten `TrackerRateLimited` en esa pausa (la columna «antes» sale de
+`git show 454fd9d2`):
+
+| Nodo | Antes | Después |
+|---|---|---|
+| `deliver._undelivered` | escalado de clase `system_delivery` con causa `delivery_transient` (`rules.escalation`, pues `deliver._transient` lee `TrackerCallFailed`) | `run_role.rate_limit_paused`: pausa `github_rate_limit`, sin `needs-human` ni comentario (`rate_limit.tracker_silent`) |
+| `run_role`, armado del prompt (`except (ValueError, OSError)`) | fallo de rol: `escalation(PromptFailure(...))`, por ser `TrackerRateLimited` un `ValueError` | `run_role.rate_limit_paused` |
+| `run_role`, `_attempt` (validación del esquema y `check`) | fallo de rol por validación, también por ser un `ValueError` | se relanza (`except TrackerRateLimited: raise`) y lo toma el manejador de abajo |
+| `run_role`, nodos de corrida (tras `except Escalating`) | sin manejador: la excepción salía de `run_role` | `run_role.rate_limit_paused` |
+
+Otros nodos que GH-989 tocó sin convertir esa excepción:
+
+- `escalate`: guarda solo el documento cuando `rate_limit.tracker_silent` es verdadero.
+- `resume`: con `by_poller`, `rules.resumed` conserva `rate_limit_paused_at` y
+  `rate_limit_noticed_at`; sin él los borra.
+- `deliver` al cerrar: `rate_limit.cleared_on_close` borra ambos instantes si la invocación no
+  terminó en una pausa de este tipo.
+
+| Nodo | Sin cambio: fin de ronda |
+|---|---|
+| `poll`, `split_sweep.ROUND_STOPPERS`, el adaptador del tablero (`board`) e `issue_listing` | `TrackerRateLimited` sigue terminando la ronda, no la tarea |
+
+La tabla de nodos puede envejecer si otro nodo empieza a convertir `TrackerRateLimited`: se
+completa en la misma tarea que lo haga.
+
+## Adenda (GH-990): cada intento de `gh` se cuenta por clase
+
+- Todo arranque de `gh` ocurre en `adapters/github/run.py`, por `run_gh` o por `stream_gh`
+  (la lectura en flujo de `bounded_stream`, con `gh` antepuesto dentro de `run.py`).
+- Cada intento se cuenta por clase (`issue_list`, `issue_view`, `pr_list`, `pr_view`, `api`,
+  `other`; `domain/gh_calls.kind_of`, que lee solo los dos primeros argumentos) a través del
+  puerto `GhCallLog`. Se cuenta el intento de lanzar `gh`, antes de que el proceso arranque,
+  no una petición a GitHub; un `gh` ausente también cuenta, y un turno de escritura rechazado
+  o detenido no cuenta, porque `gh` no se lanza. La sonda `gh api rate_limit` cuenta como
+  `api`. Sin registro (`calls=None`) nada cambia.
+- Una lectura en flujo mantiene stderr cerrado (`DEVNULL`), así que clasificarla como limitada
+  por tasa queda para la parte que haga esperar a una lectura de log.
+- Hasta la parte 2 de GH-990, `ci_logs` sigue llamando a `bounded_stream` directamente y
+  ningún llamador pasa todavía el registro, así que en producción el contador no ve nada.
+- `tests/test_architecture.py::test_nothing_in_the_github_adapter_starts_a_process_outside_run_py`
+  hace cumplir que solo `run.py` arranca `gh`.
+
+## Adenda (GH-1157): el límite de tasa sin política y el vigilante compartido
+
+Cada afirmación nombra el archivo y el símbolo que la sostiene; ninguna cita un número de
+línea.
+
+- **Sin política, el límite primario es `TrackerRateLimited`.** En
+  `agentic/core/process/adapters/github/run.py`, `run_gh` toma la rama `retry is None` con
+  `kind == "rate_limited"`, marca el latch y lanza `TrackerRateLimited`; la clase la decide
+  `_retryable_kind`, solo por el texto de stderr (`GH_RATE_LIMIT_MARKERS`).
+- **El literal de GraphQL ahora se reintenta bajo las políticas.** `GH_RATE_LIMIT_MARKERS`
+  incluye `"api rate limit already exceeded"`, así que `_retryable_kind` lo clasifica como
+  `rate_limited` y, con política, `_retry_wait` espera hasta el reset que da
+  `_rate_limit_reset`. En un cuerpo 200 sin texto de `gh`, lo detectan `graphql_rate_limited`
+  (`run.py`) y `GhBoard._send` (`adapters/github/board.py`), que marca el latch y lanza
+  `TrackerRateLimited`.
+- **Las cotas no cambian.** `GH_RATE_WAIT_MAX_S` (900 s) y `GH_EXEMPT_WAIT_MAX_S` (60 s) en
+  `run.py`; `BOARD_WRITE_WAIT_MAX_S` (30 s) en `board.py`.
+- **Una sola lectura de `gh api rate_limit`.** `read_rate_limit_document` (`run.py`) es el único
+  lugar que la lanza, con `latch=None` y `access=None`: la lectura del límite nunca marca un
+  latch. `parse_rate_limit` (`run.py`) la convierte en `RateLimitReading`
+  (`agentic/core/process/domain/rate_limit_wait.py`) y `_rate_limit_reset` la usa para el reset.
+  `GhTracker.rate_limit` (`adapters/github/tracker.py`) es la misma lectura, sin reintento y sin
+  turno de escritura. `GhIssueListing.rate_limit`
+  (`agentic/core/measurement/adapters/github/issue_listing.py`) recibe esa lectura inyectada:
+  `backfill_listing` (`agentic/composition.py`) la arma con `read_rate_limit_document`.
+  `tests/test_rate_limit_reader.py` hace cumplir que no haya otro lanzador, sin excepciones.
+- **El vigilante.** `RateLimitWatch` (`application/ports.py`) tiene `take` y `reading`;
+  `GhRateLimitWatch` (`adapters/github/rate_limit_watch.py`) los apoya en un
+  `RateLimitLatch` y en un lector de un solo método. `poll_wiring` (`agentic/composition.py`)
+  comparte un latch entre el tracker, el inbox y el tablero del producto y el vigilante.
+
+### Sitios que cambian de resultado
+
+Lo que fija `tests/test_rate_limit_sites.py`: ante `TrackerRateLimited` cada sitio termina igual
+que ante `TrackerUnreachable`. El antes es el mismo para todos los sitios: sin política, el límite
+llegaba como un `ValueError` común y el sitio no lo distinguía de un fallo cualquiera. La tabla
+da solo el después, que es lo que cada sitio hace ahora.
+
+| Sitio | Después |
+|---|---|
+| `worktree_sweep.sweep` (`application/worktree_sweep.py`) | corta las lecturas de la ronda; la memoria queda `read_failed` |
+| `poll.read_open_refs` (`application/poll.py`) | imprime `(TrackerCallFailed)` y no devuelve referencias |
+| `split_sweep.ROUND_STOPPERS` (`application/split_sweep.py`) | terminan la ronda, no un padre |
+| `board_sync.mirror` (`application/board_sync.py`) | descansa y no escribe nada |
+| notas del tracker, `tracker_failures` (`GhTracker.note`, `tracker_failure_class` en `application/ports.py`) | registran la clase `rate_limited` |
+| `issue_listing` (`GhIssueListing`, `core/measurement/adapters/github/issue_listing.py`) | la causa de página es `rate_limited` (`_CAUSES`) |
+
+### Riesgos conocidos
+
+- El límite secundario no tiene marcador ni literal capturado (ver el comentario de
+  `GH_TRANSIENT_MARKERS` en `run.py`), así que un 403 secundario sigue siendo un rechazo
+  inmediato, no un `TrackerRateLimited`.
+- El latch del poller queda marcado sin lector: `poll_wiring` construye el vigilante pero
+  ningún código llama a `RateLimitWatch.take` todavía. La marca dura lo que el proceso hasta
+  la parte que lo consuma.

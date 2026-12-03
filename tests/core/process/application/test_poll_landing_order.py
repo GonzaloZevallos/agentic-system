@@ -5,15 +5,15 @@ from __future__ import annotations
 
 import dataclasses
 from datetime import UTC, datetime, timedelta
+from typing import get_args
 
 import pytest
 
 from agentic.core.process.adapters.filesystem.documents import FilesystemTaskDocuments
-from agentic.core.process.adapters.github.tracker import pull_request_number
 from agentic.core.process.application import poll
 from agentic.core.process.application.ports import IssueState, RunRegistration, Upstream
 from agentic.core.process.application.stack_facts import StackMemo
-from agentic.core.process.domain import adr_numbers, rules
+from agentic.core.process.domain import adr_numbers, ci, exempt_queue, landing_order, rules
 from agentic.core.process.domain import landing as landing_rules
 from agentic.shared.configuration import Configuration
 from tests.core.process.application.test_landing_fix import _stranded_ports
@@ -435,7 +435,7 @@ def test_a_head_that_escalated_an_adr_collision_does_not_block_the_next(monkeypa
 
 def _missing_ci(ports):
     ports = dataclasses.replace(ports, stack=MemoryStack(checks={"tests": "t"}, ci=("web",)))
-    ports.tracker.ci_reports = []
+    ports.tracker.ci_answers = []
     return ports
 
 
@@ -551,7 +551,7 @@ def _lane_round(ports, tmp_path, *, now=NOW, master=MASTER, integrating=("GH-7",
         now=now,
         busy=frozenset({"GH-7"}),
         cfg=Configuration(product_dir=tmp_path),
-        integrating=frozenset(integrating),
+        integrating={task: "land_model" for task in integrating},
         dry_run=False,
         memo=StackMemo(),
         **more,
@@ -568,13 +568,15 @@ def _evaluated(ports, tmp_path, *, now=NOW, master=MASTER, integrating=("GH-7",)
         frozenset({"GH-7"}),
         Configuration(product_dir=tmp_path),
         now,
-        integrating=frozenset(integrating),
+        integrating={task: "land_model" for task in integrating},
         memo=StackMemo(),
     )
 
 
 WAITING = "agentic: poll: auto-merge #{} -> waiting (clean) behind #7"
-FAST = "agentic: poll: auto-merge #5 -> fast lane behind busy #7"
+NOT_READY = "agentic: poll: auto-merge #{} -> waiting (clean, not merge ready) behind #7"
+FAST = "agentic: poll: auto-merge #5 -> fast lane beside #7 (land_model, merge)"
+MERGING = "agentic: poll: auto-merge #{} -> waiting (clean, head merging) behind #7"
 
 
 class TestFastLane:
@@ -585,8 +587,8 @@ class TestFastLane:
 
         found, lines = _lane_round(ports, tmp_path)
 
-        assert found == [5]  # the head's own child is busy: only the lane member is found
-        assert lines == [FAST, WAITING.format(6)]  # one lane member; #6 is ready and plain
+        assert found == [5, 6]  # the head's own child is busy: only the lane members are found
+        assert lines == [FAST, FAST.replace("#5", "#6")]  # #5 and #6 are disjoint: two lanes
 
     def test_a_conflicting_member_stays_waiting_and_the_next_one_takes_the_lane(self, tmp_path):
         ports = _lane_ports()
@@ -596,7 +598,7 @@ class TestFastLane:
 
         assert found == [6]
         assert lines[0] == "agentic: poll: auto-merge #5 -> waiting (conflicts) behind #7"
-        assert lines[1] == "agentic: poll: auto-merge #6 -> fast lane behind busy #7"
+        assert lines[1] == FAST.replace("#5", "#6")
 
     def test_members_waiting_on_ci_stay_waiting_and_open_no_lane(self, tmp_path):
         ports = _missing_ci(_lane_ports())
@@ -604,16 +606,16 @@ class TestFastLane:
         found, lines = _lane_round(ports, tmp_path)
 
         assert found == []
-        assert lines == [WAITING.format(5), WAITING.format(6)]
+        assert lines == [NOT_READY.format(5), NOT_READY.format(6)]
 
-    def test_a_member_lacking_master_says_so(self, tmp_path):
+    def test_a_member_lacking_master_is_no_obstacle_and_gets_the_lane(self, tmp_path):
         ports = _lane_ports()
         ports.workspace.ancestors_by_ref[_head_of(5)] = set()
 
         found, lines = _lane_round(ports, tmp_path)
 
-        assert lines[0] == "agentic: poll: auto-merge #5 -> waiting (clean, lacks master) behind #7"
-        assert found == [6]
+        assert found == [5, 6]
+        assert "lacks master" not in "".join(lines)
 
     def test_overlapping_paths_say_which_head_they_overlap(self, tmp_path):
         ports = _lane_ports()
@@ -625,18 +627,18 @@ class TestFastLane:
             "agentic: poll: auto-merge #5 -> waiting (clean, paths overlap #7) behind #7"
         )
 
-    def test_a_head_not_integrating_opens_no_lane_and_says_so(self, tmp_path):
+    def test_a_head_that_is_not_integrating_opens_the_lanes_and_says_idle(self, tmp_path):
         ports = _lane_ports()  # a live `merge` or `land_checks` child is not in `integrating`
 
         found, lines = _lane_round(ports, tmp_path, integrating=())
 
-        assert found == []
+        assert found == [5, 6]
         assert lines == [
-            "agentic: poll: auto-merge #5 -> waiting (clean, head not integrating) behind #7",
-            "agentic: poll: auto-merge #6 -> waiting (clean, head not integrating) behind #7",
+            FAST.replace("land_model", "idle"),
+            FAST.replace("land_model", "idle").replace("#5", "#6"),
         ]
 
-    def test_a_head_holding_no_turn_reads_nothing_and_says_it_is_not_integrating(self, tmp_path):
+    def test_an_idle_head_about_to_merge_opens_no_lane_and_says_it_is_merging(self, tmp_path):
         ports = _lane_ports()
         lines: list[str] = []
 
@@ -654,13 +656,9 @@ class TestFastLane:
         )
 
         assert found == [7]
-        assert lines == [
-            "agentic: poll: auto-merge #5 -> waiting (clean, head not integrating) behind #7",
-            "agentic: poll: auto-merge #6 -> waiting (clean, head not integrating) behind #7",
-        ]
-        assert ports.workspace.ancestor_checks == []
+        assert lines == [MERGING.format(5), MERGING.format(6)]
 
-    def test_one_lane_member_per_master_movement(self, tmp_path):
+    def test_a_member_lacking_the_moved_master_gets_the_lane_in_the_next_round(self, tmp_path):
         ports = _lane_ports()
         first = _lane_round(ports, tmp_path)[0]
         moved = "d" * 40
@@ -673,9 +671,10 @@ class TestFastLane:
 
         found, lines = _lane_round(ports, tmp_path, now=NOW + timedelta(minutes=1), master=moved)
 
-        assert first == [5]
-        assert found == []
-        assert lines == ["agentic: poll: auto-merge #6 -> waiting (clean, lacks master) behind #7"]
+        assert first == [5, 6]
+        assert found == [6]
+        assert lines == [FAST.replace("#5", "#6")]
+        assert ports.documents.load("GH-6")["lane_admitted"]["master"] == moved
 
     def test_a_head_with_one_sync_left_opens_no_lane(self, tmp_path):
         ports = _lane_ports()
@@ -684,12 +683,12 @@ class TestFastLane:
             for n in range(landing_rules.LANDING_SYNCS_MAX - 2)
         ]
         ports.documents.record_closure("GH-7", {"landing": spent})
-        assert _evaluated(ports, tmp_path).lane == 5  # two left: the lane opens
+        assert _evaluated(ports, tmp_path).lanes == (5, 6)  # two left: the lanes open
 
         ports.documents.record_closure("GH-7", {"landing": [*spent, {**spent[0], "at": "t9"}]})
         round_ = _evaluated(ports, tmp_path)
 
-        assert round_.lane is None
+        assert round_.lanes == ()
         assert set(round_.lane_reasons.values()) == {"head_sync_budget"}
         found, lines = _lane_round(ports, tmp_path)
         assert found == []
@@ -706,7 +705,7 @@ class TestFastLane:
         second_found, second_lines = _lane_round(ports, tmp_path, now=NOW + timedelta(minutes=1))
 
         # GH-827: the round observes its head, so a busy head first seen now already holds the turn.
-        assert first_found == second_found == [5]
+        assert first_found == second_found == [5, 6]
         assert first_lines[0] == second_lines[0] == FAST
 
     def test_a_member_under_a_merge_refusal_backoff_prints_todays_line(self, tmp_path):
@@ -725,7 +724,7 @@ class TestFastLane:
 
         found, lines = _lane_round(ports, tmp_path)
 
-        assert lines[0] == WAITING.format(5)
+        assert lines[0] == "agentic: poll: auto-merge #5 -> waiting (clean, backed off) behind #7"
         assert found == [6]
 
     def test_the_lane_changes_no_member_and_writes_nothing_of_its_own(self, tmp_path):
@@ -736,7 +735,7 @@ class TestFastLane:
         a = _evaluated(_lane_ports(), tmp_path)
         b = _evaluated(_lane_ports(), tmp_path, integrating=())
 
-        assert (a.lane, b.lane) == (5, None)
+        assert (a.lanes, b.lanes) == ((5, 6), (5, 6))
         assert [(e.member, e.turned) for e in a.entries] == [
             (e.member, e.turned) for e in b.entries
         ]
@@ -744,8 +743,10 @@ class TestFastLane:
         for number in (5, 6, 7):
             written = dict(with_lane.documents.load(f"GH-{number}"))
             admitted = written.pop("lane_admitted", None)
-            assert written == without.documents.load(f"GH-{number}")
-            assert (admitted is not None) is (number == 5)
+            other = dict(without.documents.load(f"GH-{number}"))
+            assert other.pop("lane_admitted", None) == admitted
+            assert written == other
+            assert (admitted is not None) is (number in (5, 6))
             assert "landing" not in written
 
     @pytest.mark.parametrize(
@@ -771,12 +772,8 @@ class TestFastLane:
             current_boot="boot-now",
         )
 
-        assert (FAST in lines) is opens
-        if not opens:
-            assert (
-                "agentic: poll: auto-merge #5 -> waiting (clean, head not integrating) behind #7"
-                in lines
-            )
+        # `integrating` only holds integrating kinds: any other child is `idle` in the line.
+        assert (FAST.replace("land_model", kind if opens else "idle") in lines) is True
 
 
 def _idle_round(ports, tmp_path, locks):
@@ -791,7 +788,7 @@ def _idle_round(ports, tmp_path, locks):
         now=NOW + timedelta(minutes=5),
         busy=frozenset(),
         cfg=Configuration(product_dir=tmp_path),
-        integrating=frozenset({"GH-7"}),
+        integrating={"GH-7": "land_model"},
         dry_run=False,
         memo=StackMemo(),
     )
@@ -812,17 +809,19 @@ class TestFastLaneRecord:
             "head_issue": 7,
             "pr_head": _head_of(5),
             "master": MASTER,
+            "decision": "merge",
             "at": NOW.isoformat(),
         }
         assert ports.documents.load("GH-5")["lane_admitted"] == first
-        assert not any(ports.documents.load(f"GH-{n}").get("lane_admitted") for n in (6, 7))
+        assert ports.documents.load("GH-6")["lane_admitted"]["at"] == NOW.isoformat()
+        assert not ports.documents.load("GH-7").get("lane_admitted")
 
     def test_a_held_round_writes_no_lane_key_anywhere(self, tmp_path):
         ports = _lane_ports()
 
         found, _ = _lane_round(ports, tmp_path, held=True)
 
-        assert found == [5]
+        assert found == [5, 6]
         for number in (5, 6, 7):
             document = ports.documents.load(f"GH-{number}")
             assert not {"lane_admitted", "lane_recorded", "lane_merges"} & set(document)
@@ -895,9 +894,7 @@ class TestLaneAssessedBesideAHeadTheRoundObserves:
         round_ = _evaluated(ports, tmp_path)
 
         assert round_.head == 7
-        assert round_.lane == 5
-        # #6 is obstacle-free but one lane per round goes to #5 (`landing_order._lane`): none of the
-        # seven `LaneReason`s fits it, so it has none (GH-827 Decisions, invariant 1).
+        assert round_.lanes == (5, 6)
         assert round_.lane_reasons == {}
 
     def test_every_member_is_in_the_lane_or_has_a_reason_when_the_head_cannot_open_it(
@@ -905,13 +902,13 @@ class TestLaneAssessedBesideAHeadTheRoundObserves:
     ):
         ports = _lane_ports()
         _unseen_head(ports)
-        ports.workspace.ancestors_by_ref[_head_of(5)] = set()
+        ports.workspace.touched_by[(MASTER, _head_of(5))] = ("head.py",)
         ports.workspace.touched_by[(MASTER, _head_of(6))] = ("head.py",)
 
         round_ = _evaluated(ports, tmp_path)
 
-        assert round_.lane is None
-        assert round_.lane_reasons == {5: "lacks_master", 6: "paths_overlap"}
+        assert round_.lanes == ()
+        assert round_.lane_reasons == {5: "paths_overlap", 6: "paths_overlap"}
 
     def test_the_round_after_a_child_run_saved_a_stale_state_assesses_the_members(self, tmp_path):
         memory = _lane_ports()
@@ -931,7 +928,7 @@ class TestLaneAssessedBesideAHeadTheRoundObserves:
         assert not documents.load("GH-7").get("head_seen_at")
         second = _evaluated(ports, tmp_path, now=NOW + timedelta(minutes=1))
 
-        assert first.lane == second.lane == 5
+        assert first.lanes == second.lanes == (5, 6)
         assert second.lane_reasons == {}
 
     def test_a_hand_started_child_is_an_integrating_child_like_the_pollers_own(self, tmp_path):
@@ -952,73 +949,37 @@ class TestLaneAssessedBesideAHeadTheRoundObserves:
             current_boot="boot-now",
         )
 
-        assert FAST in lines
+        assert FAST.replace("land_model", "role") in lines
 
-    @pytest.mark.parametrize("child", [None, "merge"])
-    def test_a_head_that_does_not_integrate_reads_nothing_and_every_member_says_so(
-        self, tmp_path, monkeypatch, child
-    ):
+    def test_a_head_that_does_not_integrate_still_opens_the_lanes(self, tmp_path):
         ports = _lane_ports()
         _unseen_head(ports)
-        reads: list[str] = []
-        workspace, tracker = ports.workspace, ports.tracker
-        for owner, name in ((workspace, "is_ancestor"), (workspace, "touched_paths")):
-            original = getattr(owner, name)
-
-            def spy(*args, _name=name, _original=original, **kwargs):
-                reads.append(_name)
-                return _original(*args, **kwargs)
-
-            monkeypatch.setattr(owner, name, spy)
-        pull_request = tracker.pull_request
-
-        def spy_pull_request(reference):
-            pull_request_number(reference)
-            reads.append("pull_request")
-            return pull_request(reference)
-
-        monkeypatch.setattr(tracker, "pull_request", spy_pull_request)
-        lane_only = poll._fast_lane
-
-        def counted(*args, **kwargs):
-            reads.clear()
-            result = lane_only(*args, **kwargs)
-            lane_reads.extend(reads)
-            return result
-
-        lane_reads: list[str] = []
-        monkeypatch.setattr(poll, "_fast_lane", counted)
 
         round_ = poll.evaluate_landing_order(
             ports,
             frozenset(),
             MASTER,
             _Locks(),
-            frozenset({"GH-7"}) if child else frozenset(),
+            frozenset({"GH-7"}),
             Configuration(product_dir=tmp_path),
             NOW,
-            integrating=frozenset(),
+            integrating={},
             memo=StackMemo(),
         )
 
-        assert lane_reads == []
-        assert round_.lane is None
-        assert round_.lane_reasons == {5: "head_not_integrating", 6: "head_not_integrating"}
+        assert round_.lanes == (5, 6)
+        assert round_.lane_reasons == {}
 
-    def test_a_clean_member_that_is_no_lane_candidate_keeps_the_line_without_a_reason(
-        self, tmp_path
-    ):
+    def test_a_clean_member_that_is_no_lane_candidate_says_it_is_not_merge_ready(self, tmp_path):
         ports = _missing_ci(_lane_ports())
         _unseen_head(ports)
 
         found, lines = _lane_round(ports, tmp_path, integrating=())
 
         assert found == []
-        assert lines == [WAITING.format(5), WAITING.format(6)]
+        assert lines == [NOT_READY.format(5), NOT_READY.format(6)]
 
-    def test_a_candidate_behind_a_head_with_no_child_says_the_head_is_not_integrating(
-        self, tmp_path
-    ):
+    def test_a_candidate_behind_a_head_about_to_merge_says_the_head_is_merging(self, tmp_path):
         ports = _lane_ports()
         lines: list[str] = []
 
@@ -1035,7 +996,482 @@ class TestLaneAssessedBesideAHeadTheRoundObserves:
             memo=StackMemo(),
         )
 
-        assert lines == [
-            "agentic: poll: auto-merge #5 -> waiting (clean, head not integrating) behind #7",
-            "agentic: poll: auto-merge #6 -> waiting (clean, head not integrating) behind #7",
+        assert lines == [MERGING.format(5), MERGING.format(6)]
+
+
+# The poller-lane subtask: the lane admits the decisions of `LANE_DECISIONS`, not only `merge`.
+OLD_MASTER = "e" * 40
+
+
+def _stale(ports, *numbers: int) -> None:
+    """The checks of these pull requests are recorded on an older master: the real assessment
+    decides `run_checks` for them (no `ci:`), the pair (head, current master) lacks evidence."""
+    for number in numbers:
+        document = ports.documents.load(f"GH-{number}")
+        document["merge_checks"] = {"head": _head_of(number), "master": OLD_MASTER, "passed": True}
+        ports.documents.save(document)
+        ports.workspace.ancestors_by_ref[_head_of(number)] = set()  # holds no current master
+
+
+def _round_at(ports, tmp_path, *, busy, integrating, now=NOW, master=MASTER):
+    lines: list[str] = []
+    found = poll.gather_merges(
+        ports,
+        frozenset(),
+        master,
+        _Locks(),
+        lines,
+        [],
+        now=now,
+        busy=frozenset(busy),
+        cfg=Configuration(product_dir=tmp_path),
+        integrating=integrating,
+        dry_run=False,
+        memo=StackMemo(),
+    )
+    return found, lines
+
+
+RUN = "agentic: poll: auto-merge #{} -> fast lane beside #7 (land_model, run_checks)"
+
+
+class TestLaneBesideAReintegratingHead:
+    def test_two_clean_pull_requests_behind_a_reintegrating_head_merge_in_order(self, tmp_path):
+        ports = _lane_ports()
+        _stale(ports, 5, 6)
+        head_child = {"GH-7": "land_model"}
+
+        first, first_lines = _round_at(ports, tmp_path, busy={"GH-7"}, integrating=head_child)
+        ports.documents.record_closure("GH-5", {"closed_at": "2026-11-11T00:00:00+00:00"})
+        moved = "d" * 40
+        ports.workspace.upstream_answer = Upstream("origin/master", moved, None)
+        for number in (6, 7):
+            ports.workspace.conflict_answers[(_head_of(number), moved)] = False
+        second, second_lines = _round_at(
+            ports,
+            tmp_path,
+            busy={"GH-7"},
+            integrating=head_child,
+            now=NOW + timedelta(minutes=1),
+            master=moved,
+        )
+
+        assert first == [5, 6] and first_lines[:2] == [RUN.format(5), RUN.format(6)]
+        assert second == [6] and second_lines[0] == RUN.format(6)
+        assert "head_yields" not in ports.documents.load("GH-7")
+
+    def test_the_head_that_delivers_is_the_next_one_merged_and_never_yields(self, tmp_path):
+        ports = _lane_ports()
+        _stale(ports, 5, 6)
+
+        found, _ = _round_at(ports, tmp_path, busy=(), integrating={})
+
+        assert found == [7]
+        assert "head_yields" not in ports.documents.load("GH-7")
+
+    def test_a_live_lane_merge_is_not_cut_when_the_head_delivers_and_the_head_follows(
+        self, tmp_path
+    ):
+        ports = _lane_ports()
+        _stale(ports, 5, 6)
+        started, _ = _round_at(ports, tmp_path, busy={"GH-7"}, integrating={"GH-7": "land_model"})
+
+        # the head delivered; the lane's own merge child (not integrating) is still alive
+        later = NOW + timedelta(minutes=1)
+        delivered, lines = _round_at(ports, tmp_path, busy={"GH-5"}, integrating={}, now=later)
+        assert started == [5, 6]
+        assert 5 not in delivered and "(land_model" not in "".join(lines)
+        assert MERGING.format(6) in lines  # the idle head's merge is the round's exempt child
+
+        # the lane merge ended: the head is the product's candidate again
+        ports.documents.record_closure("GH-5", {"closed_at": "2026-11-11T00:00:00+00:00"})
+        last, _ = _round_at(
+            ports, tmp_path, busy=(), integrating={}, now=later + timedelta(minutes=1)
+        )
+        assert last == [7]
+        assert "head_yields" not in ports.documents.load("GH-7")
+
+    def test_a_ci_run_jump_starts_stays_live_and_the_head_follows_it(self, tmp_path):
+        ports = _lane_ports()
+        _stale(ports, 5, 6)
+        ports.stack.declared_ci_all = ("web",)
+        ports.tracker.ci_answers = {
+            f"https://github.com/o/r/pull/{number}": ci.CiReport(
+                _head_of(number),
+                "master",
+                "9" * 40,
+                "2026-11-03T09:00:00+00:00",
+                (ci.CiCheck("web", "COMPLETED", "SUCCESS", "https://github.com/o/r/runs/1/job/5"),),
+            )
+            for number in (5, 6, 7)
+        }
+
+        started, started_lines = _round_at(
+            ports, tmp_path, busy={"GH-7"}, integrating={"GH-7": "land_model"}
+        )
+        assert started == [5, 6]
+        assert started_lines[0] == (
+            "agentic: poll: auto-merge #5 -> fast lane beside #7 (land_model, ci_run)"
+        )
+        assert ports.documents.load("GH-5")["lane_admitted"]["decision"] == "ci_run"
+
+        # the head delivered; the lane's own ci_run merge child is still alive: nothing is cut
+        later = NOW + timedelta(minutes=1)
+        delivered, lines = _round_at(ports, tmp_path, busy={"GH-5"}, integrating={}, now=later)
+        assert 5 not in delivered and "(land_model" not in "".join(lines)
+        assert MERGING.format(6) in lines
+
+        # the jump ended: the head is the product's candidate again, and never yielded
+        ports.documents.record_closure("GH-5", {"closed_at": "2026-11-11T00:00:00+00:00"})
+        last, _ = _round_at(
+            ports, tmp_path, busy=(), integrating={}, now=later + timedelta(minutes=1)
+        )
+        assert last == [7]
+        assert "head_yields" not in ports.documents.load("GH-7")
+
+    def test_a_clean_stacked_child_behind_an_integrating_head_never_jumps(self, tmp_path):
+        ports = _lane_ports()
+        _stale(ports, 5, 6)
+        ports.tracker.states[9] = IssueState("OPEN", "", (), None)
+        ports.documents.record_closure(
+            "GH-5",
+            {
+                "stack_parent": {
+                    "issue": 9,
+                    "task_id": "GH-9",
+                    "head": "c" * 40,
+                    "started_at": "2026-11-16T10:00:00+00:00",
+                }
+            },
+        )
+
+        found, lines = _round_at(ports, tmp_path, busy={"GH-7"}, integrating={"GH-7": "land_model"})
+
+        assert found == [6]
+        assert lines[0] == (
+            "agentic: poll: auto-merge #5 -> waiting (unread, stacked parent unmerged) behind #7"
+        )
+
+    def test_a_backed_off_and_a_refused_member_say_why_in_the_line(self, tmp_path):
+        ports = _lane_ports()
+        ports.documents.record_closure(
+            "GH-5",
+            {
+                "merge_refusal": {
+                    "reason": "ci_untrusted_no_dispatch",
+                    "head": _head_of(5),
+                    "master": MASTER,
+                    "at": NOW.isoformat(),
+                }
+            },
+        )
+        document = ports.documents.load("GH-6")
+        document["merge_checks"] = {"head": _head_of(6), "master": MASTER, "passed": False}
+        ports.documents.save(document)
+
+        found, lines = _round_at(ports, tmp_path, busy={"GH-7"}, integrating={"GH-7": "land_model"})
+
+        assert found == []
+        assert lines[0] == "agentic: poll: auto-merge #5 -> waiting (clean, backed off) behind #7"
+        assert lines[1] == NOT_READY.format(6)
+
+    def test_the_admission_and_the_merge_record_carry_the_admitted_decision(self, tmp_path):
+        ports = _lane_ports()
+        _stale(ports, 5, 6)
+        _round_at(ports, tmp_path, busy={"GH-7"}, integrating={"GH-7": "land_model"})
+        assert ports.documents.load("GH-5")["lane_admitted"]["decision"] == "run_checks"
+
+        ports.documents.record_closure(
+            "GH-5",
+            {
+                "auto_merged_at": (NOW + timedelta(seconds=30)).isoformat(),
+                "auto_merge_head": _head_of(5),
+                "auto_merge_master": MASTER,
+                "closed_at": "2026-11-11T00:00:00+00:00",
+            },
+        )
+        _round_at(
+            ports,
+            tmp_path,
+            busy=(),
+            integrating={},
+            now=NOW + timedelta(minutes=1),
+        )
+
+        merges = ports.documents.load("GH-7")["lane_merges"]
+        assert [(m["issue"], m["decision"]) for m in merges] == [(5, "run_checks")]
+
+
+def _wide_ports():
+    """Head #7 with three clean members of disjoint paths (#5, #6, #8)."""
+    ports = _ports(5, 6, 7, 8)
+    for number, at in ((7, OLD), (5, MID), (6, NEW), (8, "2026-11-10T11:00:00+00:00")):
+        _queued(ports, number, at)
+    _distinct(ports, 5, 6, 7, 8)
+    ports.documents.record_closure("GH-7", {"head_seen_at": HEAD_SEEN, "head_turn_at": HEAD_SEEN})
+    for number, path in ((7, "head.py"), (5, "five.py"), (6, "six.py"), (8, "eight.py")):
+        ports.workspace.ancestors_by_ref[_head_of(number)] = {MASTER}
+        ports.workspace.touched_by[(MASTER, _head_of(number))] = (path,)
+    return ports
+
+
+def _wide_round(ports, tmp_path, lands=None, *, busy=("GH-7",), now=NOW):
+    lines: list[str] = []
+    found = poll.gather_merges(
+        ports,
+        frozenset(),
+        MASTER,
+        _Locks(),
+        lines,
+        lands,
+        now=now,
+        busy=frozenset(busy),
+        cfg=Configuration(product_dir=tmp_path),
+        integrating={"GH-7": "land_model"},
+        dry_run=False,
+        memo=StackMemo(),
+    )
+    return found, lines
+
+
+class TestThreeLanesBesideTheHead:
+    def test_three_disjoint_members_merge_in_three_rounds_one_exempt_child_each(self, tmp_path):
+        ports = _wide_ports()
+        merged: list[int] = []
+        for round_number in range(3):
+            lands: list[rules.LandCandidate] = []
+            found, _ = _wide_round(
+                ports, tmp_path, lands, now=NOW + timedelta(minutes=round_number)
+            )
+            assert found == [n for n in (5, 6, 8) if n not in merged]
+            candidates = poll._exempt_candidates("product", "key", found, lands, {})
+            first = exempt_queue.ordered(candidates)[0]
+            merged.append(first.issue)
+            ports.documents.record_closure(
+                f"GH-{first.issue}", {"closed_at": "2026-11-11T00:00:00+00:00"}
+            )
+
+        assert merged == [5, 6, 8]
+
+    def test_the_round_plan_starts_at_most_one_exempt_child_for_three_lanes(self, tmp_path):
+        found, _ = _wide_round(_wide_ports(), tmp_path)
+
+        plan = rules.poll_plan(
+            closes=[], resumes=[], launches=[], available_slots=0, now=NOW, merges=found
+        )
+
+        assert found == [5, 6, 8]
+        assert [a.kind for a in plan.actions] == ["merge"]
+        assert len(plan.deferred) == 2
+
+    def test_a_head_with_a_land_checks_candidate_keeps_every_lane_out_of_found(self, tmp_path):
+        ports = _wide_ports()
+        document = ports.documents.load("GH-7")
+        document["merge_checks"] = {"head": _head_of(7), "master": MASTER, "passed": False}
+        ports.documents.save(document)
+        lands: list[rules.LandCandidate] = []
+
+        found, lines = _wide_round(ports, tmp_path, lands, busy=())
+
+        assert lands == [rules.LandCandidate(7, "land_checks")]
+        assert found == []
+        assert [line for line in lines if "waiting" in line] == [
+            MERGING.format(5),
+            MERGING.format(6),
+            MERGING.format(8),
         ]
+        assert not any(ports.documents.load(f"GH-{n}").get("lane_admitted") for n in (5, 6, 8))
+
+    def test_a_land_model_candidate_of_the_head_keeps_the_lanes_open(self, tmp_path, monkeypatch):
+        ports = _wide_ports()
+        document = ports.documents.load("GH-7")
+        document["merge_checks"] = {"head": _head_of(7), "master": MASTER, "passed": False}
+        ports.documents.save(document)
+        monkeypatch.setattr(poll.landing_rules, "run_kind_of", lambda *args: "land_model")
+        lands: list[rules.LandCandidate] = []
+
+        found, lines = _wide_round(ports, tmp_path, lands, busy=())
+
+        assert lands == [rules.LandCandidate(7, "land_model")]
+        assert found == [5, 6, 8]
+        assert "fast lane beside #7 (land_model, merge)" in lines[1]
+
+    def test_a_head_whose_decision_turns_ci_run_keeps_every_lane_out_of_found(self, tmp_path):
+        ports = _wide_ports()
+        _stale(ports, 5, 6, 7, 8)
+        ports.stack.declared_ci_all = ("web",)
+        ports.tracker.ci_answers = {
+            f"https://github.com/o/r/pull/{number}": ci.CiReport(
+                _head_of(number),
+                "master",
+                "9" * 40,
+                "2026-11-03T09:00:00+00:00",
+                (ci.CiCheck("web", "COMPLETED", "SUCCESS", "https://github.com/o/r/runs/1/job/5"),),
+            )
+            for number in (5, 6, 7, 8)
+        }
+
+        found, lines = _wide_round(ports, tmp_path, busy=())
+
+        assert found == [7]
+        assert [line for line in lines if "waiting" in line] == [
+            MERGING.format(5),
+            MERGING.format(6),
+            MERGING.format(8),
+        ]
+
+    def test_a_head_that_waits_with_no_running_run_opens_the_lanes_until_it_turns_ci_run(
+        self, tmp_path
+    ):
+        ports = _wide_ports()
+        _stale(ports, 5, 6, 7, 8)
+        ports.stack.declared_ci_all = ("web",)
+
+        def report(number):
+            return ci.CiReport(
+                _head_of(number),
+                "master",
+                "9" * 40,
+                "2026-11-03T09:00:00+00:00",
+                (ci.CiCheck("web", "COMPLETED", "SUCCESS", "https://github.com/o/r/runs/1/job/5"),),
+            )
+
+        url = "https://github.com/o/r/pull/{}"
+        # the head has no CI report yet: its decision is `wait` and no run of it is live
+        ports.tracker.ci_answers = {url.format(n): report(n) for n in (5, 6, 8)}
+
+        found, lines = _wide_round(ports, tmp_path, busy=())
+
+        assert found == [5, 6, 8]
+        assert lines[0].startswith("agentic: poll: auto-merge #7 -> waiting: ci unreadable")
+        assert [line for line in lines if "fast lane" in line] == [
+            f"agentic: poll: auto-merge #{n} -> fast lane beside #7 (land_model, ci_run)"
+            for n in (5, 6, 8)
+        ]
+
+        # the head's CI report arrives: its decision is `ci_run`, the verb acts on it
+        ports.tracker.ci_answers[url.format(7)] = report(7)
+
+        later, later_lines = _wide_round(ports, tmp_path, busy=(), now=NOW + timedelta(minutes=1))
+
+        assert later == [7]
+        assert [line for line in later_lines if "waiting" in line] == [
+            MERGING.format(5),
+            MERGING.format(6),
+            MERGING.format(8),
+        ]
+
+    def test_a_backed_off_head_keeps_its_backoff_stays_out_of_found_and_opens_the_lanes(
+        self, tmp_path
+    ):
+        ports = _wide_ports()
+        ports.documents.record_closure(
+            "GH-7",
+            {
+                "merge_refusal": {
+                    "reason": "ci_untrusted_no_dispatch",
+                    "head": _head_of(7),
+                    "master": MASTER,
+                    "at": NOW.isoformat(),
+                }
+            },
+        )
+        backed: list[int] = []
+        ends: dict[int, datetime] = {}
+
+        found, _ = _wide_round_with_backoff(ports, tmp_path, backed, ends)
+
+        # a backed-off head is not `head_merging`: its merge is waiting out the backoff
+        assert backed == [7] and 7 in ends
+        assert found == [5, 6, 8]
+
+
+def _wide_round_with_backoff(ports, tmp_path, backed, ends):
+    lines: list[str] = []
+    found = poll.gather_merges(
+        ports,
+        frozenset(),
+        MASTER,
+        _Locks(),
+        lines,
+        [],
+        now=NOW,
+        busy=frozenset(),
+        cfg=Configuration(product_dir=tmp_path),
+        backed_off=backed,
+        backoff_ends=ends,
+        dry_run=False,
+        memo=StackMemo(),
+    )
+    return found, lines
+
+
+def test_every_lane_reason_has_its_text():
+    assert set(poll.LANE_TEXT) == set(get_args(landing_order.LaneReason))
+
+
+def test_a_stored_decision_outside_the_closed_list_is_dropped_and_an_old_entry_has_none():
+    from agentic.core.process.domain import document
+
+    admitted = {"head_issue": 7, "pr_head": "a" * 40, "master": "b" * 40, "at": NOW.isoformat()}
+    merge = {"issue": 5, "pr_head": "a" * 40, "master": "b" * 40, "merged_at": NOW.isoformat()}
+
+    kept = document._lane_fields(
+        {
+            "lane_admitted": {**admitted, "decision": "ci_run"},
+            "lane_merges": [{**merge, "decision": "refuse"}, {**merge, "decision": "run_checks"}],
+        }
+    )
+    old = document._lane_fields({"lane_admitted": admitted, "lane_merges": [merge]})
+
+    assert kept["lane_admitted"]["decision"] == "ci_run"
+    assert ["decision" in m for m in kept["lane_merges"]] == [False, True]
+    assert "decision" not in old["lane_admitted"] and "decision" not in old["lane_merges"][0]
+
+
+class TestLaneWithCiBesideAReintegratingHead:
+    """The product declares `ci:`: a clean pull request whose head lacks the current master is
+    judged `ci_run` by the real assessment, and the lane admits it, its fresh run being the
+    merge child's own gate on the pair."""
+
+    @staticmethod
+    def _ci_ports():
+        ports = _lane_ports()
+        _stale(ports, 5, 6)
+        ports = dataclasses.replace(ports, stack=MemoryStack(checks={"tests": "x"}, ci=("web",)))
+        # each head's pull-request CI is green, on a master older than the current one
+        ports.tracker.ci_answers = {
+            URL.format(number): ci.CiReport(
+                _head_of(number),
+                "master",
+                OLD_MASTER,
+                "2026-11-03T09:00:00+00:00",
+                (
+                    ci.CiCheck(
+                        "web", "COMPLETED", "SUCCESS", f"https://github.com/o/r/runs/{number}"
+                    ),
+                ),
+            )
+            for number in (5, 6, 7)
+        }
+        return ports
+
+    def test_a_backed_off_member_opens_no_jump_on_a_product_with_ci(self, tmp_path):
+        ports = self._ci_ports()
+        for number in (5, 6):
+            ports.documents.record_closure(
+                f"GH-{number}",
+                {
+                    "merge_refusal": {
+                        "reason": "ci_untrusted_no_dispatch",
+                        "head": _head_of(number),
+                        "master": MASTER,
+                        "at": NOW.isoformat(),
+                    }
+                },
+            )
+
+        found, lines = _round_at(ports, tmp_path, busy={"GH-7"}, integrating={"GH-7": "land_model"})
+
+        assert found == []
+        assert not any("fast lane" in line for line in lines)

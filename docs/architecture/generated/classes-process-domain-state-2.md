@@ -9,9 +9,13 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
+  - [domain: landing (parte 4)](classes-process-domain-landing-4.md)
   - [domain: machine (parte 1)](classes-process-domain-machine-1.md)
   - [domain: machine (parte 2)](classes-process-domain-machine-2.md)
   - [domain: machine (parte 3)](classes-process-domain-machine-3.md)
+  - [domain: machine (parte 4)](classes-process-domain-machine-4.md)
+  - [domain: machine (parte 5)](classes-process-domain-machine-5.md)
+  - [domain: machine (parte 6)](classes-process-domain-machine-6.md)
   - [domain: playbook (parte 1)](classes-process-domain-playbook-1.md)
   - [domain: playbook (parte 2)](classes-process-domain-playbook-2.md)
   - [domain: roles (parte 1)](classes-process-domain-roles-1.md)
@@ -19,6 +23,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
   - [domain: roles (parte 3)](classes-process-domain-roles-3.md)
   - [domain: roles (parte 4)](classes-process-domain-roles-4.md)
   - [domain: roles (parte 5)](classes-process-domain-roles-5.md)
+  - [domain: spec](classes-process-domain-spec.md)
   - [domain: state (parte 1)](classes-process-domain-state-1.md)
   - [domain: state (parte 10)](classes-process-domain-state-10.md)
   - [domain: state (parte 3)](classes-process-domain-state-3.md)
@@ -31,7 +36,11 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class owner_decision__Comment["Comment"]
+    class owner_decision__Consumed["Consumed"]
+    class owner_decision__RouteVerdict["RouteVerdict"]
     class rules__BlockerReport["BlockerReport"]
+    class rules__CarryRemit["CarryRemit"]
     class rules__CiGate["CiGate"]
     class rules__Commit["Commit"]
     class rules__Deferred["Deferred"]
@@ -42,7 +51,4 @@ classDiagram
     class rules__LandWait["LandWait"]
     class rules__LaunchCandidate["LaunchCandidate"]
     class rules__LockFacts["LockFacts"]
-    class rules__MergeDecision["MergeDecision"]
-    class rules__MergeFacts["MergeFacts"]
-    class rules__PollAction["PollAction"]
 ```
