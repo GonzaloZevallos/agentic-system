@@ -16,7 +16,7 @@ The rule: before a lane entry exists, every reader of the last `landing` entry r
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Final
+from typing import Final, overload
 
 _KEY: Final = "conflict_lane"
 
@@ -27,9 +27,14 @@ CONFLICT_LANE_SESSIONS_MAX: Final = 2
 """Lane `sync_master` sessions over the whole life of a task; declared, not measured."""
 
 
-def conflict_lane_entry(entry: Mapping[str, object]) -> dict[str, object]:
+@overload
+def conflict_lane_entry(entry: dict[str, object]) -> dict[str, object]: ...
+@overload
+def conflict_lane_entry[Entry: Mapping[str, object]](entry: Entry) -> Entry: ...
+def conflict_lane_entry(entry: Mapping[str, object]) -> Mapping[str, object]:
     """A copy of the `landing` entry `entry` marked as a lane entry. The only writer of the
-    mark; the input is never changed."""
+    mark; the input is never changed. A `LandingEntry` (a `TypedDict`, a plain dict at run time)
+    comes back as the same type, so no caller narrows the copy."""
     return {**entry, _KEY: True}
 
 

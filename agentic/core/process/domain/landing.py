@@ -1840,8 +1840,7 @@ def entry_of(raw: Mapping[str, object]) -> LandingEntry:
     if raw.get("before_pr") is True:
         out["before_pr"] = True
     if conflict_lane.is_conflict_lane(raw):  # GH-1304: a rewrite never makes a lane entry a head's
-        # the mark's one writer returns a plain dict; the copy holds the same keys as `out`
-        out = conflict_lane.conflict_lane_entry(out)  # type: ignore[assignment]
+        out = conflict_lane.conflict_lane_entry(out)
     if isinstance(passed := raw.get("checks_passed"), bool):
         out["checks_passed"] = passed
     if isinstance(work := raw.get("integration_work"), bool):
