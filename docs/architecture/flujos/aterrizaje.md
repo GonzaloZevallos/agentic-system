@@ -148,6 +148,29 @@ sequenceDiagram
    verbo es `agentic/cli.py:_land`; corre bajo el lock de la tarea y registrado con el tipo
    de corrida con que se lo lanzó (`land_checks` si no gasta modelo, `land_model` si sí).
 
+   **La salud de master (GH-1244, parte 2).** Una vez por ronda, `poll.py:run_once` llama a
+   `agentic/core/process/application/master_health.py:observe` con el upstream ya conocido y antes
+   de `registry.exclusive()` (y por tanto de `execute`). El paso corre solo si la ronda no es
+   `dry_run`, el volumen no está retenido (`held` es la retención del volumen, nunca
+   `starts_nothing` ni `holds_unread`: una lectura fallida de `agentic-hold` no lo detiene), existe
+   el puerto `MasterHealthStore`, el tip es un sha de 40 hex, el fetch anduvo, no queda un commit
+   local fuera, la ref no es `HEAD` y el stack declara `merge_disjoint` en ese tip. Si corre, lee el
+   CI de la rama vigilada en el tip (`watched_branch_ci`, todo `gh` dentro de
+   `GhCallLog.caller('master_health')`), lo pliega en la `MasterHealth` del producto con una tabla
+   cerrada sobre `ci.ci_state` y `runs_completed` y la guarda: es el único llamador de
+   `MasterHealthStore.save`, y guarda antes de la lectura fresca de issues abiertos. Una ronda que
+   no pudo leer el CI no guarda nada ni toca `last_seen`; un verde de menos de
+   `MASTER_HEALTH_REFRESH_S` en el mismo tip se salta la lectura. Mientras master está rojo dice
+   `agentic: poll: trust held: master red at <sha>, last green <sha>` y abre a lo sumo un issue de
+   arreglo por producto: su cuerpo sale solo de `merge_trust.fix_issue_body` y su título es la frase
+   fija `Master is red at <12 primeros del sha>`, de modo que ningún texto de commit, log, documento
+   ni error de `gh` entra en él; si la lista de issues abiertos ya trae uno
+   (`merge_trust.master_red_open`) no llama a `open_issue`, y tras `issues_cut` o `tracker_unread` no
+   repite la lectura del mismo sha antes de `MASTER_RED_RETRY_S` (`MasterRedCarry`, en proceso). Todo
+   fallo es una línea cerrada `agentic: poll: master health: <ci_unread|git_unread|tracker_unread|
+   issues_cut|save_failed>` y nada se propaga a `run_once`. Todavía no hay cobertura de flakes
+   (GH-1344): cada rojo nuevo abre su issue.
+
    Los carriles rápidos (ADR-0090, adenda GH-1213) se abren junto a la Cabeza sea cual sea su
    estado, ociosa incluida. Ninguno se abre cuando el propio merge de la Cabeza es el hijo exento
    de la ronda: `lanes_open` (en `agentic/core/process/domain/landing_order.py`), con el `head_exempt` que

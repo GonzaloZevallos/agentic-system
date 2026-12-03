@@ -41,6 +41,7 @@ GhCaller = Literal[
     "thread",
     "closes",
     "pr_list",
+    "master_health",
     "other",
 ]
 
