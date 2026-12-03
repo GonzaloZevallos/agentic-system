@@ -1357,6 +1357,9 @@ def _member(
     )
     turn_at = landing_order.instant(raw.get("head_turn_at"))
     yields = raw.get("head_yields")
+    # GH-1335: the conflict lane's own facts, read where `landing_plan.spent` reads them: the
+    # lane sessions are counted over the whole raw list against the round's master.
+    lane_spent = landing_rules.conflict_lane_sessions(landing_plan.all_entries(raw), master)
     return landing_order.Member(
         number,
         _stamp(raw),
@@ -1380,6 +1383,9 @@ def _member(
         # GH-838: the assessment's facts, read through the round's memo; none for a task a child
         # works on, so no stacking is read here.
         stack_held=stacking.held(facts.stack) if facts is not None else False,
+        lane_sessions_on_sha=lane_spent.on_sha,
+        lane_sessions=lane_spent.total,
+        lane_open=rules.lane_open(raw),
     )
 
 
