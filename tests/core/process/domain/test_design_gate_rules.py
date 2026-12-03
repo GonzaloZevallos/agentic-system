@@ -256,3 +256,35 @@ def test_a_hand_edited_record_that_is_not_whole_reads_as_absent(good: str, bad: 
     loaded = document.parse(text.replace(good, bad))
     assert ("design_cause" in loaded) == ("design_cause" not in bad)
     assert ("design_direction" in loaded) == ("design_cause" in bad)
+
+
+# -- design questions never spend the direction cap -------------------------------------------
+
+
+def _log(*causes: str) -> list[PauseEntry]:
+    return [
+        cast(PauseEntry, {**rules.escalation_entry("questions", AT), "design_cause": c})
+        for c in causes
+    ]
+
+
+@pytest.mark.parametrize(
+    ("causes", "expected"),
+    [
+        (["design_option"] * 3, "design_direction"),
+        (["design_option"] * 5 + ["design_direction"] * 2, "design_direction"),
+        (["design_option"] * 5 + ["design_direction"] * 3, "design_direction_cap"),
+        (["design_direction", "design_direction_cap", "design_option"], "design_direction"),
+        (["design_direction"] * 2 + ["design_direction_cap"], "design_direction_cap"),
+    ],
+)
+def test_design_cause_for_counts_only_the_direction_causes(causes: list[str], expected: str):
+    assert rules.design_cause_for(_state(pause_log=_log(*causes))) == expected
+
+
+def test_the_design_option_row_names_the_grammar_and_never_decision():
+    question, recommended, options = prompt_for("questions", "design_option")
+    assert "Design <n>: <A|B|C>" in recommended
+    assert all("Decision:" not in part for part in (question, recommended, *options))
+    assert len(options) == 2 and recommended in options
+    assert any("not planned" in option for option in options)
