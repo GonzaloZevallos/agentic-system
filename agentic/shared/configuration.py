@@ -266,6 +266,10 @@ class Configuration(BaseModel):
     # disk, outside every repository, built like `check_results_dir` but from the cache
     # home, since it is regenerable.
     scratch_dir: Path = Field(default_factory=lambda: _default_scratch_dir())
+    # Where the per-product stores of GitHub REST responses live (GH-1071): under the cache
+    # home, since every entry is regenerable by asking GitHub again. The adapter receives
+    # this resolved root and never reads the environment itself.
+    github_cache_dir: Path = Field(default_factory=lambda: _default_github_cache_dir())
     # Where the heal of a product checkout (GH-1295) keeps the empty git objects it moves
     # aside, one partition per product. Under the data home, not the cache: nothing here is
     # regenerable. It must lie outside every repository; the heal refuses one that does not.
@@ -490,6 +494,10 @@ def _default_github_dir() -> Path:
 
 def _default_github_budget_dir() -> Path:
     return _default_cache_root() / "agentic" / "github" / "budget"
+
+
+def _default_github_cache_dir() -> Path:
+    return _default_cache_root() / "agentic" / "github"
 
 
 def _default_perf_lock_path() -> Path:

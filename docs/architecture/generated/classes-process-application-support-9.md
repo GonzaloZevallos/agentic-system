@@ -3,7 +3,8 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 - Padre: [Clases de application](classes-process-application.md)
 - Hermanas:
   - [application: build](classes-process-application-build.md)
-  - [application: checks](classes-process-application-checks.md)
+  - [application: checks (parte 1)](classes-process-application-checks-1.md)
+  - [application: checks (parte 2)](classes-process-application-checks-2.md)
   - [application: definition](classes-process-application-definition.md)
   - [application: landing](classes-process-application-landing.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
@@ -22,6 +23,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__TrackerRefused["TrackerRefused"]
     class ports__TrackerTimedOut["TrackerTimedOut"]
     class ports__TrackerTransient["TrackerTransient"]
     class ports__TrackerTurnRefused["TrackerTurnRefused"]
@@ -36,7 +38,6 @@ classDiagram
     class run_role__EstimateCapReached["EstimateCapReached"]
     class run_role__EstimateStop["EstimateStop"]
     class run_role__GuardChain["GuardChain"]
-    class run_role__Output["Output"]
     ports__TrackerTurnRefused --|> ports__TrackerTransient
     run_role__EstimateCapReached --|> run_role__Escalating
 ```
@@ -45,14 +46,10 @@ classDiagram
 
 - [application: landing](classes-process-application-landing.md)
   - `landing_plan.LandingContext` se asocia con `ports.Upstream`
-- [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
-  - `plan_carve_out.Judged` se asocia con `run_role.Output`
 - [application: support (parte 10)](classes-process-application-support-10.md)
   - `run_role.PromptFailure` hereda de `run_role.Escalating`
   - `run_role.RoleFailure` hereda de `run_role.Escalating`
   - `run_role.TaskCapReached` hereda de `run_role.Escalating`
-- [application: support (parte 2)](classes-process-application-support-2.md)
-  - `run_role.Output` se asocia con `ports.CheckRuns`
 - [application: support (parte 3)](classes-process-application-support-3.md)
   - `ports.UnstageablePath` hereda de `ports.GitError`
 - [application: support (parte 6)](classes-process-application-support-6.md)

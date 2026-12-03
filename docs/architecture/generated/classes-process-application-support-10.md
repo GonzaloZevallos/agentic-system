@@ -3,7 +3,8 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 - Padre: [Clases de application](classes-process-application.md)
 - Hermanas:
   - [application: build](classes-process-application-build.md)
-  - [application: checks](classes-process-application-checks.md)
+  - [application: checks (parte 1)](classes-process-application-checks-1.md)
+  - [application: checks (parte 2)](classes-process-application-checks-2.md)
   - [application: definition](classes-process-application-definition.md)
   - [application: landing](classes-process-application-landing.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
@@ -22,6 +23,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class run_role__Output["Output"]
     class run_role__PromptFailure["PromptFailure"]
     class run_role__RoleFailure["RoleFailure"]
     class run_role__TaskCapReached["TaskCapReached"]
@@ -34,6 +36,10 @@ classDiagram
 
 ## Relaciones con otras páginas
 
+- [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
+  - `plan_carve_out.Judged` se asocia con `run_role.Output`
+- [application: support (parte 2)](classes-process-application-support-2.md)
+  - `run_role.Output` se asocia con `ports.CheckRuns`
 - [application: support (parte 9)](classes-process-application-support-9.md)
   - `run_role.PromptFailure` hereda de `run_role.Escalating`
   - `run_role.RoleFailure` hereda de `run_role.Escalating`

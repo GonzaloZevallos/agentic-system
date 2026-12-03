@@ -3,7 +3,8 @@ Esta página muestra las clases públicas de los módulos del grupo `lifecycle` 
 - Padre: [Clases de application](classes-process-application.md)
 - Hermanas:
   - [application: build](classes-process-application-build.md)
-  - [application: checks](classes-process-application-checks.md)
+  - [application: checks (parte 1)](classes-process-application-checks-1.md)
+  - [application: checks (parte 2)](classes-process-application-checks-2.md)
   - [application: definition](classes-process-application-definition.md)
   - [application: landing](classes-process-application-landing.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
@@ -34,9 +35,10 @@ classDiagram
     class plan_carve_out__Judged["Judged"]
     class plan_carve_out__PlanSteps["PlanSteps"]
     class poll__Abandoned["Abandoned"]
+    class poll__CiRound["CiRound"]
 ```
 
 ## Relaciones con otras páginas
 
-- [application: support (parte 9)](classes-process-application-support-9.md)
+- [application: support (parte 10)](classes-process-application-support-10.md)
   - `plan_carve_out.Judged` se asocia con `run_role.Output`

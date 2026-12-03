@@ -3,7 +3,8 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 - Padre: [Clases de application](classes-process-application.md)
 - Hermanas:
   - [application: build](classes-process-application-build.md)
-  - [application: checks](classes-process-application-checks.md)
+  - [application: checks (parte 1)](classes-process-application-checks-1.md)
+  - [application: checks (parte 2)](classes-process-application-checks-2.md)
   - [application: definition](classes-process-application-definition.md)
   - [application: landing](classes-process-application-landing.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
@@ -22,6 +23,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__SentMemory["SentMemory"]
     class ports__SpecReader["SpecReader"]
     class ports__SpecUnreadable["SpecUnreadable"]
     class ports__SpecValidator["SpecValidator"]
@@ -36,7 +38,6 @@ classDiagram
     class ports__Tracker["Tracker"]
     class ports__TrackerCallFailed["TrackerCallFailed"]
     class ports__TrackerRateLimited["TrackerRateLimited"]
-    class ports__TrackerRefused["TrackerRefused"]
     ports__SystemRepo --> ports__Tracker
     ports__TrackerRateLimited --|> ports__TrackerCallFailed
 ```

@@ -3,7 +3,8 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 - Padre: [Clases de application](classes-process-application.md)
 - Hermanas:
   - [application: build](classes-process-application-build.md)
-  - [application: checks](classes-process-application-checks.md)
+  - [application: checks (parte 1)](classes-process-application-checks-1.md)
+  - [application: checks (parte 2)](classes-process-application-checks-2.md)
   - [application: definition](classes-process-application-definition.md)
   - [application: landing](classes-process-application-landing.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
@@ -43,8 +44,9 @@ classDiagram
 
 - [application: support (parte 1)](classes-process-application-support-1.md)
   - `ports.AttemptFailed` se asocia con `ports.CheckRuns`
+- [application: support (parte 10)](classes-process-application-support-10.md)
+  - `run_role.Output` se asocia con `ports.CheckRuns`
 - [application: support (parte 6)](classes-process-application-support-6.md)
   - `ports.Ports` se asocia con `ports.CheckScheduler`
+- [application: support (parte 7)](classes-process-application-support-7.md)
   - `ports.RawResult` se asocia con `ports.CheckRuns`
-- [application: support (parte 9)](classes-process-application-support-9.md)
-  - `run_role.Output` se asocia con `ports.CheckRuns`

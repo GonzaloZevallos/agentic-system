@@ -171,6 +171,29 @@ def lane_facts(
     return tuple(result)
 
 
+def conflict_paths(
+    ports: Ports,
+    current_master: str,
+    members: Sequence[landing_order.Member],
+    head: LaneHead,
+    probes: Mapping[int, str],
+) -> tuple[landing_order.Member, ...]:
+    """A copy of `members`, in order, with the paths the conflict lanes (GH-1335) ask: the head
+    read as `lane_facts` reads it, and for each issue in `probes` (issue to pull request head sha)
+    the files its diff touches, `None` when git could not say. Nothing else of a member changes
+    (never `clean`, `lane_decision` or `holds_master`: those are the fast lane's)."""
+    out: list[landing_order.Member] = []
+    for member in members:
+        pr_head = probes.get(member.issue)
+        if member.issue == head.issue:
+            out.append(_head_member(ports, current_master, head, member))
+        elif pr_head is not None:
+            out.append(replace(member, paths=_touched(ports, current_master, pr_head)))
+        else:
+            out.append(member)
+    return tuple(out)
+
+
 def _instant_text(now: datetime) -> str:
     return now.isoformat()
 

@@ -3,7 +3,8 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 - Padre: [Clases de application](classes-process-application.md)
 - Hermanas:
   - [application: build](classes-process-application-build.md)
-  - [application: checks](classes-process-application-checks.md)
+  - [application: checks (parte 1)](classes-process-application-checks-1.md)
+  - [application: checks (parte 2)](classes-process-application-checks-2.md)
   - [application: definition](classes-process-application-definition.md)
   - [application: landing](classes-process-application-landing.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
@@ -22,6 +23,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__ListMayBeCut["ListMayBeCut"]
     class ports__ListedPullRequest["ListedPullRequest"]
     class ports__LoadReader["LoadReader"]
     class ports__LockHeld["LockHeld"]
@@ -36,11 +38,10 @@ classDiagram
     class ports__Notifier["Notifier"]
     class ports__NotifyFailed["NotifyFailed"]
     class ports__NotifySettings["NotifySettings"]
-    class ports__NullGhCallLog["NullGhCallLog"]
     ports__LockHeld o-- ports__LockRecord
 ```
 
 ## Relaciones con otras páginas
 
-- [application: checks](classes-process-application-checks.md)
+- [application: checks (parte 2)](classes-process-application-checks-2.md)
   - `presubmit.Readiness` se asocia con `ports.LoadReader`

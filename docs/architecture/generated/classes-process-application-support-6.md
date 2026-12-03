@@ -3,7 +3,8 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 - Padre: [Clases de application](classes-process-application.md)
 - Hermanas:
   - [application: build](classes-process-application-build.md)
-  - [application: checks](classes-process-application-checks.md)
+  - [application: checks (parte 1)](classes-process-application-checks-1.md)
+  - [application: checks (parte 2)](classes-process-application-checks-2.md)
   - [application: definition](classes-process-application-definition.md)
   - [application: landing](classes-process-application-landing.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
@@ -22,6 +23,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__NullGhCallLog["NullGhCallLog"]
     class ports__OpenPullRequestRow["OpenPullRequestRow"]
     class ports__OpenPullRequests["OpenPullRequests"]
     class ports__OwnerRuleEntry["OwnerRuleEntry"]
@@ -36,7 +38,6 @@ classDiagram
     class ports__Prompts["Prompts"]
     class ports__QueueEntry["QueueEntry"]
     class ports__RateLimitWatch["RateLimitWatch"]
-    class ports__RawResult["RawResult"]
     ports__Ports --> ports__ProcessReaper
     ports__Ports --> ports__ProductKnowledge
     ports__Ports --> ports__ProductStack
@@ -45,7 +46,7 @@ classDiagram
 
 ## Relaciones con otras páginas
 
-- [application: checks](classes-process-application-checks.md)
+- [application: checks (parte 2)](classes-process-application-checks-2.md)
   - `presubmit.CheckoutPresubmit` agrega a `ports.Ports`
 - [application: landing](classes-process-application-landing.md)
   - `landing_plan.LandingContext` se asocia con `ports.Ports`
@@ -55,7 +56,6 @@ classDiagram
   - `ports.Ports` se asocia con `limits.RunLimits`
 - [application: support (parte 2)](classes-process-application-support-2.md)
   - `ports.Ports` se asocia con `ports.CheckScheduler`
-  - `ports.RawResult` se asocia con `ports.CheckRuns`
 - [application: support (parte 3)](classes-process-application-support-3.md)
   - `ports.Ports` se asocia con `ports.Commands`
   - `ports.Ports` se asocia con `ports.FlagVocabulary`

@@ -82,6 +82,7 @@ from . import (
     board_sync,
     ci_ref_sweep,
     close_issues,
+    conflict_lane_round,
     footprint_round,
     format_hold,
     landing_lane,
@@ -1217,6 +1218,10 @@ class LandingRound:
     there is none. Which of them open this round is `landing_order.lanes_open`'s."""
     lane_reasons: Mapping[int, landing_order.LaneReason] = field(default_factory=dict)
     """Why each waiting member that is clean has no lane: `landing_order.lanes`'s."""
+    conflict_lanes: tuple[int, ...] = ()
+    """The waiting members that resolve their own conflict beside the head (GH-1335): what
+    `landing_order.advance` chose with the round's free slots, `()` with no free slot, with
+    `max_conflict_lanes=0` or with `cfg` missing. Never combined with `lanes`."""
 
 
 def _stamp(raw: TaskState) -> datetime | None:
@@ -1357,6 +1362,9 @@ def _member(
     )
     turn_at = landing_order.instant(raw.get("head_turn_at"))
     yields = raw.get("head_yields")
+    # GH-1335: the conflict lane's own facts, read where `landing_plan.spent` reads them: the
+    # lane sessions are counted over the whole raw list against the round's master.
+    lane_spent = landing_rules.conflict_lane_sessions(landing_plan.all_entries(raw), master)
     return landing_order.Member(
         number,
         _stamp(raw),
@@ -1380,6 +1388,9 @@ def _member(
         # GH-838: the assessment's facts, read through the round's memo; none for a task a child
         # works on, so no stacking is read here.
         stack_held=stacking.held(facts.stack) if facts is not None else False,
+        lane_sessions_on_sha=lane_spent.on_sha,
+        lane_sessions=lane_spent.total,
+        lane_open=rules.lane_open(raw),
     )
 
 
@@ -1440,6 +1451,7 @@ def evaluate_landing_order(
     pulls: PullRound | None = None,
     candidates: Sequence[LandingCandidate] | None = None,
     ci_round: CiRound | None = None,
+    available: int = 0,
 ) -> LandingRound:
     """The first phase (GH-588): `assess_merge` over every task with a pull request and no
     `closed_at`, and the head of the landing order over them (`landing_order.advance`, the one
@@ -1460,7 +1472,9 @@ def evaluate_landing_order(
     thread memo, passed on to `assess_merge`; `agentic land` passes none. `candidates` (GH-1333)
     are the members `_landing_candidates` already judged, assessability included: the loop never
     reads a lock or a document again; without them it asks for them itself. `ci_round` is passed
-    on to `assess_merge`."""
+    on to `assess_merge`. `available` (GH-1335) is the slots the round has free: with `cfg` and a
+    `max_conflict_lanes` other than 0 the conflict lanes are chosen over them (`_conflict_lanes`);
+    the default 0 is the round as it was."""
     now = now or datetime.now(UTC)
     if candidates is None:
         candidates = _landing_candidates(ports, skip, busy, lock)
@@ -1543,6 +1557,21 @@ def evaluate_landing_order(
     lanes, lane_reasons = _fast_lane(
         ports, cfg, current_master, entries, turned, result.head, integrating or {}, now
     )
+    conflict_lanes = (
+        _conflict_lanes(
+            ports,
+            cfg,
+            current_master,
+            entries,
+            resumed,
+            result.head,
+            integrating or {},
+            available,
+            now,
+        )
+        if cfg is not None and _lanes_on(cfg, available)
+        else ()
+    )
     after = iter(turned)
     return LandingRound(
         tuple(
@@ -1555,7 +1584,111 @@ def evaluate_landing_order(
         result.yielded,
         lanes,
         lane_reasons,
+        conflict_lanes,
     )
+
+
+def _lanes_on(cfg: Configuration, available: int) -> bool:
+    """Whether the round may start conflict lanes at all: a free slot and a cap other than 0."""
+    return available > 0 and cfg.max_conflict_lanes != 0
+
+
+def _lane_members(
+    entries: Sequence[OrderEntry], head: int | None, lines: Mapping[int, str] | None = None
+) -> tuple[conflict_lane_round.LaneMember, ...]:
+    """The members the conflict lanes may retake (GH-1335): each entry the round assessed, as
+    `conflict_lane_round` reads it. `lines` are the waiting lines the round stored."""
+    return tuple(
+        conflict_lane_round.LaneMember(
+            e.number, e.raw, False, e.number == head, (lines or {}).get(e.number, "")
+        )
+        for e in entries
+        if isinstance(e.outcome, MergeAssessment)
+    )
+
+
+def _conflict_refusal(assessed: MergeAssessment) -> bool:
+    """Whether the refusal is the conflict with master: `merge_conflict`, `ci_blocked_by_conflict`
+    or `checks_failed` on the `conflict` step. The one mapping the poller owes
+    `landing_order.Member.conflict_refusal`."""
+    decision = assessed.decision
+    return decision.kind == "refuse" and (
+        decision.reason in ("merge_conflict", "ci_blocked_by_conflict")
+        or (decision.reason == "checks_failed" and assessed.facts.failed_step == "conflict")
+    )
+
+
+def _conflict_lanes(
+    ports: Ports,
+    cfg: Configuration,
+    current_master: str,
+    entries: Sequence[OrderEntry],
+    members: Sequence[landing_order.Member],
+    head: int | None,
+    integrating: Mapping[str, str],
+    available: int,
+    now: datetime,
+) -> tuple[int, ...]:
+    """The members that get a conflict lane beside `head` (GH-1335): `landing_order.advance`
+    over `members` with the facts the lane reads (`conflicts`, `conflict_refusal`, `backed_off`
+    and the paths of the head and of each conflicting member) and the slots the lane retakes leave
+    (`conflict_lane_round.free_slots`). Nothing is read when no slot is left or no member is in
+    conflict; the members the round persists are never these copies."""
+    head_entry = next((e for e in entries if e.number == head), None)
+    free = conflict_lane_round.free_slots(
+        available, conflict_lane_round.retakes(_lane_members(entries, head))
+    )
+    if head is None or head_entry is None or free <= 0:
+        return ()
+    by_number = {e.number: e for e in entries}
+    probes: dict[int, str] = {}
+    read: list[landing_order.Member] = []
+    for seen in members:
+        entry = by_number.get(seen.issue)
+        assessed = entry.outcome if entry is not None else None
+        if entry is None or not isinstance(assessed, MergeAssessment) or seen.issue == head:
+            read.append(seen)
+            continue
+        refusal = _conflict_refusal(assessed)
+        pr_head = assessed.facts.pr_head
+        read.append(
+            replace(
+                seen,
+                conflicts=assessed.facts.conflicts,
+                conflict_refusal=refusal,
+                backed_off=pr_head is not None
+                and exempt_queue.backed_off(
+                    entry.raw.get("merge_refusal"), pr_head, current_master, now
+                ),
+            )
+        )
+        if assessed.facts.conflicts is True and refusal and pr_head is not None:
+            probes[seen.issue] = pr_head
+    if not probes:
+        return ()
+    outcome = head_entry.outcome
+    lane_head = landing_lane.LaneHead(
+        head,
+        str(head_entry.raw.get("pull_request")),
+        head_entry.raw,
+        head_entry.task_id in integrating,
+        outcome.facts.pr_head if isinstance(outcome, MergeAssessment) else None,
+        any(m.issue == head and m.busy for m in members),
+    )
+    with_paths = landing_lane.conflict_paths(ports, current_master, read, lane_head, probes)
+    order, _ = landing_order.advance(with_paths, now, free_slots=free, cap=cfg.max_conflict_lanes)
+    return order.conflict_lanes
+
+
+@dataclass
+class ConflictLanes:
+    """The conflict lanes of one `gather_merges` round (GH-1335), filled by it and read after the
+    plan: the `available` slots the round may give them, the `candidates` it found (retakes first)
+    and the `head` they sit beside."""
+
+    available: int
+    candidates: list[conflict_lane_round.ConflictLaneCandidate] = field(default_factory=list)
+    head: int | None = None
 
 
 @dataclass(frozen=True)
@@ -1868,6 +2001,7 @@ def gather_merges(
     conflicting: set[int] | None = None,
     judged: dict[int, bool] | None = None,
     pulls: PullRound | None = None,
+    conflict_lanes: ConflictLanes | None = None,
 ) -> list[int]:
     """Every delivered, unclosed task `rules.auto_merge_decision` finds worth a merge
     child -- `merge` or `run_checks` -- and a line appended to `lines` for each one it
@@ -1907,7 +2041,11 @@ def gather_merges(
     read and the refusal note. `judged` (when given, GH-1291) collects, for each task whose pull
     request the round assessed and that can lead the order, whether it waits on a person
     (`landing.waits_on_human`, as the order read it): footprint admission's only view of the merge
-    pass."""
+    pass. `conflict_lanes` (GH-1335, when given) turns the conflict lanes on over its `available`
+    slots: a waiting member chosen as a lane, or one whose lane is open (the retake), is no longer
+    skipped with its waiting line but collected in `conflict_lanes.candidates` (the retakes first)
+    with that line stored, to be printed after the plan if it is not slotted; it asks
+    `_landing_step` for the `conflict_lane` turn, which reads and writes nothing."""
     out = lines if lines is not None else []
     now = now or datetime.now(UTC)
     if current_master is None:
@@ -1944,7 +2082,10 @@ def gather_merges(
         pulls=pulls,
         candidates=candidates,
         ci_round=ci_round,
+        available=conflict_lanes.available if conflict_lanes is not None else 0,
     )
+    lane_members: list[conflict_lane_round.LaneMember] = []
+    lane_steps: dict[int, LandingStep] = {}
 
     def at_work(task_id: str) -> bool:
         return task_id in busy or lock.refusal(task_id) is not None
@@ -2016,7 +2157,26 @@ def gather_merges(
                 why = "stack_parent_unmerged"
             if why is not None:
                 reading += ", " + LANE_TEXT[why].format(head=round_.head)
-            out.append(f"agentic: poll: auto-merge #{number} -> waiting ({reading}) {behind}")
+            waiting_line = f"agentic: poll: auto-merge #{number} -> waiting ({reading}) {behind}"
+            if (
+                conflict_lanes is not None
+                and cfg is not None
+                and _lanes_on(cfg, conflict_lanes.available)
+                and _lane_candidate(
+                    ports,
+                    cfg,
+                    round_,
+                    entry,
+                    assessed,
+                    live,
+                    now,
+                    lane_members,
+                    lane_steps,
+                    waiting_line,
+                )
+            ):
+                continue  # printed after the plan, if it is not slotted
+            out.append(waiting_line)
             continue
         if assessed.conflict_unread:
             head = pull_request.head_oid if pull_request is not None else None
@@ -2089,6 +2249,15 @@ def gather_merges(
                 lane_pending.append((entry, assessed, head))
             else:
                 found.append(number)
+    if conflict_lanes is not None:
+        retaken = conflict_lane_round.retakes(lane_members)
+        conflict_lanes.head = round_.head
+        conflict_lanes.candidates = [
+            *retaken,
+            *conflict_lane_round.new_lanes(
+                lane_members, round_.conflict_lanes, lane_steps.get, retaken
+            ),
+        ]
     found.extend(
         _open_lanes(
             ports,
@@ -2104,6 +2273,41 @@ def gather_merges(
         )
     )
     return found
+
+
+def _lane_candidate(
+    ports: Ports,
+    cfg: Configuration | None,
+    round_: LandingRound,
+    entry: OrderEntry,
+    assessed: MergeAssessment,
+    live: frozenset[LandingStepKind],
+    now: datetime,
+    members: list[conflict_lane_round.LaneMember],
+    steps: dict[int, LandingStep],
+    waiting_line: str,
+) -> bool:
+    """Whether the waiting member `entry` is a conflict lane candidate (GH-1335): its lane is open
+    (the retake) or `round_` chose it and `_landing_step` for the `conflict_lane` turn has a step.
+    It is then added to `members` with its `waiting_line` and nothing is printed or written."""
+    number = entry.number
+    reason = assessed.decision.reason
+    if rules.lane_open(entry.raw):
+        members.append(
+            conflict_lane_round.LaneMember(number, entry.raw, False, False, waiting_line)
+        )
+        return True
+    turn = landing_order.turn_of(number, round_.head, round_.conflict_lanes)
+    if turn == "waiting" or turn == "head" or assessed.decision.kind != "refuse" or reason is None:
+        return False
+    step = _landing_step(
+        ports, cfg, entry.task_id, entry.raw, number, reason, assessed.facts, live, now, turn
+    )
+    if step is None:
+        return False
+    steps[number] = step
+    members.append(conflict_lane_round.LaneMember(number, entry.raw, False, False, waiting_line))
+    return True
 
 
 def _open_lanes(
@@ -3784,7 +3988,18 @@ def execute(
             kind = (land_kinds or {}).get(action.issue, "land_model")
             if not rules.counts_against_cap(kind):
                 registry.record_exempt_attempt(product, action.issue, "land", now)
-            argv = _argv(argv0, "land", action.issue, product_dir, "--run-kind", kind)
+            turn = conflict_lane_round.land_turn(
+                action.lane, rules.lane_open(ports.documents.load(task_id) or {})
+            )
+            argv = _argv(
+                argv0,
+                "land",
+                action.issue,
+                product_dir,
+                "--run-kind",
+                kind,
+                *(("--turn", turn) if turn is not None else ()),
+            )
             try:
                 pid = launcher.spawn(argv)
             except OSError as exc:
@@ -4675,6 +4890,7 @@ def run_once(
         merge_lines: list[str] = []
         lands: list[rules.LandCandidate] = []
         reruns: list[int] = []
+        lane_round = ConflictLanes(0 if starts_nothing else available)
         if awaiting_merge(ports):
             merges = gather_merges(
                 ports,
@@ -4703,6 +4919,7 @@ def run_once(
                 conflicting=conflicting,
                 judged=judged,
                 pulls=pulls,
+                conflict_lanes=lane_round,
             )
         for number in reruns:
             blocker_reports.append(rules.BlockerReport())
@@ -4838,6 +5055,10 @@ def run_once(
             held_issues=held_issues,
             holds_unread=holds_unread,
             footprints=footprints,
+            conflict_lanes=conflict_lane_round.issues(
+                [c for c in lane_round.candidates if c.retake],
+                [c for c in lane_round.candidates if not c.retake],
+            ),
         )
         # GH-899: the last word on a held child, whatever a gatherer said: no action on its issue.
         plan = replace(plan, actions=[a for a in plan.actions if a.issue not in stack_held])
@@ -4915,7 +5136,10 @@ def run_once(
                 argv0,
                 register_timeout_s,
                 sleep,
-                {c.issue: c.kind for c in lands},
+                {
+                    **{c.issue: c.kind for c in lands},
+                    **{c.number: c.kind for c in lane_round.candidates},
+                },
                 crash_retakes,
                 frozenset(reruns),
                 orphans,
@@ -4932,6 +5156,13 @@ def run_once(
             deferred_line(d) for d in other_deferred if d.kind not in ("orphan", "launch")
         ]
         deferral_lines += [_launch_waiting_line(d) for d in other_deferred if d.kind == "launch"]
+        # GH-1335: after the plan, the lanes it slotted say so and the rest their waiting line.
+        deferral_lines += conflict_lane_round.lines(
+            lane_round.candidates,
+            {a.issue for a in plan.actions if a.kind == "land" and a.lane},
+            plan.conflict_lane_slots,
+            lane_round.head if lane_round.head is not None else 0,
+        )
         deferral_lines += [held_line(d) for d in held_deferred]
         deferral_lines += starvation
         orphan_lines += [
