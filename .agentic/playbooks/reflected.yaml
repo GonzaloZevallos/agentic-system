@@ -2056,3 +2056,13 @@ tasks:
     cost_usd: 0.0256
   GH-1344@review:
     cost_usd: 0.0487
+  GH-1349@review:
+    cost_usd: 0.0458
+    applied:
+    - op: merge
+      slug: developer
+      category: standard-typing-silenced
+      lesson: ''
+      item_id: developer-3
+      tasks:
+      - GH-1349
