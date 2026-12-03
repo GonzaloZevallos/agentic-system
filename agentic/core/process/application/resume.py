@@ -668,9 +668,10 @@ def prepare(
         if next_node is None and rules.landing_pass(resumed) == "unstarted":
             # The pass was recorded and nothing reopened (GH-450): `resume` has no stage to
             # continue, `land` runs the step on the same entry.
-            step = resumed["landing"][-1].get("step")
+            live = landing_plan.live_entries(resumed)
+            named = f" ({live[-1].get('step')})" if live else ""
             raise ValueError(
-                f"{task_id} has a landing pass ({step}) recorded and not started: "
+                f"{task_id} has a landing pass{named} recorded and not started: "
                 f"run `agentic land --issue {task_id.removeprefix('GH-')}` to start it"
             )
         if next_node is None:

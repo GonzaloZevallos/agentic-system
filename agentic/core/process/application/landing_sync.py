@@ -28,7 +28,7 @@ from typing import Literal, Protocol
 
 from agentic.shared.configuration import Configuration
 
-from ..domain import adr_dated, adr_numbers, landing, rules, spec_delivery, stacking
+from ..domain import adr_dated, adr_numbers, conflict_lane, landing, rules, spec_delivery, stacking
 from ..domain.adr_numbers import Renaming
 from ..domain.docs import Docs, conflict_line
 from ..domain.roles import pair_for
@@ -201,6 +201,7 @@ def _reopened(
         context.step.kind,
         state.get("cost_usd", 0.0),
         len(state.get("runs", [])),
+        lane=context.lane,
     )
     context.ports.documents.save({**reopened, "landing": marked})
     record_landing(context, marked)
@@ -409,8 +410,8 @@ def _synced(context: LandingContext, state: TaskState, unit: str, sha: str) -> R
         # Defensive: a clean merge always holds its upstream; one that does not is closed
         # as unsynced, never resolved, and the verdict is not carried to it.
         if landing.sync_verdict({"step": "sync_master", "upstream": sha}, contains) != "synced":
-            unsynced = landing.close_unsynced(written, _now(), cost, sha)
-            rows = _restacked(state, written, unsynced)
+            unsynced = landing.close_unsynced(written, _now(), cost, sha, lane=context.lane)
+            rows = _restacked(context, state, written, unsynced)
             closed: TaskState = {**state, "landing": unsynced}
             if rows is not None:
                 closed["stack_restacks"] = rows
@@ -418,8 +419,8 @@ def _synced(context: LandingContext, state: TaskState, unit: str, sha: str) -> R
             record_landing(context, unsynced)
             context.log(f"agentic: land: {context.task_id}: sync closed, {merged.head} lacks {sha}")
             return None
-        resolved = landing.resolve_open(written, _now(), cost)
-        rows = _restacked(state, written, resolved)
+        resolved = landing.resolve_open(written, _now(), cost, lane=context.lane)
+        rows = _restacked(context, state, written, resolved)
         result = _carries(
             state, unit, scope[1], merged.head, holds=True, cause=scope[0].cause, ports=ports
         )
@@ -446,14 +447,21 @@ def _synced(context: LandingContext, state: TaskState, unit: str, sha: str) -> R
 
 
 def _restacked(
+    context: LandingContext,
     state: TaskState,
     before: Sequence[Mapping[str, object]],
     after: Sequence[Mapping[str, object]],
 ) -> list[StackRestack] | None:
     """The `stack_restacks` to save with the sync that closed between `before` and `after`
     (GH-897): the existing rows plus this one, through the reducer; `None` for a document
-    without `stack_parent` or an entry that is not a sync closing now, which saves no key."""
-    row = landing.restack_close(before, after, state, stacking.stacked(state))
+    without `stack_parent` or an entry that is not a sync closing now, which saves no key. Both
+    lists are cut to the kind this step wrote (`context.lane`) after the writer ran, so the
+    entry `restack_close` compares is the one the step closed, never the other kind's (GH-1347)."""
+
+    def mine(entries: Sequence[Mapping[str, object]]) -> list[Mapping[str, object]]:
+        return [e for e in entries if conflict_lane.is_conflict_lane(e) == context.lane]
+
+    row = landing.restack_close(mine(before), mine(after), state, stacking.stacked(state))
     if row is None:
         return None
     return add_stack_restacks(state.get("stack_restacks", []), [row])

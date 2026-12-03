@@ -4268,6 +4268,29 @@ async def test_a_land_child_registers_once_under_the_kind_it_was_spawned_with(
 
 
 @pytest.mark.anyio
+async def test_a_lane_turn_with_nothing_to_sync_prints_its_skip_line(monkeypatch, tmp_path, capsys):
+    from agentic.core.process.application.landing import LandResult
+    from agentic.shared.configuration import Configuration
+    from tests.fakes import MemoryRunRegistry, memory_ports
+
+    seen = {}
+
+    def fake_land(*args, **kwargs):
+        seen["turn"] = kwargs["turn"]
+        return LandResult("skipped", "lane_no_sync", "wait")
+
+    monkeypatch.setattr(cli, "_registry_for", lambda cfg: MemoryRunRegistry())
+    monkeypatch.setattr(cli, "land", fake_land)
+
+    await cli._land(
+        "GH-9", Configuration(product_dir=tmp_path), memory_ports(), turn="conflict_lane"
+    )
+
+    assert seen["turn"] == "conflict_lane"
+    assert "agentic: land: GH-9 -> skipped: lane_no_sync" in capsys.readouterr().out
+
+
+@pytest.mark.anyio
 async def test_a_merge_child_registers_under_the_merge_kind(monkeypatch, tmp_path):
     from agentic.shared.configuration import Configuration
     from tests.fakes import MemoryRunRegistry, memory_ports

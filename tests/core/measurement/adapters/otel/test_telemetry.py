@@ -1441,3 +1441,30 @@ def test_finish_invocation_without_calls_leaves_the_attributes_absent(spans):
     (span,) = spans.get_finished_spans()
     assert "agentic.gh.consumer" not in span.attributes
     assert "agentic.gh.calls" not in span.attributes
+
+
+def test_the_landing_attributes_tolerate_a_lanes_seen_stamp_and_a_lane_entry(spans):
+    """GH-1347: the diagnoser's span reads the step and refusal of the raw last entry; a head
+    entry carrying `lanes_seen` gives what it gave without the stamp, and a lane entry last
+    raises nothing."""
+    run = _run("PjM", "pjm", "PjM", 0.1)
+    entries = {
+        "plain": [{"step": "sync_master", "refusal": "merge_conflict"}],
+        "stamped": [{"step": "sync_master", "refusal": "merge_conflict", "lanes_seen": 1}],
+        "lane_last": [
+            {"step": "sync_master", "refusal": "merge_conflict", "lanes_seen": 1},
+            {"step": "sync_master", "refusal": "merge_conflict", "conflict_lane": True},
+        ],
+    }
+    for landing in entries.values():
+        with telemetry.role_span("PjM", "pjm", "gym-saas", arm="default") as run_span:
+            run_span.finish({"runs": [run], "cost_usd": 0.1, "landing": landing})
+
+    finished = [s.attributes for s in spans.get_finished_spans()]
+    plain, stamped, lane_last = (a for a in finished if "role.outcome" in a)
+    for attributes in (plain, stamped, lane_last):
+        assert attributes["agentic.landing.step"] == "sync_master"
+        assert attributes["agentic.landing.refusal"] == "merge_conflict"
+    assert {k: v for k, v in plain.items() if k.startswith("agentic.landing")} == {
+        k: v for k, v in stamped.items() if k.startswith("agentic.landing")
+    }
