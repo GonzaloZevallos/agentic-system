@@ -8,14 +8,17 @@ from __future__ import annotations
 import dataclasses
 from typing import get_args
 
+import anyio
 import pytest
 
 from agentic import cli
+from agentic.core.process.adapters.github.gh_call_log import InProcessGhCallLog
 from agentic.core.process.application import landing, landing_plan, landing_sync
 from agentic.core.process.application.ports import GitError, LockHeld, LockRecord, Upstream
 from agentic.core.process.domain import conflict_lane, rules
 from agentic.core.process.domain import landing as landing_rules
 from agentic.core.process.domain.landing_order import Turn
+from agentic.shared.configuration import Configuration
 from tests.core.process.application.test_landing_sync import (
     HEAD,
     LIVE,
@@ -28,7 +31,8 @@ from tests.core.process.application.test_landing_sync import (
 )
 from tests.core.process.application.test_poll import _cfg
 from tests.core.process.application.test_poll_merge import _HeldLocks, _ports
-from tests.fakes import MemoryDocuments
+from tests.fakes import MemoryDocuments, MemoryRunRegistry, memory_ports
+from tests.test_cli import FakeLock
 
 OTHER_HEAD = "9" * 40
 NOW = "2026-10-14T00:00:00+00:00"
@@ -372,3 +376,29 @@ def test_the_land_turn_choices_are_every_turn_but_waiting_and_the_default_is_hea
     )
     with pytest.raises(SystemExit):
         cli.build_parser().root.parse_args(["land", "--issue", "5", "--turn", "waiting"])
+
+
+def test_the_cli_passes_the_turn_and_prints_the_lane_no_sync_skip(monkeypatch, capsys, tmp_path):
+    turns: list[Turn] = []
+
+    def land(*args, turn: Turn, **kwargs):
+        turns.append(turn)
+        return landing.LandResult("skipped", "lane_no_sync", "wait")
+
+    monkeypatch.setattr(cli, "land", land)
+    monkeypatch.setattr(cli, "_registry_for", lambda cfg: MemoryRunRegistry())
+    monkeypatch.setattr(cli, "_lock_for", lambda cfg: FakeLock())
+    log = InProcessGhCallLog()
+
+    anyio.run(
+        lambda: cli._land(
+            "GH-9",
+            Configuration(product_dir=tmp_path),
+            memory_ports(),
+            gh_calls=log,
+            turn="conflict_lane",
+        )
+    )
+
+    assert turns == ["conflict_lane"]
+    assert "agentic: land: GH-9 -> skipped: lane_no_sync" in capsys.readouterr().out.splitlines()
