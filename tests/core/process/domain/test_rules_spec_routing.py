@@ -50,7 +50,9 @@ def test_after_consolidate_approval_goes_to_plan_past_the_ladder(ladder_open):
 
 
 def test_design_step_is_none_under_a_spec():
-    assert rules.design_step(feature(spec={})) == "ux_flow"
+    assert rules.design_step(feature(spec={})) == "design_gate"
+    ready = {"commit": None, "state": "ready"}
+    assert rules.design_step(feature(spec={}, design_direction=ready)) == "ux_flow"
     assert rules.design_step(feature()) is None
 
 

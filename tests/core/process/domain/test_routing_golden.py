@@ -132,7 +132,12 @@ MEASURED = [
     (("flags", COPY),),
     (),
 ]
-TODAY = [("plan", None), ("ux_flow", "ux_flow"), ("write_copy", "write_copy"), ("plan", "plan")]
+TODAY = [
+    ("plan", None),
+    ("design_gate", "design_gate"),
+    ("write_copy", "write_copy"),
+    ("plan", "plan"),
+]
 
 
 @pytest.mark.parametrize(("facts", "today"), zip(MEASURED, TODAY, strict=True))
@@ -140,6 +145,12 @@ def test_a_measured_task_routes_exactly_as_before_the_early_check(facts, today):
     state = feature(**dict(facts))
     state["early_split"] = [{"verdict": "go", "cause": "close", "at": "2026-01-01T00:00:00+00:00"}]
     assert (rules.after_validate(state), rules.resume_target(state)) == today
+
+
+def test_a_measured_ui_task_with_a_ready_direction_routes_to_ux_flow():
+    state = feature(flags=UI, design_direction={"commit": None, "state": "ready"})
+    state["early_split"] = [{"verdict": "go", "cause": "close", "at": "2026-01-01T00:00:00+00:00"}]
+    assert (rules.after_validate(state), rules.resume_target(state)) == ("ux_flow", "ux_flow")
 
 
 def test_a_definition_ready_task_with_parts_and_no_subtasks_resumes_to_split():
@@ -152,7 +163,8 @@ def test_a_definition_ready_task_with_parts_and_no_subtasks_resumes_to_split():
         (rules.escalation("cap", "r"), None),
         ((("parts", PART),), "split"),
         ((("parts", PART), ("subtasks", PENDING)), "plan"),
-        ((("flags", UI),), "ux_flow"),
+        ((("flags", UI),), "design_gate"),
+        ((("flags", UI), ("design_direction", {"commit": None, "state": "ready"})), "ux_flow"),
         ((), "plan"),
         ((("path", "light"), ("parts", PART)), "split"),
     ],

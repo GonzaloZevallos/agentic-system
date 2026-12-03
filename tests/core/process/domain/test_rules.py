@@ -304,6 +304,8 @@ def test_design_step_walks_the_five_steps_in_order_then_falls_through_to_plan():
     """A `touches_ui` feature, built up one run at a time: each step is next exactly
     once its own thinker has nothing new to validate, and consolidation is last."""
     state: dict = {**UX_FLAGS, "runs": []}
+    assert rules.design_step(state) == "design_gate"
+    state["design_direction"] = {"commit": None, "state": "ready"}
     assert rules.design_step(state) == "ux_flow"
 
     state["runs"] = [*state["runs"], run("UX Designer")]
@@ -329,8 +331,15 @@ def test_design_step_never_skips_ux_walk_even_with_a_stray_lead_run_out_of_order
     """An enforcement check: a UX Lead run recorded with no UX Designer run at all
     (a malformed or out-of-order state) must not read as the UX step satisfied -- the
     thinker is still next, never skipped on the strength of the lead's run alone."""
-    state = {**UX_FLAGS, "runs": [run("UX Lead")]}
+    state = {
+        **UX_FLAGS,
+        "runs": [run("UX Lead")],
+        "design_direction": {"commit": None, "state": "ready"},
+    }
     assert rules.design_step(state) == "ux_flow"
+    assert rules.design_step(
+        {**state, "design_direction": {"commit": None, "state": "absent"}}
+    ) == ("design_gate")
 
 
 def test_a_ux_lead_return_sends_the_task_back_to_ux_designer_and_counts_its_pair():
@@ -423,7 +432,11 @@ def test_a_pre_change_document_with_no_design_sections_resumes_into_plan():
 
 def test_resume_target_of_a_fresh_touches_ui_task_with_nothing_run_starts_at_ux_flow():
     state = measured({**UX_FLAGS, "status": "definition_ready"})
-    assert rules.resume_target(state) == "ux_flow"
+    assert rules.resume_target(state) == "design_gate"
+    assert (
+        rules.resume_target({**state, "design_direction": {"commit": None, "state": "ready"}})
+        == "ux_flow"
+    )
 
 
 def test_final_validation_due_rejects_a_plain_feature_and_an_unapproved_one():

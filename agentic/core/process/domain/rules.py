@@ -1035,12 +1035,14 @@ def design_gate_due(state: TaskState) -> bool:
     attempt never enters `runs`, so it does not count: the gate stays due until a draw lands.
     A spec delivery is never due, `design_applies` aside: the slice carries the screens.
 
-    Nothing calls it yet: `_design_ladder` does not use it. The part that adds the gate node
-    (#1376) adds the call as the ladder's first rung, together with the node and its graph edges."""
+    `_design_ladder` calls it as its first rung, so `design_step` is the one place that names the
+    gate node."""
     if spec_delivery(state) or not design_applies(state):
         return False
     record = state.get("design_direction")
-    if record is not None and record["state"] == "ready":
+    # The graph's own channel for a `TypedDict` field starts as `{}`, not as no key: both read as
+    # no reading yet.
+    if record and record["state"] == "ready":
         return False
     return _latest_index(state, UX_DESIGNER.name) is None
 
@@ -1174,7 +1176,10 @@ def design_step(state: TaskState) -> str | None:
 
 
 def _design_ladder(state: TaskState, prd_idx: int | None) -> str | None:
-    """The design rungs of `design_step`, in order, `None` once all are satisfied."""
+    """The design rungs of `design_step`, in order, `None` once all are satisfied. The gate is
+    the first: no UX Designer run yet and no `ready` reading of the product's design direction."""
+    if design_gate_due(state):
+        return DESIGN_GATE
     ux_idx = _latest_index(state, UX_DESIGNER.name)
     if ux_idx is None:
         return "ux_flow"
@@ -2893,6 +2898,12 @@ def after_early_size(state: TaskState) -> str | None:
     if state.get("parts") and not state.get("subtasks"):
         return "split"
     return _design_or_plan(state)
+
+
+def after_design_gate(state: TaskState) -> str | None:
+    """Where the task goes after the design direction gate: nowhere when it escalated, else the
+    next design node (`ux_flow` once the direction is `ready`), else the plan."""
+    return None if state.get("escalated") else (design_step(state) or "plan")
 
 
 def after_ux_flow(state: TaskState) -> str | None:

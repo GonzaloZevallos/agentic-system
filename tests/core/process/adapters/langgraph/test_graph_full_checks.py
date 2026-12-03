@@ -26,6 +26,9 @@ from tests.core.process.adapters.langgraph.test_graph import (
     technical,
 )
 from tests.fakes import (
+    READY_DIRECTION_TEXT,
+    FakeDesignDirectionJudge,
+    FakeDesignDirectionReader,
     Measured,
     MemoryCommands,
     MemoryInbox,
@@ -116,6 +119,11 @@ def build(script, stack, commands, fakes=None, workspace=None):
             stack=stack,
             commands=commands,
             sample_app=MemorySampleApp(),
+            # The gate reads the fakes' ready direction: these tests pin the flow, not the file.
+            design_direction_reader=FakeDesignDirectionReader(
+                {}, default=(READY_DIRECTION_TEXT, ())
+            ),
+            design_direction_judge=FakeDesignDirectionJudge(),
             inbox=MemoryInbox(unseeded_body="Issue body."),
             check_results=None,  # these tests pin the tiers, not the reuse of a pass
         )
