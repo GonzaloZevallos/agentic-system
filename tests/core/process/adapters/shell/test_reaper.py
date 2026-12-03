@@ -757,3 +757,131 @@ def test_a_run_of_the_child_activity_tests_leaves_no_busy_loop_behind(tmp_path):
     counts = {k: int(suite.get(k, "-1")) for k in ("tests", "failures", "errors", "skipped")}
     assert counts == {"tests": len(INNER_TESTS), "failures": 0, "errors": 0, "skipped": 0}, output
     assert not survivors, f"processes of the inner run outlived it: {survivors}"
+
+
+# -- a process is gone when its held pidfd says so (GH-1367) --------------------------
+#
+# The flaky `test_one_that_ignores_term_is_killed_and_reported_as_kill` came from two
+# misreports: a scan that came back empty (a failed `/proc` read) ended the grace early and
+# reported `term` for a living process, and a signal that was not delivered was recorded as
+# sent and never retried.
+
+REAL_SIGNAL = ShellReaper._signal
+REAL_WITHIN_SCAN = ShellReaper._within_scan
+REAL_SCAN = ShellReaper._scan
+
+
+def undelivered_once(monkeypatch, undelivered: signal.Signals) -> list[signal.Signals]:
+    """`ShellReaper._signal` that sends nothing and says so the first time it is given
+    `undelivered`. Returns the signals it was asked for, in order."""
+    asked: list[signal.Signals] = []
+    refused: list[bool] = []
+
+    def wrapper(key, rule, sig, fd):
+        asked.append(sig)
+        if sig == undelivered and not refused:
+            refused.append(True)
+            return False
+        return REAL_SIGNAL(key, rule, sig, fd)
+
+    monkeypatch.setattr(ShellReaper, "_signal", staticmethod(wrapper))
+    return asked
+
+
+def empty_after_first_scan(monkeypatch, name: str) -> None:
+    """The scan `name` of `ShellReaper` returns `{}` from its second call on: a `/proc` that
+    could not be read."""
+    real = getattr(ShellReaper, name)
+    calls: list[int] = []
+
+    def flaky(self, *args):
+        calls.append(1)
+        return real(self, *args) if len(calls) == 1 else {}
+
+    monkeypatch.setattr(ShellReaper, name, flaky)
+
+
+@pytest.mark.parametrize("scan", ["_within_scan", "_scan"])
+def test_a_false_empty_scan_does_not_end_the_grace_nor_hide_a_stubborn_process(
+    children, root, monkeypatch, scan
+):
+    stubborn = spawn(
+        children,
+        OBEDIENT,
+        mark_of("GH-12") if scan == "_scan" else None,
+        cwd=checkout(root, "GH-7"),
+        setup=IGNORE_TERM,
+    )
+    empty_after_first_scan(monkeypatch, scan)
+    reaper = ShellReaper(PRODUCT, root)
+
+    reaped = reaper.reap_task("GH-12") if scan == "_scan" else reaper.reap_within([root / "GH-7"])
+
+    assert [(e["pid"], e["outcome"]) for e in reaped] == [(stubborn.pid, "kill")]
+    wait_gone(stubborn)
+    assert stubborn.returncode == -signal.SIGKILL
+
+
+def test_an_undelivered_sigkill_is_retried_and_the_outcome_is_kill(children, monkeypatch):
+    stubborn = spawn(children, OBEDIENT, mark_of("GH-12"), setup=IGNORE_TERM)
+    asked = undelivered_once(monkeypatch, signal.SIGKILL)
+
+    reaped = ShellReaper(PRODUCT, WORKTREES_ROOT).reap_task("GH-12")
+
+    assert [(e["pid"], e["outcome"]) for e in reaped] == [(stubborn.pid, "kill")]
+    assert asked.count(signal.SIGKILL) >= 2
+    wait_gone(stubborn)
+
+
+def test_an_undelivered_sigterm_is_retried_and_the_outcome_is_term(children, monkeypatch):
+    obedient = spawn(children, OBEDIENT, mark_of("GH-12"))
+    asked = undelivered_once(monkeypatch, signal.SIGTERM)
+
+    reaped = ShellReaper(PRODUCT, WORKTREES_ROOT).reap_task("GH-12")
+
+    assert [(e["pid"], e["outcome"]) for e in reaped] == [(obedient.pid, "term")]
+    assert asked.count(signal.SIGTERM) >= 2
+    assert signal.SIGKILL not in asked
+    wait_gone(obedient)
+
+
+def test_a_kill_that_lands_at_the_deadline_is_kill_and_not_a_survivor(
+    children, monkeypatch, capsys
+):
+    stubborn = spawn(children, OBEDIENT, mark_of("GH-12"), setup=IGNORE_TERM)
+    monkeypatch.setattr(reaper_module, "REAP_KILL_WAIT_S", 0)
+
+    reaped = ShellReaper(PRODUCT, WORKTREES_ROOT).reap_task("GH-12")
+
+    assert [(e["pid"], e["outcome"]) for e in reaped] == [(stubborn.pid, "kill")]
+    assert "survived" not in capsys.readouterr().err
+    wait_gone(stubborn)
+
+
+def test_a_process_whose_starttime_changed_is_gone_and_never_signalled(children, monkeypatch):
+    other = spawn(children, OBEDIENT, mark_of("GH-12"))
+
+    def reused_pid(self, scope):
+        return {
+            (pid, started + 1): command
+            for (pid, started), command in REAL_SCAN(self, scope).items()
+        }
+
+    monkeypatch.setattr(ShellReaper, "_scan", reused_pid)
+
+    reaped = ShellReaper(PRODUCT, WORKTREES_ROOT).reap_task("GH-12")
+
+    assert [(e["pid"], e["outcome"]) for e in reaped] == [(other.pid, "term")]
+    assert alive(other), "a process that is not the one the reap picked is never signalled"
+
+
+def test_a_held_pidfd_is_readable_only_once_its_process_is_gone(children):
+    child = spawn(children, OBEDIENT, None)
+    fd = os.pidfd_open(child.pid)
+    try:
+        assert not reaper_module._readable(fd, 0)
+        os.kill(child.pid, signal.SIGKILL)  # killed and not waited for: a zombie
+        assert reaper_module._readable(fd, 5)
+        assert Path(f"/proc/{child.pid}/stat").read_text().split(")")[1].split()[0] == "Z"
+    finally:
+        os.close(fd)

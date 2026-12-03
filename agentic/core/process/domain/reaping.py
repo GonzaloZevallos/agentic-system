@@ -48,6 +48,14 @@ DELETED_SUFFIX = " (deleted)"
 ReapOutcome = Literal["term", "kill", "survived", "error"]
 
 
+def outcome(kill_sent: bool, gone: bool) -> ReapOutcome:
+    """How a reaped process ended: `survived` if it did not go, else `kill` if the SIGKILL
+    went out to it, else `term`."""
+    if not gone:
+        return "survived"
+    return "kill" if kill_sent else "term"
+
+
 class ReapedProcess(TypedDict):
     """One process the reaper signalled. An `error` entry has `pid` 0 and the exception's
     class name as `command`."""
