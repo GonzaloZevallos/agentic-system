@@ -194,6 +194,7 @@ CLUSTERS: Mapping[str, str] = {
     "domain.coverage": "checks",
     "domain.denials": "roles",
     "domain.design": "roles",
+    "domain.design_answer": "roles",
     "domain.docs": "roles",
     "domain.document": "state",
     "domain.drawing": "roles",
