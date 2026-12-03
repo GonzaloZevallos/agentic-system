@@ -110,6 +110,7 @@ def test_reducers_are_read_from_the_annotations():
         "spec_cause",
         "design_direction",
         "design_cause",
+        "design_questions",
         "spec_refusal",
         "spec",
         "spec_delivery",

@@ -48,6 +48,7 @@ classDiagram
     class experiment__InvalidExperiment["InvalidExperiment"]
     class hold_record__HoldUnknown["HoldUnknown"]
     class hold_record__LabelEvent["LabelEvent"]
-    class hold_record__Unreadable["Unreadable"]
+    class hold_record__Unreadable["hold_record.Unreadable"]
     class lead_time__Known["Known"]
+    class lead_time__Unreadable["lead_time.Unreadable"]
 ```
