@@ -60,6 +60,7 @@ WALKERS = (
     "tests/core/process/domain/test_returns.py",
     "tests/core/process/domain/test_escalation_spec_guard.py",
     "tests/core/process/domain/test_conflict_lane.py",
+    "tests/core/process/domain/test_design_reference.py",
     "tests/core/process/application/test_release.py",
     "tests/core/process/application/test_prompt_placeholder_scan.py",
     "tests/test_owner_decision.py",
@@ -396,6 +397,11 @@ TABLE: tuple[Row, ...] = (
         ),
         "the six spec-path schemas as rendered before the spec subclasses: the golden test and "
         "the sync test read it",
+    ),
+    Row(
+        "tests/core/process/domain/fixtures/role_schemas_golden.json",
+        ("tests/core/process/domain/test_role_schemas_golden.py",),
+        "every role's schema as rendered before the design question: its golden test reads it",
     ),
     # Scripts that left `affected_fallback` (GH-1068): the targets are the tests that run each
     # one. The scripts no test runs have no Row: a change to one of them is refused with 9,

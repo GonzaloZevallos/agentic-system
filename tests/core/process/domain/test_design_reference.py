@@ -6,6 +6,8 @@ from pathlib import Path
 from agentic.core.process.domain import design_reference
 from agentic.core.process.domain.schemas import DesignQuestion
 
+ROOT = Path(__file__).resolve().parents[4]
+PACKAGE = ROOT / "agentic"
 KNOWN = frozenset({"https://example.com/a", "a.png"})
 KEYS = {"https://example.com/a/": "https://example.com/a", "./a.png": "a.png"}
 
@@ -65,9 +67,8 @@ def _used_names(path: Path) -> set[str]:
 def test_nothing_outside_its_own_module_uses_the_check_or_the_inert_schema():
     """Inert until the activation part lands: that part changes this guard on purpose, when a
     node calls `unknown_references` and a role's schema becomes `UiDesignDraft`."""
-    root = Path(design_reference.__file__).parents[3]
     users: dict[str, set[str]] = {"unknown_references": set(), "UiDesignDraft": set()}
-    for path in root.rglob("*.py"):
+    for path in PACKAGE.rglob("*.py"):
         names = _used_names(path)
         for symbol, files in users.items():
             if symbol in names:
