@@ -420,6 +420,33 @@ SpecConflictCause = Literal["contradiction", "conflict", "data_loss"]
 # Only the narrow `SpecConflictCause` types a role's `spec_conflict` field and the conflict
 # question table; `drawing` is raised by the system, never by a role.
 SpecEscalationCause = SpecConflictCause | Literal["drawing"]
+
+GateState = Literal["absent", "incomplete", "ready", "unread"]
+"""What the design direction gate read: the three states of the product's design direction file
+(`absent`, `incomplete`, `ready`) plus `unread`, which only the gate node produces when it could
+not read the file at all. Only `ready` lets a UI task go on."""
+DesignCause = Literal["design_direction", "design_direction_cap"]
+"""Why a `questions` pause asks the owner for the design direction. Never a `MechanicalCause`:
+the poller must not retake it, so it never goes into `escalation_cause`."""
+
+
+class DesignDirectionRecord(TypedDict):
+    """What the gate last read, `state["design_direction"]`: the upstream commit it read at
+    (`None` when there was none) and the state it found."""
+
+    commit: str | None
+    state: GateState
+
+
+@dataclass(frozen=True)
+class DirectionVerdict:
+    """What a judge says of the design direction text: its `state` and the headings still
+    `unfilled` (empty unless `incomplete`)."""
+
+    state: GateState
+    unfilled: tuple[str, ...]
+
+
 ASSUMPTION_MAX_CHARS = 240
 
 
@@ -1561,6 +1588,8 @@ class EscalationPatch(TypedDict):
     owner_decision_unbuilt: NotRequired[str]
     # Why a spec delivery's `questions` pause was raised (GH-594), written only with a spec.
     spec_cause: NotRequired[SpecEscalationCause | None]
+    # Why a design direction pause was raised, written only when given; `None` clears it.
+    design_cause: NotRequired[DesignCause | None]
 
 
 class DrawingEscalationPatch(EscalationPatch):
@@ -1815,6 +1844,9 @@ class EscalationPauseEntry(TypedDict):
     # Why a spec delivery's `questions` pause was raised (GH-594): written only when the patch
     # carried one, which needs a spec; never `None`, so a pause without a spec reads as before.
     spec_cause: NotRequired[SpecEscalationCause]
+    # Why a design direction pause was raised: written only when the patch carried one; never a
+    # `cause`, so `rules.pause_kind` reads the pause as a human's.
+    design_cause: NotRequired[DesignCause]
     # The checks that timed out behind a `check_timeout` escalation, and those of the escalation
     # before it (GH-1075), both ordered by check. Absent on every other entry.
     timeouts: NotRequired[list[TimeoutFact]]
@@ -2029,6 +2061,9 @@ class LandingEntry(TypedDict, total=False):
     # GH-1304: True on an entry a conflict lane wrote (`conflict_lane.conflict_lane_entry`, the
     # only writer; `conflict_lane.is_conflict_lane`, the only reader). Absent on a head's entry.
     conflict_lane: bool
+    # GH-1347: on a head's entry, the raw count of lane entries in `landing` when
+    # `landing.stamp_head_turn` wrote it; `rules.lane_last` compares it with the live raw count.
+    lanes_seen: NotRequired[int]
 
 
 class OutOfBoundsLine(TypedDict):
@@ -2585,6 +2620,10 @@ class TaskState(TaskInput, total=False):
     # Why a spec delivery's `questions` pause was raised (GH-594): written only by
     # `rules.escalation`, with a spec in the state; never a `MechanicalCause`.
     spec_cause: Annotated[SpecEscalationCause | None, last]
+    # What the design direction gate last read, and why a pause asks for it: the record is
+    # written only by the gate node, the cause by `rules.escalation` and cleared by `resumed`.
+    design_direction: Annotated[DesignDirectionRecord, last]
+    design_cause: Annotated[DesignCause | None, last]
     # Why a spec was refused and what it names (GH-594): written only by
     # `spec_route.refusal_escalation`, cleared by `rules.resumed`; never by `record_closure`.
     spec_refusal: Annotated[SpecRefusalRecord | None, last]

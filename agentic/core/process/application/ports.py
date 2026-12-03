@@ -467,9 +467,11 @@ class ProductKnowledge(Protocol):
         `Workspace.write_index` is who puts them on disk."""
         ...
 
-    def design(self, root: Path | None = None) -> str:
+    def design(self, root: Path | None = None, direction: str | None = None) -> str:
         """The product's design standards (ADR-0055), whole under their heading, or "" when
-        the product has no `DESIGN_STANDARDS.md`. There is no default."""
+        the product has no `DESIGN_STANDARDS.md`. There is no default. A `direction` is
+        composed after the standards (and alone under the heading when there are none); it is
+        never read from disk, and without it the block is what it was."""
         ...
 
     def writing(self, root: Path | None = None) -> str:
@@ -3124,6 +3126,30 @@ class SpecReader(Protocol):
         ...
 
 
+DesignDirectionCause = Literal["commit", "git", "too_large", "too_many_entries", "encoding"]
+
+
+class DesignDirectionUnreadable(Exception):
+    """A design direction that cannot be read: the cause and nothing else. The message is the
+    cause alone, so no git output, path or id ever reaches a log through it."""
+
+    def __init__(self, cause: DesignDirectionCause) -> None:
+        super().__init__(cause)
+        self.cause: DesignDirectionCause = cause
+
+
+class DesignDirectionReader(Protocol):
+    """The design direction as a commit of the product repo holds it, never as the worktree does."""
+
+    def read(self, commit: str) -> tuple[str | None, tuple[str, ...]]:
+        """The text of the direction at `commit` (None when the commit has none) and the
+        regular files of the moodboard directory, relative to it. `commit` is a full id.
+        Raises `DesignDirectionUnreadable` for a commit that is not one, for a text over its
+        byte cap or not UTF-8, and for a moodboard over its entry cap or with a name that is
+        not UTF-8."""
+        ...
+
+
 class SpecValidator(Protocol):
     """Whether a spec's text is a valid, approved contract for a slice (GH-594): the decision
     is Knowledge's, this port only names it for Process, in Process's own types."""
@@ -3206,6 +3232,9 @@ class Ports:
     # Reads a spec from the product repo at a commit (GH-594). `None` reads no spec, which is how
     # every round ran before it existed.
     spec_reader: SpecReader | None = None
+    # Reads the design direction of the product at a commit. `None` reads none, which is how
+    # every round ran before it existed.
+    design_direction_reader: DesignDirectionReader | None = None
     # Decides whether the text a `SpecReader` read is an approved spec (GH-594). `None` decides
     # nothing, which is how every round ran before it existed; both are needed to honour a spec.
     spec_validator: SpecValidator | None = None
@@ -3229,6 +3258,9 @@ class Ports:
     # The product's master health (landing trust). `None` stores and reads none, which is how
     # every run goes until a later part reads it.
     master_health: MasterHealthStore | None = None
+    # The logs of the watched branch's red jobs, for the master-red flake cover (landing trust 5c).
+    # `None` covers nothing: every new red opens its issue, as before the cover existed.
+    master_ci_logs: CiLogs | None = None
     # The digest hour and the kinds to mail, as configured (GH-1057). `None` with the notifier.
     notify_settings: NotifySettings | None = None
     # Where the notifier's links point (GH-1205). `None` with the notifier.
@@ -3236,6 +3268,9 @@ class Ports:
     # The paths a checkout has pending against its HEAD. `None` reads none, which is how every
     # run went before it existed; nothing reads it yet.
     pending_paths: PendingPaths | None = None
+    # The GitHub account's budget (GH-1085). `None` reads none, which is how every run went
+    # before it existed; nothing acts on it yet.
+    github_budget: GithubBudget | None = None
 
 
 class Stage0Store(Protocol):
@@ -3455,6 +3490,19 @@ class FailurePolicy(Protocol):
         ...
 
 
+class GithubBudget(Protocol):
+    """The GitHub account's budget as this process sees it."""
+
+    def current(self) -> Budget:
+        """The budget, reading `gh api rate_limit` at most once a minute per account."""
+        ...
+
+    def stored(self) -> Budget:
+        """What the store holds and nothing else: no claim, no put, no `gh` call; `UNKNOWN`
+        when nothing is stored."""
+        ...
+
+
 class MasterHealthStore(Protocol):
     """What was last read of a product's master CI (landing trust), one record per product.
     Writers may be concurrent, so each `save` replaces the whole record; which of two reads
@@ -3490,4 +3538,10 @@ class BudgetStore(Protocol):
         """Under the lock, re-reads the file and drops the write when the stored `read_at`
         is later than `claim` (a later claim already took the read). Otherwise writes
         `read_at=claim`, `fetched_at` and the resources."""
+        ...
+
+    def observe(self, key: str, budget: Budget) -> None:
+        """Merge the budget one response's headers state into the stored one. Never blocks
+        (one non-blocking lock attempt), creates no directory and no file, writes only when
+        the stored value would change and never touches `read_at`."""
         ...

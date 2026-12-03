@@ -236,3 +236,55 @@ def test_the_headroom_slot_is_never_given_to_a_lane():
     p = plan(lanes=(5,), slots=1, lands=[LandCandidate(3, "land_model")], land_slots=2, retakes=[4])
     assert lane_issues(p) == []
     assert [(a.kind, a.issue) for a in p.actions] == [("land", 3), ("retake", 4)]
+
+
+# --- GH-1347: lane_last against the stamp (ADR-0118, adenda GH-1347) ------------------------------
+
+
+def stamped(n: object, row: dict[str, object] = H) -> dict[str, object]:
+    return {**row, "lanes_seen": n}
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        # a lane written after a stamp is last; the stamp itself is not
+        ((L, stamped(1), L), True),
+        ((L, stamped(1)), False),
+        ((H, L, stamped(1)), False),
+        # an old document: no stamp anywhere
+        ((H, L), True),
+        ((H, H_DONE), False),
+        # restoration: a lane before the cut, a head after it, a lane after that
+        ((L, CUT, H, L), True),
+        ((L, CUT, H, L, stamped(2)), False),
+        ((L, CUT, stamped(2), L), False),
+        ((L, CUT, stamped(2), L, L), True),
+        ((L, CUT, H), False),
+        # a lane before the cut and a head after it, nothing after
+        ((L, CUT, stamped(1)), False),
+        # the last head is before the cut, no live head: true until a live head exists
+        ((stamped(1), L, CUT, L), True),
+        ((stamped(1), L, CUT, L, stamped(2)), False),
+        # a stray row is no lane; lanes_seen above the raw count is false, never an error
+        ((L, "stray", L, stamped(1)), False),
+        ((L, "stray", stamped(1), L), True),
+        ((stamped(9), L), False),
+        # the highest stamp among live heads is the threshold
+        ((stamped(2), L, stamped(1), L, L), True),
+        ((stamped(2), L, stamped(1), L), False),
+        # bool, non-int and missing stamps count as 0
+        ((stamped(True), L), True),
+        ((stamped("5"), L), True),
+        ((stamped(None), L), True),
+        ((stamped(1.0), L), True),
+    ],
+)
+def test_lane_last_compares_the_raw_lane_count_with_the_highest_live_stamp(rows, expected):
+    assert rules.lane_last(state(*rows)) is expected
+
+
+def test_lane_last_survives_a_malformed_landing():
+    assert rules.lane_last({"landing": "x"}) is False
+    assert rules.lane_last({"landing": None}) is False
+    assert rules.lane_last({}) is False

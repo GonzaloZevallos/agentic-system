@@ -1,0 +1,242 @@
+"""The design direction gate's pure domain: the dormant predicate, `design_cause` on an escalation
+and its cap, the prompt rows and the document round trip. Nothing here reads Knowledge."""
+
+from __future__ import annotations
+
+from typing import Any, cast, get_args
+
+import pytest
+
+from agentic.core.process.domain import document, rules
+from agentic.core.process.domain.escalation_prompts import (
+    ESCALATION_PROMPTS,
+    AskedCause,
+    prompt_for,
+)
+from agentic.core.process.domain.task import (
+    DesignCause,
+    GateState,
+    PauseEntry,
+    TaskState,
+)
+
+AT = "2026-12-03T10:00:00Z"
+SPEC: Any = {"path": "docs/specs/a.md", "slice": "s1"}
+
+
+def _state(**more: Any) -> TaskState:
+    base: dict[str, Any] = {"type": "feature", "flags": {"touches_ui": True}}
+    return cast(TaskState, {**base, **more})
+
+
+def _ran(*roles: str) -> list[dict[str, str]]:
+    return [{"role": role} for role in roles]
+
+
+def _asked(state: TaskState, cause: DesignCause = "design_direction") -> TaskState:
+    """`state` after one more design escalation, folded the way the graph folds a patch."""
+    patch = rules.logged(rules.escalation("questions", "why", design_cause=cause), at=AT)
+    return cast(
+        TaskState, {**state, "pause_log": [*state.get("pause_log", []), *patch["pause_log"]]}
+    )
+
+
+# -- design_gate_due ------------------------------------------------------------------------
+
+
+def test_the_gate_is_due_for_a_ui_feature_with_no_record():
+    assert rules.design_gate_due(_state())
+
+
+@pytest.mark.parametrize("gate", ["absent", "incomplete", "unread"])
+def test_the_gate_is_due_while_the_record_is_not_ready(gate: GateState):
+    assert rules.design_gate_due(_state(design_direction={"commit": None, "state": gate}))
+
+
+def test_the_gate_is_not_due_once_the_record_is_ready():
+    assert not rules.design_gate_due(
+        _state(design_direction={"commit": "a" * 40, "state": "ready"})
+    )
+
+
+def test_the_gate_is_not_due_once_ux_designer_has_a_run():
+    assert not rules.design_gate_due(_state(runs=_ran("UX Designer")))
+
+
+def test_a_failed_ux_designer_attempt_leaves_the_gate_due():
+    failure = {"role": "UX Designer", "reason": "other", "error": "boom"}
+    assert rules.design_gate_due(_state(runs=[], failures=[failure]))
+
+
+def test_the_gate_is_not_due_without_a_ui_feature_or_for_a_spec_delivery():
+    assert not rules.design_gate_due(_state(flags={}))
+    assert not rules.design_gate_due(_state(type="bug"))
+    assert not rules.design_gate_due(_state(spec=SPEC))
+
+
+def test_the_ladder_does_not_call_the_gate_yet():
+    assert rules.design_step(_state()) == "ux_flow"
+    assert (
+        rules.design_step(_state(design_direction={"commit": None, "state": "absent"})) == "ux_flow"
+    )
+
+
+# -- escalation, logged, resumed ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("cause", get_args(DesignCause))
+def test_design_cause_reaches_the_pause_entry_and_never_the_cause(cause: DesignCause):
+    patch = rules.escalation("questions", "why", design_cause=cause)
+    assert patch["design_cause"] == cause and patch["escalation_cause"] is None
+    entry = rules.logged(patch, at=AT)["pause_log"][-1]
+    assert entry.get("design_cause") == cause and "cause" not in entry
+
+
+def test_an_escalation_without_a_design_cause_writes_none():
+    assert "design_cause" not in rules.escalation("questions", "why")
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "words"),
+    [
+        ({"cls": "failure"}, "questions escalation"),
+        ({"cls": "cap"}, "questions escalation"),
+        ({"cls": "questions", "cause": "ci_run_unfinished"}, "mechanical cause"),
+        ({"cls": "questions", "spec": SPEC, "spec_cause": "conflict"}, "spec_cause"),
+    ],
+)
+def test_design_cause_is_refused_with_anything_but_a_plain_questions_pause(
+    kwargs: dict[str, Any], words: str
+):
+    cls = kwargs.pop("cls")
+    with pytest.raises(ValueError, match=words):
+        rules.escalation(cls, "why", design_cause="design_direction", **kwargs)
+
+
+@pytest.mark.parametrize("cause", get_args(DesignCause))
+def test_a_design_pause_is_a_humans_and_the_poller_never_retakes_it(cause: DesignCause):
+    state = _asked(_state(), cause)
+    assert rules.pause_kind(state["pause_log"]) == "human"
+    assert rules.auto_resumable(state) is None
+
+
+def test_resumed_clears_the_design_cause_and_never_touches_the_record():
+    state = _state(
+        design_cause="design_direction",
+        design_direction={"commit": None, "state": "absent"},
+        escalated="why",
+        escalation_class="questions",
+    )
+    patch = rules.resumed(state, None, at=AT)
+    assert patch["design_cause"] is None and "design_direction" not in patch
+    assert "design_cause" not in rules.resumed(_state(escalated="why"), None, at=AT)
+
+
+# -- design_cause_for -----------------------------------------------------------------------
+
+
+def test_the_fourth_design_escalation_is_the_cap():
+    state = _state()
+    seen = []
+    for _ in range(4):
+        seen.append(rules.design_cause_for(state))
+        state = _asked(state, seen[-1])
+    assert seen == ["design_direction"] * 3 + ["design_direction_cap"]
+    assert rules.DESIGN_DIRECTION_ESCALATIONS_MAX == 3
+
+
+def test_the_count_ignores_the_reading_behind_each_escalation():
+    # absent, unread, absent: three asks, so the next is the cap.
+    state = _state()
+    for gate in ("absent", "unread", "absent"):
+        state = cast(TaskState, {**state, "design_direction": {"commit": None, "state": gate}})
+        state = _asked(state)
+    assert rules.design_cause_for(state) == "design_direction_cap"
+
+
+def test_other_escalations_do_not_count():
+    other: list[PauseEntry] = [rules.escalation_entry("questions", AT)] * 5
+    assert rules.design_cause_for(_state(pause_log=other)) == "design_direction"
+
+
+# -- the vocabulary and the prompt rows -----------------------------------------------------
+
+
+def test_the_gate_states_are_the_three_readings_and_unread():
+    assert set(get_args(GateState)) == {"absent", "incomplete", "ready", "unread"}
+
+
+def test_every_design_cause_has_a_questions_row():
+    keys = {cause for cls, cause in ESCALATION_PROMPTS if cls == "questions"}
+    assert set(get_args(DesignCause)) <= keys
+    assert set(get_args(DesignCause)) <= set(get_args(AskedCause))
+
+
+def test_the_direction_row_guides_the_owner_to_commit_the_file():
+    question, recommended, _ = prompt_for("questions", "design_direction")
+    for part in ("docs/product/design-direction.md", "adjectives", "outside software", "tokens"):
+        assert part in question
+    for ban in ("Inter/Roboto", "indigo", "three icon cards", "pill chips", "default theme"):
+        assert ban in question
+    assert recommended.startswith("agentic resume")
+
+
+def test_the_cap_row_offers_exactly_two_options_and_no_guidance():
+    question, recommended, options = prompt_for("questions", "design_direction_cap")
+    assert len(options) == 2 and recommended in options
+    assert any("remove-label agentic" in option for option in options)
+    assert "adjectives" not in question and "tokens" not in question
+
+
+# -- the document ---------------------------------------------------------------------------
+
+
+def _bare(**more: Any) -> dict[str, Any]:
+    return {"id": "T-1", "title": "t", "description": "d", "sections": {}, **more}
+
+
+def test_a_document_with_neither_key_renders_byte_identical():
+    text = document.render(_bare())
+    assert "design_direction" not in text and "design_cause" not in text
+    assert document.render(_bare(design_cause=None)) == text
+    loaded = document.parse(text)
+    assert "design_direction" not in loaded and "design_cause" not in loaded
+
+
+@pytest.mark.parametrize("commit", [None, "a" * 40])
+def test_the_record_and_the_cause_round_trip(commit: str | None):
+    entry = rules.logged(
+        rules.escalation("questions", "why", design_cause="design_direction"), at=AT
+    )
+    record = {"commit": commit, "state": "incomplete"}
+    text = document.render(
+        _bare(
+            design_direction=record, design_cause="design_direction", pause_log=entry["pause_log"]
+        )
+    )
+    loaded = document.parse(text)
+    assert loaded["design_direction"] == record
+    assert loaded["design_cause"] == "design_direction"
+    assert loaded["pause_log"][-1]["design_cause"] == "design_direction"
+    assert document.render(loaded | {"sections": {}}) == text
+
+
+@pytest.mark.parametrize(
+    ("good", "bad"),
+    [
+        ("state: incomplete", "state: bogus"),
+        ("commit: null", "commit: 3"),
+        ("design_cause: design_direction", "design_cause: nope"),
+    ],
+)
+def test_a_hand_edited_record_that_is_not_whole_reads_as_absent(good: str, bad: str):
+    text = document.render(
+        _bare(
+            design_direction={"commit": None, "state": "incomplete"},
+            design_cause="design_direction",
+        )
+    )
+    assert good in text
+    loaded = document.parse(text.replace(good, bad))
+    assert ("design_cause" in loaded) == ("design_cause" not in bad)
+    assert ("design_direction" in loaded) == ("design_cause" in bad)

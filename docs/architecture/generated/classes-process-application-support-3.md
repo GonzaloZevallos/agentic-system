@@ -22,11 +22,11 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
-    class ports__CheckoutCorrupt["CheckoutCorrupt"]
-    class ports__CiLogs["CiLogs"]
     class ports__CommandResult["CommandResult"]
     class ports__Commands["Commands"]
     class ports__CommitCiReader["CommitCiReader"]
+    class ports__DesignDirectionReader["DesignDirectionReader"]
+    class ports__DesignDirectionUnreadable["DesignDirectionUnreadable"]
     class ports__ExperimentFile["ExperimentFile"]
     class ports__FailurePolicy["FailurePolicy"]
     class ports__FastForwardView["FastForwardView"]
@@ -36,6 +36,7 @@ classDiagram
     class ports__FreeSpace["FreeSpace"]
     class ports__GhCallLog["GhCallLog"]
     class ports__GitError["GitError"]
+    class ports__GithubBudget["GithubBudget"]
 ```
 
 ## Relaciones con otras páginas

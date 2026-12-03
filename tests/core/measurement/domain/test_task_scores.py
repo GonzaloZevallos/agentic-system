@@ -979,3 +979,18 @@ def test_the_same_pause_by_an_outage_reason_stays_in_other_and_inside_the_active
     assert got["stage_h.account_limit"].value == 0.0
     assert got["cycle_active_h"].value == pytest.approx(got["cycle_h"].value)
     assert got["stage_h.other"].value >= 2.0
+
+
+def test_a_lane_entry_and_a_lanes_seen_stamp_leave_the_landing_scores_as_they_were():
+    """GH-1347: the follow-ups score reads the `landing` list for a landing run; an entry with
+    `lanes_seen` and a conflict-lane entry change nothing."""
+    plain = by_name(scores_of(document(landing=[{"step": "merge"}])))
+    stamped = {"step": "merge", "lanes_seen": 1}
+    lane = {"step": "sync_master", "conflict_lane": True}
+
+    with_both = by_name(scores_of(document(landing=[stamped, lane])))
+    only_lane = by_name(scores_of(document(landing=[lane])))
+
+    assert with_both["followups"].value == plain["followups"].value == 0.0
+    assert only_lane["followups"].value == 0.0
+    assert {n: s.value for n, s in with_both.items()} == {n: s.value for n, s in plain.items()}

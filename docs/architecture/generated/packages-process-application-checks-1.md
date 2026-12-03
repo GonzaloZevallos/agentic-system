@@ -53,6 +53,7 @@ graph TD
     m_application__full_checks --> g_application__checks__2
     m_application__full_checks --> g_application__support
     m_application__full_checks --> g_domain__checks
+    m_application__full_checks --> g_domain__landing
     m_application__full_checks --> g_domain__roles
     m_application__full_checks --> g_domain__state
     m_application__full_checks --> g_pkg__agentic__shared

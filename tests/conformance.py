@@ -26,6 +26,7 @@ from agentic.core.process.application.ports import (
     CheckScheduler,
     CiLogs,
     Commands,
+    DesignDirectionReader,
     ExperimentFile,
     FlagVocabulary,
     FormatFiler,
@@ -64,6 +65,7 @@ from tests.fakes import (
     FakeBoardSent,
     FakeCheckScheduler,
     FakeCiLogs,
+    FakeDesignDirectionReader,
     FakeExperimentFile,
     FakeFormatFiler,
     FakeFormatFixReads,
@@ -121,6 +123,7 @@ _free_space: FreeSpace = FakeFreeSpace()
 _ci_logs: CiLogs = FakeCiLogs()
 _experiment_file: ExperimentFile = FakeExperimentFile()
 _spec_reader: SpecReader = FakeSpecReader({})
+_design_direction_reader: DesignDirectionReader = FakeDesignDirectionReader({})
 _spec_validator: SpecValidator = FakeSpecValidator()
 _domain_spec_validator: SpecValidator = DomainSpecValidator()
 _stop_flag: StopFlag = FakeStopFlag()
@@ -155,6 +158,7 @@ def ports_of_doubles() -> Ports:
         scratch=_scratch,
         free_space=_free_space,
         spec_reader=_spec_reader,
+        design_direction_reader=_design_direction_reader,
         spec_validator=_spec_validator,
     )
 
@@ -186,6 +190,7 @@ COVERED: dict[str, type] = {
     "CiLogs": FakeCiLogs,
     "ExperimentFile": FakeExperimentFile,
     "SpecReader": FakeSpecReader,
+    "DesignDirectionReader": FakeDesignDirectionReader,
     "SpecValidator": FakeSpecValidator,
     "StopFlag": FakeStopFlag,
     "GhCallLog": InProcessGhCallLog,
@@ -230,6 +235,11 @@ UNCOVERED: dict[str, Uncovered] = {
     ),
     "RateLimitWatch": Uncovered(
         (("agentic/core/process/adapters/github/rate_limit_watch.py", "GhRateLimitWatch"),),
+        "no fake implements it yet: nothing reads the port, and the real adapter is its only "
+        "implementation",
+    ),
+    "GithubBudget": Uncovered(
+        (("agentic/core/process/adapters/github/account.py", "AccountBudget"),),
         "no fake implements it yet: nothing reads the port, and the real adapter is its only "
         "implementation",
     ),

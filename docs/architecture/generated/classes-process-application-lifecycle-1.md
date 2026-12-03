@@ -38,5 +38,5 @@ classDiagram
 
 ## Relaciones con otras páginas
 
-- [application: support (parte 10)](classes-process-application-support-10.md)
+- [application: support (parte 9)](classes-process-application-support-9.md)
   - `plan_carve_out.Judged` se asocia con `run_role.Output`

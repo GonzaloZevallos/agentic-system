@@ -108,6 +108,8 @@ def test_reducers_are_read_from_the_annotations():
         "drawing_escalation",
         "plan_held",
         "spec_cause",
+        "design_direction",
+        "design_cause",
         "spec_refusal",
         "spec",
         "spec_delivery",

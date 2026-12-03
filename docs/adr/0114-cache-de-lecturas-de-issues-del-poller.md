@@ -118,3 +118,90 @@ que cachea el respaldo del cuerpo y las lecturas de los PR entregados. La invari
 - Ningún lanzamiento descansa en un valor guardado: `_judged` vuelve a juzgar en vivo a todo
   candidato no retenido al que se sirvió una entrada, así que un `body_blocked_by` guardado solo
   pesa en el cupo y en la línea de un issue retenido.
+
+## Adenda (GH-1322): Memo de PR
+
+GH-1332 construyó `PullMemo` (`domain/pull_memo.py`) y su uso en `application/poll.py`. Esta
+adenda describe lo que hace el código mergeado.
+
+**Acotación.** Las invariantes de «Decisión» («solo entradas `OPEN`», «un `CLOSED` nunca sale del
+archivo», «solo `_blocked` se sirve») y la frase de «Fuera de alcance» sobre que el alcance «se
+mantiene» son de `CachedIssueStates` y de su archivo, y siguen vigentes para `issue_state`.
+`PullMemo` es otra caché, de lecturas de PR. Vive solo en la memoria del proceso del poller, como
+`ConflictMemo`, sin archivo ni versión, y un reinicio la pierde. Solo `run_once` arma `PullRound`;
+`land`, `merge`, `resume` y `restore` no la reciben y leen en vivo.
+
+### Lectura y llamadores
+
+- El listado de PR abiertos se lee una vez por ronda, de forma perezosa, en la primera necesidad
+  y bajo el llamador `pr_list`. Una ronda sin ningún PR entregado no lo lee.
+- Un listado ilegible o con error es `None` toda la ronda, y entonces todo se lee en vivo, también
+  lo terminal.
+- Las lecturas vivas van bajo `closes` (`gather_closes`) o `pr_read` (`assess_merge`, que
+  `gather_merges` llama dentro de la ronda).
+- `advanced` suma una ronda por `run_once`, también en una ronda retenida.
+
+### Reglas de `served`
+
+- **`OPEN`** se sirve solo contra la fila del listado de esa misma ronda con igual URL,
+  `updated_at` y `head_oid` que la entrada. Sin listado, sin fila o con otra fila, se lee en vivo.
+- **`MERGED`** se sirve cuando el listado está completo y no nombra la referencia, sin cota de
+  edad.
+- **`CLOSED`** se sirve en la misma condición, pero solo durante `CLOSED_TTL_ROUNDS` (10) rondas
+  desde la lectura; pasadas, se lee en vivo.
+- Una fila nombra la referencia por URL o por número. Si la nombra, `served` borra la entrada
+  terminal (el PR se reabrió) y se lee en vivo.
+- Una referencia cuyo número no se puede parsear nunca se guarda ni se sirve.
+- `None` significa «leer en vivo» y nunca reemplaza a una lectura fallida: un PR ilegible no es un
+  PR cerrado.
+
+### `store` y `prune`
+
+- `store` no guarda una lectura fallida (`None`), una referencia que no parsea, ni un `OPEN` sin
+  fila o con un `head_oid` distinto del de la fila (un push entre el listado y la lectura).
+- La entrada guarda `updated_at` de la fila para un `OPEN` y `None` para un terminal, que ninguna
+  fila respalda, y la ronda en que se leyó.
+- `prune` deja solo las referencias que vio `gather_closes` en la ronda.
+- `gather_closes` no lee una referencia que el listado completo da por abierta: no está fusionada.
+
+### Campos de `PullRequest` por llamador de la ronda
+
+| Campo | Guardado en `Entry` | Quién lo lee en la ronda |
+| --- | --- | --- |
+| `state` | sí | `gather_closes` (solo `MERGED` cierra); `assess_merge` (`pr_abandoned` da `Abandoned`, `closed_for_body_fix` y `pr_state` de `_merge_facts`) |
+| `head_oid` | sí | `assess_merge`: `pr_head` de `_merge_facts`, `merge_conflicts_from`, `github_conflicting`; `gather_merges` en sus líneas de registro y en la espera tras un rechazo (`backoff_ends`, `backed_off`) |
+| `created_at`, `merged_at`, `commits`, `merge_commit` | sí | ninguno: ni `gather_closes` ni `assess_merge` los leen en la ronda |
+| `mergeable`, `base_oid` | nunca | `assess_merge`: `merge_conflicts_from` (ambos) y `github_conflicting` (`mergeable`) |
+
+`mergeable` y `base_oid` nunca se guardan: GitHub los calcula de forma perezosa y los mueve sin
+tocar `updated_at`, así que ninguna entrada los cubre. En un `OPEN` servido salen de la fila del
+listado de esa ronda; en un terminal servido van `None`.
+
+### Diferencias declaradas
+
+Tres, las del docstring de `domain/pull_memo.py`, respecto de leer cada PR en vivo:
+
+1. Un `CLOSED` reabierto entre la lectura del listado y `assess_merge` se juzga cerrado durante
+   menos de una ronda: el listado de la ronda siguiente lo nombra y borra la entrada.
+2. Un `CLOSED` reabierto y fusionado sin que ningún listado lo vea abierto se juzga cerrado hasta
+   `CLOSED_TTL_ROUNDS` rondas, y después se lee en vivo.
+3. Un push entre el listado y `assess_merge` da a la decisión de esa ronda el `head_oid` y el
+   `mergeable` viejos. Es seguro: el verbo `merge` vuelve a leer el PR en vivo y `Tracker.merge`
+   está atado al `head_oid` que vio la decisión, así que nada se fusiona sobre una cabeza que no
+   se vio en vivo, y la ronda siguiente coincide con una lectura en vivo.
+
+## Adenda (GH-1333): el CI se lee en lote, vivo, cada ronda
+
+- La lectura de respaldo del cuerpo corre bajo el llamador `launch_blockers` (GH-1320), no bajo
+  `other`.
+- El informe de CI nunca se sirve de una ronda anterior. `gather_merges` arma un `CiRound`, local
+  de la ronda y nunca en el arrastre del bucle, en un objeto ni en un memo, con una sola llamada
+  `ci_reports` bajo `pr_ci` para las referencias de los candidatos evaluables cuya compuerta nombra checks (sin
+  llamada si no hay ninguna: un producto sin `ci:` no paga lecturas de más). Una referencia que el lote no trae o que vuelve `CiUnreadable` se lee en vivo, sola,
+  con `ci_report` bajo `pr_ci`. Los abandonados y los rechazados antes del CI siguen en el lote:
+  ensanchan la única llamada, no la multiplican. `land`, `merge`, `resume` y `restore` no reciben
+  `CiRound` y leen en vivo.
+- Tras un reinicio del poller la primera ronda es en frío y paga la cuenta completa: las cachés de
+  esta decisión están vacías.
+- La cota de menos de 20 llamadas por ronda rige desde la segunda ronda, con la cola sin cambios y
+  sin lecturas fallidas.

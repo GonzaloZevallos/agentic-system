@@ -137,7 +137,7 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
     )
     # One priority per attempt (GH-680): the delivery gate and the `run_check` presubmit ask
     # the same, decided by the step (a live landing pass, the integration, a plain subtask).
-    priority = gate_priority(subtask_id, rules.landing_pass_live(state))
+    priority = gate_priority(subtask_id, rules.landing_pass_live(state), rules.lane_last(state))
     delivery_presubmit = CheckoutPresubmit(
         ports,
         checkout.path,

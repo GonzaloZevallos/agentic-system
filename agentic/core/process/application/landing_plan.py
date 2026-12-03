@@ -967,3 +967,6 @@ class LandingContext:
     await_resume: Callable[[str], bool] | None = None
     # The clock the entry was written with (GH-297); `None`: the executor reads the time.
     clock: Callable[[], str] | None = None
+    # The step is a conflict lane's (GH-1347): the executors that rewrite the last entry write to
+    # the last lane entry, never the head's. Left false, nothing changes for a head turn.
+    lane: bool = False

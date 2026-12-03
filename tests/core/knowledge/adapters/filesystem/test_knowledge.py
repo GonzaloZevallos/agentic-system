@@ -337,6 +337,7 @@ def test_criteria_files_are_the_knowledge_constants(tmp_path):
         domain.STANDARDS,
         domain.DESIGN_STANDARDS,
         domain.WRITING_STANDARDS,
+        domain.DESIGN_DIRECTION,
     )
 
 

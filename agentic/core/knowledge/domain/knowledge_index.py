@@ -22,6 +22,7 @@ import yaml
 from agentic.core.process.domain import roles
 
 from . import knowledge, owner_rules
+from .design_direction import is_direction_path
 
 # The closed set of areas. A path outside them has no entry and raises (invariant: tags
 # come from closed sets declared in one place).
@@ -91,7 +92,10 @@ def always_whole(path: str, section: str | None = None, glossaries: Collection[s
 
 
 def area_of(path: str) -> str:
-    """The area a path belongs to, from the path alone."""
+    """The area a path belongs to, from the path alone. The design direction and its moodboard
+    belong to none: they are the owner's, and `is_direction_path` keeps them out."""
+    if is_direction_path(path):
+        raise ValueError(f"{path}: the design direction is not a knowledge area")
     if _is_owner(path):
         return "owner"  # before the product prefix: the product's decisions live under it
     if path.startswith(f"{knowledge.PRODUCT_SUBDIR}/"):
@@ -175,6 +179,8 @@ def build_index(
             text = found[name]
             if path in knowledge.OWNER_DECISIONS:
                 continue  # delivered whole above, from `owner`; never also as an entry
+            if is_direction_path(path):
+                continue  # the owner's design direction and moodboard are never capabilities
             area = area_of(path)
             if path in glossaries:
                 continue  # a glossary the map links that lives here: already whole, once

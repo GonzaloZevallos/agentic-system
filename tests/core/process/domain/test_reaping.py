@@ -186,3 +186,10 @@ def test_the_perf_scope_is_a_task_segment_no_task_id_can_be():
     assert not matches(marked(value), ReapScope("abc123def456", reaping.PERF_TASK, 9, "other"))
     check = reaping.mark("abc123def456", reaping.CHECK_TASK, 9, "uuid")
     assert not matches(marked(check), own)
+
+
+def test_the_outcome_is_survived_unless_gone_then_kill_only_when_kill_was_sent():
+    assert reaping.outcome(kill_sent=False, gone=False) == "survived"
+    assert reaping.outcome(kill_sent=True, gone=False) == "survived"
+    assert reaping.outcome(kill_sent=False, gone=True) == "term"
+    assert reaping.outcome(kill_sent=True, gone=True) == "kill"

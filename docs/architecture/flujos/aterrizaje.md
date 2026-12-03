@@ -18,6 +18,7 @@ sequenceDiagram
     Merge->>GitHub: auto_merge_decision
     GitHub-->>Merge: refusal (CI, findings, master moved...)
     Poller->>Land: spawn land --issue N
+    Note over Land: --turn head (default); --turn conflict_lane (inert until GH-1335) skips recovery and release, takes only sync_master and marks its entry as the lane's
     Land->>Land: take run lock, register under the run kind
     Land->>Table: landing_step(refusal, facts, spent)
     Table-->>Land: one step within the budgets
@@ -148,6 +149,13 @@ sequenceDiagram
    verbo es `agentic/cli.py:_land`; corre bajo el lock de la tarea y registrado con el tipo
    de corrida con que se lo lanzó (`land_checks` si no gasta modelo, `land_model` si sí).
 
+   **El turno (GH-1347).** `agentic land --issue N --turn head|conflict_lane` elige de quién es el
+   turno; sin `--turn` es `head`, como siempre. Con `conflict_lane`, `_land` marca la entrada del
+   paso con `conflict_lane.conflict_lane_entry`, no recupera ni pide release, y si el paso no es
+   `sync_master` devuelve `skipped: lane_no_sync` sin escribir nada. Un turno `head` que reutiliza
+   su entrada tras una entrada del carril la sella con `lanes_seen`, recargando el documento bajo el
+   lock. Ningún llamador pasa `conflict_lane` hasta GH-1335, de modo que hoy nada de esto se escribe.
+
    **La salud de master (GH-1244, parte 2).** Una vez por ronda, `poll.py:run_once` llama a
    `agentic/core/process/application/master_health.py:observe` con el upstream ya conocido y antes
    de `registry.exclusive()` (y por tanto de `execute`). El paso corre solo si la ronda no es
@@ -168,8 +176,24 @@ sequenceDiagram
    (`merge_trust.master_red_open`) no llama a `open_issue`, y tras `issues_cut` o `tracker_unread` no
    repite la lectura del mismo sha antes de `MASTER_RED_RETRY_S` (`MasterRedCarry`, en proceso). Todo
    fallo es una línea cerrada `agentic: poll: master health: <ci_unread|git_unread|tracker_unread|
-   issues_cut|save_failed>` y nada se propaga a `run_once`. Todavía no hay cobertura de flakes
-   (GH-1344): cada rojo nuevo abre su issue.
+   issues_cut|save_failed>` y nada se propaga a `run_once`.
+
+   **La cobertura de flakes (GH-1344).** Con `Ports.master_ci_logs` presente (el segundo `GhCiLogs` que
+   arma `agentic/composition.py:poll_wiring` con `tracker.watched_branch_ci`; `land`, `merge` y
+   `resume` lo dejan en `None`), y solo después de que `merge_trust.master_red_open` dio falso en la
+   misma ronda, `master_health.py:_covered` lee `failed_job_logs` y `flake_block` del sha rojo (dentro de
+   `caller('master_health')`, con los chequeos y las formas de `rerun_checks` leídos en `last_green`, nunca
+   en el sha rojo) y deja la decisión a `merge_trust.flake_covered`: un rojo está cubierto solo si cada
+   job rojo falló con `FAILURE`, en un único paso, sin líneas `ERROR`, con ids completos y no vacíos y
+   todos dentro del bloque `agentic-flakes:` de su propio job. Un log sin leer, truncado, de otra cabeza,
+   ausente o sin patrón `test_id` cuenta como no cubierto. Cubierto, no abre issue (el rojo y la línea
+   `trust held` siguen), dice `agentic: poll: master health: flake_covered` y lo recuerda
+   `MasterRedCarry.cover` durante `MASTER_RED_COVER_S` (`merge_trust.cover_in_force`); pasado ese tiempo
+   el issue se abre igual. Lo que se juzgó no cubierto con evidencia completa queda en
+   `MasterRedCarry.judged`; una lectura fallida o fuera del presupuesto `MASTER_COVER_BUDGET_S` (cada
+   lectura con tope `MASTER_COVER_READ_S`) no se memoriza. La cobertura no registra ningún `FlakeRecord`
+   ni escribe en el tracker ni en el store. Sin `master_ci_logs` cada rojo nuevo abre su issue, como en
+   GH-1340.
 
    Los carriles rápidos (ADR-0090, adenda GH-1213) se abren junto a la Cabeza sea cual sea su
    estado, ociosa incluida. Ninguno se abre cuando el propio merge de la Cabeza es el hijo exento

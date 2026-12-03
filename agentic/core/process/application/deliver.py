@@ -14,7 +14,16 @@ from typing import assert_never
 
 from agentic.shared.configuration import Configuration
 
-from ..domain import document, landing, presubmit, rate_limit, rules, stacking, tracker_items
+from ..domain import (
+    conflict_lane,
+    document,
+    landing,
+    presubmit,
+    rate_limit,
+    rules,
+    stacking,
+    tracker_items,
+)
 from ..domain.pull_request import (
     BoundedBody,
     bounded_body,
@@ -184,8 +193,11 @@ async def deliver(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
     reopened = state.get("landing")
     restacked: TaskState = {}
     if reopened:
-        closed = _closed_landing(reopened, state, task.path, ports)
-        row = landing.restack_close(reopened, closed, state, stacking.stacked(state))
+        lane = rules.lane_last(state)
+        closed = _closed_landing(reopened, state, task.path, ports, lane=lane)
+        row = landing.restack_close(
+            _of_kind(reopened, lane), _of_kind(closed, lane), state, stacking.stacked(state)
+        )
         # GH-897: a stacked task's closed sync leaves its restack row in the same state the
         # `landing` list rides in, through the reducer so a re-applied patch adds nothing.
         if row is not None:
@@ -349,25 +361,47 @@ def _with_lapses(patch: TaskState, lapses: list[str], *, at: str) -> TaskState:
     return rules.logged(patch, lapses=lapses, at=at)
 
 
+def _of_kind(entries: list[landing.LandingEntry], lane: bool) -> list[landing.LandingEntry]:
+    """`entries` kept to the kind `lane` (a conflict-lane entry when true, a head entry when
+    false). Applied after the writer, to both the list before and the list after it, so
+    `restack_close` reads the last entry of the same kind on both sides (GH-1347)."""
+    return [entry for entry in entries if conflict_lane.is_conflict_lane(entry) == lane]
+
+
 def _closed_landing(
-    entries: list[landing.LandingEntry], state: TaskState, path: Path, ports: Ports
+    entries: list[landing.LandingEntry],
+    state: TaskState,
+    path: Path,
+    ports: Ports,
+    *,
+    lane: bool | None = None,
 ) -> list[landing.LandingEntry]:
-    """The `landing` list with its open last entry closed (GH-267): `resolve_open` as ever,
-    unless `landing.sync_verdict` says the delivered head lacks the upstream the sync was
-    dispatched for, which `close_unsynced` records instead. The head is delivered either way."""
+    """The `landing` list with its open last entry of the kind `lane` closed (GH-267):
+    `resolve_open` as ever, unless `landing.sync_verdict` says the delivered head lacks the
+    upstream the sync was dispatched for, which `close_unsynced` records instead. The head is
+    delivered either way. `lane` is `rules.lane_last(state)`: the entry the last session
+    moved is the one closed, so a head entry is never closed in a lane's place nor the other
+    way round."""
     at = datetime.now(UTC).isoformat(timespec="seconds")
     cost = state.get("cost_usd", 0.0)
-    last = entries[-1]
+    if lane is None:
+        lane = rules.lane_last(state)
+    # The view is taken over `entries` (the list being closed), under the state's own cut.
+    seen = {**state, "landing": entries}
+    of_kind = rules.live_lane_landing(seen) if lane else rules.live_landing(seen)
+    if not of_kind:
+        return landing.resolve_open(entries, at, cost, lane=lane)
+    last = of_kind[-1]
     upstream = last.get("upstream")
     if landing.entry_closed(last) or not isinstance(upstream, str):
-        return landing.resolve_open(entries, at, cost)
+        return landing.resolve_open(entries, at, cost, lane=lane)
     try:
         contains: bool | None = ports.workspace.is_ancestor(path, upstream, "HEAD")
     except (GitError, ValueError):
         contains = None
     if landing.sync_verdict(last, contains) == "unsynced":
-        return landing.close_unsynced(entries, at, cost, upstream)
-    return landing.resolve_open(entries, at, cost)
+        return landing.close_unsynced(entries, at, cost, upstream, lane=lane)
+    return landing.resolve_open(entries, at, cost, lane=lane)
 
 
 def _guarded_preface(state: TaskState, branch: str, ports: Ports) -> str:

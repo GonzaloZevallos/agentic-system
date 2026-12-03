@@ -352,13 +352,16 @@ def context_for(
     return "\n\n".join(parts)
 
 
-def preamble(role: Role, ports: Ports, root: Path | None = None) -> tuple[str, str, str]:
+def preamble(
+    role: Role, ports: Ports, root: Path | None = None, direction: str | None = None
+) -> tuple[str, str, str]:
     """What the role reads before the task document: (standards, design standards,
     product knowledge), as found in the checkout the role works in, one block per
     criteria family the role has (`Role.criteria`). Whether a family goes whole or as an
     index is `whole_for`'s: the engineering standards are whole for a verifier and an
     index entry for the Developer and the integrator; the product knowledge is what
-    always goes whole plus the area index."""
+    always goes whole plus the area index. A `direction` (the design direction read from
+    committed bytes) joins the design block; without it the block is what it always was."""
     standards = (
         ports.knowledge.standards(root, whole=whole_for(role, "engineering"))
         if "engineering" in role.criteria
@@ -366,7 +369,13 @@ def preamble(role: Role, ports: Ports, root: Path | None = None) -> tuple[str, s
     )
     # The design and the writing standards share the one slot between the engineering standards
     # and the product knowledge: a role has one of them, never both (`Role.criteria`).
-    design = ports.knowledge.design(root) if "design" in role.criteria else ""
+    design = ""
+    if "design" in role.criteria:
+        design = (
+            ports.knowledge.design(root)
+            if direction is None
+            else ports.knowledge.design(root, direction=direction)
+        )
     writing = ports.knowledge.writing(root) if "writing" in role.criteria else ""
     design = "\n\n".join(filter(None, (design, writing)))
     knowledge = ports.knowledge.read(root) if "product" in role.criteria else ""

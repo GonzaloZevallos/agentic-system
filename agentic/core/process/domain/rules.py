@@ -91,6 +91,7 @@ from .task import (
     CiTiming,
     CloseDocs,
     DependencyState,
+    DesignCause,
     DesignItemRecord,
     EscalationClass,
     EscalationPatch,
@@ -426,6 +427,7 @@ def findings_rows(state: TaskState) -> list[FindingRecord]:
     green = full_checks_green_version(state)
     plan_settled = _plan_settled_versions(state)
     restarted = _restart_settled_versions(state)
+    restarted_only = _restart_settled_versions(state, ("restarted",))
     rows: dict[tuple[str, str], FindingRecord] = {}
     open_records: dict[tuple[str, str], list[FindingRecord]] = {}
     for record in state.get("findings", []):
@@ -438,8 +440,15 @@ def findings_rows(state: TaskState) -> list[FindingRecord]:
             rows[key] = {**row, "subtask": f"{row['subtask']}, {record['subtask']}"}
 
     def discarded(record: FindingRecord) -> bool:
-        """A clean restart threw this record away: it is not a fix, so it never reads as one."""
-        return record["subtask"] in restarted and record["version"] < restarted[record["subtask"]]
+        """A clean restart threw this record away: it is not a fix, so it never reads as one. An
+        owner decision (GH-873) discards no `full_checks:` row: only `full_checks_settles` closes
+        those, as for a reviewer's word."""
+        bars = (
+            restarted_only
+            if _norm(record["location"]).startswith(FULL_CHECKS_PREFIX)
+            else restarted
+        )
+        return record["subtask"] in bars and record["version"] < bars[record["subtask"]]
 
     def closed(row: FindingRecord, key: tuple[str, str]) -> FindingStatus:
         """`fixed` when a reviewer, an approval or a check closed the row, `dismissed` when the
@@ -526,11 +535,16 @@ def _plan_settled_versions(state: TaskState) -> dict[tuple[str, str], int]:
     return settled
 
 
-def _restart_settled_versions(state: TaskState) -> dict[str, int]:
-    """The highest version per subtask a clean restart discarded (`restart.restart_patch`): the
-    open records of that subtask below it are closed, for the reason `restarted`."""
+def _restart_settled_versions(
+    state: TaskState, reasons: Collection[str] | None = None
+) -> dict[str, int]:
+    """The highest version per subtask a clean restart or an owner decision discarded
+    (`restart.settle_open`; only the rows of `reasons` when given): the open records of that
+    subtask below it are closed, for the reason the row carries."""
     settled: dict[str, int] = {}
     for row in state.get("restart_settled", []):
+        if reasons is not None and row.get("reason", "restarted") not in reasons:
+            continue
         settled[row["subtask"]] = max(settled.get(row["subtask"], 0), row["version"])
     return settled
 
@@ -772,6 +786,7 @@ def escalation(
     tracker_human: Sequence[str] = (),
     spec: SpecContract | None = None,
     spec_cause: SpecEscalationCause | None = None,
+    design_cause: DesignCause | None = None,
 ) -> EscalationPatch:
     """The patch that escalates the task: `escalated`, the text for the human, and
     `escalation_class`, the closed reason `agentic.task.paused` groups pauses by. The
@@ -797,8 +812,18 @@ def escalation(
     `questions`: it is no new class and no `MechanicalCause`. The key `spec_cause` is written
     only when a spec is given (`None` for any other pause, so a cause cannot outlive its
     pause); without a spec the patch is exactly the keys above. `spec_cause` is refused
-    with another class, with a `cause`, or without a spec: a programming error, `ValueError`."""
+    with another class, with a `cause`, or without a spec: a programming error, `ValueError`.
+
+    `design_cause` is why a `questions` pause asks the owner for the design direction. Written
+    only when given (cleared otherwise by `resumed`), refused with another class, with a `cause`
+    or with a `spec_cause`. It never goes into `cause`: the poller would read it as mechanical."""
     has_spec = bool(spec)
+    if design_cause is not None and cls != "questions":
+        raise ValueError(f"design_cause belongs to a questions escalation, not {cls!r}")
+    if design_cause is not None and cause is not None:
+        raise ValueError("design_cause is a human's pause: it takes no mechanical cause")
+    if design_cause is not None and spec_cause is not None:
+        raise ValueError("design_cause and spec_cause are two different pauses")
     if has_spec and cls == "questions" and spec_cause is None:
         raise ValueError("a spec delivery's questions escalation needs a spec_cause")
     if spec_cause is not None and cls != "questions":
@@ -820,6 +845,8 @@ def escalation(
         patch["tracker_human"] = list(tracker_human)
     if has_spec:
         patch["spec_cause"] = spec_cause
+    if design_cause is not None:
+        patch["design_cause"] = design_cause
     return patch
 
 
@@ -997,6 +1024,25 @@ def design_applies(state: TaskState) -> bool:
     and never a feature PM did not flag -- `FIRST_NODE`'s own fork decides the path by
     `type`, and this is the narrower condition inside the feature path alone."""
     return state.get("type") == "feature" and bool(state.get("flags", {}).get("touches_ui"))
+
+
+DESIGN_GATE = "design_gate"
+
+
+def design_gate_due(state: TaskState) -> bool:
+    """Whether the design direction gate is due: the design branch applies, the recorded reading
+    (`state["design_direction"]`) is absent or not `ready`, and UX Designer has no run. A failed
+    attempt never enters `runs`, so it does not count: the gate stays due until a draw lands.
+    A spec delivery is never due, `design_applies` aside: the slice carries the screens.
+
+    Nothing calls it yet: `_design_ladder` does not use it. The part that adds the gate node
+    (#1376) adds the call as the ladder's first rung, together with the node and its graph edges."""
+    if spec_delivery(state) or not design_applies(state):
+        return False
+    record = state.get("design_direction")
+    if record is not None and record["state"] == "ready":
+        return False
+    return _latest_index(state, UX_DESIGNER.name) is None
 
 
 def copy_applies(state: TaskState) -> bool:
@@ -3867,6 +3913,9 @@ def resumed(
         patch |= format_retakes.release_patch(state)
     if state.get("spec"):
         patch["spec_cause"] = None
+    if state.get("design_cause"):
+        # Cleared like `spec_cause`; `design_direction` is the gate node's alone and stays.
+        patch["design_cause"] = None
     if state.get("spec_refusal"):
         # An intake refusal comes before any `spec` exists, so it has its own condition.
         patch["spec_refusal"] = None
@@ -4009,15 +4058,16 @@ def restored(state: Mapping[str, object]) -> bool:
     return _restoration_cut(state) is not None
 
 
-def _landing_after_cut(state: Mapping[str, object]) -> list[object]:
+def _landing_after_cut(state: Mapping[str, object], *, whole: bool = False) -> list[object]:
     """The raw `landing` entries after the last restoration's `landing_cut`, the whole list when
-    the task was never restored; a missing or malformed `landing` is empty. The one place that
+    the task was never restored or when `whole` asks for it (`lane_last` counts lane entries over
+    it, GH-1347); a missing or malformed `landing` is empty. The one place that
     applies the cut, to the raw list: the cut is a position in it, so it is applied before a
     stray non-mapping row or a lane entry is dropped. Only `lane_last` and `lane_open` read it
     directly: they compare across both kinds of entry."""
     raw = state.get("landing")
     entries: list[object] = raw if isinstance(raw, list) else []
-    cut = _restoration_cut(state)
+    cut = None if whole else _restoration_cut(state)
     return entries[max(cut, 0) :] if cut is not None else entries
 
 
@@ -4058,13 +4108,30 @@ def conflict_lane_live(state: Mapping[str, object]) -> bool:
 
 
 def lane_last(state: TaskState) -> bool:
-    """Whether the last live `landing` entry, lane entries included, is a lane entry (GH-1303),
-    whatever its `resolved_at` or `closed_at`: the lane moved last. Reads through
-    `_landing_after_cut` only, so a restoration cut hides what it hides for every reader; a stray
-    non-mapping row is skipped as in `live_landing`. Never derived from `live_lane_landing`: that
-    stays true for ever once a lane entry exists."""
+    """Whether a lane entry is the last live `landing` entry, lane entries included, and moved
+    after the last head stamp (GH-1303; ADR-0118, adenda GH-1347), whatever its `resolved_at` or
+    `closed_at`. Both must hold: (a) the last entry after the cut is a lane entry; (b) the raw
+    count of lane entries in the whole `landing` list is greater than the highest `lanes_seen` on
+    a live head entry (`landing.stamp_head_turn` wrote it). A missing, bool or non-int
+    `lanes_seen` counts as 0, and with no live head entry the threshold is 0. The count is raw on
+    both sides and no clock string is compared. Reads the cut through `_landing_after_cut` only,
+    so a restoration cut hides what it hides for every reader; a stray non-mapping row is skipped
+    as in `live_landing` and counts nothing. Never derived from `live_lane_landing`: that stays
+    true for ever once a lane entry exists."""
     entries = [e for e in _landing_after_cut(state) if isinstance(e, Mapping)]
-    return bool(entries) and is_conflict_lane(entries[-1])
+    if not entries or not is_conflict_lane(entries[-1]):
+        return False
+    total = sum(
+        1
+        for e in _landing_after_cut(state, whole=True)
+        if isinstance(e, Mapping) and is_conflict_lane(e)
+    )
+    stamps = [
+        seen if isinstance(seen := e.get("lanes_seen"), int) and not isinstance(seen, bool) else 0
+        for e in entries
+        if not is_conflict_lane(e)
+    ]
+    return total > max(stamps, default=0)
 
 
 def _unit_reopened(state: TaskState) -> bool:
@@ -4241,7 +4308,10 @@ def resume_target(state: TaskState) -> str | None:
     """Where a resumed task goes next, from the same facts the routing reads. A pull
     request ends the road unless the landing reopened the stage under it, or a stopped run
     still owes it the approved head (`publish_owed`, GH-373): that goes to `deliver`. A
-    re-plan owed (`plan_due`, GH-798) goes to `plan`, whatever the status says."""
+    re-plan owed (`plan_due`, GH-798) goes to `plan`, whatever the status says. An owner decision
+    routed (`owner_decision_route`, GH-873) goes back to PM (`define`, never `definition_entry`,
+    which would skip PM on `definition_ready`) or to the integration Developer (`integrate`), after
+    the pull request block on purpose: a stale route on a task with a pull request is never read."""
     if state.get("escalated"):
         return None
     if state.get("pull_request"):
@@ -4249,6 +4319,10 @@ def resume_target(state: TaskState) -> str | None:
             return "deliver"
         if not landing_pass_live(state):
             return None
+    if state.get("owner_decision_route") == "pm":
+        return "define"
+    if state.get("owner_decision_route") == "developer":
+        return "integrate"
     if state.get("plan_due"):
         return "plan"
     if state.get("status") == "split":
@@ -4541,16 +4615,20 @@ def escalation_entry(
     ci: CiTiming | None = None,
     cause: MechanicalCause | None = None,
     spec_cause: SpecEscalationCause | None = None,
+    design_cause: DesignCause | None = None,
 ) -> EscalationPauseEntry:
     """The one constructor of the `escalation` entry. `at`, `ci` (the CI timing of a `ci`
     escalation), `cause` (GH-593) and `spec_cause` (GH-594, the cause of a spec delivery's
-    `questions` pause) are omitted when unknown, never written as `None`; `ci` is kept only on
+    `questions` pause) and `design_cause` (the cause of a design direction pause, never a `cause`)
+    are omitted when unknown, never written as `None`; `ci` is kept only on
     the `ci` class."""
     entry = EscalationPauseEntry(kind="escalation", value=value)
     if cause is not None:
         entry["cause"] = cause
     if spec_cause is not None:
         entry["spec_cause"] = spec_cause
+    if design_cause is not None:
+        entry["design_cause"] = design_cause
     if at is not None:
         entry["at"] = at
     if ci is not None and value == "ci":
@@ -4598,7 +4676,14 @@ def logged(
     entries: list[PauseEntry] = [_failure_entry(f, at) for f in failures]
     if (cls := patch.get("escalation_class")) is not None:
         entries.append(
-            escalation_entry(cls, at, ci, patch.get("escalation_cause"), patch.get("spec_cause"))
+            escalation_entry(
+                cls,
+                at,
+                ci,
+                patch.get("escalation_cause"),
+                patch.get("spec_cause"),
+                patch.get("design_cause"),
+            )
         )
     entries.extend(LapsePauseEntry(kind="lapse", value=line) for line in lapses)
     return {**patch, "pause_log": entries}
@@ -4770,6 +4855,22 @@ def auto_resumable(state: TaskState) -> ResumeKey | None:
         current.get("timeouts", []), current.get("previous_timeouts", []), spent
     )
     return key if held else None
+
+
+# How many design direction escalations a task raises before the next one is the cap, which
+# offers the owner only to commit the file or to drop the label.
+DESIGN_DIRECTION_ESCALATIONS_MAX = 3
+
+
+def design_cause_for(state: TaskState) -> DesignCause:
+    """The `design_cause` of the design direction escalation about to be raised: `design_direction`
+    until the whole `pause_log` holds `DESIGN_DIRECTION_ESCALATIONS_MAX` entries carrying one,
+    then `design_direction_cap`. Every such entry counts, whatever the reading behind it: they are
+    consecutive, since a `ready` reading ends the gate."""
+    asked = sum(1 for e in state.get("pause_log", []) if "design_cause" in e)
+    return (
+        "design_direction_cap" if asked >= DESIGN_DIRECTION_ESCALATIONS_MAX else "design_direction"
+    )
 
 
 def poller_retakes(state: TaskState) -> bool:
