@@ -37,6 +37,7 @@ from agentic.core.process.application.ports import (
     CiLogs,
     CommandResult,
     Commands,
+    DesignDirectionJudge,
     DesignDirectionReader,
     DesignDirectionUnreadable,
     ExperimentFile,
@@ -141,6 +142,7 @@ from agentic.core.process.domain.stall import ChildActivity
 from agentic.core.process.domain.suppressions import Forbidden
 from agentic.core.process.domain.task import (
     DependencyState,
+    DirectionVerdict,
     Failure,
     FlakeRecord,
     FormatIssueRecord,
@@ -1200,7 +1202,7 @@ class MemoryWorkspace:
         # What `upstream()` answers (the poller's blocker tip, GH-180) and how many times
         # it was asked: the real one fetches, so "once per round, and only when a blocker
         # needs it" is a count.
-        self.upstream_answer = Upstream("HEAD", None, None)
+        self.upstream_answer = Upstream("HEAD", "a" * 40, None)
         self.upstream_calls = 0
         # GH-1296: what `heal_objects` answers or raises, and the calls it got, in order with
         # nothing else: a test reads that it is asked before any other workspace call.
@@ -2854,18 +2856,46 @@ class FakeSpecReader:
 
 class FakeDesignDirectionReader:
     """No test reads a real repo through the port. `read` answers what is mapped to the commit
-    and otherwise raises `DesignDirectionUnreadable("commit")`; it does no confinement."""
+    in `found` (a test sets or changes an entry to move the tip), then `default` when there is
+    one, and otherwise raises `DesignDirectionUnreadable("commit")`; it does no confinement."""
 
-    def __init__(self, found: Mapping[str, tuple[str | None, tuple[str, ...]]]) -> None:
+    def __init__(
+        self,
+        found: Mapping[str, tuple[str | None, tuple[str, ...]]],
+        default: tuple[str | None, tuple[str, ...]] | None = None,
+    ) -> None:
         self.found = dict(found)
+        self.default = default
         self.calls: list[str] = []
 
     def read(self, commit: str) -> tuple[str | None, tuple[str, ...]]:
         self.calls.append(commit)
-        try:
+        if commit in self.found:
             return self.found[commit]
-        except KeyError:
-            raise DesignDirectionUnreadable("commit") from None
+        if self.default is not None:
+            return self.default
+        raise DesignDirectionUnreadable("commit")
+
+
+READY_DIRECTION_TEXT = "## Concepto\nready direction"
+
+
+class FakeDesignDirectionJudge:
+    """The design direction gate's judge without Knowledge: `judge` answers what is scripted for
+    the text in `verdicts`, and `default` (ready) for any other. Every call is in `calls`."""
+
+    def __init__(
+        self,
+        verdicts: Mapping[str | None, DirectionVerdict] | None = None,
+        default: DirectionVerdict = DirectionVerdict("ready", ()),
+    ) -> None:
+        self.verdicts = dict(verdicts or {})
+        self.default = default
+        self.calls: list[tuple[str | None, tuple[str, ...]]] = []
+
+    def judge(self, text: str | None, moodboard: tuple[str, ...]) -> DirectionVerdict:
+        self.calls.append((text, moodboard))
+        return self.verdicts.get(text, self.default)
 
 
 class FakeSpecValidator:
@@ -3281,6 +3311,7 @@ def memory_ports(
     experiment: ExperimentFile | None = None,
     spec_reader: SpecReader | None = None,
     design_direction_reader: DesignDirectionReader | None = None,
+    design_direction_judge: DesignDirectionJudge | None = None,
     spec_validator: SpecValidator | None = None,
     now: Callable[[], str] | None = None,
     format_filing: FormatFiler | None = None,
@@ -3325,7 +3356,16 @@ def memory_ports(
         load_reader=load_reader,
         experiment=experiment,
         spec_reader=spec_reader,
-        design_direction_reader=design_direction_reader,
+        design_direction_reader=(
+            design_direction_reader
+            if design_direction_reader is not None
+            else FakeDesignDirectionReader({}, default=(READY_DIRECTION_TEXT, ()))
+        ),
+        design_direction_judge=(
+            design_direction_judge
+            if design_direction_judge is not None
+            else FakeDesignDirectionJudge()
+        ),
         spec_validator=spec_validator,
         format_filing=format_filing,
         format_fixes=format_fixes,

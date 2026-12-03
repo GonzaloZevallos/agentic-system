@@ -29,6 +29,7 @@ import yaml
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
+from .core.knowledge.adapters.design_direction_judge import DomainDesignDirectionJudge
 from .core.knowledge.adapters.filesystem import FilesystemFlags, FilesystemKnowledge
 from .core.knowledge.adapters.git import GitStack
 from .core.knowledge.adapters.git.design_direction_reader import GitDesignDirectionReader
@@ -878,6 +879,7 @@ def _ports(
         # the product's own repo, the validator is the pure Knowledge one; `honoured` needs both.
         spec_reader=GitSpecReader(cfg.product_dir),
         design_direction_reader=GitDesignDirectionReader(cfg.product_dir),
+        design_direction_judge=DomainDesignDirectionJudge(),
         spec_validator=DomainSpecValidator(),
         # GH-1030: one filing per run, so its locks and filed pairs are the run's; it writes to
         # the system's own repo (`system_repo`), never the product's.
