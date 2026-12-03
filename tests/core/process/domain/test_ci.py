@@ -585,3 +585,87 @@ def test_record_job_removes_control_characters_and_forbidden_sequences_then_cuts
 def test_record_job_cannot_rebuild_a_forbidden_sequence_by_removing_one() -> None:
     cleaned = ci.record_job("<!<!---->--")
     assert "<!--" not in cleaned and "-->" not in cleaned
+
+
+# Lines of a REAL red `check` job log of this repo, `gh run view 46935446525 --job 143655732344
+# --log-failed` (a pytest step that failed, 2026-12-02), trimmed: the columns are the job, the step
+# and a BOM-led timestamp. Nothing here is invented text.
+_REAL_STEP = (
+    'Run uv run pytest -m "not llm" -n 4 --dist load -o junit_family=xunit1 '
+    '--junitxml="$RUNNER_TEMP/first.xml" || {'
+)
+_REAL_FAILED_LOG = "\n".join(
+    f"check\t{_REAL_STEP}\t{stamp} {text}"
+    for stamp, text in [
+        ("﻿2026-12-02T18:07:33.4406372Z", "=" * 27 + " short test summary info " + "=" * 28),
+        (
+            "2026-12-02T18:07:33.4407159Z",
+            "FAILED tests/test_affected_tests.py::"
+            "test_every_repo_file_a_test_reads_is_covered_on_the_real_tree"
+            " - AssertionError: a test reads these repo files",
+        ),
+        ("2026-12-02T18:07:59.1960534Z", "=" * 30 + " 1 failed in 24.65s " + "=" * 30),
+        ("2026-12-02T18:07:59.7058026Z", "##[error]Process completed with exit code 1."),
+    ]
+)
+
+
+def test_failed_steps_reads_the_step_column_of_a_real_log() -> None:
+    assert ci.failed_steps(_REAL_FAILED_LOG) == frozenset({_REAL_STEP})
+
+
+@pytest.mark.parametrize(
+    ("text", "steps"),
+    [
+        ("", frozenset()),
+        ("\n\n", frozenset()),
+        ("check\tone\t2026-12-02T18:00:00Z a\ncheck\tone\t2026-12-02T18:00:01Z b", {"one"}),
+        ("check\tone\t2026-12-02T18:00:00Z a\ncheck\ttwo\t2026-12-02T18:00:01Z b", {"one", "two"}),
+        # a line with no step column cannot say which step it belongs to
+        ("2026-12-02T18:00:00Z orphan", {ci.UNKNOWN_STEP}),
+        ("check\tone\t2026-12-02T18:00:00Z a\nno columns", {"one", ci.UNKNOWN_STEP}),
+        # an empty step column is no name
+        ("check\t\t2026-12-02T18:00:00Z a", {ci.UNKNOWN_STEP}),
+    ],
+)
+def test_failed_steps_table(text: str, steps: set[str]) -> None:
+    assert ci.failed_steps(text) == frozenset(steps)
+
+
+def test_error_ids_reads_the_error_lines_of_the_short_summary() -> None:
+    log = (
+        "=== short test summary info ===\n"
+        "FAILED tests/a.py::t1 - boom\n"
+        "ERROR tests/b.py::t2 - fixture\n"
+        "ERROR tests/c.py\n"
+        "=== 1 failed, 2 errors in 1s ===\n"
+        "ERROR after the summary is no summary line\n"
+    )
+    assert ci.error_ids(log) == frozenset({"tests/b.py::t2", "tests/c.py"})
+
+
+def test_error_ids_strips_the_gh_prefix_and_ansi_and_reads_every_session() -> None:
+    log = (
+        "check\ts\t﻿2026-12-02T18:00:00Z \x1b[31m=== short test summary info ===\x1b[0m\n"
+        "check\ts\t2026-12-02T18:00:01Z \x1b[31mERROR tests/b.py::t2\x1b[0m - x\n"
+        "check\ts\t2026-12-02T18:00:02Z === short test summary info ===\n"
+        "check\ts\t2026-12-02T18:00:03Z ERROR tests/d.py::t4\n"
+    )
+    assert ci.error_ids(log) == frozenset({"tests/b.py::t2", "tests/d.py::t4"})
+
+
+@pytest.mark.parametrize(
+    "log",
+    [
+        "",
+        "ERROR tests/b.py::t2 - outside any short summary",
+        "=== short test summary info ===\nFAILED tests/a.py::t1\n",
+        "=== short test summary info ===\nERROR    root:x.py:1 a captured log line\n",
+    ],
+)
+def test_error_ids_is_empty_without_an_error_summary_line(log: str) -> None:
+    assert ci.error_ids(log) == frozenset()
+
+
+def test_the_real_log_has_no_error_line() -> None:
+    assert ci.error_ids(_REAL_FAILED_LOG) == frozenset()

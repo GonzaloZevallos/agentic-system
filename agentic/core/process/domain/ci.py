@@ -1302,6 +1302,49 @@ def _clean_lines(text: str) -> list[str]:
     return lines
 
 
+def log_text(text: str) -> str:
+    """`text` without gh's job, step and timestamp columns and without ANSI escapes, one line
+    per line: what a product's `test_id` pattern is written against."""
+    return "\n".join(_clean_lines(text))
+
+
+# The step a line stands for when it has no step column (or an empty one): no real step has it,
+# so a log with such a line never names exactly one step.
+UNKNOWN_STEP = "\x00unknown step"
+_PYTEST_ERROR_ID = re.compile(r"^ERROR (\S.*?)(?: - |$)")
+
+
+def failed_steps(text: str) -> frozenset[str]:
+    """The names of the steps a `--log-failed` text prints lines of, from the step column of
+    `LOG_PREFIX`. A non-empty line with no step column adds `UNKNOWN_STEP`. The one reader of
+    that column (a fact, not a verdict)."""
+    steps: set[str] = set()
+    for raw in text.splitlines():
+        if not raw.strip():
+            continue
+        found = LOG_PREFIX.match(raw)
+        assert found is not None  # every group of the pattern is optional
+        steps.add(found.group("step") or UNKNOWN_STEP)
+    return frozenset(steps)
+
+
+def error_ids(text: str) -> frozenset[str]:
+    """The ids of the `ERROR <id>` lines of every pytest short test summary in `text` (gh's
+    prefix and ANSI escapes stripped), up to its closing banner. A fixture or collection error
+    names a test that did not run to its end: a fact a verdict that the failures are all there
+    is must not overlook. The one reader of those lines."""
+    found: set[str] = set()
+    inside = False
+    for line in _clean_lines(text):
+        if _PYTEST_SUMMARY.match(line):
+            inside = True
+        elif _BANNER.match(line):
+            inside = False
+        elif inside and (error := _PYTEST_ERROR_ID.match(line)) is not None:
+            found.add(error.group(1).strip())
+    return frozenset(found)
+
+
 def _pytest_ids(lines: Sequence[str]) -> list[tuple[int, str]]:
     """`(line, id)` of the `FAILED` lines of the last session's short summary, none when that
     session printed no summary."""

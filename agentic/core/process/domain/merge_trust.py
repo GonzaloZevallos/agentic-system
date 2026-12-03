@@ -15,7 +15,7 @@ reads git, a file or the clock: `now` and the commit lists come from the caller.
 
 `rules` is imported only inside the functions that call `rules.same_commit`, never at module
 level: `rules` may import this module later, and a module-level edge from here would close a
-cycle."""
+cycle. `ci` imports `rules`, so `flake_covered` imports `ci` inside the function too."""
 
 from __future__ import annotations
 
@@ -25,10 +25,13 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal, TypeGuard, get_args
+from typing import TYPE_CHECKING, Literal, TypeGuard, get_args
 
 from agentic.core.process.domain import docs, master_gain, presubmit, tracker_refs
 from agentic.core.process.domain.instant import parse_instant
+
+if TYPE_CHECKING:
+    from agentic.core.process.domain.ci import CiCheck, JobLog
 
 DeltaMode = Literal["trust", "affected", "full"]
 DeltaCause = Literal[
@@ -159,6 +162,10 @@ TRUST_UNVERIFIED_MAX = 3
 # The most first-parent commits a history read walks; with HEALTH_MAX_AGE_S and
 # TRUST_UNVERIFIED_MAX a trusted window is a handful of merges, a longer one reads as full.
 LEDGER_COMMITS_MAX = 100
+
+# How long a sha judged flake-covered stays covered without an issue (landing trust 5c): after it
+# the red opens its issue like any other, so a cover that is wrong cannot hide a red for long.
+MASTER_RED_COVER_S = 3600
 
 TrustCause = Literal["open", "unread", "stale", "red", "unverified_cap"]
 HealthState = Literal["green", "red", "pending"]
@@ -474,6 +481,65 @@ def master_red_open(body: str, product: str) -> bool:
     pattern = re.escape(_MARKER_PREFIX) + re.escape(product) + " [0-9a-f]{40}" + re.escape(" -->")
     last = _last_line(body)
     return last is not None and re.fullmatch(pattern, last) is not None
+
+
+def cover_in_force(covered_at: datetime, now: datetime) -> bool:
+    """Whether a cover given at `covered_at` still holds at `now`: for `MASTER_RED_COVER_S`
+    seconds, and never when the clock went back before it was given."""
+    return 0 <= (now - covered_at).total_seconds() < MASTER_RED_COVER_S
+
+
+def flake_covered(
+    *,
+    red: Sequence[CiCheck],
+    logs: Sequence[JobLog],
+    blocks: Mapping[str, Mapping[str, Sequence[str]]],
+    forms: Mapping[str, presubmit.RerunForm],
+) -> bool:
+    """Whether a red master is explained by declared flakes alone (landing trust 5c), the one
+    decision of it. `red` is the red current runs of the declared names, `logs` the failed-job
+    logs of the red sha, `blocks` the job -> check -> ids of each job's `agentic-flakes:` block
+    and `forms` the `rerun_checks` read at the last green sha. Covered only when `red` is not
+    empty and every red run has: exactly one log of its job, read whole; a FAILURE conclusion; one
+    failed step and no ERROR id line; a non-empty, complete id set (the union of what the `test_id`
+    of each check its job's block names finds) with every id in that same job's block. Anything
+    else, an unread, cut or missing log included, is not covered."""
+    if not red:
+        return False
+    return all(_run_covered(run, logs, blocks.get(run.name, {}), forms) for run in red)
+
+
+def _run_covered(
+    run: CiCheck,
+    logs: Sequence[JobLog],
+    block: Mapping[str, Sequence[str]],
+    forms: Mapping[str, presubmit.RerunForm],
+) -> bool:
+    from agentic.core.process.domain import ci
+
+    mine = [log for log in logs if log.job == run.name and log.link == run.link]
+    if len(mine) != 1 or run.conclusion != "FAILURE":
+        return False
+    log = mine[0]
+    if log.cause != "read" or log.truncated_bytes > 0 or not log.text:
+        return False
+    steps = ci.failed_steps(log.text)
+    if len(steps) != 1 or ci.UNKNOWN_STEP in steps:
+        return False
+    if ci.error_ids(log.text):
+        return False
+    clean = ci.log_text(log.text)
+    found: set[str] = set()
+    for check in block:
+        form = forms.get(check)
+        if form is None:
+            continue
+        ids = presubmit.failed_ids(clean, form.test_id)
+        if not presubmit.ids_complete(clean, ids):
+            return False
+        found.update(ids)
+    allowed = {item for ids in block.values() for item in ids}
+    return bool(found) and found <= allowed
 
 
 def _number_ok(x: object) -> bool:

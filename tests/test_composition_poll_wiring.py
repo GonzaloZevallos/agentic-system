@@ -235,3 +235,15 @@ def test_wiring_the_ports_of_a_checkout_with_no_stack_declaration_does_not_fail(
     subprocess.run(["git", "init", "-q", str(bare)], check=True)
     ports = composition.default_ports(Configuration(product_dir=bare), NullStopFlag())
     assert ports.master_health is not None
+
+
+def test_the_poller_gets_a_master_ci_logs_with_a_short_wait_and_the_others_none(cfg):
+    """GH-1344: the cover reads through its own `GhCiLogs`, never the Diagnoser's."""
+    from agentic.core.process.adapters.github.ci_logs import CI_LOG_TIMEOUT_S, GhCiLogs
+    from agentic.core.process.application.master_health import MASTER_COVER_READ_S
+
+    ports, _ = _wire(cfg, FakeRun())
+    assert isinstance(ports.master_ci_logs, GhCiLogs)
+    assert ports.master_ci_logs is not ports.ci_logs
+    assert ports.master_ci_logs._timeout_s == MASTER_COVER_READ_S < CI_LOG_TIMEOUT_S
+    assert composition.default_ports(cfg, NullStopFlag(), run=FakeRun()).master_ci_logs is None

@@ -3206,6 +3206,9 @@ class Ports:
     # The product's master health (landing trust). `None` stores and reads none, which is how
     # every run goes until a later part reads it.
     master_health: MasterHealthStore | None = None
+    # The logs of the watched branch's red jobs, for the master-red flake cover (landing trust 5c).
+    # `None` covers nothing: every new red opens its issue, as before the cover existed.
+    master_ci_logs: CiLogs | None = None
     # The digest hour and the kinds to mail, as configured (GH-1057). `None` with the notifier.
     notify_settings: NotifySettings | None = None
     # Where the notifier's links point (GH-1205). `None` with the notifier.
