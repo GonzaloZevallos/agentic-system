@@ -3,6 +3,8 @@
 import ast
 from pathlib import Path
 
+import pytest
+
 from agentic.core.process.domain import design_reference
 from agentic.core.process.domain.schemas import DesignQuestion
 
@@ -50,9 +52,9 @@ def test_the_refusal_names_the_rule_the_field_and_the_bad_references():
     assert "\n" not in exc.detail
 
 
-def _used_names(path: Path) -> set[str]:
+def _used_names(source: str) -> set[str]:
     names: set[str] = set()
-    for node in ast.walk(ast.parse(path.read_text())):
+    for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Name):
             names.add(node.id)
         elif isinstance(node, (ast.FunctionDef, ast.ClassDef)):
@@ -64,12 +66,33 @@ def _used_names(path: Path) -> set[str]:
     return names
 
 
+@pytest.mark.parametrize(
+    ("source", "symbol"),
+    [
+        ("from x import UiDesignDraft", "UiDesignDraft"),
+        ("from x import UiDesignDraft as Other", "UiDesignDraft"),
+        ("import a.b.unknown_references", "unknown_references"),
+        ("schema = schemas.UiDesignDraft", "UiDesignDraft"),
+        ("found = design_reference.unknown_references(q, k, f)", "unknown_references"),
+        ("unknown_references(question, keys, key_of)", "unknown_references"),
+        ("class Mine(UiDesignDraft): ...", "UiDesignDraft"),
+    ],
+)
+def test_the_guard_detects_a_use_through_a_name_an_attribute_or_an_import(source, symbol):
+    assert symbol in _used_names(source)
+
+
+def test_the_guard_ignores_strings_and_comments():
+    source = '# UiDesignDraft\nx = "unknown_references"\n"""UiDesignDraft"""\n'
+    assert not {"UiDesignDraft", "unknown_references"} & _used_names(source)
+
+
 def test_nothing_outside_its_own_module_uses_the_check_or_the_inert_schema():
     """Inert until the activation part lands: that part changes this guard on purpose, when a
     node calls `unknown_references` and a role's schema becomes `UiDesignDraft`."""
     users: dict[str, set[str]] = {"unknown_references": set(), "UiDesignDraft": set()}
     for path in PACKAGE.rglob("*.py"):
-        names = _used_names(path)
+        names = _used_names(path.read_text())
         for symbol, files in users.items():
             if symbol in names:
                 files.add(path.name)
