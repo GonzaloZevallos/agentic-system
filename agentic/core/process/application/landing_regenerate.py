@@ -27,11 +27,11 @@ from typing import Literal
 
 from agentic.shared.configuration import Configuration
 
-from ..domain import landing
-from ..domain.gate_priority import landing_step_priority
+from ..domain import landing, rules
+from ..domain.gate_priority import gate_priority
 from ..domain.presubmit import gate_verdict
 from ..domain.regenerate import regenerable
-from ..domain.task import ReintegrationCause, TaskState, add_reintegrations
+from ..domain.task import INTEGRATION, ReintegrationCause, TaskState, add_reintegrations
 from . import landing_sync
 from . import resume as resuming
 from .checkouts import SetupFailed, task_base
@@ -134,7 +134,7 @@ def _attempt(
                 return _Attempt("generate_failed", generate_s)
             # What generate wrote outside `docs.paths` never reaches a commit.
             workspace.restore_clean(path)
-            if not _green(ports, cfg, path, head, base):
+            if not _green(ports, cfg, path, head, base, rules.lane_last(state)):
                 return _Attempt("checks_red", generate_s, regeneration)
             workspace.push(checkout.branch, lease=head)
             pushed = True
@@ -156,7 +156,7 @@ def _owned(state: TaskState, head: str, upstream: str) -> Callable[[str], bool]:
     return lambda sha: landing.merge_owner(sha, upstream, head, entries) == "system"
 
 
-def _green(ports: Ports, cfg: Configuration, path: Path, head: str, base: str) -> bool:
+def _green(ports: Ports, cfg: Configuration, path: Path, head: str, base: str, lane: bool) -> bool:
     """The fast tier over the checkout, built as the ADR step's gate is: green only when the run
     left results, none red or timed out, and the gate refused nothing."""
     gate = CheckoutPresubmit(
@@ -165,7 +165,7 @@ def _green(ports: Ports, cfg: Configuration, path: Path, head: str, base: str) -
         head,
         fast_tier(ports.stack.checks(base), ports.stack.delivery_checks(base)),
         cfg.check_timeout_s,
-        priority=landing_step_priority(),
+        priority=gate_priority(INTEGRATION, True, lane),
         wait_max_s=cfg.check_wait_max_s,
         witness=ports.stack.witness(base),
         parallel=ports.stack.parallel_checks(base),
