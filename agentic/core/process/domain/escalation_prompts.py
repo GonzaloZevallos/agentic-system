@@ -12,13 +12,7 @@ from collections.abc import Sequence
 from typing import Final, Literal, get_args
 
 from .spec_delivery import SpecRouteCause
-from .task import (
-    DesignCause,
-    EscalationClass,
-    MechanicalCause,
-    OwnerDecisionCause,
-    PauseEntry,
-)
+from .task import EscalationClass, MechanicalCause, OwnerDecisionCause, PauseEntry
 
 RESUME: Final = "agentic resume --issue {issue}"
 RESUME_ESTIMATE: Final = "agentic resume --issue {issue} --estimate {usd}"
@@ -28,7 +22,13 @@ DECIDE: Final = RESUME + " (after commenting `Decision: <your decision>` on the 
 
 Prompt = tuple[str, str, tuple[str, ...]]
 
-AskedCause = Literal["api_break_missing", "drawing_departure", "drawing_cap"] | DesignCause
+AskedCause = Literal[
+    "api_break_missing",
+    "drawing_departure",
+    "drawing_cap",
+    "design_direction",
+    "design_direction_cap",
+]
 """The cause of a `questions` escalation the owner answers on the issue (GH-610): not a
 `MechanicalCause`, because the poller never retakes it by itself -- it waits for the answer.
 `drawing_departure` and `drawing_cap` (GH-766) are answered by number: `drawing_answer.prompt_cause`

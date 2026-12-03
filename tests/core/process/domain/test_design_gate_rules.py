@@ -169,6 +169,7 @@ def test_the_gate_states_are_the_three_readings_and_unread():
 def test_every_design_cause_has_a_questions_row():
     keys = {cause for cls, cause in ESCALATION_PROMPTS if cls == "questions"}
     assert set(get_args(DesignCause)) <= keys
+    assert set(get_args(DesignCause)) <= set(get_args(AskedCause))
 
 
 def test_the_direction_row_guides_the_owner_to_commit_the_file():
