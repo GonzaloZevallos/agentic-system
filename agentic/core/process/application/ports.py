@@ -3161,6 +3161,17 @@ class DesignDirectionJudge(Protocol):
         unfilled, or `ready`. Never `unread`: that is the caller's, when it could not read."""
         ...
 
+    def reference_keys(self, text: str | None, moodboard: tuple[str, ...]) -> frozenset[str]:
+        """The keys of the entries of the direction's Referencias, given the same moodboard
+        files; empty for no file. Two references that point at the same page have one key."""
+        ...
+
+    def key_of(self, ref: str, moodboard: tuple[str, ...]) -> str | None:
+        """The key a bare reference (a URL or a moodboard path) would have as a Referencias
+        entry, or None when it could not be one: more than one line, a note after it, or
+        pointing at nothing readable."""
+        ...
+
 
 class SpecValidator(Protocol):
     """Whether a spec's text is a valid, approved contract for a slice (GH-594): the decision
