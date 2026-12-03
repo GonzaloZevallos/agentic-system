@@ -25,6 +25,7 @@ an exception; no method of this class raises.
 from __future__ import annotations
 
 import os
+import select
 import signal
 import sys
 import time
@@ -71,6 +72,14 @@ def _stat(pid: int) -> _Stat:
         int(fields[4]),
         int(fields[19]),
     )
+
+
+def _readable(fd: int, timeout_s: float) -> bool:
+    """Whether the pidfd `fd` is readable, which is when its process has terminated (a zombie
+    included). `pidfd_send_signal(fd, 0)` is no test of it: it succeeds on a zombie."""
+    poller = select.poll()
+    poller.register(fd, select.POLLIN)
+    return bool(poller.poll(timeout_s * 1000))
 
 
 class ShellReaper:
@@ -157,39 +166,83 @@ class ShellReaper:
     def _sequence(
         self, scan: Callable[[], dict[_Key, str]], rule: _Rule
     ) -> tuple[ReapedProcess, ...]:
+        """The reap of whatever `scan` finds. A process is gone when the pidfd held on it
+        says so (or it was never the one picked); the scan only discovers new ones, so a
+        scan that misses a process, or comes back empty, never ends it."""
         seen: dict[_Key, str] = {}
+        fds: dict[_Key, int] = {}
+        gone: set[_Key] = set()
+        termed: set[_Key] = set()
         killed: set[_Key] = set()
-        deadline = time.monotonic() + REAP_GRACE_S
-        while True:
-            current = scan()
-            for key in current.keys() - seen.keys():
-                seen[key] = current[key]
-                self._signal(key, rule, signal.SIGTERM)
-            if not current or time.monotonic() >= deadline:
-                break
-            time.sleep(_POLL_S)
-        if current:
-            deadline = time.monotonic() + REAP_KILL_WAIT_S
+        try:
+            deadline = time.monotonic() + REAP_GRACE_S
             while True:
-                for key in current.keys() - killed:
-                    seen.setdefault(key, current[key])
-                    killed.add(key)
-                    self._signal(key, rule, signal.SIGKILL)
-                time.sleep(_POLL_S)
-                current = scan()
-                if not current or time.monotonic() >= deadline:
+                live = self._observe(scan(), seen, fds, gone)
+                for key in live - termed:
+                    if key in fds and self._signal(key, rule, signal.SIGTERM, fds[key]):
+                        termed.add(key)
+                if not live or time.monotonic() >= deadline:
                     break
-        return tuple(
-            self._entry(key, command, key in current, key in killed)
-            for key, command in seen.items()
-        )
+                time.sleep(_POLL_S)
+            if live:
+                deadline = time.monotonic() + REAP_KILL_WAIT_S
+                while True:
+                    live = self._observe(scan(), seen, fds, gone)
+                    for key in live - killed:
+                        if key in fds and self._signal(key, rule, signal.SIGKILL, fds[key]):
+                            killed.add(key)
+                    if not live or time.monotonic() >= deadline:
+                        break
+                    time.sleep(_POLL_S)
+                for key in live:  # the last word: one more look at each before it is a survivor
+                    if key in fds and _readable(fds[key], _POLL_S):
+                        gone.add(key)
+            return tuple(
+                self._entry(key, command, key in gone, key in killed)
+                for key, command in seen.items()
+            )
+        finally:
+            for fd in fds.values():
+                os.close(fd)
 
     @staticmethod
-    def _entry(key: _Key, command: str, alive: bool, killed: bool) -> ReapedProcess:
-        if alive:
+    def _observe(
+        current: dict[_Key, str],
+        seen: dict[_Key, str],
+        fds: dict[_Key, int],
+        gone: set[_Key],
+    ) -> set[_Key]:
+        """Take the new keys of `current` in (the pidfd of each is opened and held, its
+        starttime checked), hold again the ones whose pidfd could not be opened before, and
+        mark as gone those whose pidfd is readable. Returns the keys still live."""
+        for key, command in current.items():
+            seen.setdefault(key, command)
+        for key in seen.keys() - gone - fds.keys():
+            try:
+                fd = os.pidfd_open(key[0])
+            except ProcessLookupError:
+                gone.add(key)
+                continue
+            except OSError:
+                continue  # not held yet: tried again next lap, a survivor if it never opens
+            try:
+                if _stat(key[0]).started != key[1]:
+                    gone.add(key)  # the pid is another process now
+                    os.close(fd)
+                else:
+                    fds[key] = fd
+            except (OSError, ValueError, IndexError):
+                os.close(fd)  # could not be checked: not held, tried again next lap
+        for key, fd in fds.items():
+            if key not in gone and _readable(fd, 0):
+                gone.add(key)
+        return seen.keys() - gone
+
+    @staticmethod
+    def _entry(key: _Key, command: str, gone: bool, kill_sent: bool) -> ReapedProcess:
+        if not gone:
             print(f"reaper: process {key[0]} survived SIGKILL", file=sys.stderr)
-            return ReapedProcess(pid=key[0], command=command, outcome="survived")
-        return ReapedProcess(pid=key[0], command=command, outcome="kill" if killed else "term")
+        return ReapedProcess(pid=key[0], command=command, outcome=reaping.outcome(kill_sent, gone))
 
     def _scan(self, scope: ReapScope) -> dict[_Key, str]:
         """The marked, live processes of `scope`: `(pid, starttime)` -> command."""
@@ -255,19 +308,16 @@ class ShellReaper:
         return found
 
     @staticmethod
-    def _signal(key: _Key, rule: _Rule, sig: signal.Signals) -> None:
+    def _signal(key: _Key, rule: _Rule, sig: signal.Signals, fd: int) -> bool:
+        """Send `sig` through the held pidfd `fd`; whether it was sent. Not sent when the
+        process is no longer the one picked (starttime) or the rule no longer takes it."""
         pid, started = key
         try:
-            fd = os.pidfd_open(pid)
-        except OSError:
-            return
-        try:
             if _stat(pid).started != started:
-                return
+                return False
             if not rule(pid):
-                return
+                return False
             signal.pidfd_send_signal(fd, sig)
         except (OSError, ValueError, IndexError):
-            return
-        finally:
-            os.close(fd)
+            return False
+        return True
