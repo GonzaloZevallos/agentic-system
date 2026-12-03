@@ -754,6 +754,12 @@ def test_a_read_that_spent_the_whole_budget_opens_the_issue_in_the_same_round() 
     assert cover.flake_asked == []
 
 
+def test_an_unread_report_entry_is_not_memoised_as_a_verdict() -> None:
+    world, cover = cover_world([JobLog("ci", "", "", 0, "unreadable", 0)], [flake_line("t::a")])
+    world.observe()
+    assert len(world.opened) == 1 and world.carry.judged == set() and world.carry.cover == {}
+
+
 def test_a_cover_never_reads_when_an_issue_is_already_open() -> None:
     world, cover = cover_world([job_log("t::a")], [flake_line("t::a")])
     world.inbox.refs = [IssueRef(7, "master red", merge_trust.master_red_marker(PRODUCT, M1))]
@@ -767,6 +773,7 @@ def test_without_master_ci_logs_a_new_red_opens_its_issue_as_before() -> None:
     lines = world.observe()
     assert len(world.opened) == 1
     assert world.carry == mh.MasterRedCarry(opened={TIP})
+    assert world.reads == ["master"] and world.inbox.refs_calls == 1  # GH-1340's calls only
     assert lines == [
         f"agentic: poll: trust held: master red at {TIP}, last green {GREEN}",
     ]

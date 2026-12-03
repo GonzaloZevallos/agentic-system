@@ -366,7 +366,7 @@ def _covered(
         return False
     if isinstance(answer, CiUnreadable) or monotonic() - began > MASTER_COVER_BUDGET_S:
         return False
-    if any(log.cause != "read" for log in job_logs if _is_red_job(log, red)):
+    if any(log.cause != "read" for log in job_logs):
         return False  # a log that was not read says nothing: asked again next round
     covered = merge_trust.flake_covered(
         red=red, logs=job_logs, blocks=_blocks(answer, declared, red_sha), forms=forms
@@ -376,10 +376,6 @@ def _covered(
     else:
         carry.judged.add(red_sha)
     return covered
-
-
-def _is_red_job(log: ci.JobLog, red: Iterable[ci.CiCheck]) -> bool:
-    return any(log.job == run.name and log.link == run.link for run in red)
 
 
 def _blocks(
