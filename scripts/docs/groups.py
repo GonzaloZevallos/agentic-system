@@ -226,6 +226,7 @@ CLUSTERS: Mapping[str, str] = {
     "domain.notify": "machine",
     "domain.notify_message": "machine",
     "domain.output_repair": "machine",
+    "domain.owner_decision": "landing",
     "domain.performance": "checks",
     "domain.plan_revision": "landing",
     "domain.plan_route": "landing",

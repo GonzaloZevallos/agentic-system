@@ -18,8 +18,8 @@ graph TD
     g_domain__machine["machine (grupo)"]
     g_domain__roles["roles (grupo)"]
     g_domain__state["state (grupo)"]
-    m_domain__merge_hold["domain.merge_hold"]
     m_domain__merge_trust["domain.merge_trust"]
+    m_domain__owner_decision["domain.owner_decision"]
     m_domain__plan_revision["domain.plan_revision"]
     m_domain__plan_route["domain.plan_route"]
     m_domain__plan_settlement["domain.plan_settlement"]
@@ -27,11 +27,11 @@ graph TD
     m_domain__pull_memo["domain.pull_memo"]
     m_domain__pull_request["domain.pull_request"]
     m_domain__stacking["domain.stacking"]
-    m_domain__merge_hold --> g_domain__machine
     m_domain__merge_trust --> g_domain__checks
     m_domain__merge_trust --> g_domain__machine
     m_domain__merge_trust --> g_domain__roles
     m_domain__merge_trust --> g_domain__state
+    m_domain__owner_decision --> g_domain__state
     m_domain__plan_revision --> g_domain__state
     m_domain__plan_settlement --> g_domain__roles
     m_domain__plan_settlement --> g_domain__state

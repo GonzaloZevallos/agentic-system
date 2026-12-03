@@ -426,6 +426,7 @@ def findings_rows(state: TaskState) -> list[FindingRecord]:
     green = full_checks_green_version(state)
     plan_settled = _plan_settled_versions(state)
     restarted = _restart_settled_versions(state)
+    restarted_only = _restart_settled_versions(state, ("restarted",))
     rows: dict[tuple[str, str], FindingRecord] = {}
     open_records: dict[tuple[str, str], list[FindingRecord]] = {}
     for record in state.get("findings", []):
@@ -438,8 +439,15 @@ def findings_rows(state: TaskState) -> list[FindingRecord]:
             rows[key] = {**row, "subtask": f"{row['subtask']}, {record['subtask']}"}
 
     def discarded(record: FindingRecord) -> bool:
-        """A clean restart threw this record away: it is not a fix, so it never reads as one."""
-        return record["subtask"] in restarted and record["version"] < restarted[record["subtask"]]
+        """A clean restart threw this record away: it is not a fix, so it never reads as one. An
+        owner decision (GH-873) discards no `full_checks:` row: only `full_checks_settles` closes
+        those, as for a reviewer's word."""
+        bars = (
+            restarted_only
+            if _norm(record["location"]).startswith(FULL_CHECKS_PREFIX)
+            else restarted
+        )
+        return record["subtask"] in bars and record["version"] < bars[record["subtask"]]
 
     def closed(row: FindingRecord, key: tuple[str, str]) -> FindingStatus:
         """`fixed` when a reviewer, an approval or a check closed the row, `dismissed` when the
@@ -526,11 +534,16 @@ def _plan_settled_versions(state: TaskState) -> dict[tuple[str, str], int]:
     return settled
 
 
-def _restart_settled_versions(state: TaskState) -> dict[str, int]:
-    """The highest version per subtask a clean restart discarded (`restart.restart_patch`): the
-    open records of that subtask below it are closed, for the reason `restarted`."""
+def _restart_settled_versions(
+    state: TaskState, reasons: Collection[str] | None = None
+) -> dict[str, int]:
+    """The highest version per subtask a clean restart or an owner decision discarded
+    (`restart.settle_open`; only the rows of `reasons` when given): the open records of that
+    subtask below it are closed, for the reason the row carries."""
     settled: dict[str, int] = {}
     for row in state.get("restart_settled", []):
+        if reasons is not None and row.get("reason", "restarted") not in reasons:
+            continue
         settled[row["subtask"]] = max(settled.get(row["subtask"], 0), row["version"])
     return settled
 
@@ -4241,7 +4254,10 @@ def resume_target(state: TaskState) -> str | None:
     """Where a resumed task goes next, from the same facts the routing reads. A pull
     request ends the road unless the landing reopened the stage under it, or a stopped run
     still owes it the approved head (`publish_owed`, GH-373): that goes to `deliver`. A
-    re-plan owed (`plan_due`, GH-798) goes to `plan`, whatever the status says."""
+    re-plan owed (`plan_due`, GH-798) goes to `plan`, whatever the status says. An owner decision
+    routed (`owner_decision_route`, GH-873) goes back to PM (`define`, never `definition_entry`,
+    which would skip PM on `definition_ready`) or to the integration Developer (`integrate`), after
+    the pull request block on purpose: a stale route on a task with a pull request is never read."""
     if state.get("escalated"):
         return None
     if state.get("pull_request"):
@@ -4249,6 +4265,10 @@ def resume_target(state: TaskState) -> str | None:
             return "deliver"
         if not landing_pass_live(state):
             return None
+    if state.get("owner_decision_route") == "pm":
+        return "define"
+    if state.get("owner_decision_route") == "developer":
+        return "integrate"
     if state.get("plan_due"):
         return "plan"
     if state.get("status") == "split":
