@@ -148,6 +148,13 @@ sequenceDiagram
    verbo es `agentic/cli.py:_land`; corre bajo el lock de la tarea y registrado con el tipo
    de corrida con que se lo lanzó (`land_checks` si no gasta modelo, `land_model` si sí).
 
+   **El turno (GH-1347).** `agentic land --issue N --turn head|conflict_lane` elige de quién es el
+   turno; sin `--turn` es `head`, como siempre. Con `conflict_lane`, `_land` marca la entrada del
+   paso con `conflict_lane.conflict_lane_entry`, no recupera ni pide release, y si el paso no es
+   `sync_master` devuelve `skipped: lane_no_sync` sin escribir nada. Un turno `head` que reutiliza
+   su entrada tras una entrada del carril la sella con `lanes_seen`, recargando el documento bajo el
+   lock. Ningún llamador pasa `conflict_lane` hasta GH-1335, de modo que hoy nada de esto se escribe.
+
    **La salud de master (GH-1244, parte 2).** Una vez por ronda, `poll.py:run_once` llama a
    `agentic/core/process/application/master_health.py:observe` con el upstream ya conocido y antes
    de `registry.exclusive()` (y por tanto de `execute`). El paso corre solo si la ronda no es
