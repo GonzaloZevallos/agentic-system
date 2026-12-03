@@ -3039,3 +3039,22 @@ candidates:
   - finding
   - return
   added_at: '2026-12-02T21:12:17.091+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: When you add a guard test that scans code (AST, grep, lint rule), factor the predicate so it runs on a given source and prove it with a negative case it must reject, including variant call shapes.
+  confidence: medium
+  seen_in:
+  - GH-1340
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-03T00:24:39.962+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When you change the behavior of a flow, update the hand-written architecture doc page that describes that flow in the same change; generated docs alone do not count.
+  confidence: medium
+  seen_in:
+  - GH-1340
+  sources:
+  - finding
+  added_at: '2026-12-03T00:24:39.962+00:00'
