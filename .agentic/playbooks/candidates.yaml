@@ -3107,3 +3107,21 @@ candidates:
   sources:
   - finding
   added_at: '2026-12-03T07:43:13.552+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: 'Make every test able to fail: assert an outcome that differs between the branches under test, and check that the fake or store you swap is the one the code under test really receives.'
+  confidence: medium
+  seen_in:
+  - GH-1133
+  sources:
+  - finding
+  added_at: '2026-12-03T08:03:23.828+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When your change adds to or alters a port or contract, update every doc that lists its operations in the same change, and re-read those docs against the final diff before you deliver.
+  confidence: low
+  seen_in:
+  - GH-1133
+  sources:
+  - finding
+  added_at: '2026-12-03T08:03:23.828+00:00'
