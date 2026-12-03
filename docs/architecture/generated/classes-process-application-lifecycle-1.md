@@ -35,6 +35,7 @@ classDiagram
     class plan_carve_out__Judged["Judged"]
     class plan_carve_out__PlanSteps["PlanSteps"]
     class poll__Abandoned["Abandoned"]
+    class poll__CiRound["CiRound"]
 ```
 
 ## Relaciones con otras páginas

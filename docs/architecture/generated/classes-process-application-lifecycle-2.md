@@ -23,7 +23,7 @@ Esta página muestra las clases públicas de los módulos del grupo `lifecycle` 
 
 ```mermaid
 classDiagram
-    class poll__CiRound["CiRound"]
+    class poll__ConflictLanes["ConflictLanes"]
     class poll__CrashRetake["CrashRetake"]
     class poll__HealCarry["HealCarry"]
     class poll__LandingRound["LandingRound"]
@@ -35,4 +35,5 @@ classDiagram
     class poll__RetakesSpent["RetakesSpent"]
     class poll__Seen["Seen"]
     class poll__StackUnreadable["StackUnreadable"]
+    class poll__ThreadReads["ThreadReads"]
 ```
