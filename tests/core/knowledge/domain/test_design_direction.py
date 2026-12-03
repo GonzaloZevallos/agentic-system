@@ -252,7 +252,7 @@ def test_is_direction_path_true(path):
     "path",
     [
         "",
-        "docs/product/classification.md",
+        "docs/product/other.md",
         "docs/product/design-direction.md.bak",
         "docs/product/design-system/moodboard",
         "docs/product/design-system/other/a.png",
