@@ -4022,15 +4022,16 @@ def restored(state: Mapping[str, object]) -> bool:
     return _restoration_cut(state) is not None
 
 
-def _landing_after_cut(state: Mapping[str, object]) -> list[object]:
+def _landing_after_cut(state: Mapping[str, object], *, whole: bool = False) -> list[object]:
     """The raw `landing` entries after the last restoration's `landing_cut`, the whole list when
-    the task was never restored; a missing or malformed `landing` is empty. The one place that
+    the task was never restored or when `whole` asks for it (`lane_last` counts lane entries over
+    it, GH-1347); a missing or malformed `landing` is empty. The one place that
     applies the cut, to the raw list: the cut is a position in it, so it is applied before a
     stray non-mapping row or a lane entry is dropped. Only `lane_last` and `lane_open` read it
     directly: they compare across both kinds of entry."""
     raw = state.get("landing")
     entries: list[object] = raw if isinstance(raw, list) else []
-    cut = _restoration_cut(state)
+    cut = None if whole else _restoration_cut(state)
     return entries[max(cut, 0) :] if cut is not None else entries
 
 
@@ -4071,13 +4072,30 @@ def conflict_lane_live(state: Mapping[str, object]) -> bool:
 
 
 def lane_last(state: TaskState) -> bool:
-    """Whether the last live `landing` entry, lane entries included, is a lane entry (GH-1303),
-    whatever its `resolved_at` or `closed_at`: the lane moved last. Reads through
-    `_landing_after_cut` only, so a restoration cut hides what it hides for every reader; a stray
-    non-mapping row is skipped as in `live_landing`. Never derived from `live_lane_landing`: that
-    stays true for ever once a lane entry exists."""
+    """Whether a lane entry is the last live `landing` entry, lane entries included, and moved
+    after the last head stamp (GH-1303; ADR-0118, adenda GH-1347), whatever its `resolved_at` or
+    `closed_at`. Both must hold: (a) the last entry after the cut is a lane entry; (b) the raw
+    count of lane entries in the whole `landing` list is greater than the highest `lanes_seen` on
+    a live head entry (`landing.stamp_head_turn` wrote it). A missing, bool or non-int
+    `lanes_seen` counts as 0, and with no live head entry the threshold is 0. The count is raw on
+    both sides and no clock string is compared. Reads the cut through `_landing_after_cut` only,
+    so a restoration cut hides what it hides for every reader; a stray non-mapping row is skipped
+    as in `live_landing` and counts nothing. Never derived from `live_lane_landing`: that stays
+    true for ever once a lane entry exists."""
     entries = [e for e in _landing_after_cut(state) if isinstance(e, Mapping)]
-    return bool(entries) and is_conflict_lane(entries[-1])
+    if not entries or not is_conflict_lane(entries[-1]):
+        return False
+    total = sum(
+        1
+        for e in _landing_after_cut(state, whole=True)
+        if isinstance(e, Mapping) and is_conflict_lane(e)
+    )
+    stamps = [
+        seen if isinstance(seen := e.get("lanes_seen"), int) and not isinstance(seen, bool) else 0
+        for e in entries
+        if not is_conflict_lane(e)
+    ]
+    return total > max(stamps, default=0)
 
 
 def _unit_reopened(state: TaskState) -> bool:

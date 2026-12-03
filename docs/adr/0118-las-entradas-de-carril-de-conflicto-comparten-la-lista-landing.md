@@ -45,3 +45,29 @@ reutilizada y la tabla de escritores solo-cabeza.
 - Una `lane_last` armada sobre `live_lane_landing` sería verdadera para siempre tras el primer
   carril: ninguna prueba del código inerte lo vería, solo la tabla de `lane_last`.
 - Nada alimenta todavía `Member.lane_open`; lo hará el poller en la parte 2.
+
+## Adenda GH-1347: `lanes_seen` y la `lane_last` de conteo crudo
+
+**1. `lanes_seen`.** Una entrada de cabeza puede llevar `lanes_seen`, un entero: el total crudo de
+entradas de carril de la lista `landing` entera en el momento del sello (`stamp_head_turn`). Se
+escribe sobre la última entrada de cabeza de la lista completa, aunque esté antes de un corte de
+restauración. Un valor ausente, booleano o no entero se lee como 0.
+
+**2. `lane_last` compara conteos, nunca relojes.** `lane_last` es verdadera solo si (a) la última
+entrada posterior al corte es de carril y (b) el total crudo de entradas de carril de la lista
+`landing` entera supera el mayor `lanes_seen` entre las entradas de cabeza vivas (las posteriores al
+corte). Sin entradas de cabeza vivas el umbral es 0. Una entrada de carril escrita después del sello
+sube el total y vuelve a dar verdadero; el sello mismo da falso.
+
+**3. Por qué el conteo es crudo.** El total crudo solo crece y un corte de restauración no lo mueve.
+Contar en vivo de un lado y en crudo del otro inflaría el sello tras una restauración: el sello
+valdría más que el total vivo y una entrada de carril nueva no llegaría a superarlo, así que
+`lane_last` quedaría falsa con un carril realmente al final.
+
+**4. Quien sella aplica el sello a la lista leída en el mismo parche que escribe.** Si entre la
+lectura y la escritura entra una entrada de carril, el sello la contaría como vista o la perdería.
+Cumplirlo es trabajo del escritor de la parte 2; esta parte solo entrega la función pura.
+
+**5. Última cabeza antes del corte.** Con la última entrada de cabeza antes del corte, una entrada
+de carril posterior y ninguna cabeza viva, `lane_last` sigue verdadera hasta que exista una cabeza
+viva, porque el umbral es 0.

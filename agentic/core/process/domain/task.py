@@ -2029,6 +2029,9 @@ class LandingEntry(TypedDict, total=False):
     # GH-1304: True on an entry a conflict lane wrote (`conflict_lane.conflict_lane_entry`, the
     # only writer; `conflict_lane.is_conflict_lane`, the only reader). Absent on a head's entry.
     conflict_lane: bool
+    # GH-1347: on a head's entry, the raw count of lane entries in `landing` when
+    # `landing.stamp_head_turn` wrote it; `rules.lane_last` compares it with the live raw count.
+    lanes_seen: NotRequired[int]
 
 
 class OutOfBoundsLine(TypedDict):

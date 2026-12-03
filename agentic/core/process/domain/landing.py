@@ -1825,6 +1825,8 @@ def entry_of(raw: Mapping[str, object]) -> LandingEntry:
         out["runs_base"] = runs_base
     if isinstance(checks := raw.get("checks"), list) and all(isinstance(c, str) for c in checks):
         out["checks"] = [c for c in checks if isinstance(c, str)]
+    if isinstance(seen := raw.get("lanes_seen"), int) and not isinstance(seen, bool):
+        out["lanes_seen"] = seen
     if isinstance(spawns := raw.get("resume_spawns"), int) and not isinstance(spawns, bool):
         out["resume_spawns"] = spawns
     if isinstance(spawned := raw.get("resume_spawned_at"), str):
@@ -1838,7 +1840,8 @@ def entry_of(raw: Mapping[str, object]) -> LandingEntry:
     if raw.get("before_pr") is True:
         out["before_pr"] = True
     if conflict_lane.is_conflict_lane(raw):  # GH-1304: a rewrite never makes a lane entry a head's
-        out["conflict_lane"] = True
+        # the mark's one writer returns a plain dict; the copy holds the same keys as `out`
+        out = conflict_lane.conflict_lane_entry(out)  # type: ignore[assignment]
     if isinstance(passed := raw.get("checks_passed"), bool):
         out["checks_passed"] = passed
     if isinstance(work := raw.get("integration_work"), bool):
@@ -2751,6 +2754,22 @@ def with_cost_base(
     if index is not None and out[index].get("head") == head and out[index].get("step") == step:
         out[index]["cost_base"] = cost_base
         out[index]["runs_base"] = runs_base
+    return out
+
+
+def stamp_head_turn(entries: Sequence[Mapping[str, object]]) -> list[LandingEntry]:
+    """`entries` with `lanes_seen` set, on the last head entry, to the number of lane entries in
+    the whole given list (GH-1347, ADR-0118): the raw total, which only grows and which a
+    restoration cut does not move, so `rules.lane_last` can tell a lane entry written after the
+    stamp from one it already saw. The stamp lands on the last head entry of the whole list, even
+    one before a restoration cut. The caller applies it to the list it read in the same patch it
+    writes, so no lane entry slips in between. The content is unchanged when there is no head
+    entry or no lane entry; lane entries are never written to."""
+    out = [entry_of(entry) for entry in entries]
+    seen = sum(1 for entry in out if conflict_lane.is_conflict_lane(entry))
+    index = _last_index(out, False)
+    if index is not None and seen:
+        out[index]["lanes_seen"] = seen
     return out
 
 
