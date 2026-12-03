@@ -254,7 +254,7 @@ def test_every_option_names_a_command_that_exists():
                 continue
             words = shlex.split(option.format(issue=7, usd=1.5).split(" (")[0])
             if words[0] == "gh":
-                assert words[:3] == ["gh", "issue", "close"]
+                assert words[:3] in (["gh", "issue", "close"], ["gh", "issue", "edit"])
                 continue
             if option == rules.ESCALATION_PROMPTS[("questions", "api_break_missing")][1]:
                 continue  # the owner's answer is a comment on the issue, not a command (GH-610)
