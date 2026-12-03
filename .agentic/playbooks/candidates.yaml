@@ -3174,3 +3174,13 @@ candidates:
   - finding
   - return
   added_at: '2026-12-03T17:18:43.004+00:00'
+- slug: developer
+  category: standard-seams
+  lesson: Never edit a guard or enforcement test outside your declared seams to make your code pass it. Change your code so the guard still rejects what it exists to reject, and report the conflict if you cannot.
+  confidence: medium
+  seen_in:
+  - GH-1376
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-03T20:33:40.763+00:00'
