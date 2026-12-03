@@ -3078,3 +3078,13 @@ candidates:
   - finding
   - return
   added_at: '2026-12-03T04:19:16.072+00:00'
+- slug: developer
+  category: process-suite-red
+  lesson: When a test names a repo path, use a fictitious one, not a real file under an ignored area. Run the suite's read-coverage guard tests before you deliver, not only the seam tests.
+  confidence: medium
+  seen_in:
+  - GH-1361
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-03T06:34:09.823+00:00'
