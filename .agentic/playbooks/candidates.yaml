@@ -3068,3 +3068,13 @@ candidates:
   - finding
   - return
   added_at: '2026-12-03T04:04:32.609+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When a change alters a flow or adds or changes a port contract, update the matching docs/architecture pages in the same change and grep them for statements the change makes false.
+  confidence: medium
+  seen_in:
+  - GH-1344
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-03T04:19:16.072+00:00'
