@@ -9,9 +9,10 @@ are the only owners of the comment grammar of the owner's answer, `flag_verdict`
 check for and `row_is_open` of whether a check row still blocks. `question_numbers` is the only
 reader of the interviewer's `**Qn**` markers and `question_ref` the only builder of a `Q<n>` ref;
 `unverified_lines` the only builder of the lines for questions whose drawing could not be compared;
-one private classifier reads every line of a comment or an interview, through `comment_lines`. `interviewer_check` and
-`interview_check` are the pure rules of the definition interview's drawing checks. The module
-is a leaf: it imports neither `task`, `rules` nor `schemas`, not even inside a function.
+one private classifier reads every line of a comment or an interview, through `comment_lines`.
+`interviewer_check` and `interview_check` are the pure rules of the definition interview's
+drawing checks. The module is a leaf: it imports neither `task`, `rules` nor `schemas`, not even
+inside a function.
 """
 
 from __future__ import annotations
