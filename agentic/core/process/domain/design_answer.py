@@ -1,0 +1,135 @@
+"""The design question record (GH-1357): asking, answering and the ladder predicates. Pure.
+
+The only composer of patches on `state["design_questions"]`: no other module writes that key.
+Nothing routes on it and no node calls this yet; the parser of the owner's comments arrives
+later and produces the `Reading` of each number this module takes.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Final, Literal
+
+from .task import (
+    DesignAnswerRecord,
+    DesignOption,
+    DesignQuestionRecord,
+    DesignQuestionTombstone,
+    Letter,
+    TaskState,
+)
+
+Reading = Letter | Literal["owner_rule", "malformed"]
+"""What the owner's comments say of one question number: a letter, the owner's rule closing it, or
+a reply that is malformed. The parser of the owner's comments produces one per number."""
+
+UI_DESIGNER: Final = "ui_designer"
+
+_Entry = DesignQuestionRecord | DesignQuestionTombstone
+
+
+def _entries(state: TaskState) -> list[_Entry]:
+    return state.get("design_questions", [])
+
+
+def _records(state: TaskState) -> list[DesignQuestionRecord]:
+    return [q for q in _entries(state) if "unreadable" not in q]
+
+
+def ask_patch(
+    state: TaskState,
+    choice: str,
+    options: list[DesignOption],
+    recommended: Letter,
+    commit: str | None,
+) -> dict[str, list[_Entry]] | None:
+    """The patch that appends a new question, numbered one above the largest number ever used
+    (a tombstone counts, so a number is never reused); `None` when an open question with the same
+    `choice` and `asked_commit` is already there. An answered one does not block a new one."""
+    entries = _entries(state)
+    for q in _records(state):
+        if "answer" not in q and q["choice"] == choice and q["asked_commit"] == commit:
+            return None
+    number = 1 + max((q["number"] for q in entries), default=0)
+    question: DesignQuestionRecord = {
+        "number": number,
+        "choice": choice,
+        "options": options,
+        "recommended": recommended,
+        "asked_commit": commit,
+    }
+    return {"design_questions": [*entries, question]}
+
+
+def _answered(q: DesignQuestionRecord, reading: Reading, at_runs: int) -> DesignQuestionRecord:
+    """`q` after `reading`, which is not yet an answer, folded in."""
+    if reading == "owner_rule":
+        answer: DesignAnswerRecord = {
+            "letter": None,
+            "text": None,
+            "closed_by": "owner_rule",
+            "runs": at_runs,
+        }
+    elif reading != "malformed" and (
+        offered := next((o for o in q["options"] if o["letter"] == reading), None)
+    ):
+        answer = {
+            "letter": offered["letter"],
+            "text": offered["text"],
+            "closed_by": "letter",
+            "runs": at_runs,
+        }
+    else:
+        return {**q, "malformed": True}
+    return {
+        "number": q["number"],
+        "choice": q["choice"],
+        "options": q["options"],
+        "recommended": q["recommended"],
+        "asked_commit": q["asked_commit"],
+        "answer": answer,
+    }
+
+
+def answer_patch(
+    state: TaskState, readings: Mapping[int, Reading], at_runs: int
+) -> dict[str, list[_Entry]] | None:
+    """The patch that writes what the owner said into each open question `readings` names, with
+    `at_runs` the runs the state held. A letter the question did not offer, or a malformed reading,
+    only marks it malformed. An answer is final once written, a tombstone is never touched and an
+    unknown number is ignored. `None` when nothing changes."""
+    entries = _entries(state)
+    out: list[_Entry] = []
+    for q in entries:
+        if "unreadable" in q or "answer" in q or q["number"] not in readings:
+            out.append(q)
+        else:
+            out.append(_answered(q, readings[q["number"]], at_runs))
+    return {"design_questions": out} if out != entries else None
+
+
+def open_question(state: TaskState) -> DesignQuestionRecord | None:
+    """The first question with no answer, or `None`."""
+    return next((q for q in _records(state) if "answer" not in q), None)
+
+
+def _latest_answer(state: TaskState) -> DesignAnswerRecord | None:
+    return next((a for q in reversed(_records(state)) if (a := q.get("answer"))), None)
+
+
+def reread_due(state: TaskState) -> bool:
+    """Whether the latest answer came after the design direction was last read: its `runs` is above
+    the direction's (absent reads 0). `False` when no question is answered."""
+    answer = _latest_answer(state)
+    return answer is not None and answer["runs"] > state.get("design_direction", {}).get("runs", 0)
+
+
+def rerun_due(state: TaskState) -> bool:
+    """Whether the latest answer came after the latest UI Designer run: its `runs` is above that
+    run's index in `state["runs"]` (-1 when there is none). `False` when none is answered."""
+    answer = _latest_answer(state)
+    if answer is None:
+        return False
+    runs = state.get("runs", [])
+    last = max((i for i, r in enumerate(runs) if r["role"] == UI_DESIGNER), default=-1)
+    return answer["runs"] > last
