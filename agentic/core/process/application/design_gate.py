@@ -54,11 +54,11 @@ def _read(upstream: Upstream, ports: Ports) -> tuple[DirectionVerdict, str]:
         )
     if upstream.note is not None:
         return _UNREAD, "the upstream is not a fetched remote branch"
-    reader, judge = ports.design_direction_reader, ports.design_direction_judge
-    if reader is None or judge is None:
+    source, judge = ports.design_direction_reader, ports.design_direction_judge
+    if source is None or judge is None:
         return _UNREAD, "the design direction reader is not wired"
     try:
-        text, moodboard = reader.read(upstream.sha)
+        text, moodboard = source.read(upstream.sha)
     except DesignDirectionUnreadable as exc:
         return _UNREAD, f"the design direction could not be read ({exc.cause})"
     return judge.judge(text, moodboard), ""

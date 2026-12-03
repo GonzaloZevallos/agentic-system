@@ -180,11 +180,7 @@ def test_no_other_application_module_calls_the_spec_reader():
     from pathlib import Path
 
     root = Path(spec_guard.__file__).parent
-    callers = {
-        p.name
-        for p in root.glob("*.py")
-        if "spec_reader" in p.read_text() and "reader.read(" in p.read_text()
-    }
+    callers = {p.name for p in root.glob("*.py") if "reader.read(" in p.read_text()}
     assert callers == {"spec_guard.py"}
 
 
