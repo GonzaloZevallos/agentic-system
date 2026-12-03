@@ -2082,3 +2082,5 @@ tasks:
     cost_usd: 0.0
     failed: 'Reflector failed 1 times: You''ve hit your session limit · resets 7:30am (America/Argentina/Buenos_Aires) (terminal reason: api_error, HTTP 429, exit code 1)'
     attempts: 3
+  GH-1348@review:
+    cost_usd: 0.0394
