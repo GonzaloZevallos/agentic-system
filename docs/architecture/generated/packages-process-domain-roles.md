@@ -22,6 +22,7 @@ graph TD
     m_domain__copy["domain.copy"]
     m_domain__denials["domain.denials"]
     m_domain__design["domain.design"]
+    m_domain__design_reference["domain.design_reference"]
     m_domain__docs["domain.docs"]
     m_domain__drawing["domain.drawing"]
     m_domain__format_retakes["domain.format_retakes"]
@@ -36,6 +37,8 @@ graph TD
     m_domain__copy --> g_domain__state
     m_domain__copy --> m_domain__schemas
     m_domain__denials --> m_domain__roles
+    m_domain__design_reference --> g_domain__machine
+    m_domain__design_reference --> m_domain__schemas
     m_domain__drawing --> g_domain__machine
     m_domain__drawing --> m_domain__design
     m_domain__format_retakes --> g_domain__state
