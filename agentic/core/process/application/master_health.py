@@ -19,8 +19,16 @@ The issue (while red): its body is only `merge_trust.fix_issue_body`, its title 
 the first 12 characters of the validated sha, so no commit, log or `gh` text enters it. One open
 issue per product (`master_red_open` over a list read fresh, after the round's save), one attempt
 per sha while the process lives (`MasterRedCarry.opened`), one list read per
-`MASTER_RED_RETRY_S` while the list is cut or the tracker fails. No flake cover here (#1344): every
-new red opens its issue.
+`MASTER_RED_RETRY_S` while the list is cut or the tracker fails.
+
+The flake cover (landing trust 5c, #1344): once no issue is open, and only with `master_ci_logs`,
+the logs of the red jobs and each job's `agentic-flakes:` block of the red sha are read (under the
+`master_health` caller, each read bounded by the adapter, the lot by `MASTER_COVER_BUDGET_S`) and
+`merge_trust.flake_covered` alone decides. A covered red opens no issue and stays red (the freeze
+holds) for `MASTER_RED_COVER_S`; after it the issue opens. The cover is read at `last_green`'s
+declared checks and rerun forms, records no flake and writes nothing. Any read that failed or ran
+out of its budget is not covered and is never memoised; with no `master_ci_logs` every new red
+opens its issue, as in GH-1340.
 
 Every failure is one closed line, `agentic: poll: master health: <word>`; nothing raises into the
 round. Cost: one GraphQL read per `MASTER_HEALTH_REFRESH_S` while green, one per round while not,
@@ -36,7 +44,9 @@ from datetime import datetime, timedelta
 
 from ..domain import ci, merge_trust, rules
 from ..domain.ci import CiReport, CiUnreadable
+from ..domain.landing import CI_LOG_JOBS
 from ..domain.merge_trust import Ledger, MasterHealth
+from ..domain.presubmit import FlakeGate
 from .ports import GitError, ListMayBeCut, MasterHealthStore, Ports, Upstream
 
 MASTER_HEALTH_WALL_S = 60.0
@@ -44,6 +54,13 @@ MASTER_HEALTH_REFRESH_S = merge_trust.HEALTH_MAX_AGE_S // 3
 MASTER_RED_RETRY_S = 900
 FIRST_PARENT_LIMIT = 200
 ISSUE_LABELS = ("agentic", "needs-triage")
+# The wait of one log read of the cover (set on the adapter by `poll_wiring`) and what the reads
+# of one cover may take altogether: the two reports, at most `CI_LOG_JOBS` `--log-failed` reads,
+# as many `--log` reads of a cut job, and one block read per check. Declared, not measured.
+MASTER_COVER_READ_S = 10.0
+MASTER_COVER_BUDGET_S = (2 * CI_LOG_JOBS + 1) * MASTER_COVER_READ_S
+# What `parse_flake_blocks` is told; the records it gives are read for their ids and dropped.
+_COVER_GATE: FlakeGate = "full_checks"
 
 _SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -57,6 +74,20 @@ class MasterRedCarry:
 
     opened: set[str] = field(default_factory=set)
     retry_after: dict[str, datetime] = field(default_factory=dict)
+    # The shas judged flake-covered on complete evidence and when; the shas judged not covered
+    # on complete evidence (or whose cover ran out), so their logs are not read again. Neither
+    # holds a verdict from a read that failed or ran out of time.
+    cover: dict[str, datetime] = field(default_factory=dict)
+    judged: set[str] = field(default_factory=set)
+
+
+@dataclass(frozen=True)
+class _Read:
+    """What a round read: the health it saved, the CI report of the tip and the declared names."""
+
+    health: MasterHealth
+    report: CiReport
+    names: tuple[str, ...]
 
 
 def _line(word: str) -> str:
@@ -146,13 +177,16 @@ def observe(
     started = monotonic()
     lines: list[str] = []
     try:
-        health = _read_and_save(ports, store, upstream, tip, now, started, monotonic, lines)
-        if health is not None and health.state == "red" and health.red_sha is not None:
+        read = _read_and_save(ports, store, upstream, tip, now, started, monotonic, lines)
+        health = None if read is None else read.health
+        if read is not None and health is not None and health.state == "red":
             lines.append(
                 "agentic: poll: trust held: master red at "
                 f"{health.red_sha}, last green {health.last_green or 'unknown'}"
             )
-            _open_issue(ports, health, product, now, carry, documents, started, monotonic, lines)
+            _open_issue(
+                ports, read, product, upstream, now, carry, documents, started, monotonic, lines
+            )
     except (ValueError, OSError, GitError):
         lines.append(_line("tracker_unread"))  # a stage that forgot its own word
     return lines
@@ -167,8 +201,8 @@ def _read_and_save(
     started: float,
     monotonic: Callable[[], float],
     lines: list[str],
-) -> MasterHealth | None:
-    """The health after this round's read and save, or None when nothing was written."""
+) -> _Read | None:
+    """What this round read and saved, or None when nothing was written."""
     try:
         prev = store.load()
     except (ValueError, OSError):
@@ -196,7 +230,7 @@ def _read_and_save(
     except (ValueError, OSError):
         lines.append(_line("save_failed"))
         return None
-    return health
+    return _Read(health, report, names)
 
 
 def _ledger(
@@ -218,8 +252,9 @@ def _ledger(
 
 def _open_issue(
     ports: Ports,
-    health: MasterHealth,
+    read: _Read,
     product: str,
+    upstream: Upstream,
     now: datetime,
     carry: MasterRedCarry,
     documents: Documents,
@@ -227,8 +262,11 @@ def _open_issue(
     monotonic: Callable[[], float],
     lines: list[str],
 ) -> None:
+    health = read.health
     red_sha = health.red_sha
     if red_sha is None or red_sha in carry.opened:
+        return
+    if _cover_in_force(carry, red_sha, now):
         return
     retry = carry.retry_after.get(red_sha)
     if retry is not None and now < retry:
@@ -253,8 +291,15 @@ def _open_issue(
     if any(merge_trust.master_red_open(ref.body, product) for ref in refs):
         carry.opened.add(red_sha)
         return
+    # The wall of the opening is measured from the end of the cover's reads, which have their own.
+    clock = started
+    if _covered(ports, read, red_sha, upstream, now, carry, monotonic):
+        lines.append(_line("flake_covered"))
+        return
+    if red_sha not in carry.judged and ports.master_ci_logs is not None:
+        clock = monotonic()
     body = merge_trust.fix_issue_body(ledger, health, product)
-    if body is None or monotonic() - started > MASTER_HEALTH_WALL_S:
+    if body is None or monotonic() - clock > MASTER_HEALTH_WALL_S:
         spaced("tracker_unread") if body is None else None
         return
     try:
@@ -264,3 +309,89 @@ def _open_issue(
         spaced("tracker_unread")
         return
     carry.opened.add(red_sha)
+
+
+def _cover_in_force(carry: MasterRedCarry, red_sha: str, now: datetime) -> bool:
+    """Whether `red_sha` was judged covered and the cover still stands. One that ran out is
+    forgotten and the sha judged, so its issue opens and the cover is never read again."""
+    at = carry.cover.get(red_sha)
+    if at is None:
+        return False
+    if merge_trust.cover_in_force(at, now):
+        return True
+    del carry.cover[red_sha]
+    carry.judged.add(red_sha)
+    return False
+
+
+def _covered(
+    ports: Ports,
+    read: _Read,
+    red_sha: str,
+    upstream: Upstream,
+    now: datetime,
+    carry: MasterRedCarry,
+    monotonic: Callable[[], float],
+) -> bool:
+    """Whether the red is flake-covered, memoised in `carry` when the evidence was complete. A
+    failed read or an exhausted budget is not covered and is never memoised (it is read again
+    the next round, within `MASTER_RED_RETRY_S` of nothing: the list read spaced the issue)."""
+    logs = ports.master_ci_logs
+    if logs is None or red_sha in carry.judged:
+        return False
+    last_green = read.health.last_green
+    if last_green is None or _SHA.fullmatch(last_green) is None:
+        return False
+    if not rules.same_commit(read.report.head_sha, red_sha):
+        return False
+    red = ci.ci_state(read.report, read.names).failing
+    if not red:
+        return False
+    try:
+        declared = frozenset(ports.stack.checks(last_green))
+        forms = ports.stack.rerun_checks(last_green)
+    except (ValueError, OSError):
+        return False
+    branch = branch_of(upstream.ref)
+    began = monotonic()
+    try:
+        with ports.gh_calls.caller("master_health"):
+            job_logs = logs.failed_job_logs(branch, red_sha)
+            answer = (
+                logs.flake_block(branch, red_sha, read.names)
+                if monotonic() - began <= MASTER_COVER_BUDGET_S
+                else CiUnreadable("gh_unreadable")
+            )
+    except (ValueError, OSError):
+        return False
+    if isinstance(answer, CiUnreadable) or monotonic() - began > MASTER_COVER_BUDGET_S:
+        return False
+    if any(log.cause != "read" for log in job_logs if _is_red_job(log, red)):
+        return False  # a log that was not read says nothing: asked again next round
+    covered = merge_trust.flake_covered(
+        red=red, logs=job_logs, blocks=_blocks(answer, declared, red_sha), forms=forms
+    )
+    if covered:
+        carry.cover[red_sha] = now
+    else:
+        carry.judged.add(red_sha)
+    return covered
+
+
+def _is_red_job(log: ci.JobLog, red: Iterable[ci.CiCheck]) -> bool:
+    return any(log.job == run.name and log.link == run.link for run in red)
+
+
+def _blocks(
+    answer: list[tuple[str, list[str]]], declared: frozenset[str], red_sha: str
+) -> dict[str, dict[str, list[str]]]:
+    """Job -> check -> ids of each job's flake block. The records are read for their ids and
+    dropped. A job name that appears twice has no block, so nothing of it is covered."""
+    names = [job for job, _ in answer]
+    blocks: dict[str, dict[str, list[str]]] = {}
+    for job, job_lines in answer:
+        if names.count(job) > 1:
+            continue
+        records = ci.parse_flake_blocks({job: job_lines}, declared, red_sha, _COVER_GATE)
+        blocks[job] = {record["check"]: record["tests"] for record in records}
+    return blocks

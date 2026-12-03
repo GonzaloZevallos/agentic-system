@@ -1,9 +1,10 @@
 """The poller's master-health step (landing trust 5b): the gate, the read, the closed verdict
-table, the save order and the bounded master-red issue. Flake cover is #1344's, not here."""
+table, the save order and the bounded master-red issue, and (at the end) the flake cover (#1344)."""
 
 from __future__ import annotations
 
 import ast
+import json
 import re
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
@@ -16,6 +17,7 @@ import pytest
 from agentic.core.process.application import master_health as mh
 from agentic.core.process.application import poll
 from agentic.core.process.application.ports import (
+    CiLogs,
     GitError,
     IssueRef,
     ListMayBeCut,
@@ -25,11 +27,14 @@ from agentic.core.process.application.ports import (
     Upstream,
 )
 from agentic.core.process.domain import merge_trust
-from agentic.core.process.domain.ci import CiCheck, CiReport, CiUnreadable
+from agentic.core.process.domain.ci import CiCheck, CiReport, CiUnreadable, JobLog
 from agentic.core.process.domain.gh_calls import GH_CALLERS, GhCaller
 from agentic.core.process.domain.merge_trust import MasterHealth
+from agentic.core.process.domain.presubmit import RerunForm
+from agentic.core.process.domain.task import JobLogCause
 from agentic.shared.configuration import Configuration
 from tests.fakes import (
+    FakeCiLogs,
     FakeLauncher,
     MemoryInbox,
     MemoryRunRegistry,
@@ -156,6 +161,7 @@ class World:
         self.documents: list[tuple[int, dict[str, object]]] = []
         self.clock = [0.0]
         self.when = NOW
+        self.cover: CiLogs | None = None
 
     def ports(self) -> Ports:
         return memory_ports(
@@ -164,6 +170,7 @@ class World:
             workspace=self.workspace,
             stack=self.stack,
             master_health=self.store,
+            master_ci_logs=self.cover,
             gh_calls=self.log,
         )
 
@@ -617,3 +624,149 @@ def test_run_once_passes_the_volume_hold_and_not_a_failed_hold_read(
     assert [kw["held"] for kw in seen] == [False]  # the agentic-hold read failed: still runs
     _, seen = _round(tmp_path, monkeypatch, volume_held=True)
     assert [kw["held"] for kw in seen] == [True]
+
+
+# --- the flake cover (#1344): a CiLogs double, the red read from a report of the red sha ----------
+
+STEP = "Run tests"
+FORMS = {"tests": RerunForm("pytest --lf", r"(?m)^FAILED (\S[^\n]*?)(?= - |$)")}
+RED_LINK = "https://github.com/o/r/actions/runs/9/job/1"
+
+
+def job_log(
+    *ids: str,
+    steps: tuple[str, ...] = (STEP,),
+    error: str | None = None,
+    cause: JobLogCause = "read",
+) -> JobLog:
+    rows = [f"ci\t{step}\t2026-12-02T18:00:00Z started" for step in steps]
+    rows += [f"ci\t{steps[0]}\t2026-12-02T18:00:01Z FAILED {i} - boom" for i in ids]
+    if error is not None:
+        rows += [
+            f"ci\t{steps[0]}\t2026-12-02T18:00:02Z === short test summary info ===",
+            f"ci\t{steps[0]}\t2026-12-02T18:00:03Z ERROR {error}",
+        ]
+    text = "\n".join(rows) if cause == "read" else ""
+    return JobLog("ci", RED_LINK, text, len(text), cause, 0)
+
+
+def flake_line(*ids: str) -> str:
+    return 'agentic-flakes: {"v":1,"check":"tests","tests":' + json.dumps(list(ids)) + "}"
+
+
+class Cover(FakeCiLogs):
+    """A CiLogs that notes the scope of its reads and may spend fake time in them."""
+
+    def __init__(self, world: World, logs: list[JobLog], block: list[str]) -> None:
+        super().__init__(logs)
+        self.world = world
+        self.blocks = [("ci", block)]
+        self.scopes: list[str] = []
+        self.spend = 0.0
+
+    def failed_job_logs(self, reference: str, head: str) -> list[JobLog]:
+        self.scopes.append(self.world.log.scopes[-1] if self.world.log.scopes else "none")
+        self.world.clock[0] += self.spend
+        return super().failed_job_logs(reference, head)
+
+
+def cover_world(logs: list[JobLog], block: list[str]) -> tuple[World, Cover]:
+    world = World(MasterHealth(GREEN, NOW - timedelta(hours=1), "green", None))
+    world.stack = MemoryStack(
+        merge_disjoint=True, product="demo", ci={TIP: ("ci",)}, rerun_checks=FORMS
+    )
+    world.ci(report(conclusion="FAILURE"))
+    cover = Cover(world, logs, block)
+    world.cover = cover
+    return world, cover
+
+
+def test_a_flake_covered_red_opens_no_issue_and_stays_red() -> None:
+    world, cover = cover_world([job_log("t::a")], [flake_line("t::a", "t::b")])
+    lines = world.observe()
+    assert world.opened == [] and world.inbox.refs_calls == 1
+    assert world.store.health == MasterHealth(GREEN, NOW, "red", TIP)
+    assert "agentic: poll: master health: flake_covered" in lines
+    assert any(line.startswith("agentic: poll: trust held") for line in lines)
+    assert world.carry.cover == {TIP: NOW} and world.carry.opened == set()
+    assert cover.asked == [("master", TIP)] and cover.scopes == ["master_health"]
+    assert cover.flake_asked == [("master", TIP, ("ci",))]
+    assert GREEN in world.stack.revisions  # declared checks read at last_green, not at the red sha
+
+
+def test_a_covered_red_stays_quiet_in_the_next_round_without_reading_again() -> None:
+    world, cover = cover_world([job_log("t::a")], [flake_line("t::a")])
+    world.observe()
+    world.when = NOW + timedelta(minutes=5)
+    assert world.observe()[-1].startswith("agentic: poll: trust held")
+    assert world.opened == [] and len(cover.asked) == 1 and world.inbox.refs_calls == 1
+
+
+def test_a_cover_that_outlived_its_hour_opens_the_issue_and_is_not_read_again() -> None:
+    world, cover = cover_world([job_log("t::a")], [flake_line("t::a")])
+    world.observe()
+    world.when = NOW + timedelta(seconds=merge_trust.MASTER_RED_COVER_S)
+    world.observe()
+    assert len(world.opened) == 1 and world.carry.opened == {TIP}
+    assert len(cover.asked) == 1
+
+
+@pytest.mark.parametrize(
+    "logs",
+    [
+        [job_log("t::a", "t::out")],
+        [job_log("t::a", steps=(STEP, "Another step"))],
+        [job_log("t::a", error="t::boom")],
+        [job_log("t::a", cause="unreadable")],
+        [job_log("t::a", cause="timed_out")],
+        [],
+    ],
+    ids=[
+        "id outside the block",
+        "two failed steps",
+        "ERROR line",
+        "unreadable",
+        "timed out",
+        "none",
+    ],
+)
+def test_a_red_the_declared_flakes_do_not_explain_opens_one_issue(logs: list[JobLog]) -> None:
+    world, _ = cover_world(logs, [flake_line("t::a")])
+    lines = world.observe()
+    assert len(world.opened) == 1 and world.carry.opened == {TIP}
+    assert "agentic: poll: master health: flake_covered" not in lines
+    assert world.carry.cover == {}
+
+
+def test_a_block_that_could_not_be_read_opens_one_issue_and_is_not_memoised() -> None:
+    world, cover = cover_world([job_log("t::a")], [flake_line("t::a")])
+    cover.blocks = CiUnreadable("gh_unreadable")
+    world.observe()
+    assert len(world.opened) == 1 and world.carry.judged == set() and world.carry.cover == {}
+
+
+def test_a_read_that_spent_the_whole_budget_opens_the_issue_in_the_same_round() -> None:
+    world, cover = cover_world([job_log("t::a")], [flake_line("t::a")])
+    cover.spend = mh.MASTER_COVER_BUDGET_S + 1
+    world.observe()
+    assert len(world.opened) == 1
+    assert world.carry.cover == {} and world.carry.judged == set()  # a deadline is never memoised
+    assert cover.flake_asked == []
+
+
+def test_a_cover_never_reads_when_an_issue_is_already_open() -> None:
+    world, cover = cover_world([job_log("t::a")], [flake_line("t::a")])
+    world.inbox.refs = [IssueRef(7, "master red", merge_trust.master_red_marker(PRODUCT, M1))]
+    world.observe()
+    assert cover.asked == [] and world.opened == []
+
+
+def test_without_master_ci_logs_a_new_red_opens_its_issue_as_before() -> None:
+    world, _ = cover_world([job_log("t::a")], [flake_line("t::a")])
+    world.cover = None
+    lines = world.observe()
+    assert len(world.opened) == 1
+    assert world.carry == mh.MasterRedCarry(opened={TIP})
+    assert lines == [
+        f"agentic: poll: trust held: master red at {TIP}, last green {GREEN}",
+    ]
