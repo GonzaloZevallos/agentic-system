@@ -12,7 +12,13 @@ from collections.abc import Sequence
 from typing import Final, Literal, get_args
 
 from .spec_delivery import SpecRouteCause
-from .task import EscalationClass, MechanicalCause, OwnerDecisionCause, PauseEntry
+from .task import (
+    DesignCause,
+    EscalationClass,
+    MechanicalCause,
+    OwnerDecisionCause,
+    PauseEntry,
+)
 
 RESUME: Final = "agentic resume --issue {issue}"
 RESUME_ESTIMATE: Final = "agentic resume --issue {issue} --estimate {usd}"
@@ -22,11 +28,13 @@ DECIDE: Final = RESUME + " (after commenting `Decision: <your decision>` on the 
 
 Prompt = tuple[str, str, tuple[str, ...]]
 
-AskedCause = Literal["api_break_missing", "drawing_departure", "drawing_cap"]
+AskedCause = Literal["api_break_missing", "drawing_departure", "drawing_cap"] | DesignCause
 """The cause of a `questions` escalation the owner answers on the issue (GH-610): not a
 `MechanicalCause`, because the poller never retakes it by itself -- it waits for the answer.
 `drawing_departure` and `drawing_cap` (GH-766) are answered by number: `drawing_answer.prompt_cause`
-selects their rows and `drawing_answer.prompt_lines` builds the per-number `--drawing` commands."""
+selects their rows and `drawing_answer.prompt_lines` builds the per-number `--drawing` commands.
+The two `DesignCause` values ask for the product's design direction file: the owner commits it
+and resumes."""
 FormatCause = Literal["format_refusal", "format_hold"]
 """The cause of a `failure` escalation that a format failure raised (GH-1019): `format_refusal`
 while the poller retakes it or when it escalates, `format_hold` once the task is held. Picked by
@@ -115,6 +123,24 @@ ESCALATION_PROMPTS[("questions", "drawing_cap")] = (
     "number (comment `Drawing <n>: accept` or `Drawing <n>: reject`), or close the issue.",
     _DRAWING_ANSWER,
     (_DRAWING_ANSWER, CLOSE_UNPLANNED),
+)
+ESCALATION_PROMPTS[("questions", "design_direction")] = (
+    "This task draws UI, and the product has no complete design direction: roles never invent "
+    "one. When `docs/product/design-direction.md` is missing or incomplete, commit it with: "
+    "3-4 adjectives and one sentence of concept; references, preferably from outside software, "
+    "each with one line on what you like about it; tokens; and a starting ban list (suggested: "
+    "Inter/Roboto/system font, purple or indigo gradients, rows of three icon cards, soft "
+    "shadow and full rounding everywhere, pill chips for states, a UI kit's default theme). "
+    "Resume once the file is committed and complete on the upstream.",
+    RESUME,
+    (RESUME, CLOSE_UNPLANNED),
+)
+_REMOVE_LABEL: Final = "gh issue edit {issue} --remove-label agentic"
+ESCALATION_PROMPTS[("questions", "design_direction_cap")] = (
+    "The design direction was asked for three times and is still not ready. Commit "
+    "`docs/product/design-direction.md` and resume, or remove the `agentic` label.",
+    RESUME,
+    (RESUME, _REMOVE_LABEL),
 )
 ESCALATION_PROMPTS[("questions", "owner_decision")] = (
     "The decision was not applied: this task cannot be routed back automatically. Comment a new "
