@@ -26,6 +26,7 @@ classDiagram
     class ports__CommandResult["CommandResult"]
     class ports__Commands["Commands"]
     class ports__CommitCiReader["CommitCiReader"]
+    class ports__DesignDirectionJudge["DesignDirectionJudge"]
     class ports__DesignDirectionReader["DesignDirectionReader"]
     class ports__DesignDirectionUnreadable["DesignDirectionUnreadable"]
     class ports__ExperimentFile["ExperimentFile"]
@@ -37,7 +38,6 @@ classDiagram
     class ports__FreeSpace["FreeSpace"]
     class ports__GhCallLog["GhCallLog"]
     class ports__GitError["GitError"]
-    class ports__GithubBudget["GithubBudget"]
 ```
 
 ## Relaciones con otras páginas

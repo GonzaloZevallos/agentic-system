@@ -43,8 +43,11 @@ from agentic.core.process.domain.roles import (
 from agentic.core.process.domain.task import INTEGRATION, WAITING_ON_HUMAN
 from agentic.shared.configuration import Configuration
 from tests.fakes import (
+    READY_DIRECTION_TEXT,
     REPORTS,
     BlockingRunner,
+    FakeDesignDirectionJudge,
+    FakeDesignDirectionReader,
     Measured,
     MemoryCommands,
     MemoryInbox,
@@ -141,8 +144,17 @@ async def run_graph(
     stack=None,
     sample_app=None,
     inbox=None,
+    design_ports=None,
 ):
-    graph = compiled(script, telemetry, fakes, stack=stack, sample_app=sample_app, inbox=inbox)
+    graph = compiled(
+        script,
+        telemetry,
+        fakes,
+        stack=stack,
+        sample_app=sample_app,
+        inbox=inbox,
+        design_ports=design_ports,
+    )
     return await graph.ainvoke(TASK, config=config)
 
 
@@ -157,6 +169,7 @@ def compiled(
     prompts_for=None,
     now=None,
     early_check=False,
+    design_ports=None,
 ):
     """The graph with the real ports over the temporary product, the scripted runner in
     place of the SDK, git and GitHub in memory, and a checkpointer, as the CLI compiles
@@ -187,6 +200,14 @@ def compiled(
             # pass one run stored cannot show up as a reused row in the next run's prompt.
             check_results=None,
             sample_app=sample_app,
+            # The gate reads the fakes' ready direction: these tests pin the flow, not the file.
+            **{
+                "design_direction_reader": FakeDesignDirectionReader(
+                    {}, default=(READY_DIRECTION_TEXT, ())
+                ),
+                "design_direction_judge": FakeDesignDirectionJudge(),
+                **(design_ports or {}),
+            },
             # GH-1104: delivery reads the issue body now; the default inbox answers one.
             inbox=inbox if inbox is not None else MemoryInbox(unseeded_body="Issue body."),
             **({"prompts": prompts_for(cfg)} if prompts_for is not None else {}),
@@ -1321,6 +1342,7 @@ def test_exported_graph_uses_the_default_ports():
         "diagnose",
         "validate",
         "early_size",
+        "design_gate",
         "ux_flow",
         "ux_walk",
         "ui_screens",

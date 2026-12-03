@@ -35,6 +35,7 @@ PHASES: Mapping[str, tuple[str, ...]] = {
         "validate",
     ),
     "design": (
+        "design_gate",
         "design_review",
         "ui_screens",
         "ux_flow",
@@ -89,6 +90,7 @@ CLUSTERS: Mapping[str, str] = {
     "application.deliver": "build",
     "application.delivered": "build",
     "application.design": "definition",
+    "application.design_gate": "definition",
     "application.develop": "build",
     "application.diagnose": "definition",
     "application.discard": "definition",

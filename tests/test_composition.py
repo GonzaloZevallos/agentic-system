@@ -1064,3 +1064,11 @@ def test_the_backfills_access_carries_no_budget(monkeypatch):
     monkeypatch.setattr(composition, "run_gh", spy)
     composition.backfill_gh_read(Path("."))(("api", "/x"))
     assert [access.budget for access in seen] == [None]
+
+
+def test_the_ports_wire_the_design_direction_reader_and_its_judge(tmp_path, monkeypatch):
+    monkeypatch.setattr(preflight, "CHECKOUT", a_repository(tmp_path / "system"))
+    product = a_repository(tmp_path / "product")
+    ports = composition.default_ports(Configuration(product_dir=product))
+    assert ports.design_direction_reader is not None
+    assert ports.design_direction_judge is not None

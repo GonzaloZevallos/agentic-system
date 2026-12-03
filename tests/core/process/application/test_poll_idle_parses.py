@@ -11,6 +11,7 @@ import pytest
 from agentic.core.process.adapters.filesystem import FilesystemTaskDocuments
 from agentic.core.process.adapters.filesystem import documents as filesystem_documents
 from agentic.core.process.application import poll, reflect_run
+from agentic.core.process.application.ports import Upstream
 from agentic.core.process.domain import document
 from tests.core.process.application.test_poll import ESCALATED_AT, _cfg, _round
 from tests.fakes import FakeLauncher, MemoryRunRegistry, MemoryTracker, memory_ports
@@ -42,6 +43,7 @@ def _closed_corpus(tmp_path, count: int):
     ports = memory_ports(
         tracker=MemoryTracker(), documents=FilesystemTaskDocuments(tmp_path, clock=_aged)
     )
+    ports.workspace.upstream_answer = Upstream("HEAD", None, None)
     for number in range(1, count + 1):
         ports.documents.save(
             {

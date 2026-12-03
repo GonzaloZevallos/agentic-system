@@ -74,11 +74,27 @@ def test_the_gate_is_not_due_without_a_ui_feature_or_for_a_spec_delivery():
     assert not rules.design_gate_due(_state(spec=SPEC))
 
 
-def test_the_ladder_does_not_call_the_gate_yet():
-    assert rules.design_step(_state()) == "ux_flow"
-    assert (
-        rules.design_step(_state(design_direction={"commit": None, "state": "absent"})) == "ux_flow"
-    )
+@pytest.mark.parametrize("record", [None, {}, {"commit": None, "state": "absent"}])
+def test_the_ladder_starts_at_the_gate_while_the_direction_is_not_ready(record: Any):
+    extra = {} if record is None else {"design_direction": record}
+    assert rules.design_step(_state(**extra)) == "design_gate"
+
+
+def test_the_ladder_goes_on_to_ux_flow_once_the_direction_is_ready():
+    ready = {"design_direction": {"commit": None, "state": "ready"}}
+    assert rules.design_step(_state(**ready)) == "ux_flow"
+
+
+def test_the_gate_is_the_only_rung_before_ux_flow_and_never_after_a_ux_designer_run():
+    state = _state(runs=_ran("UX Designer"))
+    assert rules.design_step(state) == "ux_walk"
+
+
+def test_after_design_gate_goes_to_the_next_design_node_and_nowhere_when_escalated():
+    ready = _state(design_direction={"commit": None, "state": "ready"})
+    assert rules.after_design_gate(ready) == "ux_flow"
+    assert rules.after_design_gate(cast(TaskState, {**ready, "escalated": "why"})) is None
+    assert rules.after_design_gate(_state(flags={})) == "plan"
 
 
 # -- escalation, logged, resumed ------------------------------------------------------------

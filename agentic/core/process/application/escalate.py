@@ -148,7 +148,10 @@ def _prompt_block(
         refusal = state.get("spec_refusal")
         # A refused spec escalates as `classification`: its own cause picks the question.
         cause = refusal["cause"] if cls == "classification" and refusal else None
-        asked: escalation_prompts.PromptCause | None = cause or state.get("escalation_cause")
+        # A design direction pause is a `questions` one with a cause of its own, before any other.
+        asked: escalation_prompts.PromptCause | None = (
+            state.get("design_cause") or cause or state.get("escalation_cause")
+        )
         if cls == "failure":
             asked = _format_cause(state) or stalled or asked
         question, recommended, options = escalation_prompts.prompt_for(cls, asked)

@@ -233,7 +233,9 @@ def test_copy_applies_only_to_a_feature_that_touches_copy():
 
 def test_design_step_without_touches_copy_is_what_it_was():
     assert rules.design_step(feature()) is None
-    assert rules.design_step(feature("touches_ui")) == "ux_flow"
+    assert rules.design_step(feature("touches_ui")) == "design_gate"
+    ready = {"design_direction": {"commit": None, "state": "ready"}}
+    assert rules.design_step({**feature("touches_ui"), **ready}) == "ux_flow"
     for kind in ("bug", "platform_enhancement"):
         assert rules.design_step({"type": kind, "flags": {"touches_ui": True}}) is None
         assert rules.design_step({"type": kind, "flags": {"touches_copy": True}}) is None

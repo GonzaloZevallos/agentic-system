@@ -52,6 +52,7 @@ from ...application.copy import copy_review, write_copy
 from ...application.define import define
 from ...application.deliver import deliver
 from ...application.design import consolidate, design_review, ui_screens, ux_flow, ux_walk
+from ...application.design_gate import design_gate
 from ...application.develop import develop
 from ...application.diagnose import diagnose
 from ...application.discard import discard
@@ -415,6 +416,7 @@ def build_graph(
     # The definition-side design branch (ADR-0040): only reached on a `touches_ui`
     # feature, through `rules.design_step` (`after_validate`/`resume_target`/each
     # node's own `after_*`), never wired to any other node directly.
+    graph.add_node(rules.DESIGN_GATE, _system_node(design_gate, shared))
     graph.add_node("ux_flow", _node(ux_flow, UX_DESIGNER, shared, telemetry, arm_for))
     graph.add_node("ux_walk", _node(ux_walk, UX_LEAD, shared, telemetry, arm_for))
     graph.add_node("ui_screens", _node(ui_screens, UI_DESIGNER, shared, telemetry, arm_for))
@@ -462,12 +464,36 @@ def build_graph(
     graph.add_conditional_edges(
         "validate",
         _route(rules.after_validate),
-        ["define", "diagnose", "early_size", "ux_flow", "write_copy", "plan", "discard", ESCALATE],
+        [
+            "define",
+            "diagnose",
+            "early_size",
+            rules.DESIGN_GATE,
+            "ux_flow",
+            "write_copy",
+            "plan",
+            "discard",
+            ESCALATE,
+        ],
     )
     graph.add_conditional_edges(
         "early_size",
         _route(rules.after_early_size),
-        ["split", "ux_flow", "ux_walk", "ui_screens", "write_copy", "plan", ESCALATE],
+        [
+            "split",
+            rules.DESIGN_GATE,
+            "ux_flow",
+            "ux_walk",
+            "ui_screens",
+            "write_copy",
+            "plan",
+            ESCALATE,
+        ],
+    )
+    graph.add_conditional_edges(
+        rules.DESIGN_GATE,
+        _route(rules.after_design_gate),
+        ["ux_flow", "write_copy", "plan", ESCALATE],
     )
     graph.add_conditional_edges(
         "ux_flow", _route(rules.after_ux_flow), ["ux_walk", "write_copy", "plan", ESCALATE]
@@ -539,6 +565,7 @@ def build_graph(
             "diagnose",
             "validate",
             "early_size",
+            rules.DESIGN_GATE,
             "ux_flow",
             "ux_walk",
             "ui_screens",

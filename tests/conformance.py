@@ -26,6 +26,7 @@ from agentic.core.process.application.ports import (
     CheckScheduler,
     CiLogs,
     Commands,
+    DesignDirectionJudge,
     DesignDirectionReader,
     ExperimentFile,
     FlagVocabulary,
@@ -65,6 +66,7 @@ from tests.fakes import (
     FakeBoardSent,
     FakeCheckScheduler,
     FakeCiLogs,
+    FakeDesignDirectionJudge,
     FakeDesignDirectionReader,
     FakeExperimentFile,
     FakeFormatFiler,
@@ -124,6 +126,7 @@ _ci_logs: CiLogs = FakeCiLogs()
 _experiment_file: ExperimentFile = FakeExperimentFile()
 _spec_reader: SpecReader = FakeSpecReader({})
 _design_direction_reader: DesignDirectionReader = FakeDesignDirectionReader({})
+_design_direction_judge: DesignDirectionJudge = FakeDesignDirectionJudge()
 _spec_validator: SpecValidator = FakeSpecValidator()
 _domain_spec_validator: SpecValidator = DomainSpecValidator()
 _stop_flag: StopFlag = FakeStopFlag()
@@ -159,6 +162,7 @@ def ports_of_doubles() -> Ports:
         free_space=_free_space,
         spec_reader=_spec_reader,
         design_direction_reader=_design_direction_reader,
+        design_direction_judge=_design_direction_judge,
         spec_validator=_spec_validator,
     )
 
@@ -191,6 +195,7 @@ COVERED: dict[str, type] = {
     "ExperimentFile": FakeExperimentFile,
     "SpecReader": FakeSpecReader,
     "DesignDirectionReader": FakeDesignDirectionReader,
+    "DesignDirectionJudge": FakeDesignDirectionJudge,
     "SpecValidator": FakeSpecValidator,
     "StopFlag": FakeStopFlag,
     "GhCallLog": InProcessGhCallLog,

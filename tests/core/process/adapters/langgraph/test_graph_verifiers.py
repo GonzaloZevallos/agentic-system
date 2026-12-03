@@ -34,6 +34,9 @@ from tests.core.process.adapters.langgraph.test_graph_full_checks import (
     build,
 )
 from tests.fakes import (
+    READY_DIRECTION_TEXT,
+    FakeDesignDirectionJudge,
+    FakeDesignDirectionReader,
     FakePerfLock,
     FakePerfRunner,
     Measured,
@@ -202,6 +205,11 @@ def _performance_graph(script, stack, perf):
             stack=stack,
             commands=MemoryCommands(),
             sample_app=MemorySampleApp(),
+            # The gate reads the fakes' ready direction: these tests pin the flow, not the file.
+            design_direction_reader=FakeDesignDirectionReader(
+                {}, default=(READY_DIRECTION_TEXT, ())
+            ),
+            design_direction_judge=FakeDesignDirectionJudge(),
             inbox=MemoryInbox(unseeded_body="Issue body."),
             check_results=None,
             perf_runner=perf,

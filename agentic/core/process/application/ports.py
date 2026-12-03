@@ -69,6 +69,7 @@ from ..domain.suppressions import Forbidden
 from ..domain.task import (
     CheckRun,
     DependencyState,
+    DirectionVerdict,
     Failure,
     FailureReason,
     FlakeRecord,
@@ -3150,6 +3151,17 @@ class DesignDirectionReader(Protocol):
         ...
 
 
+class DesignDirectionJudge(Protocol):
+    """Whether the text of a design direction is ready: the decision is Knowledge's, this port
+    only names it for Process, in Process's own types."""
+
+    def judge(self, text: str | None, moodboard: tuple[str, ...]) -> DirectionVerdict:
+        """The verdict on `text` (None when the commit has no direction file) given the regular
+        files of the moodboard directory: `absent`, `incomplete` with the headings still
+        unfilled, or `ready`. Never `unread`: that is the caller's, when it could not read."""
+        ...
+
+
 class SpecValidator(Protocol):
     """Whether a spec's text is a valid, approved contract for a slice (GH-594): the decision
     is Knowledge's, this port only names it for Process, in Process's own types."""
@@ -3235,6 +3247,9 @@ class Ports:
     # Reads the design direction of the product at a commit. `None` reads none, which is how
     # every round ran before it existed.
     design_direction_reader: DesignDirectionReader | None = None
+    # Judges the text the reader read (design direction gate). `None` judges nothing, which is
+    # how every round ran before it existed; the gate needs both the reader and the judge.
+    design_direction_judge: DesignDirectionJudge | None = None
     # Decides whether the text a `SpecReader` read is an approved spec (GH-594). `None` decides
     # nothing, which is how every round ran before it existed; both are needed to honour a spec.
     spec_validator: SpecValidator | None = None
