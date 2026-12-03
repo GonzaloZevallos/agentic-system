@@ -590,14 +590,18 @@ def test_record_job_cannot_rebuild_a_forbidden_sequence_by_removing_one() -> Non
 # Lines of a REAL red `check` job log of this repo, `gh run view 46935446525 --job 143655732344
 # --log-failed` (a pytest step that failed, 2026-12-02), trimmed: the columns are the job, the step
 # and a BOM-led timestamp. Nothing here is invented text.
-_REAL_STEP = 'Run uv run pytest -m "not llm" -n 4 --dist load -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/first.xml" || {'
+_REAL_STEP = (
+    'Run uv run pytest -m "not llm" -n 4 --dist load -o junit_family=xunit1 '
+    '--junitxml="$RUNNER_TEMP/first.xml" || {'
+)
 _REAL_FAILED_LOG = "\n".join(
     f"check\t{_REAL_STEP}\t{stamp} {text}"
     for stamp, text in [
         ("﻿2026-12-02T18:07:33.4406372Z", "=" * 27 + " short test summary info " + "=" * 28),
         (
             "2026-12-02T18:07:33.4407159Z",
-            "FAILED tests/test_affected_tests.py::test_every_repo_file_a_test_reads_is_covered_on_the_real_tree"
+            "FAILED tests/test_affected_tests.py::"
+            "test_every_repo_file_a_test_reads_is_covered_on_the_real_tree"
             " - AssertionError: a test reads these repo files",
         ),
         ("2026-12-02T18:07:59.1960534Z", "=" * 30 + " 1 failed in 24.65s " + "=" * 30),

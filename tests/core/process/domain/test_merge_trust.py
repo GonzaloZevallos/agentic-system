@@ -17,8 +17,6 @@ import pytest
 
 from agentic.core.process.domain import merge_trust
 from agentic.core.process.domain.ci import CiCheck, JobLog
-from agentic.core.process.domain.presubmit import FAILED_IDS_MAX, FAILED_IDS_TAIL_BYTES, RerunForm
-from agentic.core.process.domain.task import JobLogCause
 from agentic.core.process.domain.merge_trust import (
     _MODE_OF,
     DeltaCause,
@@ -26,6 +24,8 @@ from agentic.core.process.domain.merge_trust import (
     DeltaVerdict,
     delta_verdict,
 )
+from agentic.core.process.domain.presubmit import FAILED_IDS_MAX, FAILED_IDS_TAIL_BYTES, RerunForm
+from agentic.core.process.domain.task import JobLogCause
 
 DOCS = ["docs/architecture/generated/**", "docs/reference/**"]
 STACK = ".agentic/stack.yaml"
