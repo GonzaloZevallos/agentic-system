@@ -187,7 +187,7 @@ CLUSTERS: Mapping[str, str] = {
     "domain.ci": "checks",
     "domain.ci_push": "checks",
     "domain.ci_workflow": "checks",
-    "domain.comment_lines": "roles",
+    "domain.comment_lines": "machine",
     "domain.conflict_lane": "landing",
     "domain.conflict_memo": "machine",
     "domain.copy": "roles",

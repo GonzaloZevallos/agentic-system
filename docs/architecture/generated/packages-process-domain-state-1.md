@@ -9,8 +9,7 @@ Esta página muestra los módulos del grupo `state` de `domain` y los imports qu
   - [domain: machine (parte 2)](packages-process-domain-machine-2.md)
   - [domain: machine (parte 3)](packages-process-domain-machine-3.md)
   - [domain: playbook](packages-process-domain-playbook.md)
-  - [domain: roles (parte 1)](packages-process-domain-roles-1.md)
-  - [domain: roles (parte 2)](packages-process-domain-roles-2.md)
+  - [domain: roles](packages-process-domain-roles.md)
   - [domain: state (parte 2)](packages-process-domain-state-2.md)
 
 ```mermaid
