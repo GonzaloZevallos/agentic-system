@@ -578,6 +578,19 @@ a PjM, y PjM reclasifica.
 - **No participan en bugs.**
 - No validan al cierre: devuelven, dentro de la etapa de definición, a UX Designer. Nunca
   devuelven a Developer (§13).
+- **Dirección de diseño del dueño.** Antes de cualquier diseño, la Puerta de dirección de
+  diseño lee `docs/product/design-direction.md` en el upstream del producto, junto con su
+  moodboard (el directorio de imágenes que acompaña al archivo), y juzga si está lista. Frena
+  la tarea cuando la dirección falta, está incompleta (con secciones sin llenar) o no se pudo
+  leer, y le pide al dueño que la escriba o la complete y la suba al upstream. Después de tres
+  escalados la causa pasa a `design_direction_cap` y ofrece dos opciones; un `agentic resume`
+  sin comentario no necesita respuesta: vuelve a leer el upstream. Lo visible lo decide el
+  dueño: ningún rol inventa una dirección. Cuando la dirección está lista, UX Designer, UX
+  Lead, UI Designer, UI Lead y el UI Lead de la validación final la reciben como texto aparte
+  en su mensaje, y la del dueño manda sobre los estándares de diseño del sistema donde chocan.
+  La dirección queda fijada para toda la tarea en el commit que registró la puerta: una edición
+  posterior la ve una tarea nueva. Si ese commit ya no se puede leer, la invocación termina como
+  corrida interrumpida y ningún rol corre.
 
 ### UI Lead / UI Designer
 
@@ -593,6 +606,10 @@ a PjM, y PjM reclasifica.
   pendiente).
 - No validan al cierre: devuelven, dentro de la etapa de definición, a UI Designer. Nunca
   devuelven a Developer (§13).
+- Diseñan y validan bajo la dirección de diseño del dueño (`docs/product/design-direction.md`
+  y su moodboard), la misma que UX, tras la Puerta de dirección de diseño: lo visible lo decide
+  el dueño y su dirección manda sobre los estándares de diseño del sistema (ver UX Lead / UX
+  Designer).
 
 ### Tech Writer
 

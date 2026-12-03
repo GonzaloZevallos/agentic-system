@@ -24,10 +24,12 @@ def direction_text(state: TaskState, ports: Ports) -> str:
     record = state.get("design_direction")
     if record is None or record["state"] != "ready":
         return ""
-    reader = ports.design_direction_reader
-    if reader is None:
+    source, commit = ports.design_direction_reader, record["commit"]
+    if source is None:
         raise DesignDirectionUnreadable("git")
-    text, _ = reader.read(record["commit"])
+    if commit is None:
+        raise DesignDirectionUnreadable("commit")
+    text, _ = source.read(commit)
     if not text:
         raise DesignDirectionUnreadable("commit")
     return text
