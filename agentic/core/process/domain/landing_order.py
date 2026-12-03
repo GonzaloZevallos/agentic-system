@@ -28,9 +28,16 @@ from dataclasses import MISSING, dataclass, fields, replace
 from datetime import datetime, timedelta
 from typing import Literal, get_args
 
-Turn = Literal["head", "waiting"]
+from .conflict_lane import (
+    CONFLICT_LANE_SESSIONS_MAX,
+    CONFLICT_LANE_SESSIONS_PER_SHA,
+    is_conflict_lane,
+)
+
+Turn = Literal["head", "waiting", "conflict_lane"]
 """Whether a pull request is the head of its product's order (`head`: it is integrated, checked
-and landed) or waits for its turn (`waiting`: it is left as it is)."""
+and landed), waits for its turn (`waiting`: it is left as it is) or resolves its own conflict with
+master beside the head (`conflict_lane`, GH-1304). Precedence: head, conflict_lane, waiting."""
 
 YieldReason = Literal["budget_time", "budget_steps"]
 """Why a head gave up its turn: it spent `HEAD_BUDGET` of time or `HEAD_STEPS_MAX` steps."""
@@ -71,7 +78,14 @@ LANE_DECISIONS = frozenset({("merge", None), ("ci_run", None), ("run_checks", No
 """The `(kind, reason)` pairs of `rules.auto_merge_decision` that may merge beside the head: the
 only place that says which. No `refuse` and no `wait` is in it."""
 
+LANES_MAX = 3
+"""The most lanes that open beside the head in one round: the only place the cap is written."""
+
 LaneReason = Literal[
+    "no_head",
+    "head_merging",
+    "lane_overlap",
+    "lanes_full",
     "head_not_integrating",
     "head_paths_unknown",
     "head_sync_budget",
@@ -83,9 +97,10 @@ LaneReason = Literal[
     "not_merge_ready",
     "backed_off",
 ]
-"""Why a member that is clean has no lane beside the head. `holds_master_unknown` and
-`lacks_master` are no longer obstacles of a member (the merge verb brings the evidence on the pair
-itself) and stay here so a value already written still reads."""
+"""Why a member that is clean has no lane beside the head. `lane_overlap`: its paths overlap a lane
+already chosen; `lanes_full`: `LANES_MAX` lanes are chosen. `head_not_integrating`,
+`holds_master_unknown` and `lacks_master` are no longer obstacles of a member (the merge verb
+brings the evidence on the pair itself) and stay here so a value already written still reads."""
 
 
 @dataclass(frozen=True)
@@ -98,7 +113,8 @@ class Member:
     turn (the caller reads it as `since` for `unproductive_steps`), `charged_s` the seconds already
     spent as head, `seen_at` when it was last seen as head, `yielded_at` and `yields` when and how
     many times it gave up its turn, `steps_on_head` the unproductive steps on its current sha,
-    `busy` a live child, `merge_due` that only the merge is left, `waits_on_ci` and
+    `busy` a live child, `merge_due` that only the merge is left, `head_merging` that its merge
+    decision is one of `LANE_DECISIONS` (the verb is about to act on it), `waits_on_ci` and
     `account_paused` that it cannot advance now. A member with `yielded_at=None` has not yielded,
     whatever `yields` says.
 
@@ -132,7 +148,17 @@ class Member:
     `stack_held` (GH-838) is that the task is a stacked child whose parent has not reached the
     upstream (`stacking.held`, which the caller applies: this module never reads a stack record).
     Like `waits_on_human` it drops the member from the Cabeza choice, and it never gets the lane.
-    It is not a state of the head budget: `advance` neither charges nor yields a held member."""
+    It is not a state of the head budget: `advance` neither charges nor yields a held member.
+
+    The conflict-lane facts (GH-1304), all defaulted and read by the caller: `conflicts` the
+    merge-tree probe of the member against master (`None`: unread, never eligible),
+    `conflict_refusal` that its refusal is `merge_conflict`, `ci_blocked_by_conflict` or
+    `checks_failed` with failed step `conflict` (the poller owns this mapping),
+    `lane_sessions_on_sha` and `lane_sessions` the lane `sync_master` sessions spent on the
+    upstream sha and over the task's life, `backed_off` that its conflict work is in backoff and
+    `lane_open` that an open lane entry exists from any sha. `clean` is written only as `True`,
+    and only by `landing_lane.py`, for fast-lane candidates; `clean=False` is never written today
+    and reads like `None`."""
 
     issue: int
     queued_at: datetime | None
@@ -146,6 +172,7 @@ class Member:
     steps_on_head: int = 0
     busy: bool = False
     merge_due: bool = False
+    head_merging: bool = False
     waits_on_ci: bool = False
     account_paused: bool = False
     lane_decision: LaneDecision | None = None
@@ -156,6 +183,12 @@ class Member:
     paths: frozenset[str] | None = None
     head_syncs_left: int | None = None
     stack_held: bool = False
+    conflicts: bool | None = None
+    conflict_refusal: bool = False
+    lane_sessions_on_sha: int = 0
+    lane_sessions: int = 0
+    backed_off: bool = False
+    lane_open: bool = False
 
 
 @dataclass(frozen=True)
@@ -170,14 +203,16 @@ class Yield:
 @dataclass(frozen=True)
 class Order:
     """The result of `order`: the issue at the head (`None`: nobody eligible) and the members that
-    yielded to reach it, in the order they did. `lane` is the one member that may be integrated
-    beside the head (GH-681), `None` when there is none. A busy head never yields and a head that
-    yielded in this call fails `holds_turn`, so the head as passed in and the head after yields
-    agree whenever a lane exists."""
+    yielded to reach it, in the order they did. `lanes` are the members that may be integrated
+    beside the head (GH-681, GH-1213), in the order `lanes()` chose them, `()` when there is none.
+    A busy head never yields and a head that yielded in this call fails `holds_turn`, so the head
+    as passed in and the head after yields agree whenever a lane exists. `conflict_lanes` are the
+    members that resolve their own conflict beside the head (GH-1304), `()` when there is none."""
 
     head: int | None
     yielded: tuple[Yield, ...]
-    lane: int | None = None
+    lanes: tuple[int, ...] = ()
+    conflict_lanes: tuple[int, ...] = ()
 
 
 def instant(value: object) -> datetime | None:
@@ -216,7 +251,8 @@ def unproductive_steps(
 ) -> int:
     """How many landing steps on sha `head`, at or after `since`, led nowhere: a step closed
     without being resolved, or one a later entry of the same step on the same sha repeats. 0 when
-    `since` is `None`. Entries whose `at` is missing, unreadable or naive are skipped.
+    `since` is `None`. Conflict-lane entries and entries whose `at` is missing, unreadable or
+    naive are skipped.
 
     It under-counts on purpose: the time budget is the brake. The step limit does not catch a loop
     that changes the sha (#611)."""
@@ -225,7 +261,7 @@ def unproductive_steps(
     count = 0
     later: set[object] = set()
     for entry in reversed(list(entries)):
-        if entry.get("head") != head:
+        if is_conflict_lane(entry) or entry.get("head") != head:
             continue
         step = entry.get("step")
         at = instant(entry.get("at"))
@@ -319,7 +355,7 @@ def lane_ready(m: Member) -> bool:
     against the current master, its paths read, and nothing that keeps it from advancing. Holding
     master is not asked: the merge verb runs its evidence on the pair (head, current master). It
     does not check that `m` is eligible in `order`, nor `yielded_at`; the head conditions are
-    `lane_reason`'s."""
+    `lanes`' own."""
     return (
         m.lane_decision is not None
         and m.clean is True
@@ -329,74 +365,177 @@ def lane_ready(m: Member) -> bool:
     )
 
 
-def _head_obstacle(head_: Member | None, now: datetime) -> LaneReason | frozenset[str]:
-    """Why `head_` opens no lane, or its paths when it does: the only place the head conditions
-    are written (busy and seen within `GAP_MAX`, integrating, paths read, `LANE_SYNCS_MIN`
-    syncs). A `str` is the reason; a `frozenset` is the head's paths, read and known."""
-    if head_ is None or not (holds_turn(head_, now) and head_.integrating):
-        return "head_not_integrating"
+def _head_paths(head_: Member | None) -> LaneReason | frozenset[str]:
+    """Why `head_` opens no lane of any kind, or its paths when it can: a head, not `head_merging`,
+    paths read. A `str` is the reason; a `frozenset` is the head's paths, read and known."""
+    if head_ is None:
+        return "no_head"
+    if head_.head_merging:
+        return "head_merging"
     if head_.paths is None:
         return "head_paths_unknown"
-    if head_.head_syncs_left is None or head_.head_syncs_left < LANE_SYNCS_MIN:
-        return "head_sync_budget"
     return head_.paths
 
 
-def lane_reason(member: Member, head_: Member | None, now: datetime) -> LaneReason | None:
-    """Why `member`, clean, has no lane beside `head_`: a stacked child whose parent is unmerged
-    first (the head's obstacles are no news to a member that could not have it anyway); then, for
-    a member with no admitted `lane_decision`, its `not_candidate`; then the head's conditions and
-    the member's own. `None` for a member that is not clean (it gets no reason), for one that is
-    not admitted and has no `not_candidate`, and for one with no obstacle of its own: it never
-    means "has the lane", which is `Order.lane`."""
-    if member.clean is not True:
-        return None
-    if member.stack_held:
-        return "stack_parent_unmerged"
-    if member.lane_decision is None:
-        return member.not_candidate
-    taken = _head_obstacle(head_, now)
+def _head_obstacle(head_: Member | None) -> LaneReason | frozenset[str]:
+    """Why `head_` opens no fast lane, or its paths when it does: the only place the head
+    conditions are written (`_head_paths`, then `LANE_SYNCS_MIN` syncs). Whether the head is busy,
+    integrating or holds its turn no longer matters (GH-1213): only what it can still do to master
+    does. A `str` is the reason; a `frozenset` is the head's paths, read and known."""
+    taken = _head_paths(head_)
     if isinstance(taken, str):
         return taken
-    if member.paths is None:
-        return "member_paths_unknown"
-    if member.paths & taken:
-        return "paths_overlap"
-    return None
+    if head_ is not None and (
+        head_.head_syncs_left is None or head_.head_syncs_left < LANE_SYNCS_MIN
+    ):
+        return "head_sync_budget"
+    return taken
 
 
-def _lane(eligible: list[Member], chosen: Member | None, now: datetime) -> int | None:
-    """The member that gets the lane beside the final head `chosen`, `None` when none does: the
-    first by `(queued_at, issue)` that is `lane_ready` and whose paths are disjoint from the
-    head's."""
-    taken = _head_obstacle(chosen, now)
-    if isinstance(taken, str):
-        return None
-    pick = _first(
-        m
-        for m in eligible
-        if m is not chosen and lane_ready(m) and m.paths is not None and not m.paths & taken
+def lanes(
+    eligible: Iterable[Member], chosen: Member | None, now: datetime
+) -> tuple[tuple[int, ...], dict[int, LaneReason]]:
+    """The lanes beside the final head `chosen` and why each clean member without one has none:
+    the only place the selection and the reasons are written, so they cannot contradict.
+
+    Lanes: greedy by `(queued_at, issue)` over the members other than the head that are
+    `lane_ready`, whose paths are disjoint from the head's and from the union of the lanes already
+    picked (a `None` path set is never disjoint), up to `LANES_MAX`.
+
+    Reasons, for a clean member that has no lane, the first that applies: `stack_parent_unmerged`;
+    its `not_candidate` when it has no `lane_decision` (no reason if it has none either); the
+    head's reason (`_head_obstacle`); `member_paths_unknown`; `paths_overlap` (with the head);
+    then, only for a member that is `lane_ready` and would otherwise have opened, `lane_overlap`
+    (with the union of the lanes picked) and `lanes_full`. A member that is not clean gets no
+    reason, and neither does one that has the lane or that no lane condition of its own stops."""
+    taken = _head_obstacle(chosen)
+    members = [m for m in eligible if chosen is None or m.issue != chosen.issue]
+    reasons: dict[int, LaneReason] = {}
+    picked: list[int] = []
+    union: frozenset[str] = frozenset()
+    ordered = sorted(
+        members,
+        key=lambda m: (m.queued_at is None, m.queued_at or datetime.min, m.issue),
     )
-    return pick.issue if pick is not None else None
+    for m in ordered:
+        if m.clean is not True:
+            continue
+        if m.stack_held:
+            reasons[m.issue] = "stack_parent_unmerged"
+            continue
+        if m.lane_decision is None:
+            if m.not_candidate is not None:
+                reasons[m.issue] = m.not_candidate
+            continue
+        if isinstance(taken, str):
+            reasons[m.issue] = taken
+            continue
+        if m.paths is None:
+            reasons[m.issue] = "member_paths_unknown"
+        elif m.paths & taken:
+            reasons[m.issue] = "paths_overlap"
+        elif not lane_ready(m):
+            continue
+        elif m.paths & union:
+            reasons[m.issue] = "lane_overlap"
+        elif len(picked) >= LANES_MAX:
+            reasons[m.issue] = "lanes_full"
+        else:
+            picked.append(m.issue)
+            union |= m.paths
+    return tuple(picked), reasons
 
 
-def _choose(eligible: list[Member], now: datetime) -> Member | None:
-    """The member the tiers put first among `eligible`."""
-    fresh = [m for m in eligible if m.yielded_at is None]
+def lanes_open(lane_issues: Iterable[int], head_exempt: bool) -> tuple[int, ...]:
+    """The lanes that open this round: none when the head is exempt (its own merge is the one
+    exempt child of the round), else `lane_issues` as `lanes` chose them."""
+    return () if head_exempt else tuple(lane_issues)
+
+
+def conflict_lanes(
+    members: Iterable[Member],
+    head_: Member | None,
+    free_slots: int,
+    cap: int | None = None,
+    fast: Iterable[int] = (),
+) -> tuple[int, ...]:
+    """The members that resolve their own conflict with master beside `head_` (GH-1304), oldest
+    first by `(queued_at, issue)` as in `lanes`, cut to the slots. No `now`, on purpose.
+
+    Free slots: `free_slots` is the caller's count of concurrency-cap slots left after the live
+    runs that count; the slots here are `min(free_slots, cap)` (`cap` `None`: `free_slots`), and
+    none when that is `<= 0`. A conflict lane is a model run (a `sync_master`) and spends one slot;
+    a fast lane is an exempt merge child, never spends these slots, and `fast` is only an
+    exclusion. `order` filters `waits_on_ci` and `account_paused`, so this does not; a member that
+    yielded the head stays eligible. The head's sync budget does not block, and no lane opens
+    without a head, while it is merging or while its paths are unknown (`_head_paths`).
+
+    Eligible: not the head; `conflicts is True` with `conflict_refusal`; `clean` not `True`; not
+    `waits_on_human`, `stack_held`, `backed_off` (either source), `busy`, `lane_open`, `live_pass`
+    (a lane never opens over a live head pass) or in `fast`; its paths known and disjoint from the
+    head's; below both session caps. An ineligible member never consumes a slot."""
+    slots = free_slots if cap is None else min(free_slots, cap)
+    taken = _head_paths(head_)
+    if slots <= 0 or isinstance(taken, str):
+        return ()
+    exempt = frozenset(fast)
+    eligible = [
+        m
+        for m in members
+        if (head_ is None or m.issue != head_.issue)
+        and m.conflicts is True
+        and m.conflict_refusal
+        and m.clean is not True
+        and not (m.waits_on_human or m.stack_held or m.busy or m.lane_open or m.live_pass)
+        and not (m.backed_off or m.not_candidate == "backed_off")
+        and m.issue not in exempt
+        and m.paths is not None
+        and not m.paths & taken
+        and m.lane_sessions_on_sha < CONFLICT_LANE_SESSIONS_PER_SHA
+        and m.lane_sessions < CONFLICT_LANE_SESSIONS_MAX
+    ]
+    eligible.sort(key=lambda m: (m.queued_at is None, m.queued_at or datetime.min, m.issue))
+    return tuple(m.issue for m in eligible[:slots])
+
+
+def lane_reason(member: Member, head_: Member | None, now: datetime) -> LaneReason | None:
+    """Why `member`, clean, has no lane beside `head_` on its own: a view of `lanes` over the head
+    and `member` alone, so it never answers differently from it. `None` for a member that is not
+    clean, one with no `not_candidate`, and one with no obstacle of its own: it never means "has
+    the lane", which is `Order.lanes`."""
+    pair = [member] if head_ is None else [head_, member]
+    return lanes(pair, head_, now)[1].get(member.issue)
+
+
+def _choose(eligible: list[Member], candidates: list[Member], now: datetime) -> Member | None:
+    """The member the tiers put first: tier 1 over `eligible`, the rest over `candidates`."""
     chosen = _first(m for m in eligible if holds_turn(m, now))
-    chosen = chosen or _first(m for m in fresh if m.live_pass) or _first(fresh)
     if chosen is not None:
         return chosen
-    gave_up = [((m.yields, at, m.issue), m) for m in eligible if (at := m.yielded_at) is not None]
+    fresh = [m for m in candidates if m.yielded_at is None]
+    chosen = _first(m for m in fresh if m.live_pass) or _first(fresh)
+    if chosen is not None:
+        return chosen
+    gave_up = [((m.yields, at, m.issue), m) for m in candidates if (at := m.yielded_at) is not None]
     return min(gave_up, key=lambda pair: pair[0])[1] if gave_up else None
 
 
-def order(members: Iterable[Member], now: datetime) -> Order:
+def order(
+    members: Iterable[Member], now: datetime, free_slots: int = 0, cap: int | None = None
+) -> Order:
     """The order of `members` at `now`. Eligible: not `waits_on_human` or `stack_held`, and not
     `waits_on_ci` or `account_paused` unless busy. The head is the first by the tiers in the
     module docstring; if it is over budget and another member is eligible it yields (`Yield`, at
     most once per member per call, so several over-budget members in front may yield in one
     call) and the head is chosen again. A lone eligible member never yields.
+
+    A member with a running conflict lane (`lane_open` and `busy`) is working beside the head, so
+    tiers 2, 3 and the yielded ones choose among the candidates: `eligible` without those members,
+    or `eligible` when that leaves nobody; tier 1 (a held turn) still looks at all of `eligible`,
+    and the yield loop runs while there is more than one candidate. A busy member with a stale lane
+    entry that was never seen as head is ambiguous on purpose: the poller must close stale entries
+    before a lane can start. `free_slots` and `cap` go to `conflict_lanes`, which reads `eligible`
+    (a member that yielded stays eligible for a lane) and the fast lanes chosen here.
 
     It chooses a head; it does not prevent a second live child (the poller's job). `Order.yielded`
     is the report: the state to persist is what `advance` returns. A yielded member with
@@ -407,31 +546,38 @@ def order(members: Iterable[Member], now: datetime) -> Order:
         if not (m.waits_on_human or m.stack_held)
         and (m.busy or not (m.waits_on_ci or m.account_paused))
     ]
+    candidates = [m for m in eligible if not (m.lane_open and m.busy)] or eligible
     done: list[Yield] = []
-    chosen = _choose(eligible, now)
-    while chosen is not None and len(eligible) > 1:
+    chosen = _choose(eligible, candidates, now)
+    while chosen is not None and len(candidates) > 1:
         reason = over_budget(chosen, now)
         if reason is None or any(y.member.issue == chosen.issue for y in done):
             break
         gave_up = Yield(yielded(chosen, reason, now), reason)
         done.append(gave_up)
         eligible = [gave_up.member if m is chosen else m for m in eligible]
-        chosen = _choose(eligible, now)
+        candidates = [gave_up.member if m is chosen else m for m in candidates]
+        chosen = _choose(eligible, candidates, now)
+    fast = lanes(eligible, chosen, now)[0]
     return Order(
         chosen.issue if chosen is not None else None,
         tuple(done),
-        _lane(eligible, chosen, now),
+        fast,
+        conflict_lanes(eligible, chosen, free_slots, cap, fast),
     )
 
 
-def advance(members: Iterable[Member], now: datetime) -> tuple[Order, tuple[Member, ...]]:
-    """`order` at `now` and the members to persist, in input order. Each starts from its yielded
+def advance(
+    members: Iterable[Member], now: datetime, free_slots: int = 0, cap: int | None = None
+) -> tuple[Order, tuple[Member, ...]]:
+    """`order` at `now` and the members to persist, in input order. `free_slots` and `cap` go to
+    `order` as they are (the defaults give no conflict lane). Each starts from its yielded
     state if it yielded in this call, else as given; then the final head gets `observed` (so a
     yielded member that ends as head is anchored in the same call), a member that was not yielded
     and was seen as head gets `left_head`, any other is unchanged. A head that vanished is not in
-    `members` and is not folded. `Order.lane` passes through as `order` gave it."""
+    `members` and is not folded. `Order.lanes` passes through as `order` gave it."""
     given = tuple(members)
-    result = order(given, now)
+    result = order(given, now, free_slots, cap)
     gave_up = {y.member.issue: y.member for y in result.yielded}
     folded: list[Member] = []
     for m in given:
@@ -549,9 +695,12 @@ def head(members: Iterable[Member], now: datetime | None = None) -> int | None:
     return chosen.issue if chosen is not None else None
 
 
-def turn_of(issue: int, head_issue: int | None) -> Turn:
-    """`head` when `issue` leads the order, else `waiting`."""
-    return "head" if head_issue is not None and issue == head_issue else "waiting"
+def turn_of(issue: int, head_issue: int | None, conflict_lanes: Iterable[int] = ()) -> Turn:
+    """`head` when `issue` leads the order, else `conflict_lane` when it is one of
+    `conflict_lanes`, else `waiting`: the one decider, precedence head > conflict_lane > waiting."""
+    if head_issue is not None and issue == head_issue:
+        return "head"
+    return "conflict_lane" if issue in tuple(conflict_lanes) else "waiting"
 
 
 def lane_merge_verdict(raw: Mapping[str, object]) -> Literal["record", "not_lane"] | None:
@@ -561,7 +710,7 @@ def lane_merge_verdict(raw: Mapping[str, object]) -> Literal["record", "not_lane
     `not_lane` when it merged after the admission on another sha or master (not provably a lane
     merge), `None` for anything else: no admission, already marked, a merge not later than the
     admission, or an instant that is missing or does not parse. It is not the lane predicate
-    (`lane_ready`, `lane_reason`)."""
+    (`lane_ready`, `lanes`)."""
     from .rules import same_commit  # rules imports this module through `document`
 
     admitted = raw.get("lane_admitted")

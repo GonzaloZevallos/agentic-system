@@ -5,7 +5,8 @@ syncs and verdict syncs per upstream sha inside the `sync_epoch`, `passes` from 
 import pytest
 
 from agentic.core.process.application import landing_plan
-from agentic.core.process.domain import ci, landing, rules
+from agentic.core.process.domain import ci, conflict_lane, landing, rules
+from agentic.core.process.domain.conflict_lane import conflict_lane_entry
 from agentic.core.process.domain.task import VERDICT_SYNC, VERDICT_UNLANDABLE
 from tests.core.process.landing_fixtures import (
     gh320_conflicting_facts,
@@ -201,3 +202,137 @@ def test_the_gh320_shape_is_a_diagnose_for_no_clean_slice_until_a_sync_verdict_i
     due = {**document, "landing": [*document["landing"], _diagnose(VERDICT_SYNC, MASTER)]}
     step = landing_plan.step_for(due, "merge_conflict", facts, "no_clean_slice", turn="head")
     assert step.kind == "sync_master"
+
+
+# --- GH-1249: `regenerate_master` is counted by upstream sha and moves no other budget ---
+
+
+def _regen_entry(upstream: str | None = MASTER, head: str = HEAD, **more) -> dict:
+    entry = {"head": head, "step": "regenerate_master", "refusal": "merge_conflict", **more}
+    return {**entry, "upstream": upstream} if upstream is not None else entry
+
+
+def test_two_regenerations_of_one_upstream_count_two_and_move_no_other_budget():
+    spent = _spent([_regen_entry(), _regen_entry(head="d" * 40, resolved_at="t")])
+    assert spent.regenerations_for_upstream == 2
+    assert (spent.passes, spent.syncs, spent.unsynced_for_upstream) == (0, 0, 0)
+    assert spent.conflicting_syncs_for_upstream == 0
+    assert spent.conflict_ci_syncs_on_pair == 0
+
+
+def test_a_regeneration_of_another_upstream_does_not_count_for_this_one():
+    entries = [_regen_entry(OLDER, closed_at="t")]
+    assert _spent(entries, MASTER).regenerations_for_upstream == 0
+    assert _spent(entries, OLDER).regenerations_for_upstream == 1
+    assert landing_plan.spent({"landing": entries}, HEAD, None).regenerations_for_upstream == 0
+
+
+def test_the_quota_is_never_keyed_by_head():
+    entries = [_regen_entry(head="e" * 40, resolved_at="t")]
+    assert _spent(entries).regenerations_for_upstream == landing.LANDING_REGENERATIONS_MAX
+
+
+def test_a_failed_regeneration_of_the_head_is_read_whatever_the_upstream_is_now():
+    entries = [_regen_entry(OLDER, closed_at="t", cost_usd=0.0)]
+    assert _spent(entries, MASTER).regeneration_failed_on_head is True
+    assert _spent(entries, MASTER).regenerations_for_upstream == 0
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        _regen_entry(),
+        _regen_entry(resolved_at="t"),
+        _regen_entry(head="d" * 40, closed_at="t"),
+        _regen_entry(resolved_at="t", closed_at="t"),
+    ],
+    ids=["open", "resolved", "other_head", "resolved_and_closed"],
+)
+def test_only_an_unresolved_close_on_the_head_is_a_failure(entry):
+    assert _spent([entry]).regeneration_failed_on_head is False
+
+
+def test_a_regeneration_close_is_no_unsynced_sync():
+    entries = landing.close_failed([_regen_entry()], "t1", 0.0)
+    spent = _spent([dict(e) for e in entries])
+    assert spent.unsynced_for_upstream == 0
+    assert spent.regeneration_failed_on_head is True
+
+
+# --- GH-1304: a conflict lane's entries move no head budget ---
+
+LANE_FIELDS = ("conflict_lane_sessions_on_sha", "conflict_lane_sessions")
+
+
+def _without_lane_fields(spent: landing.LandingSpent) -> dict:
+    return {k: v for k, v in vars(spent).items() if k not in LANE_FIELDS}
+
+
+def test_a_head_with_a_closed_lane_entry_has_untouched_budgets_and_no_resume():
+    head = [_sync(MASTER, resolved_at="t")]
+    lane = conflict_lane_entry({**_sync(MASTER), "closed_at": "t", "lacks": MASTER})
+    with_lane = _spent([*head, lane])
+    assert _without_lane_fields(with_lane) == _without_lane_fields(_spent(head))
+    assert (with_lane.conflict_lane_sessions_on_sha, with_lane.conflict_lane_sessions) == (1, 1)
+    assert rules.landing_pass({"landing": [*head, lane], "pull_request": "1"}) is None
+    assert rules.conflict_lane_live({"landing": [*head, lane]}) is False
+
+
+def test_a_head_refused_not_ready_with_an_open_lane_entry_gets_none_and_spent_is_unchanged():
+    facts, state = gh320_conflicting_facts()
+    lane = conflict_lane_entry(_sync(MASTER))
+    plain = {**state, "landing": [e for e in state["landing"]]}
+    laned = {**state, "landing": [*state["landing"], lane]}
+    step = landing_plan.step_for(laned, "not_ready", facts, turn="head")
+    assert step.kind == "none"
+    assert step == landing_plan.step_for(plain, "not_ready", facts, turn="head")
+    before = landing_plan.spent(plain, facts.pr_head, facts.ci_waited_s, facts.current_master)
+    after = landing_plan.spent(laned, facts.pr_head, facts.ci_waited_s, facts.current_master)
+    assert _without_lane_fields(after) == _without_lane_fields(before)
+    assert after.conflict_lane_sessions == before.conflict_lane_sessions + 1
+
+
+def test_a_closed_unresolved_lane_regeneration_never_sets_the_heads_regeneration_counters():
+    lane = conflict_lane_entry({**_regen_entry(), "closed_at": "t"})
+    spent = _spent([lane])
+    assert spent.regenerations_for_upstream == 0
+    assert spent.regeneration_failed_on_head is False
+    assert (spent.conflict_lane_sessions_on_sha, spent.conflict_lane_sessions) == (0, 0)
+
+
+def test_closed_lane_conflict_syncs_move_no_head_budget_and_only_the_lane_fields():
+    lanes = [
+        conflict_lane_entry({**_sync(MASTER, refusal), "closed_at": "t", "lacks": MASTER})
+        for refusal in landing.CONFLICTING_SYNC_REFUSALS
+    ][:3]
+    lanes += [conflict_lane_entry({**_sync(MASTER), "closed_at": "t", "lacks": MASTER})] * (
+        3 - len(lanes)
+    )
+    spent = _spent(lanes)
+    for name in ("syncs", "unsynced_for_upstream", "conflicting_syncs_for_upstream"):
+        assert getattr(spent, name) == 0
+    assert spent.conflict_ci_syncs_on_pair == 0
+    assert (spent.conflict_lane_sessions_on_sha, spent.conflict_lane_sessions) == (3, 3)
+    assert _without_lane_fields(spent) == _without_lane_fields(_spent([]))
+
+
+def test_the_cut_order_holds_through_spent():
+    """An archived lane entry, the restoration's cut at the raw length, then a head entry: the
+    head's counters read the head entry, the lane total still counts the archived one."""
+    archived = conflict_lane_entry({**_sync(MASTER), "closed_at": "t"})
+    head = _sync(MASTER)
+    state = {"landing": [archived, head], "restorations": [{"at": "t", "landing_cut": 1}]}
+    spent = landing_plan.spent(state, HEAD, None, MASTER)
+    assert spent.syncs == 1
+    assert spent.conflicting_syncs_for_upstream == 1
+    assert (spent.conflict_lane_sessions_on_sha, spent.conflict_lane_sessions) == (1, 1)
+
+
+def test_an_open_lane_regeneration_closed_failed_as_a_lane_entry_sets_no_head_counter():
+    entries = [conflict_lane_entry(_regen_entry(cost_base=1.0))]
+    closed = landing.close_failed(entries, "t", 3.0, lane=True)
+    assert conflict_lane.is_conflict_lane(closed[0]) and closed[0]["closed_at"] == "t"
+    spent = _spent([dict(entry) for entry in closed])
+    assert spent.regenerations_for_upstream == 0
+    assert spent.regeneration_failed_on_head is False
+    assert (spent.conflict_lane_sessions_on_sha, spent.conflict_lane_sessions) == (0, 0)

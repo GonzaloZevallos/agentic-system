@@ -10,6 +10,7 @@ from typing import Any, get_args
 import pytest
 
 from agentic.core.process.domain import document, landing, rules
+from agentic.core.process.domain.conflict_lane import conflict_lane_entry
 from agentic.core.process.domain.landing import LandingStepKind
 from agentic.core.process.domain.landing_order import unproductive_steps
 
@@ -27,6 +28,7 @@ NOT_REOPENING = (
     "apply_adr_decision",
     "fix_pr_body",
     "escalate_api_break",
+    "regenerate_master",
     "escalate",
     "none",
 )
@@ -189,3 +191,69 @@ def test_landing_pass_and_unproductive_steps_are_blind_to_lane_merges():
     assert unproductive_steps(with_merges["landing"], head, since) == unproductive_steps(
         plain["landing"], head, since
     )
+
+
+# --- GH-1304: the conflict lane's entries are in no view but their own ---
+
+
+def _open_head_entry() -> dict[str, Any]:
+    return {"head": "a" * 40, "step": "fix"}
+
+
+def test_live_landing_and_live_lane_landing_split_a_mixed_list():
+    lane = conflict_lane_entry({"head": "b" * 40, "step": "sync_master"})
+    head = _open_head_entry()
+    state = {"landing": [head, lane, "stray", head]}
+    assert rules.live_landing(state) == [head, head]
+    assert rules.live_lane_landing(state) == [lane]
+
+
+def test_the_cut_is_applied_to_the_raw_list_before_the_lane_entries_are_dropped():
+    archived_lane = conflict_lane_entry({"head": "b" * 40, "step": "sync_master"})
+    head = _open_head_entry()
+    state = {"landing": [archived_lane, head], "restorations": [{"at": "t", "landing_cut": 1}]}
+    assert rules.live_landing(state) == [head]
+    assert rules.live_lane_landing(state) == []
+
+
+def test_landing_pass_reads_the_head_entry_behind_an_archived_lane_entry_and_the_cut():
+    plain = killed()
+    archived_lane = conflict_lane_entry({"head": "b" * 40, "step": "sync_master"})
+    state = {
+        **plain,
+        "landing": [archived_lane, *plain["landing"]],
+        "restorations": [{"at": "t", "landing_cut": 1}],
+    }
+    assert rules.live_landing(state) == plain["landing"]
+    assert rules.live_lane_landing(state) == []
+    assert rules.landing_pass(plain) == "unfinished"
+    assert rules.landing_pass(state) == "unfinished"  # the same state with no lane entry reads
+
+
+def test_a_cut_does_not_count_the_lane_entries_it_hides_twice():
+    """With a lane entry inside the live window the cut still falls at its raw position."""
+    lane = conflict_lane_entry({"head": "b" * 40, "step": "sync_master"})
+    head = _open_head_entry()
+    state = {"landing": [head, lane, head], "restorations": [{"at": "t", "landing_cut": 2}]}
+    assert rules.live_landing(state) == [head]
+    assert rules.live_lane_landing(state) == []
+
+
+def test_a_state_whose_only_open_entry_is_a_lane_entry_is_no_landing_pass():
+    plain = killed()
+    open_lane = conflict_lane_entry({"head": "b" * 40, "step": "fix"})
+    closed = [{**e, "resolved_at": "t"} for e in plain["landing"]]
+    state = {**plain, "landing": [*closed, open_lane]}
+    assert rules.landing_pass(state) is None
+    assert rules.landing_open(state) is False
+    assert rules.landing_pass(plain) == "unfinished"  # the same state without the closure reads
+
+
+def test_conflict_lane_live_is_the_last_lane_entry_being_open():
+    open_lane = conflict_lane_entry({"head": "b" * 40, "step": "sync_master"})
+    closed_lane = {**open_lane, "closed_at": "t"}
+    assert rules.conflict_lane_live({"landing": [_open_head_entry(), open_lane]}) is True
+    assert rules.conflict_lane_live({"landing": [open_lane, closed_lane]}) is False
+    assert rules.conflict_lane_live({"landing": [closed_lane, open_lane]}) is True
+    assert rules.conflict_lane_live({"landing": [_open_head_entry()]}) is False
+    assert rules.conflict_lane_live({}) is False

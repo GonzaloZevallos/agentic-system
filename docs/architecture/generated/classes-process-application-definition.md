@@ -7,8 +7,10 @@ Esta página muestra las clases públicas de los módulos del grupo `definition`
   - [application: landing](classes-process-application-landing.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
+  - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - [application: reflection](classes-process-application-reflection.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
+  - [application: support (parte 10)](classes-process-application-support-10.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
   - [application: support (parte 3)](classes-process-application-support-3.md)
   - [application: support (parte 4)](classes-process-application-support-4.md)
@@ -20,6 +22,15 @@ Esta página muestra las clases públicas de los módulos del grupo `definition`
 
 ```mermaid
 classDiagram
+    class footprint_round__FootprintCarry["FootprintCarry"]
+    class footprint_round__FootprintCause["FootprintCause"]
+    class footprint_round__FootprintDocuments["FootprintDocuments"]
+    class footprint_round__FootprintStack["FootprintStack"]
+    class footprint_round__FootprintWorkspace["FootprintWorkspace"]
+    class footprint_round__HolderFacts["HolderFacts"]
+    class footprint_round__RoundFootprints["RoundFootprints"]
+    class footprint_round__StackKeys["StackKeys"]
+    class footprint_round__TaskPaths["TaskPaths"]
     class interview__Transcript["Transcript"]
     class interview_drawing__Collector["Collector"]
     class qa_performance__Row["Row"]

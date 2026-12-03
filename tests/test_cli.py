@@ -162,7 +162,7 @@ def fake_gh(monkeypatch, *, stdout="", returncode=0, stderr=""):
     monkeypatch.setattr(
         composition,
         "GhInbox",
-        lambda product_dir, calls=None: GhInbox(product_dir, run=run, calls=calls),
+        lambda product_dir, calls=None, **_: GhInbox(product_dir, run=run, calls=calls),
     )
     return calls
 
@@ -2539,7 +2539,6 @@ class _PortsAsked(BaseException):
         (["merge", "--issue", "9"], "exempt"),
         (["land", "--issue", "9"], "exempt"),
         (["close", "--issue", "9"], None),
-        (["poll"], None),
     ],
 )
 def test_the_cli_asks_for_a_gh_retry_policy_only_from_the_verbs_that_own_a_task(
@@ -2560,6 +2559,27 @@ def test_the_cli_asks_for_a_gh_retry_policy_only_from_the_verbs_that_own_a_task(
     with pytest.raises(_PortsAsked):
         cli.main()
     assert asked == [wanted]
+
+
+def test_poll_builds_its_ports_once_through_poll_wiring_with_no_gh_retry(monkeypatch, tmp_path):
+    """GH-1157: the poller's ports and its rate-limit watch come from `poll_wiring`, which calls
+    `default_ports` once, with the one latch it shares with the watch and no retry policy; the
+    verb never builds a second set of ports beside it."""
+    (tmp_path / ".agentic").mkdir()
+    asked: list[dict[str, object]] = []
+    elsewhere: list[object] = []
+
+    def fake_default_ports(cfg, stop_flag=None, **kwargs):
+        asked.append(kwargs)
+        raise _PortsAsked
+
+    monkeypatch.setattr(cli.composition, "default_ports", fake_default_ports)
+    monkeypatch.setattr(cli, "default_ports", lambda *a, **k: elsewhere.append(a))
+    monkeypatch.setattr("sys.argv", ["agentic", "poll", "--product-dir", str(tmp_path)])
+    with pytest.raises(_PortsAsked):
+        cli.main()
+    assert len(asked) == 1 and elsewhere == []
+    assert asked[0]["latch"] is not None and "gh_retry" not in asked[0]
 
 
 def test_close_refuses_with_no_document(monkeypatch, tmp_path, capsys):
@@ -4314,14 +4334,17 @@ async def test_poll_hands_every_round_the_same_sweep_carry_and_a_dry_round_none(
     monkeypatch, tmp_path
 ):
     """GH-824: the carry is a local of the loop, not a module global; `_dry_round` has none."""
+    from agentic.core.process.application.notify import NotifyCarry
     from agentic.core.process.application.worktree_sweep import SweepCarry
     from agentic.shared.configuration import Configuration
     from tests.fakes import FakeLauncher, MemoryRunRegistry
 
     carries: list[object] = []
+    notify_carries: list[object] = []
 
     def run_once(*args, **kwargs):
         carries.append(kwargs.get("sweep_carry", "absent"))
+        notify_carries.append(kwargs.get("notify_carry", "absent"))
         return ["agentic: poll: nothing to do"]
 
     monkeypatch.setattr(cli.pollmod, "run_once", run_once)
@@ -4349,12 +4372,16 @@ async def test_poll_hands_every_round_the_same_sweep_carry_and_a_dry_round_none(
         )
     first, second = carries
     assert isinstance(first, SweepCarry) and first is second
+    # GH-1205: the notifier's carry is the loop's too, one per process.
+    one, two = notify_carries
+    assert isinstance(one, NotifyCarry) and one is two
 
     carries.clear()
+    notify_carries.clear()
     cli._dry_round(
         Configuration(product_dir=tmp_path), memory_ports(), MemoryRunRegistry(), FakeLock()
     )
-    assert carries == ["absent"]
+    assert carries == ["absent"] and notify_carries == ["absent"]
 
 
 @pytest.mark.anyio
@@ -5330,7 +5357,7 @@ def _cached_backfill(monkeypatch, tmp_path, ports, listing, clock, *extra) -> in
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
     monkeypatch.setattr(cli, "default_ports", lambda cfg: ports)
     monkeypatch.setattr(cli.composition, "task_scorer", lambda product: FakeScorer())
-    monkeypatch.setattr(cli.composition, "GhIssueListing", lambda gh, key: listing)
+    monkeypatch.setattr(cli.composition, "GhIssueListing", lambda gh, key, quota: listing)
     monkeypatch.setattr(cli.composition, "backfill_clock", lambda: clock)
     monkeypatch.setattr(
         "sys.argv", ["agentic", "scores", "backfill", "--product-dir", str(root), *extra]

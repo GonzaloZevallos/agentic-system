@@ -18,6 +18,7 @@ from agentic.shared.configuration import Configuration
 from ..domain import ci, landing, plan_settlement, pull_request, rules, spec_delivery, stacking
 from ..domain.adr_dated import Undated
 from ..domain.adr_numbers import Ambiguous
+from ..domain.conflict_lane import is_conflict_lane
 from ..domain.landing import LandingStep, LandingStepKind
 from ..domain.landing_order import Turn
 from ..domain.presubmit import ApiBreakLine
@@ -176,8 +177,17 @@ def spent(
     `verdict_syncs_for_upstream` they are counted by sha and never by head; without a sha they
     are 0. All of them and the diagnoses' readings (`last_verdict`, `verdict_sync_due`) count
     only the entries after the last resolved `land_slice` (`landing.sync_epoch`, GH-297);
-    `passes` never reset. `important_passes` counts the `fix_important` entries (GH-294)."""
-    done = all_entries(raw)
+    `passes` never reset. `important_passes` counts the `fix_important` entries (GH-294).
+    `regenerations_for_upstream` (GH-1249) counts every `regenerate_master` entry of `upstream`,
+    open or closed, whatever its outcome, over the whole list (no epoch, no restoration hands it
+    back) and never by head; `regeneration_failed_on_head` is one of `head` closed without
+    `resolved_at`. Neither moves `passes`, `syncs` or the unsynced and conflicting counters.
+    A conflict lane's entries (GH-1304) are filtered out once, at the top: every counter above
+    reads the lane-free lists, and only `conflict_lane_sessions_on_sha` and
+    `conflict_lane_sessions` read the raw one."""
+    whole = all_entries(raw)
+    done = [entry for entry in whole if not is_conflict_lane(entry)]
+    clean = {**raw, "landing": done}
     live = live_entries(raw)
     epoch = landing.sync_epoch(live)
 
@@ -194,6 +204,7 @@ def spent(
     def for_upstream(entry: Mapping[str, object]) -> bool:
         return upstream is not None and entry.get(UPSTREAM_KEY) == upstream
 
+    sessions = landing.conflict_lane_sessions(whole, upstream)  # the one reader of the raw list
     last_verdict, verdict_syncs, due, binding = _readings(epoch, upstream)
     in_force = binding is None or landing.verdict_in_force(
         binding, head, bool(raw.get("escalated")), raw.get("pause_log")
@@ -207,7 +218,7 @@ def spent(
         waited_s=waited_s,
         renumbers=count(lambda e: e.get("step") == "renumber"),
         important_passes=(
-            landing.LANDING_IMPORTANT_PASSES_MAX if rules.important_pass_spent(raw) else 0
+            landing.LANDING_IMPORTANT_PASSES_MAX if rules.important_pass_spent(clean) else 0
         ),
         unsynced_for_upstream=(
             count_epoch(lambda e: e.get("lacks") == upstream) if upstream is not None else 0
@@ -240,6 +251,21 @@ def spent(
                 and e.get("outcome") == "declined"
             )
         ),
+        regenerations_for_upstream=count(
+            lambda e: e.get("step") == "regenerate_master" and for_upstream(e)
+        ),
+        regeneration_failed_on_head=head is not None
+        and count(
+            lambda e: (
+                e.get("step") == "regenerate_master"
+                and e.get("head") == head
+                and bool(e.get("closed_at"))
+                and not e.get("resolved_at")
+            )
+        )
+        > 0,
+        conflict_lane_sessions_on_sha=sessions.on_sha,
+        conflict_lane_sessions=sessions.total,
     )
 
 
@@ -602,7 +628,8 @@ def _owner_release(
     if decision is None:
         return _unreleased("waiting_on_human")
     try:
-        issue = ports.tracker.issue_state(number)
+        with ports.gh_calls.caller("landing"):
+            issue = ports.tracker.issue_state(number)
     except (ValueError, OSError):
         return _unreleased("waiting_on_human")
     if issue.state != "OPEN" or issue.labels is None or NEEDS_HUMAN in issue.labels:

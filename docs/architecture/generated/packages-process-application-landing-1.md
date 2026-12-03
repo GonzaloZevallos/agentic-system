@@ -4,7 +4,8 @@ Esta página muestra los módulos del grupo `landing` de `application` y los imp
 - Hermanas:
   - [application: build (parte 1)](packages-process-application-build-1.md)
   - [application: build (parte 2)](packages-process-application-build-2.md)
-  - [application: checks](packages-process-application-checks.md)
+  - [application: checks (parte 1)](packages-process-application-checks-1.md)
+  - [application: checks (parte 2)](packages-process-application-checks-2.md)
   - [application: definition (parte 1)](packages-process-application-definition-1.md)
   - [application: definition (parte 2)](packages-process-application-definition-2.md)
   - [application: landing (parte 2)](packages-process-application-landing-2.md)
@@ -55,6 +56,7 @@ graph TD
     m_application__landing_fix --> g_application__landing__2
     m_application__landing_fix --> g_application__lifecycle
     m_application__landing_fix --> g_application__support
+    m_application__landing_fix --> g_pkg__agentic__shared
     m_application__landing_fix --> g_pkg__domain
     m_application__landing_fix --> m_application__adr_collision
     m_application__landing_flakes --> g_application__support

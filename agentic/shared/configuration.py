@@ -114,6 +114,10 @@ class Configuration(BaseModel):
     # no environment that was valid before this field is refused, and one role per subtask
     # in flight means a review never waits for a slot behind a new Developer.
     max_parallel_subtasks: int | None = Field(default=None, ge=1)
+    # Conflict lanes the poller may open at once beside the head (GH-1303): a delivered pull
+    # request that conflicts with master resolves it on its own. Unset: as many as there are free
+    # slots; 0: off. Nothing reads it until the poller is wired.
+    max_conflict_lanes: int | None = Field(default=None, ge=0)
     # When a flaky test opens a tracker issue (GH-464): at least this many distinct tasks must
     # have recorded it within the last `flake_issue_days` days. Below it a flake is only a
     # record. Declared values, not measured ones.
@@ -266,6 +270,10 @@ class Configuration(BaseModel):
     # home, since every entry is regenerable by asking GitHub again. The adapter receives
     # this resolved root and never reads the environment itself.
     github_cache_dir: Path = Field(default_factory=lambda: _default_github_cache_dir())
+    # Where the heal of a product checkout (GH-1295) keeps the empty git objects it moves
+    # aside, one partition per product. Under the data home, not the cache: nothing here is
+    # regenerable. It must lie outside every repository; the heal refuses one that does not.
+    quarantine_dir: Path = Field(default_factory=lambda: _default_quarantine_dir())
     # The free space, in MB, under which a volume holding scratch (the product's disk, or
     # `/tmp`) counts as full (GH-391, ADR-0069): the poller starts nothing below it.
     # Declared, not measured: a few parallel runs' worth of build and test scratch.
@@ -470,6 +478,14 @@ def _default_cache_root() -> Path:
 
 def _default_scratch_dir() -> Path:
     return _default_cache_root() / "agentic" / "scratch"
+
+
+def _default_quarantine_dir() -> Path:
+    """`$XDG_DATA_HOME/agentic/quarantine` when the variable is set and not empty, else
+    `~/.local/share/agentic/quarantine`; read when the configuration is built."""
+    base = os.environ.get("XDG_DATA_HOME")
+    root = Path(base) if base else Path.home() / ".local" / "share"
+    return root / "agentic" / "quarantine"
 
 
 def _default_github_dir() -> Path:

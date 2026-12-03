@@ -10,6 +10,7 @@ from agentic.core.process.application.ports import BranchPullRequest
 from agentic.core.process.domain import (
     ci,
     document,
+    footprint,
     landing_order,
     rate_limit,
     retakes,
@@ -2333,6 +2334,28 @@ def test_blocker_numbers_never_calls_the_body_thunk_when_native_is_not_empty():
 
 def test_blocker_numbers_reads_a_blocked_by_line_below_other_text():
     assert rules.blocker_numbers((), lambda: "intro\n\nBlocked by: #7") == (7,)
+
+
+@pytest.mark.parametrize(
+    ("native", "body"),
+    [
+        (None, "Blocked by: #7"),
+        ((), "Blocked by: #7, #9"),
+        ((3,), "Blocked by: #7"),
+        ((), "no blockers here"),
+        (None, "```\nBlocked by: #7\n```"),
+    ],
+)
+def test_blocker_numbers_from_agrees_with_blocker_numbers_on_parsed_numbers(native, body):
+    parsed = rules.blockers_from_body(body)
+    calls = []
+
+    def _thunk() -> tuple[int, ...]:
+        calls.append(1)
+        return parsed
+
+    assert rules.blocker_numbers_from(native, _thunk) == rules.blocker_numbers(native, lambda: body)
+    assert bool(calls) is not bool(native)
 
 
 def _line_22(line: str) -> str:
@@ -5739,8 +5762,364 @@ def test_every_unblocked_candidate_is_launched_or_deferred_once_and_never_both(e
     assert set(launched).isdisjoint(deferred)
     assert set(launched) | set(deferred) | blocked == {c.issue for c in candidates}
     assert blocked.isdisjoint(set(launched) | set(deferred))
-    closed = {"space_held", "schedule", "resume_waiting", "pacing", "no_slot"}
+    closed = {"space_held", "schedule", "resume_waiting", "pacing", "no_slot", "footprint_overlap"}
     assert {reason for _, reason in _launch_deferred(plan)} <= closed
+
+
+# GH-1255: `poll_plan(footprints=...)` adds the footprint_overlap launch deferral.
+_DUE_RESUME = rules.ResumeCandidate(
+    issue=2, reason="upstream", since=NOW - timedelta(days=1), prior=1, limit=5
+)
+_WAITING_RESUME = rules.ResumeCandidate(
+    issue=5, reason="account_limit", since=NOW - timedelta(minutes=1), prior=1, limit=24
+)
+_MIX = [_cand(4), _cand(5, blocked=True), _cand(6, due=False), _cand(7), _cand(8)]
+_PACE_SPENT = rules.SpendPace(spent_usd=100.0, covered_s=3600.0, live_runs=0, pace_usd_per_h=10.0)
+_PACE_BUSY = rules.SpendPace(spent_usd=100.0, covered_s=3600.0, live_runs=1, pace_usd_per_h=10.0)
+_PACE_ROOM = rules.SpendPace(spent_usd=10.0, covered_s=3600.0, live_runs=0, pace_usd_per_h=20.0)
+
+# The launch-loop poll_plan cases above, one entry each (cuts at no_slot and at pacing included).
+CASES: list[dict[str, Any]] = [
+    {
+        "launches": [_cand(4), _cand(5), _cand(6), _cand(7)],
+        "available_slots": 3,
+        "dependents": {6: 2, 7: 2, 5: 1},
+    },
+    {"launches": [_cand(8), _cand(3)], "available_slots": 2},
+    {"resumes": [_DUE_RESUME], "launches": [_cand(4), _cand(5)], "available_slots": 2},
+    {
+        "resumes": [_DUE_RESUME],
+        "launches": [_cand(4), _cand(5)],
+        "available_slots": 2,
+        "others_landing": True,
+    },
+    {
+        "launches": [_cand(4)],
+        "available_slots": 0,
+        "land_slots": 1,
+        "lands": [rules.LandCandidate(7, "land_model")],
+    },
+    {"resumes": [_WAITING_RESUME], "launches": [_cand(4), _cand(6)], "available_slots": 2},
+    {"launches": [_cand(4), _cand(5), _cand(6)], "available_slots": 3, "pace": _PACE_SPENT},
+    {"launches": [_cand(4), _cand(5)], "available_slots": 1, "pace": _PACE_ROOM},
+    {"launches": [_cand(4), _cand(5), _cand(6)], "available_slots": 2, "pace": _PACE_ROOM},
+    {"launches": [_cand(4, due=False), _cand(5)], "available_slots": 2},
+    {
+        "closes": [1],
+        "launches": [_cand(4), _cand(5, blocked=True), _cand(6, due=False)],
+        "available_slots": 2,
+        "held": ["scratch"],
+    },
+    {"launches": _MIX, "available_slots": 0},
+    {"launches": _MIX, "available_slots": 2},
+    {"launches": _MIX, "available_slots": 9},
+    {"launches": _MIX, "available_slots": 1, "others_landing": True},
+    {"launches": _MIX, "available_slots": 3, "held": ["scratch"]},
+    {"launches": _MIX, "available_slots": 3, "resumes": [_WAITING_RESUME]},
+    {"launches": _MIX, "available_slots": 3, "pace": _PACE_SPENT},
+]
+assert len(CASES) == 18
+
+_IN_FLIGHT: list[tuple[int, footprint.Holder, frozenset[str]]] = [
+    (90, "live", frozenset({"a.py"})),
+    (91, "external", frozenset({"b.py"})),
+]
+_ADMISSIONS = {
+    "empty": footprint.Admission(),
+    "rows_no_candidates": footprint.Admission(rows=_IN_FLIGHT),
+}
+
+
+@pytest.mark.parametrize("admission", sorted(_ADMISSIONS))
+@pytest.mark.parametrize("case", range(len(CASES)))
+def test_an_admission_without_candidate_footprints_changes_no_plan(case, admission):
+    plain = _launch_round(**CASES[case])
+    with_admission = _launch_round(**CASES[case], footprints=_ADMISSIONS[admission])
+    assert with_admission == plain
+    assert _launch_round(**CASES[case], footprints=None) == plain
+
+
+@pytest.mark.parametrize("case", range(len(CASES)))
+def test_without_footprints_no_footprint_function_is_called(case, monkeypatch):
+    def boom(*args, **kwargs):
+        raise AssertionError("a footprint function was called with footprints=None")
+
+    for name in ("blockers", "blocker", "admitted"):
+        monkeypatch.setattr(footprint, name, boom)
+    _launch_round(**CASES[case])
+
+
+def test_an_idle_or_empty_round_with_an_admission_equals_the_plain_plan():
+    idle: dict[str, Any] = {"available_slots": 0}
+    assert _launch_round(**idle, footprints=footprint.Admission()) == _launch_round(**idle)
+    empty: dict[str, Any] = {"available_slots": 3}
+    assert _launch_round(**empty, footprints=footprint.Admission()) == _launch_round(**empty)
+
+
+def _overlap_admission(**candidates: frozenset[str] | None) -> footprint.Admission:
+    """Tasks 90 (live), 91 (external) and 92 (human) hold a.py, b.py and c.py; `cN` is
+    candidate N's footprint."""
+    return footprint.Admission(
+        rows=[
+            (90, "live", frozenset({"a.py"})),
+            (91, "external", frozenset({"b.py"})),
+            (92, "human", frozenset({"c.py"})),
+        ],
+        candidates={int(name[1:]): paths for name, paths in candidates.items()},
+    )
+
+
+def _deferred_launches(plan: rules.PollPlan) -> list[rules.Deferred]:
+    return [d for d in plan.deferred if d.kind == "launch"]
+
+
+def test_the_five_candidate_table_launches_overlaps_and_closes_the_pace(monkeypatch):
+    calls: list[int] = []
+    answers = iter([True, False])
+
+    def fits(**kwargs: Any) -> bool:
+        calls.append(kwargs["live_runs"])
+        return next(answers)
+
+    monkeypatch.setattr(rules, "paced_launch_fits", fits)
+    admission = _overlap_admission(
+        c10=frozenset({"x.py"}),
+        c11=frozenset({"a.py"}),
+        c12=frozenset({"y.py"}),
+        c13=frozenset({"b.py"}),
+        c14=frozenset({"z.py"}),
+    )
+    plan = _launch_round(
+        launches=[_cand(i) for i in range(10, 15)],
+        available_slots=5,
+        pace=_PACE_ROOM,
+        footprints=admission,
+    )
+    assert _launched(plan) == [10]
+    assert plan.deferred == [
+        rules.Deferred("launch", 11, "footprint_overlap", blocker=90),
+        rules.Deferred("launch", 12, "pacing"),
+        rules.Deferred("launch", 13, "footprint_overlap", blocker=91),
+        rules.Deferred("launch", 14, "pacing"),
+    ]
+    assert calls == [0, 1]
+
+
+def test_a_launched_candidate_blocks_a_later_one_that_overlaps_it():
+    admission = footprint.Admission(
+        candidates={4: frozenset({"x.py"}), 5: frozenset({"x.py"}), 6: frozenset({"y.py"})}
+    )
+    plan = _launch_round(
+        launches=[_cand(4), _cand(5), _cand(6)], available_slots=3, footprints=admission
+    )
+    assert _launched(plan) == [4, 6]
+    assert _deferred_launches(plan) == [rules.Deferred("launch", 5, "footprint_overlap", blocker=4)]
+
+
+def test_footprint_overlap_spends_no_slot_no_pace_and_no_cut(monkeypatch):
+    calls: list[int] = []
+
+    def fits(**kwargs: Any) -> bool:
+        calls.append(kwargs["live_runs"])
+        return True
+
+    monkeypatch.setattr(rules, "paced_launch_fits", fits)
+    admission = _overlap_admission(c4=frozenset({"a.py"}), c5=frozenset({"x.py"}))
+    plan = _launch_round(
+        launches=[_cand(4), _cand(5), _cand(6)],
+        available_slots=1,
+        pace=_PACE_ROOM,
+        footprints=admission,
+    )
+    assert _launched(plan) == [5]
+    assert _launch_deferred(plan) == [(4, "footprint_overlap"), (6, "no_slot")]
+    assert calls == [0]
+
+
+def test_no_slot_wins_over_footprint_overlap_for_the_rest_of_the_round():
+    admission = _overlap_admission(c4=frozenset({"x.py"}), c5=frozenset({"a.py"}))
+    plan = _launch_round(launches=[_cand(4), _cand(5)], available_slots=1, footprints=admission)
+    assert _launched(plan) == [4]
+    assert _launch_deferred(plan) == [(5, "no_slot")]
+
+
+def test_only_the_retakes_and_resumes_the_plan_starts_join_the_live_set(monkeypatch):
+    seen: list[int] = []
+    real = footprint.admitted
+
+    def spy(admission: footprint.Admission, issue: int) -> footprint.Admission:
+        seen.append(issue)
+        return real(admission, issue)
+
+    monkeypatch.setattr(footprint, "admitted", spy)
+    other = rules.ResumeCandidate(
+        issue=3, reason="upstream", since=NOW - timedelta(days=1), prior=1, limit=5
+    )
+    plan = _launch_round(
+        resumes=[_DUE_RESUME, other],
+        launches=[_cand(4)],
+        orphan_retakes=[6],
+        available_slots=1,
+        closeness={2: 1},
+        footprints=footprint.Admission(candidates={2: frozenset({"p.py"}), 3: frozenset({"q.py"})}),
+    )
+    assert [(a.kind, a.issue) for a in plan.actions] == [("resume", 2)]
+    assert [d.reason for d in plan.deferred if d.kind == "orphan"] == ["no_slot"]
+    assert seen == [2]
+
+
+def test_a_started_resume_blocks_a_candidate_through_the_live_set():
+    admission = footprint.Admission(
+        candidates={2: frozenset({"p.py"}), 4: frozenset({"p.py"}), 5: frozenset({"r.py"})}
+    )
+    plan = _launch_round(
+        resumes=[_DUE_RESUME],
+        launches=[_cand(4), _cand(5)],
+        available_slots=3,
+        footprints=admission,
+    )
+    assert [(a.kind, a.issue) for a in plan.actions] == [("resume", 2), ("launch", 5)]
+    assert _deferred_launches(plan) == [rules.Deferred("launch", 4, "footprint_overlap", blocker=2)]
+
+
+def test_a_resume_still_waiting_keeps_resume_waiting_and_calls_no_footprint_function(monkeypatch):
+    def boom(*args, **kwargs):
+        raise AssertionError("a footprint function was called")
+
+    for name in ("blockers", "blocker", "admitted"):
+        monkeypatch.setattr(footprint, name, boom)
+    plan = _launch_round(
+        resumes=[_WAITING_RESUME],
+        launches=[_cand(4), _cand(6)],
+        available_slots=2,
+        footprints=_overlap_admission(c4=frozenset({"a.py"})),
+    )
+    assert _launch_deferred(plan) == [(4, "resume_waiting"), (6, "resume_waiting")]
+
+
+def test_the_fallback_launches_the_lowest_blocked_only_by_humans():
+    admission = _overlap_admission(c4=frozenset({"c.py"}), c5=frozenset({"c.py"}))
+    plan = _launch_round(launches=[_cand(4), _cand(5)], available_slots=2, footprints=admission)
+    assert _launched(plan) == [4]
+    assert _deferred_launches(plan) == [
+        rules.Deferred("launch", 5, "footprint_overlap", blocker=92)
+    ]
+
+
+def test_the_fallback_takes_the_lowest_number_not_the_one_with_most_dependents():
+    admission = _overlap_admission(c4=frozenset({"c.py"}), c5=frozenset({"c.py"}))
+    plan = _launch_round(
+        launches=[_cand(4), _cand(5)],
+        available_slots=2,
+        dependents={5: 3},
+        footprints=admission,
+    )
+    assert _launched(plan) == [4]
+    assert _launch_deferred(plan) == [(5, "footprint_overlap")]
+
+
+def test_the_fallback_keeps_the_deferred_order_of_the_round():
+    admission = _overlap_admission(
+        c4=frozenset({"c.py"}), c5=frozenset({"c.py"}), c6=frozenset({"c.py"})
+    )
+    plan = _launch_round(
+        launches=[_cand(4), _cand(5), _cand(6)],
+        available_slots=3,
+        dependents={6: 3, 5: 2, 4: 1},
+        footprints=admission,
+    )
+    assert _launched(plan) == [4]
+    assert _launch_deferred(plan) == [(6, "footprint_overlap"), (5, "footprint_overlap")]
+
+
+def test_a_fallback_pace_rejection_makes_it_pacing_in_its_place():
+    admission = _overlap_admission(c4=frozenset({"c.py"}), c5=frozenset({"c.py"}))
+    plan = _launch_round(
+        launches=[_cand(4), _cand(5)],
+        available_slots=2,
+        dependents={5: 1},
+        pace=_PACE_BUSY,
+        footprints=admission,
+    )
+    assert _launched(plan) == []
+    assert plan.deferred == [
+        rules.Deferred("launch", 5, "footprint_overlap", blocker=92),
+        rules.Deferred("launch", 4, "pacing"),
+    ]
+
+
+def test_the_fallback_launches_nobody_when_the_lowest_has_an_external_holder():
+    admission = _overlap_admission(c4=frozenset({"b.py"}), c5=frozenset({"c.py"}))
+    plan = _launch_round(launches=[_cand(4), _cand(5)], available_slots=2, footprints=admission)
+    assert _launched(plan) == []
+    assert plan.deferred == [
+        rules.Deferred("launch", 4, "footprint_overlap", blocker=91),
+        rules.Deferred("launch", 5, "footprint_overlap", blocker=92),
+    ]
+
+
+def test_the_fallback_launches_nobody_when_one_blocker_is_not_human():
+    admission = footprint.Admission(
+        rows=[(90, "live", frozenset({"a.py"})), (92, "human", frozenset({"c.py"}))],
+        candidates={4: frozenset({"a.py", "c.py"})},
+    )
+    plan = _launch_round(launches=[_cand(4)], available_slots=2, footprints=admission)
+    assert _launched(plan) == []
+    assert _launch_deferred(plan) == [(4, "footprint_overlap")]
+
+
+def test_the_fallback_is_not_tried_when_a_candidate_is_deferred_for_pacing():
+    admission = _overlap_admission(c4=frozenset({"c.py"}), c5=frozenset({"x.py"}))
+    plan = _launch_round(
+        launches=[_cand(4), _cand(5)], available_slots=2, pace=_PACE_BUSY, footprints=admission
+    )
+    assert _launched(plan) == []
+    assert _launch_deferred(plan) == [(4, "footprint_overlap"), (5, "pacing")]
+
+
+def test_the_fallback_is_not_tried_when_a_launch_already_went_out():
+    admission = _overlap_admission(c4=frozenset({"c.py"}), c5=frozenset({"x.py"}))
+    plan = _launch_round(launches=[_cand(4), _cand(5)], available_slots=2, footprints=admission)
+    assert _launched(plan) == [5]
+    assert _launch_deferred(plan) == [(4, "footprint_overlap")]
+
+
+@pytest.mark.parametrize("blocker", [True, 0, -3, 7, None])
+def test_a_footprint_overlap_deferral_refuses_a_blocker_that_is_not_a_positive_other_issue(
+    blocker,
+):
+    with pytest.raises(ValueError, match="blocker"):
+        rules.Deferred("launch", 7, "footprint_overlap", blocker=blocker)
+
+
+@pytest.mark.parametrize("reason", sorted(rules.DEFERRED_REASONS["launch"] - {"footprint_overlap"}))
+def test_every_other_reason_refuses_a_blocker(reason):
+    with pytest.raises(ValueError, match="no blocker"):
+        rules.Deferred("launch", 7, reason, blocker=3)
+
+
+def test_a_footprint_overlap_deferral_is_only_a_launch_one():
+    for kind in get_args(rules.DeferredKind):
+        legal = "footprint_overlap" in rules.DEFERRED_REASONS[kind]
+        assert legal is (kind == "launch")
+
+
+def test_a_valid_footprint_overlap_deferral_carries_its_blocker():
+    deferred = rules.Deferred("launch", 7, "footprint_overlap", blocker=3)
+    assert deferred.blocker == 3
+    assert rules.Deferred("launch", 7, "pacing").blocker is None
+
+
+@pytest.mark.parametrize(
+    ("kind", "reason"),
+    [(k, r) for k, rs in rules.DEFERRED_REASONS.items() for r in sorted(rs)],
+)
+def test_holds_launches_answers_every_legal_pair(kind, reason):
+    blocker = 3 if reason == "footprint_overlap" else None
+    deferred = rules.Deferred(kind, 7, reason, blocker=blocker)
+    assert rules.holds_launches(deferred) is (
+        kind == "land" and reason in ("no_slot", "land_queued")
+    )
 
 
 def test_interview_retake_delta_adds_the_drawing_departures_only_when_there_are_rows():
@@ -5825,6 +6204,20 @@ def test_escalation_at_none_unreadable_offset_to_utc_and_last_of_several():
     assert rules.escalation_at(last_unreadable) is None
 
 
+def test_run_ends_reads_an_offset_instant_as_aware_and_a_naive_one_as_unreadable():
+    naive = {"ended_at": "2026-10-05T08:00:00"}
+    assert rules.run_ends({"runs": [naive]}) is None
+    offset = rules.run_ends({"runs": [{"ended_at": "2026-10-05T10:00:00+02:00"}]})
+    assert offset == [datetime(2026, 10, 5, 8, 0, tzinfo=UTC)]
+
+
+def test_escalation_at_reads_a_naive_instant_as_none_and_an_offset_one_in_utc():
+    assert rules.escalation_at([_escalated("cap", "2026-11-01T10:00:00")]) is None
+    at = rules.escalation_at([_escalated("cap", "2026-11-01T10:00:00+02:00")])
+    assert at == datetime(2026, 11, 1, 8, tzinfo=UTC)
+    assert at is not None and at.utcoffset() == timedelta(0)
+
+
 # -- poller_retakes: what the board says retakes itself (GH-877) ----------------------------------
 
 
@@ -5864,3 +6257,52 @@ def test_spent_mechanical_retakes_still_read_resumes_itself_known_limit():
     epochs = [_delivery_transient(), {"kind": "resumed"}] * 3 + [_delivery_transient()]
     state = {"pause_log": epochs, "escalated": "delivery failed"}
     assert rules.poller_retakes(cast(Any, state))
+
+
+def test_the_objects_step_is_worded_apart_and_writes_the_typed_pause():
+    from datetime import UTC, datetime, timedelta
+
+    from agentic.core.process.domain import git_objects
+    from agentic.core.process.domain.roles import DEVELOPER
+
+    at = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
+    patch = rules.setup_unprepared(
+        DEVELOPER,
+        "agentic/GH-1",
+        rules.OBJECTS_STEP,
+        "git fsck --connectivity-only",
+        "checkout: /p/.git\nmissing blob",
+        common_dir="/p/.git",
+        at=at,
+    )
+    assert patch["escalation_class"] == "setup" and patch["status"] == "waiting_on_human"
+    assert "power cut" in patch["escalated"] and "Repair it by hand" in patch["escalated"]
+    assert "$ git fsck --connectivity-only\nmissing blob" in patch["escalated"]
+    assert patch["objects_pause"] == {"common_dir": "/p/.git", "at": at.isoformat()}
+    state = {"objects_pause": patch["objects_pause"]}
+    retry = timedelta(seconds=git_objects.HEAL_CORRUPT_RETRY_S)
+    assert rules.objects_escalated(state, at + retry - timedelta(seconds=1))
+    assert not rules.objects_escalated(state, at + retry)
+
+
+def test_another_setup_step_keeps_its_text_and_writes_no_pause():
+    from agentic.core.process.domain.roles import DEVELOPER
+
+    patch = rules.setup_unprepared(DEVELOPER, "b", "deps", "uv sync", "boom")
+    assert patch["escalated"].startswith("the product's setup step 'deps' failed on 'b'")
+    assert "objects_pause" not in patch
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        {},
+        {"objects_pause": "x"},
+        {"objects_pause": {"common_dir": "/p", "at": "nope"}},
+        {"objects_pause": {"common_dir": 3, "at": "2026-11-30T12:00:00+00:00"}},
+    ],
+)
+def test_objects_escalated_is_false_without_a_readable_pause(state):
+    from datetime import UTC, datetime
+
+    assert not rules.objects_escalated(state, datetime(2026, 11, 30, 12, 0, tzinfo=UTC))

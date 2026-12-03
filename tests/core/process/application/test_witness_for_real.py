@@ -17,7 +17,7 @@ from agentic.core.process.application.checkouts import subtask_checkout
 from agentic.core.process.application.presubmit import CheckoutPresubmit
 from agentic.core.process.domain.check_schedule import CheckPriority
 from agentic.shared.configuration import Configuration
-from tests.fakes import memory_ports, real_commands
+from tests.fakes import heal_arguments, memory_ports, real_commands
 
 # A check that always passes, whatever the environment: the point of these two tests is
 # the witness alone, not the product's own checks.
@@ -50,7 +50,7 @@ def real(product):
     cfg = Configuration(product_dir=product)
     ports = replace(
         memory_ports(),
-        workspace=GitWorkspace(product, cfg.git_identity),
+        workspace=GitWorkspace(product, cfg.git_identity, **heal_arguments(product)),
         stack=GitStack(product),
         commands=real_commands(),
     )

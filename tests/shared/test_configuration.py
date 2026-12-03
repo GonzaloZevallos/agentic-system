@@ -130,6 +130,30 @@ def test_github_cache_dir_falls_back_to_the_home_dot_cache(monkeypatch, unset):
     assert cfg.github_cache_dir == Path("/home/t/.cache/agentic/github")
 
 
+def test_quarantine_dir_defaults_under_xdg_data_home_read_when_the_configuration_is_built(
+    monkeypatch,
+):
+    monkeypatch.setenv("XDG_DATA_HOME", "/tmp/data")
+    assert Configuration(product_dir=Path("/tmp/p")).quarantine_dir == Path(
+        "/tmp/data/agentic/quarantine"
+    )
+    monkeypatch.setenv("XDG_DATA_HOME", "/tmp/other")
+    assert Configuration.from_sources(PRODUCT, {}).quarantine_dir == Path(
+        "/tmp/other/agentic/quarantine"
+    )
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_quarantine_dir_falls_back_to_the_home_local_share(monkeypatch, tmp_path, value):
+    if value is None:
+        monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    else:
+        monkeypatch.setenv("XDG_DATA_HOME", value)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    cfg = Configuration(product_dir=Path("/tmp/p"))
+    assert cfg.quarantine_dir == tmp_path / ".local" / "share" / "agentic" / "quarantine"
+
+
 def test_github_dir_is_the_same_for_two_configurations_of_one_environment(monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", "/tmp/cache")
     first = Configuration.from_sources(PRODUCT, {})

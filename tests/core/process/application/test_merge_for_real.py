@@ -33,7 +33,14 @@ from agentic.core.process.domain import rules
 from agentic.core.process.domain.size_budget import ActualSize
 from agentic.core.process.domain.task import PullRequest, PullRequestCommit, TrackerFailure
 from agentic.shared.configuration import Configuration
-from tests.fakes import FakeLabelTimeline, MemoryTracker, eval_set_yaml, memory_ports, real_commands
+from tests.fakes import (
+    FakeLabelTimeline,
+    MemoryTracker,
+    eval_set_yaml,
+    heal_arguments,
+    memory_ports,
+    real_commands,
+)
 
 GREEN = "test -f feature.txt && test -f upstream.txt"
 # stderr carries one CSI escape and one tab. No single quote, so `World`'s `{checks!r}`
@@ -92,7 +99,9 @@ class World:
         self.tracker = MergingTracker()
         self.ports = dataclasses.replace(
             memory_ports(),
-            workspace=GitWorkspace(self.product, self.cfg.git_identity),
+            workspace=GitWorkspace(
+                self.product, self.cfg.git_identity, **heal_arguments(self.product)
+            ),
             stack=GitStack(self.product),
             commands=real_commands(),
             documents=FilesystemTaskDocuments(self.product),

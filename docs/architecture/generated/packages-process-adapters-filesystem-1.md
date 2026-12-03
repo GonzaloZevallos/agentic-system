@@ -5,7 +5,8 @@ Esta página muestra los módulos del adaptador `adapters.filesystem` y los impo
   - [adapters.claude_sdk](packages-process-adapters-claude_sdk.md)
   - [adapters.filesystem (parte 2)](packages-process-adapters-filesystem-2.md)
   - [adapters.git](packages-process-adapters-git.md)
-  - [adapters.github](packages-process-adapters-github.md)
+  - [adapters.github (parte 1)](packages-process-adapters-github-1.md)
+  - [adapters.github (parte 2)](packages-process-adapters-github-2.md)
   - [adapters.langgraph](packages-process-adapters-langgraph.md)
   - [adapters.shell](packages-process-adapters-shell.md)
   - [adapters.smtp](packages-process-adapters-smtp.md)
@@ -30,6 +31,7 @@ graph TD
     m_adapters__filesystem__github_cache["adapters.filesystem.github_cache"]
     m_adapters__filesystem__heartbeats["adapters.filesystem.heartbeats"]
     m_adapters__filesystem__installed_products["adapters.filesystem.installed_products"]
+    m_adapters__filesystem__issue_cache["adapters.filesystem.issue_cache"]
     m_adapters__filesystem__board_sent --> g_pkg__application
     m_adapters__filesystem__board_sent --> g_pkg__domain
     m_adapters__filesystem__budget_store --> g_pkg__domain
@@ -44,4 +46,5 @@ graph TD
     m_adapters__filesystem__github_cache --> g_pkg__domain
     m_adapters__filesystem__heartbeats --> g_pkg__domain
     m_adapters__filesystem__installed_products --> g_pkg__domain
+    m_adapters__filesystem__issue_cache --> g_pkg__domain
 ```

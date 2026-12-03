@@ -994,8 +994,10 @@ def add_stack_restacks(existing: list[StackRestack], new: list[StackRestack]) ->
 
 
 ReintegrationMode = Literal["mechanical", "session"]
+# `unknown` (GH-1248): the attempt could not tell what to do -- the probe was unread, or a git step
+# failed -- and the checkout was put back at the head. No reader matches on `cause`.
 ReintegrationCause = Literal[
-    "clean", "regenerated", "foreign_conflict", "generate_failed", "checks_red"
+    "clean", "regenerated", "foreign_conflict", "generate_failed", "checks_red", "unknown"
 ]
 
 
@@ -2024,6 +2026,9 @@ class LandingEntry(TypedDict, total=False):
     api_break_decided: str
     rejected: str
     reasks: int
+    # GH-1304: True on an entry a conflict lane wrote (`conflict_lane.conflict_lane_entry`, the
+    # only writer; `conflict_lane.is_conflict_lane`, the only reader). Absent on a head's entry.
+    conflict_lane: bool
 
 
 class OutOfBoundsLine(TypedDict):
@@ -2359,11 +2364,14 @@ class MergeCiRecord(TypedDict):
 class MergeConflictRecord(TypedDict):
     """The conflict git found merging `head` with `master` (GH-492): full ids, `at` the ISO
     instant it was read. One row for the task, replaced whole on each write, and it holds only
-    for that exact pair (`merge_conflict.applies`). No free text."""
+    for that exact pair (`merge_conflict.applies`). No free text. `paths`, when present, is the
+    bounded, non-empty list of conflicting paths (`merge_conflict.paths_of` reads it, never an
+    empty list as "no paths"); a row without it names none."""
 
     head: str
     master: str
     at: str
+    paths: NotRequired[list[str]]
 
 
 class WorktreeReleaseLapse(TypedDict):
@@ -2405,6 +2413,15 @@ class StackUnfetchable(TypedDict):
 
     head: str
     since: str
+
+
+class ObjectsPause(TypedDict):
+    """The objects escalation of a checkout whose git object store could not be healed
+    (GH-1296): the repository's `common_dir` and the instant (ISO-8601 with an offset) it was
+    raised. Read only through `rules.objects_escalated`, never by parsing the escalation text."""
+
+    common_dir: str
+    at: str
 
 
 def add_merge_ci(existing: list[MergeCiRecord], new: list[MergeCiRecord]) -> list[MergeCiRecord]:
@@ -2698,6 +2715,9 @@ class TaskState(TaskInput, total=False):
     # cannot delete a key) reads as no record. Written only by `stacking.unfetchable_patch` and
     # read only through `stacking.parse_unfetchable`.
     stack_unfetchable: StackUnfetchable | None
+    # The objects escalation (GH-1296); written only by `rules.setup_unprepared` for
+    # `OBJECTS_STEP`, read only by `rules.objects_escalated`.
+    objects_pause: ObjectsPause
     # The conflict git found building a fresh pair (GH-492), one row replaced whole on each write
     # (`last`). Read with `.get("merge_conflict")`: a document written before it has none, which
     # reads as no record.
