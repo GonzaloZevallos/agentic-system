@@ -34,9 +34,12 @@ from .task import (
     CarveOutcome,
     CarveRecord,
     DepartureRecord,
+    DesignCause,
+    DesignDirectionRecord,
     FormatHold,
     FormatIssueRecord,
     FormatReleased,
+    GateState,
     HoldCause,
     RefusalRule,
     RoleRun,
@@ -403,6 +406,17 @@ def _format_hold(raw: object) -> dict[str, str] | None:
     return {"rule": raw["rule"], "cause": raw["cause"], "at": raw["at"], **optional}
 
 
+def _design_direction(raw: object) -> DesignDirectionRecord | None:
+    """The stored `design_direction`, or `None` when it is not whole: not a map, a `state` that is
+    not a `GateState`, or a `commit` that is neither a non-empty string nor null."""
+    if not (isinstance(raw, Mapping) and raw.get("state") in get_args(GateState)):
+        return None
+    commit = raw.get("commit")
+    if commit is not None and not _is_text(commit):
+        return None
+    return {"commit": commit, "state": raw["state"]}
+
+
 def _format_released(raw: object) -> list[FormatReleased]:
     """The stored `format_released` (GH-1020) without the entries that are not whole, in order:
     an entry is whole when it is a map, `issue_url` and `at` are non-empty strings and
@@ -534,6 +548,15 @@ def from_frontmatter(data: dict[str, Any], source: object = "document") -> dict[
             state["format_released"] = released
         else:
             del state["format_released"]
+    # The design direction gate's record and cause: read tolerantly, one that is not whole reads
+    # as absent.
+    if "design_direction" in state:
+        if (direction := _design_direction(state["design_direction"])) is None:
+            del state["design_direction"]
+        else:
+            state["design_direction"] = direction
+    if state.get("design_cause") not in get_args(DesignCause):
+        state.pop("design_cause", None)
     if isinstance(state.get("pause_log"), list):
         state["pause_log"] = [_pause_entry(entry) for entry in state["pause_log"]]
     if "drawing_departures" in state:
@@ -847,6 +870,14 @@ def render(
         # (GH-594): each written only when set, so a document without a spec is byte-identical.
         # `from_frontmatter` reads them back through `assumption_text`.
         **({"spec_cause": e} if (e := state.get("spec_cause")) else {}),
+        # What the design direction gate last read and why a pause asks for it, each written only
+        # when set, so a document of a task that never met the gate is byte-identical.
+        **(
+            {"design_direction": {"commit": e["commit"], "state": e["state"]}}
+            if (e := state.get("design_direction"))
+            else {}
+        ),
+        **({"design_cause": e} if (e := state.get("design_cause")) else {}),
         # Why a spec was refused (GH-594), written only when set.
         **({"spec_refusal": e} if (e := state.get("spec_refusal")) else {}),
         # What became of the draft Spec PM returned (GH-594 part 5a), written only when set.

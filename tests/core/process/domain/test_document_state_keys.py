@@ -202,6 +202,8 @@ FIXTURES: dict[str, object] = {
         "estimate": {"cost_usd": 3.5, "files": 4},
     },
     "spec_cause": "contradiction",
+    "design_direction": {"commit": SHA, "state": "incomplete"},
+    "design_cause": "design_direction",
     "spec_refusal": {"cause": "spec_invalid", "detail": ["slice"]},
     "spec": _SPEC_PATCH["spec"],
     "spec_draft": {"outcome": "written", "path": "docs/specs/draft.md", "sha256": "d" * 64},

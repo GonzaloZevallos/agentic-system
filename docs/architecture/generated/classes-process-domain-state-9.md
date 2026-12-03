@@ -36,6 +36,8 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__OwnerRuleElsewhere["OwnerRuleElsewhere"]
+    class task__PartRecord["PartRecord"]
     class task__PathRevision["PathRevision"]
     class task__PendingCloseDocs["PendingCloseDocs"]
     class task__PlanHeld["PlanHeld"]
@@ -48,15 +50,13 @@ classDiagram
     class task__ReintegrationRecord["ReintegrationRecord"]
     class task__ReleasePatch["ReleasePatch"]
     class task__RestartPending["RestartPending"]
-    class task__RestartSettledRow["RestartSettledRow"]
-    class task__Restoration["Restoration"]
 ```
 
 ## Relaciones con otras páginas
 
 - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - `landing.ApiBreakAnswer` se asocia con `task.ReleasePatch`
-- [domain: state (parte 10)](classes-process-domain-state-10.md)
+- [domain: state (parte 11)](classes-process-domain-state-11.md)
   - `task.TaskState` se asocia con `task.PlanRoute`
 - [domain: state (parte 6)](classes-process-domain-state-6.md)
   - `task.PlanHeld` se asocia con `task.EstimateRecord`

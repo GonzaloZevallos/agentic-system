@@ -91,6 +91,7 @@ from .task import (
     CiTiming,
     CloseDocs,
     DependencyState,
+    DesignCause,
     DesignItemRecord,
     EscalationClass,
     EscalationPatch,
@@ -785,6 +786,7 @@ def escalation(
     tracker_human: Sequence[str] = (),
     spec: SpecContract | None = None,
     spec_cause: SpecEscalationCause | None = None,
+    design_cause: DesignCause | None = None,
 ) -> EscalationPatch:
     """The patch that escalates the task: `escalated`, the text for the human, and
     `escalation_class`, the closed reason `agentic.task.paused` groups pauses by. The
@@ -810,8 +812,18 @@ def escalation(
     `questions`: it is no new class and no `MechanicalCause`. The key `spec_cause` is written
     only when a spec is given (`None` for any other pause, so a cause cannot outlive its
     pause); without a spec the patch is exactly the keys above. `spec_cause` is refused
-    with another class, with a `cause`, or without a spec: a programming error, `ValueError`."""
+    with another class, with a `cause`, or without a spec: a programming error, `ValueError`.
+
+    `design_cause` is why a `questions` pause asks the owner for the design direction. Written
+    only when given (cleared otherwise by `resumed`), refused with another class, with a `cause`
+    or with a `spec_cause`. It never goes into `cause`: the poller would read it as mechanical."""
     has_spec = bool(spec)
+    if design_cause is not None and cls != "questions":
+        raise ValueError(f"design_cause belongs to a questions escalation, not {cls!r}")
+    if design_cause is not None and cause is not None:
+        raise ValueError("design_cause is a human's pause: it takes no mechanical cause")
+    if design_cause is not None and spec_cause is not None:
+        raise ValueError("design_cause and spec_cause are two different pauses")
     if has_spec and cls == "questions" and spec_cause is None:
         raise ValueError("a spec delivery's questions escalation needs a spec_cause")
     if spec_cause is not None and cls != "questions":
@@ -833,6 +845,8 @@ def escalation(
         patch["tracker_human"] = list(tracker_human)
     if has_spec:
         patch["spec_cause"] = spec_cause
+    if design_cause is not None:
+        patch["design_cause"] = design_cause
     return patch
 
 
@@ -1010,6 +1024,25 @@ def design_applies(state: TaskState) -> bool:
     and never a feature PM did not flag -- `FIRST_NODE`'s own fork decides the path by
     `type`, and this is the narrower condition inside the feature path alone."""
     return state.get("type") == "feature" and bool(state.get("flags", {}).get("touches_ui"))
+
+
+DESIGN_GATE = "design_gate"
+
+
+def design_gate_due(state: TaskState) -> bool:
+    """Whether the design direction gate is due: the design branch applies, the recorded reading
+    (`state["design_direction"]`) is absent or not `ready`, and UX Designer has no run. A failed
+    attempt never enters `runs`, so it does not count: the gate stays due until a draw lands.
+    A spec delivery is never due, `design_applies` aside: the slice carries the screens.
+
+    Nothing calls it yet: `_design_ladder` does not use it. The part that adds the gate node
+    (#1376) adds the call as the ladder's first rung, together with the node and its graph edges."""
+    if spec_delivery(state) or not design_applies(state):
+        return False
+    record = state.get("design_direction")
+    if record is not None and record["state"] == "ready":
+        return False
+    return _latest_index(state, UX_DESIGNER.name) is None
 
 
 def copy_applies(state: TaskState) -> bool:
@@ -3880,6 +3913,9 @@ def resumed(
         patch |= format_retakes.release_patch(state)
     if state.get("spec"):
         patch["spec_cause"] = None
+    if state.get("design_cause"):
+        # Cleared like `spec_cause`; `design_direction` is the gate node's alone and stays.
+        patch["design_cause"] = None
     if state.get("spec_refusal"):
         # An intake refusal comes before any `spec` exists, so it has its own condition.
         patch["spec_refusal"] = None
@@ -4579,16 +4615,20 @@ def escalation_entry(
     ci: CiTiming | None = None,
     cause: MechanicalCause | None = None,
     spec_cause: SpecEscalationCause | None = None,
+    design_cause: DesignCause | None = None,
 ) -> EscalationPauseEntry:
     """The one constructor of the `escalation` entry. `at`, `ci` (the CI timing of a `ci`
     escalation), `cause` (GH-593) and `spec_cause` (GH-594, the cause of a spec delivery's
-    `questions` pause) are omitted when unknown, never written as `None`; `ci` is kept only on
+    `questions` pause) and `design_cause` (the cause of a design direction pause, never a `cause`)
+    are omitted when unknown, never written as `None`; `ci` is kept only on
     the `ci` class."""
     entry = EscalationPauseEntry(kind="escalation", value=value)
     if cause is not None:
         entry["cause"] = cause
     if spec_cause is not None:
         entry["spec_cause"] = spec_cause
+    if design_cause is not None:
+        entry["design_cause"] = design_cause
     if at is not None:
         entry["at"] = at
     if ci is not None and value == "ci":
@@ -4636,7 +4676,14 @@ def logged(
     entries: list[PauseEntry] = [_failure_entry(f, at) for f in failures]
     if (cls := patch.get("escalation_class")) is not None:
         entries.append(
-            escalation_entry(cls, at, ci, patch.get("escalation_cause"), patch.get("spec_cause"))
+            escalation_entry(
+                cls,
+                at,
+                ci,
+                patch.get("escalation_cause"),
+                patch.get("spec_cause"),
+                patch.get("design_cause"),
+            )
         )
     entries.extend(LapsePauseEntry(kind="lapse", value=line) for line in lapses)
     return {**patch, "pause_log": entries}
@@ -4808,6 +4855,22 @@ def auto_resumable(state: TaskState) -> ResumeKey | None:
         current.get("timeouts", []), current.get("previous_timeouts", []), spent
     )
     return key if held else None
+
+
+# How many design direction escalations a task raises before the next one is the cap, which
+# offers the owner only to commit the file or to drop the label.
+DESIGN_DIRECTION_ESCALATIONS_MAX = 3
+
+
+def design_cause_for(state: TaskState) -> DesignCause:
+    """The `design_cause` of the design direction escalation about to be raised: `design_direction`
+    until the whole `pause_log` holds `DESIGN_DIRECTION_ESCALATIONS_MAX` entries carrying one,
+    then `design_direction_cap`. Every such entry counts, whatever the reading behind it: they are
+    consecutive, since a `ready` reading ends the gate."""
+    asked = sum(1 for e in state.get("pause_log", []) if "design_cause" in e)
+    return (
+        "design_direction_cap" if asked >= DESIGN_DIRECTION_ESCALATIONS_MAX else "design_direction"
+    )
 
 
 def poller_retakes(state: TaskState) -> bool:

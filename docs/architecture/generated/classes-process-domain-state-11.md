@@ -36,6 +36,8 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__TaskInput["TaskInput"]
+    class task__TaskState["TaskState"]
     class task__TrackerActionDone["TrackerActionDone"]
     class task__TrackerFailure["TrackerFailure"]
     class task__TrackerFailureRecord["TrackerFailureRecord"]
@@ -48,10 +50,21 @@ classDiagram
     class task_path__RiskNone["RiskNone"]
     class task_path__RiskUnreadable["RiskUnreadable"]
     class worktree_sweep__SweepMemory["SweepMemory"]
+    task__TaskState --|> task__TaskInput
+    task__TaskState --> task_path__Promotion
 ```
 
 ## Relaciones con otras páginas
 
 - [domain: state (parte 10)](classes-process-domain-state-10.md)
   - `task.Subtask` se asocia con `task_path.PromoteRequest`
-  - `task.TaskState` se asocia con `task_path.Promotion`
+- [domain: state (parte 4)](classes-process-domain-state-4.md)
+  - `task.TaskState` se asocia con `task.ArmAssignment`
+- [domain: state (parte 7)](classes-process-domain-state-7.md)
+  - `task.TaskState` se asocia con `task.EvaluationRef`
+  - `task.TaskState` se asocia con `task.FullChecksRecord`
+- [domain: state (parte 8)](classes-process-domain-state-8.md)
+  - `task.TaskState` se asocia con `task.InterviewStats`
+  - `task.TaskState` se asocia con `task.ObjectsPause`
+- [domain: state (parte 9)](classes-process-domain-state-9.md)
+  - `task.TaskState` se asocia con `task.PlanRoute`
