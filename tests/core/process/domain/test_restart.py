@@ -243,6 +243,12 @@ def test_every_class_has_a_row_and_the_recommended_answer_is_an_option():
         assert recommended in options and len(set(options)) == len(options)
 
 
+def _is_known_gh_option(words: list[str]) -> bool:
+    """The `gh` options a prompt row may offer: closing the issue, or editing it (the design
+    direction cap removes the `agentic` label)."""
+    return words[:3] in (["gh", "issue", "close"], ["gh", "issue", "edit"])
+
+
 def test_every_option_names_a_command_that_exists():
     parser = build_parser()
     # The rows nothing selects yet (GH-766): their comment line is no command and their
@@ -254,7 +260,7 @@ def test_every_option_names_a_command_that_exists():
                 continue
             words = shlex.split(option.format(issue=7, usd=1.5).split(" (")[0])
             if words[0] == "gh":
-                assert words[:3] in (["gh", "issue", "close"], ["gh", "issue", "edit"])
+                assert _is_known_gh_option(words), option
                 continue
             if option == rules.ESCALATION_PROMPTS[("questions", "api_break_missing")][1]:
                 continue  # the owner's answer is a comment on the issue, not a command (GH-610)
@@ -262,6 +268,25 @@ def test_every_option_names_a_command_that_exists():
             command = parser.commands[(words[1],)]
             flags = {w for w in words[2:] if w.startswith("--")}
             assert flags <= {s for a in command._actions for s in a.option_strings}, option
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        "gh issue delete 7",
+        "gh pr merge 7",
+        "gh issue",
+        "gh repo edit 7",
+        "gh issue reopen 7",
+    ],
+)
+def test_a_gh_option_that_is_not_close_or_edit_is_rejected_by_the_check(option: str):
+    assert not _is_known_gh_option(shlex.split(option))
+
+
+@pytest.mark.parametrize("option", ["gh issue close 7", "gh issue edit 7 --remove-label agentic"])
+def test_the_gh_options_a_row_offers_are_accepted_by_the_check(option: str):
+    assert _is_known_gh_option(shlex.split(option))
 
 
 def test_a_command_the_cli_does_not_have_is_rejected_by_the_check():
