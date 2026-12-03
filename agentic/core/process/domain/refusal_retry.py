@@ -48,6 +48,10 @@ FIX: Final[Mapping[RefusalRule, str]] = {
         "Pick one of the categories the schema offers: the one you named is written by the "
         "system alone."
     ),
+    "design_reference_unknown": (
+        "Each reference must be exactly one entry of the direction's Referencias (a URL or a "
+        "moodboard path), on one line, without ' — ' or a note: use the references listed there."
+    ),
     "output_missing": (
         "Your work is committed; call the delivery tool now with your result. Do not redo the work."
     ),

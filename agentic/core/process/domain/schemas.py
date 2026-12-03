@@ -619,6 +619,76 @@ class DesignDraft(RoleOutput):
     reads it as a section, not as data."""
 
 
+class DesignOption(BaseModel):
+    """One option of a design question: a letter, what it proposes, the references of the
+    product's design direction it rests on (one entry each, on one line), and the
+    confirmation that it breaks none of the direction's bans."""
+
+    letter: Literal["A", "B", "C"]
+    text: str = Field(description="What the option proposes, in the owner's terms")
+    references: list[str] = Field(
+        min_length=1,
+        description="Each reference exactly as one entry of the direction's Referencias, "
+        "on one line: a URL or a moodboard path",
+    )
+    bans_checked: Literal[True] = Field(
+        description="True: you checked the option against the direction's bans"
+    )
+
+    @field_validator("text")
+    @classmethod
+    def _text_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("text must not be blank")
+        return value
+
+    @field_validator("references")
+    @classmethod
+    def _references_are_lines(cls, value: list[str]) -> list[str]:
+        for reference in value:
+            if not reference.strip() or "\n" in reference or "\r" in reference:
+                raise ValueError("each reference must be one non-blank line")
+        return value
+
+
+class DesignQuestion(BaseModel):
+    """The question the UI Designer puts to the owner: one line, two or three options with
+    consecutive letters from A, and the letter it recommends."""
+
+    choice: str = Field(description="What the owner must choose, on one line")
+    options: list[DesignOption] = Field(
+        description="Two or three options, lettered A, B, C in order"
+    )
+    recommended: Literal["A", "B", "C"]
+
+    @field_validator("choice")
+    @classmethod
+    def _choice_is_one_line(cls, value: str) -> str:
+        if not value.strip() or "\n" in value or "\r" in value:
+            raise ValueError("choice must be one non-blank line")
+        return value
+
+    @model_validator(mode="after")
+    def _letters_and_recommendation(self) -> DesignQuestion:
+        letters = [option.letter for option in self.options]
+        if letters not in (["A", "B"], ["A", "B", "C"]):
+            raise ValueError("options must be two or three, lettered A, B, C in order")
+        if self.recommended not in letters:
+            raise ValueError("recommended must be one of the letters offered")
+        return self
+
+
+class UiDesignDraft(DesignDraft):
+    """The UI Designer's screens design with, optionally, a question for the owner. The base
+    `DesignDraft` stays as it is, so the UX Designer's schema does not change."""
+
+    design_question: DesignQuestion | None = Field(
+        default=None,
+        description="Only when the design direction leaves a real choice open: the question "
+        "for the owner. Absent otherwise",
+    )
+
+
 class DesignReview(RoleOutput):
     """UX Lead's walk or UI Lead's comparison judgement (ADR-0040), and the same
     shape for their final-validation counterparts: a verdict the design step

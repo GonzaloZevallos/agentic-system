@@ -1,0 +1,78 @@
+"""A design option may cite only what the direction's Referencias holds (GH-1357 part 1)."""
+
+import ast
+from pathlib import Path
+
+from agentic.core.process.domain import design_reference
+from agentic.core.process.domain.schemas import DesignQuestion
+
+KNOWN = frozenset({"https://example.com/a", "a.png"})
+KEYS = {"https://example.com/a/": "https://example.com/a", "./a.png": "a.png"}
+
+
+def _question(*refs: list[str]) -> DesignQuestion:
+    return DesignQuestion.model_validate(
+        {
+            "choice": "Which?",
+            "options": [
+                {"letter": "ABC"[i], "text": "t", "references": r, "bans_checked": True}
+                for i, r in enumerate(refs)
+            ],
+            "recommended": "A",
+        }
+    )
+
+
+def test_a_reference_outside_referencias_is_returned():
+    question = _question(["./a.png", "ghost.png"], ["https://example.com/a/"])
+    found = design_reference.unknown_references(question, KNOWN, lambda ref: KEYS.get(ref, ref))
+    assert found == ["ghost.png"]
+
+
+def test_a_reference_with_no_key_is_returned_once_in_order_of_appearance():
+    question = _question(["bad one", "./a.png"], ["bad two", "bad one"])
+    found = design_reference.unknown_references(question, KNOWN, lambda ref: KEYS.get(ref))
+    assert found == ["bad one", "bad two"]
+
+
+def test_known_references_are_not_returned():
+    question = _question(["./a.png"], ["https://example.com/a/"])
+    assert design_reference.unknown_references(question, KNOWN, KEYS.get) == []
+
+
+def test_the_refusal_names_the_rule_the_field_and_the_bad_references():
+    exc = design_reference.refusal(["ghost.png", "bad\none"])
+    assert (exc.rule, exc.field) == ("design_reference_unknown", "design_question")
+    assert "ghost.png" in exc.detail
+    assert "bad one" in exc.detail
+    assert "\n" not in exc.detail
+
+
+def _used_names(path: Path) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.Name):
+            names.add(node.id)
+        elif isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.Attribute):
+            names.add(node.attr)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            names.update(alias.name.split(".")[-1] for alias in node.names)
+    return names
+
+
+def test_nothing_outside_its_own_module_uses_the_check_or_the_inert_schema():
+    """Inert until the activation part lands: that part changes this guard on purpose, when a
+    node calls `unknown_references` and a role's schema becomes `UiDesignDraft`."""
+    root = Path(design_reference.__file__).parents[3]
+    users: dict[str, set[str]] = {"unknown_references": set(), "UiDesignDraft": set()}
+    for path in root.rglob("*.py"):
+        names = _used_names(path)
+        for symbol, files in users.items():
+            if symbol in names:
+                files.add(path.name)
+    assert users == {
+        "unknown_references": {"design_reference.py"},
+        "UiDesignDraft": {"schemas.py"},
+    }
