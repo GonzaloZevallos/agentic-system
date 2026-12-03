@@ -21,6 +21,7 @@ the same channel any other plan-scoped finding already travels."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -43,6 +44,7 @@ from ..domain.roles import PAIR_PM_TECH_LEAD, PM_FINAL, UI_LEAD_FINAL, UX_LEAD_F
 from ..domain.schemas import DrawingCheck, DrawingDeparture
 from ..domain.task import INTEGRATION, WAITING_ON_HUMAN, DrawingRow, TaskState, apply
 from .checkouts import task_base
+from .design_direction import direction_facts, direction_text
 from .ports import Checkout, Ports, SampleAppHandle
 from .run_role import Check, Output, finish, run_role, with_context
 
@@ -79,6 +81,7 @@ async def final_validation(
     reviewed = _reviewed_head(state)
     # Read before the app starts and before any lead runs: a `GitError` stops the run here.
     due = _due_screens(state, ports, design_block, reviewed)
+    text = await asyncio.to_thread(direction_text, state, ports)
     started = _start(design_block, ports, task.path)
     comparable = _comparable(design_block, started)
     try:
@@ -89,7 +92,7 @@ async def final_validation(
         state = apply(state, patch)
 
         design_output, design_patch = await _ui_lead_final(
-            state, cfg, ports, task.path, (design_block, due, comparable)
+            state, cfg, ports, task.path, (design_block, due, comparable), text
         )
         items = _design_items_patch(UI_LEAD_FINAL.slug, design_output)
         design_patch = apply(design_patch, items)
@@ -260,7 +263,7 @@ def _app_facts(design_block: Design | None, started: Started) -> str:
 
 
 async def _ui_lead_final(
-    state: TaskState, cfg: Configuration, ports: Ports, cwd: Path, screens: Screens
+    state: TaskState, cfg: Configuration, ports: Ports, cwd: Path, screens: Screens, text: str
 ) -> tuple[Output | None, TaskState]:
     design_block, due, comparable = screens
     role = _final_lead(UI_LEAD_FINAL, design_block)
@@ -271,7 +274,16 @@ async def _ui_lead_final(
     check = None
     if design_block is not None:
         check = _drawing_check(state, [c.image for c in due] if comparable else None)
-    output, patch = await run_role(state, role, cfg, ports, check=check, cwd=cwd, prompt=prompt)
+    output, patch = await run_role(
+        state,
+        role,
+        cfg,
+        ports,
+        check=check,
+        cwd=cwd,
+        prompt=prompt,
+        extra_input=direction_facts(text),
+    )
     if output is not None and design_block is not None and due and not comparable:
         written = patch["sections"][UI_LEAD_FINAL.name]
         note = rules.system_note(_unverified_note(design_block))

@@ -147,7 +147,7 @@ async def test_a_bare_resume_after_the_owner_commits_records_the_new_commit_and_
     final = await app.ainvoke(BARE, config=config)
 
     assert final["design_direction"] == {"commit": Y, "state": "ready"}
-    assert reader.calls == [X, Y]
+    assert reader.calls == [X, Y, *[Y] * 5]  # the gate twice, then the five design roles
     assert not final.get("design_cause")
     assert final["status"] == "ready_for_review"
     first_design = script.slugs.index("ux_designer")
@@ -169,7 +169,7 @@ async def test_a_ready_direction_goes_straight_to_ux_flow(config):
     assert final["design_direction"] == {"commit": X, "state": "ready"}
     assert script.slugs.index("pm") < script.slugs.index("ux_designer")
     assert final["status"] == "ready_for_review"
-    assert reader.calls == [X]
+    assert reader.calls == [X] * 6  # the gate, then the five design roles
 
 
 async def test_a_task_that_does_not_touch_ui_never_meets_the_gate(config):

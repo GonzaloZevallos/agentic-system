@@ -17,6 +17,7 @@ treatment `denial_note`/`cold_fallback_note` already get."""
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 
 from agentic.shared.configuration import Configuration
@@ -37,6 +38,7 @@ from ..domain.roles import (
 )
 from ..domain.task import WAITING_ON_HUMAN, TaskState
 from .checkouts import SetupFailed, task_base, task_checkout_in_thread
+from .design_direction import direction_facts, direction_text
 from .ports import Ports
 from .run_role import finish, run_role, with_context
 
@@ -46,6 +48,7 @@ async def ux_flow(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
     return from UX Lead's own walk -- which it reads as `extra_sections`, since it is
     not among its own declared `reads` (the same seam `develop.py` already uses for a
     Developer's review)."""
+    text = await asyncio.to_thread(direction_text, state, ports)
     try:
         task = await task_checkout_in_thread(state, cfg, ports)
     except SetupFailed as unprepared:
@@ -54,7 +57,14 @@ async def ux_flow(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
     facts = design_facts(ports.stack.design(task_base(state, ports)))
     prompt = with_context(state, UX_DESIGNER, ports, task.path, facts, extra) if facts else None
     _, patch = await run_role(
-        state, UX_DESIGNER, cfg, ports, cwd=task.path, extra_sections=extra, prompt=prompt
+        state,
+        UX_DESIGNER,
+        cfg,
+        ports,
+        cwd=task.path,
+        extra_sections=extra,
+        prompt=prompt,
+        extra_input=direction_facts(text),
     )
     return finish(state, patch, ports)
 
@@ -62,6 +72,7 @@ async def ux_flow(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
 async def ui_screens(state: TaskState, cfg: Configuration, ports: Ports) -> TaskState:
     """UI Designer writes the screens design over the flow UX Lead already validated,
     or rewrites it on a return from UI Lead's own comparisons."""
+    text = await asyncio.to_thread(direction_text, state, ports)
     try:
         task = await task_checkout_in_thread(state, cfg, ports)
     except SetupFailed as unprepared:
@@ -70,7 +81,14 @@ async def ui_screens(state: TaskState, cfg: Configuration, ports: Ports) -> Task
     facts = design_facts(ports.stack.design(task_base(state, ports)))
     prompt = with_context(state, UI_DESIGNER, ports, task.path, facts, extra) if facts else None
     _, patch = await run_role(
-        state, UI_DESIGNER, cfg, ports, cwd=task.path, extra_sections=extra, prompt=prompt
+        state,
+        UI_DESIGNER,
+        cfg,
+        ports,
+        cwd=task.path,
+        extra_sections=extra,
+        prompt=prompt,
+        extra_input=direction_facts(text),
     )
     return finish(state, patch, ports)
 
@@ -84,6 +102,7 @@ async def _lead_walk(
     pair's limit, or escalate past it; record every item -- blocking or observation --
     into `design_items`, from structured output alone, approved or returned alike
     (ADR-0040; a lead never returns to a Developer, README.md, 4, §13)."""
+    text = await asyncio.to_thread(direction_text, state, ports)
     try:
         task = await task_checkout_in_thread(state, cfg, ports)
     except SetupFailed as unprepared:
@@ -93,7 +112,9 @@ async def _lead_walk(
     limit = cfg.max_changes_requested_per_pair
     facts = "\n\n".join(filter(None, [design_facts(design_block), compare_facts(design_block)]))
     prompt = with_context(state, widened, ports, task.path, facts) if facts else None
-    output, patch = await run_role(state, widened, cfg, ports, cwd=task.path, prompt=prompt)
+    output, patch = await run_role(
+        state, widened, cfg, ports, cwd=task.path, prompt=prompt, extra_input=direction_facts(text)
+    )
     if output is None:
         return finish(state, patch, ports)
     data = output.data

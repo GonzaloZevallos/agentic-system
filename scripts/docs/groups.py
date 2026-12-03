@@ -90,6 +90,7 @@ CLUSTERS: Mapping[str, str] = {
     "application.deliver": "build",
     "application.delivered": "build",
     "application.design": "definition",
+    "application.design_direction": "definition",
     "application.design_gate": "definition",
     "application.develop": "build",
     "application.diagnose": "definition",
