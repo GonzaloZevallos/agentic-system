@@ -4,8 +4,11 @@ chosen again. Real task documents, no `landing_step` mock."""
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 from datetime import UTC, datetime
+
+import pytest
 
 from agentic.core.process.application import conflict_lane_round, poll
 from agentic.core.process.application.stack_facts import StackMemo
@@ -212,16 +215,51 @@ def test_one_free_slot_beside_the_head_land_opens_exactly_one_lane_line(tmp_path
     assert not [line for line in lines if "#5" in line or "#6" in line]  # said after the plan
 
 
-def test_choosing_lanes_writes_nothing_to_the_documents_or_the_tracker(tmp_path):
+_TRACKER_WRITES = (
+    "comments",
+    "labels",
+    "unlabeled",
+    "created_labels",
+    "opened_issues",
+    "commented_issues",
+    "pull_requests",
+    "closes_issue_calls",
+    "opened_labels",
+    "opened_label_sets",
+)
+
+
+def _writes(ports):
+    """Counting fake: a deep copy of every write list of the tracker and of every document."""
+    return (
+        {name: copy.deepcopy(getattr(ports.tracker, name)) for name in _TRACKER_WRITES},
+        {task: copy.deepcopy(ports.documents.load(task)) for task in ports.documents.ids()},
+    )
+
+
+def test_an_unslotted_candidate_writes_nothing_to_the_tracker_or_the_documents(tmp_path):
     ports = _scene()
-    before = {task: dict(ports.documents.load(task)) for task in ports.documents.ids()}
-    comments = dict(ports.tracker.__dict__)
+    tracker_before, documents_before = _writes(ports)
 
-    _gather(ports, tmp_path, available=2)
+    found, lands, _, sink = _gather(ports, tmp_path, available=2)
+    plan = _plan(found, lands, sink, 2)
+    _after(plan, sink)
 
-    after = {task: dict(ports.documents.load(task)) for task in ports.documents.ids()}
-    assert {task for task in before if before[task] != after[task]} <= {"GH-7"}  # the head's turn
-    assert ports.tracker.__dict__ == comments
+    tracker_after, documents_after = _writes(ports)
+    assert [c.number for c in sink.candidates] == [5, 6]
+    assert [a.issue for a in plan.actions if a.lane] == [5]  # #6 is the unslotted one
+    assert tracker_after == tracker_before
+    changed = {t for t in documents_before if documents_before[t] != documents_after[t]}
+    assert changed <= {"GH-7"}  # the head's own turn record, as before this change
+
+
+def test_the_counting_has_teeth_a_write_to_the_tracker_shows(tmp_path):
+    ports = _scene()
+    tracker_before, _ = _writes(ports)
+
+    ports.tracker.comments.append(("GH-6", "written"))
+
+    assert _writes(ports)[0] != tracker_before
 
 
 def test_a_zero_cap_or_no_conflict_gives_the_same_lines_and_the_same_plan(tmp_path):
@@ -323,12 +361,64 @@ def test_the_argv_has_the_lane_turn_exactly_for_lanes(tmp_path):
     assert spawned["5"][spawned["5"].index("--turn") + 1] == "conflict_lane"
 
 
-def test_two_lanes_and_a_head_land_stay_within_the_cap(tmp_path):
+@pytest.mark.parametrize("live", [1, 4])
+def test_the_counting_actions_stay_within_the_cap_plus_one_only_for_the_head_headroom(
+    tmp_path, live
+):
     ports = _scene(conflicting=(5, 6))
+    cfg = _cfg(tmp_path)
+    available = max(cfg.max_concurrent_runs - live, 0)
 
-    found, lands, _, sink = _gather(ports, tmp_path, available=3)
-    plan = _plan(found, lands, sink, 3)
+    found, lands, _, sink = _gather(ports, tmp_path, available=available)
+    plan = rules.poll_plan(
+        closes=[],
+        resumes=[],
+        launches=[],
+        available_slots=available,
+        now=NOW,
+        merges=found,
+        lands=lands,
+        land_slots=max(cfg.max_concurrent_runs + rules.LAND_HEADROOM - live, 0),
+        conflict_lanes=conflict_lane_round.issues([], list(sink.candidates)),
+    )
 
-    counting = [a for a in plan.actions if a.kind == "land" and a.lane]
+    kinds = {c.issue: c.kind for c in lands} | {c.number: c.kind for c in sink.candidates}
+    counting = [
+        a for a in plan.actions if a.kind == "land" and rules.counts_against_cap(kinds[a.issue])
+    ]
+    lanes = [a for a in counting if a.lane]
+    head_on_headroom = available == 0
     assert [a.issue for a in plan.actions if a.kind == "land" and not a.lane] == [7]
-    assert len(counting) == plan.conflict_lane_slots == 2
+    assert len(lanes) == plan.conflict_lane_slots
+    assert live + len(counting) <= cfg.max_concurrent_runs + (1 if head_on_headroom else 0)
+    assert len(lanes) == (2 if live == 1 else 0)  # beside the head land, never over the cap
+
+
+def test_run_once_slots_one_lane_prints_after_the_plan_and_spawns_it_with_the_lane_turn(tmp_path):
+    ports = _scene()
+    launcher = FakeLauncher()
+    cfg = Configuration(product_dir=tmp_path, max_concurrent_runs=2)
+
+    lines = poll.run_once(
+        cfg,
+        ports,
+        MemoryRunRegistry(),
+        launcher,
+        NOW,
+        sleep=_no_sleep,
+        argv0="agentic",
+        lock=_Locks(),
+        current_boot="boot-now",
+    )
+
+    lands = {a[a.index("--issue") + 1]: a for a in launcher.spawned if a[1] == "land"}
+    assert set(lands) == {"7", "5"}
+    assert "--turn" not in lands["7"]
+    assert lands["5"][lands["5"].index("--turn") + 1] == "conflict_lane"
+    assert lands["5"][lands["5"].index("--run-kind") + 1] == "land_model"
+    tail = lines[-3:]
+    assert tail == [
+        LANE.format(5),
+        WAITING.format(6),
+        "agentic: poll: conflict lanes: 1 started, 1 unslotted",
+    ]
