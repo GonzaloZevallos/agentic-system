@@ -21,6 +21,7 @@ from . import (
     adr_dated,
     adr_numbers,
     ci,
+    design_answer,
     drawing,
     escalation_prompts,
     exempt_queue,
@@ -1027,6 +1028,7 @@ def design_applies(state: TaskState) -> bool:
 
 
 DESIGN_GATE = "design_gate"
+DESIGN_QUESTION = "design_question"
 
 
 def design_gate_due(state: TaskState) -> bool:
@@ -1190,6 +1192,14 @@ def _design_ladder(state: TaskState, prd_idx: int | None) -> str | None:
         return "ux_flow"
     ui_idx = _latest_index(state, UI_DESIGNER.name)
     if ui_idx is None:
+        return "ui_screens"
+    # The owner's design question (GH-1357), read only through `design_answer`: ask, then reread
+    # the direction, then rerun UI Designer. Unreachable while `design_questions` is empty.
+    if design_answer.open_question(state):
+        return DESIGN_QUESTION
+    if design_answer.reread_due(state) or design_answer.reread_unsettled(state):
+        return DESIGN_GATE
+    if design_answer.rerun_due(state):
         return "ui_screens"
     ui_lead_idx = _latest_index(state, UI_LEAD.name)
     if ui_lead_idx is None or ui_lead_idx < ui_idx:
@@ -2903,6 +2913,12 @@ def after_early_size(state: TaskState) -> str | None:
 def after_design_gate(state: TaskState) -> str | None:
     """Where the task goes after the design direction gate: nowhere when it escalated, else the
     next design node (`ux_flow` once the direction is `ready`), else the plan."""
+    return None if state.get("escalated") else (design_step(state) or "plan")
+
+
+def after_design_question(state: TaskState) -> str | None:
+    """Where the task goes after the design question node: nowhere when it escalated, else the
+    next design node (the gate once the question is answered), else the plan."""
     return None if state.get("escalated") else (design_step(state) or "plan")
 
 

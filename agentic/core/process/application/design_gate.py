@@ -4,7 +4,8 @@ direction lets the task go on; any other reading pauses it with the owner (`ques
 questions listed, so a bare `agentic resume` resumes it) and a resume reads again, against a
 fresh upstream. Roles never invent a direction.
 
-The node always records what it read, `{commit, state}`, written whole. It reads the upstream
+The node always records what it read, `{commit, state, runs}`, written whole (`runs` is
+`design_answer.runs_mark`, the coordinate a design answer is compared on). It reads the upstream
 only through `ports.workspace.upstream()`, the call `classify` makes for a spec: it builds no
 other workspace and reads neither `task_base` nor the branch. No role runs here."""
 
@@ -14,7 +15,7 @@ from typing import Any
 
 from agentic.shared.configuration import Configuration
 
-from ..domain import rules
+from ..domain import design_answer, rules
 from ..domain.task import DirectionVerdict, GateState, TaskState
 from .ports import DesignDirectionUnreadable, Ports, Upstream
 
@@ -29,7 +30,13 @@ _ABSENT_REASON = (
 async def design_gate(state: TaskState, cfg: Configuration, ports: Ports) -> dict[str, Any]:
     upstream = ports.workspace.upstream()
     verdict, why = _read(upstream, ports)
-    patch: dict[str, Any] = {"design_direction": {"commit": upstream.sha, "state": verdict.state}}
+    patch: dict[str, Any] = {
+        "design_direction": {
+            "commit": upstream.sha,
+            "state": verdict.state,
+            "runs": design_answer.runs_mark(state),
+        }
+    }
     if verdict.state == "ready":
         return patch
     escalation = rules.escalation(

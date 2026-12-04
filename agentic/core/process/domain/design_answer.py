@@ -1,7 +1,8 @@
 """The design question record (GH-1357): asking, answering and the ladder predicates. Pure.
 
 The only composer of patches on `state["design_questions"]`: no other module writes that key.
-Nothing routes on it and no node calls this yet; the parser of the owner's comments arrives
+The ladder (`rules._design_ladder`) and the `design_question` node read the record only through
+the predicates here. Nothing writes a question yet; the parser of the owner's comments arrives
 later and produces the `Reading` of each number this module takes.
 """
 
@@ -117,11 +118,31 @@ def _latest_answer(state: TaskState) -> DesignAnswerRecord | None:
     return next((a for q in reversed(_records(state)) if (a := q.get("answer"))), None)
 
 
+def runs_mark(state: TaskState) -> int:
+    """The runs coordinate: how many runs the state holds. The one place that computes it. The
+    design gate records it as `design_direction.runs` and the answer patch must take it as
+    `at_runs`, so an answer and a reading are always compared on the same scale."""
+    return len(state.get("runs", []))
+
+
 def reread_due(state: TaskState) -> bool:
     """Whether the latest answer came after the design direction was last read: its `runs` is above
-    the direction's (absent reads 0). `False` when no question is answered."""
+    the direction's (absent reads 0). `False` when no question is answered.
+
+    The strict `>` holds: a question is written only by a UI Designer run that lands, a landed run
+    grows `runs`, a run that fails never enters `runs`, and the gate runs no role. So an answer
+    whose mark equals `design_direction.runs`, with no run in between, cannot happen."""
     answer = _latest_answer(state)
     return answer is not None and answer["runs"] > state.get("design_direction", {}).get("runs", 0)
+
+
+def reread_unsettled(state: TaskState) -> bool:
+    """Whether a question is answered and the direction last read is neither unread nor `ready`:
+    the reread found it wanting, so the gate stays due until it reads `ready`. An absent or empty
+    direction is not unsettled."""
+    if _latest_answer(state) is None:
+        return False
+    return state.get("design_direction", {}).get("state") not in (None, "ready")
 
 
 def rerun_due(state: TaskState) -> bool:

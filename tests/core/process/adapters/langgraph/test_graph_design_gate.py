@@ -5,6 +5,7 @@ the upstream again; any other task goes through the nodes it always did."""
 from __future__ import annotations
 
 import itertools
+from typing import Any
 
 import pytest
 from langgraph.types import Command
@@ -48,6 +49,13 @@ GAPS = DirectionVerdict("incomplete", ("Concepto", "Tokens"))
 BARE = Command(resume={"decision": None})
 
 
+def read(final):
+    """What the gate recorded of its reading: the commit and the state, the `runs` mark aside."""
+    record = dict(final["design_direction"])
+    assert isinstance(record.pop("runs"), int)
+    return record
+
+
 def ui_script(**more):
     return script_for(
         pm=[verdict("approved", flags=UI)],
@@ -87,7 +95,7 @@ async def test_an_absent_direction_ends_escalated_with_no_design_role_run(config
 
     paused = await app.ainvoke(TASK, config=config)
 
-    assert paused["design_direction"] == {"commit": X, "state": "absent"}
+    assert read(paused) == {"commit": X, "state": "absent"}
     assert paused["escalation_class"] == "questions"
     assert paused["design_cause"] == "design_direction"
     assert "no design direction yet" in paused["escalated"]
@@ -102,7 +110,7 @@ async def test_an_incomplete_direction_lists_its_headings(config):
 
     paused = await app.ainvoke(TASK, config=config)
 
-    assert paused["design_direction"] == {"commit": X, "state": "incomplete"}
+    assert read(paused) == {"commit": X, "state": "incomplete"}
     assert "`Concepto`, `Tokens`" in paused["escalated"]
     assert not design_ran(script)
 
@@ -139,14 +147,14 @@ async def test_a_bare_resume_after_the_owner_commits_records_the_new_commit_and_
     judge = FakeDesignDirectionJudge({"gaps": GAPS})
     app, fakes, reader = gate_app(script, found={X: ("gaps", ())}, judge=judge)
     paused = await app.ainvoke(TASK, config=config)
-    assert paused["design_direction"] == {"commit": X, "state": "incomplete"}
+    assert read(paused) == {"commit": X, "state": "incomplete"}
 
     # The owner commits a complete file: the upstream tip moves.
     fakes.workspace.upstream_answer = Upstream("origin/main", Y, None)
     reader.found[Y] = ("filled", ())
     final = await app.ainvoke(BARE, config=config)
 
-    assert final["design_direction"] == {"commit": Y, "state": "ready"}
+    assert read(final) == {"commit": Y, "state": "ready"}
     assert reader.calls == [X, Y, *[Y] * 5]  # the gate twice, then the five design roles
     assert not final.get("design_cause")
     assert final["status"] == "ready_for_review"
@@ -166,7 +174,7 @@ async def test_a_ready_direction_goes_straight_to_ux_flow(config):
 
     final = await app.ainvoke(TASK, config=config)
 
-    assert final["design_direction"] == {"commit": X, "state": "ready"}
+    assert read(final) == {"commit": X, "state": "ready"}
     assert script.slugs.index("pm") < script.slugs.index("ux_designer")
     assert final["status"] == "ready_for_review"
     assert reader.calls == [X] * 6  # the gate, then the five design roles
@@ -206,7 +214,7 @@ async def test_an_unread_direction_names_its_cause_and_keeps_the_sha(config, ups
 
     paused = await app.ainvoke(TASK, config=config)
 
-    assert paused["design_direction"] == {"commit": upstream.sha, "state": "unread"}
+    assert read(paused) == {"commit": upstream.sha, "state": "unread"}
     assert why in paused["escalated"]
     assert "missing" not in paused["escalated"]
     assert not design_ran(script)
@@ -276,10 +284,69 @@ def test_a_rule_that_returns_the_gate_has_it_as_a_declared_edge_of_its_node(node
 def test_the_gate_is_an_edge_only_of_the_nodes_that_can_reach_design_step_with_no_ux_run():
     declared = declared_edges()
     listing = {node for node, targets in declared.items() if rules.DESIGN_GATE in targets}
-    assert listing == {"validate", "early_size", "pause"}
+    # `design_question` is the one other node that names the gate: an answered question asks for a
+    # reread of the direction, whatever UX Designer ran.
+    assert listing - {rules.DESIGN_QUESTION} == {"validate", "early_size", "pause"}
+    assert rules.DESIGN_GATE in declared[rules.DESIGN_QUESTION]
     reaching = {
         node
         for node, rule in ROUTES.items()
         if any(rule(s) == rules.DESIGN_GATE for s in states(node))
     }
-    assert reaching == listing
+    assert reaching == listing - {rules.DESIGN_QUESTION}
+
+
+# -- the design question's edges (GH-1357) --------------------------------------------------
+
+ASKED: Any = {
+    "number": 1,
+    "choice": "layout",
+    "options": [{"letter": "A", "text": "Dense", "references": []}],
+    "recommended": "A",
+    "asked_commit": None,
+}
+ANSWER: Any = {"letter": "A", "text": "Dense", "closed_by": "letter", "runs": 9}
+
+
+def question_states():
+    """States holding a question, open or answered, over the runs and records of the grid."""
+    for runs, record, answered in itertools.product(RUNS, RECORDS, [False, True]):
+        question = {**ASKED, "answer": ANSWER} if answered else ASKED
+        extra = {} if record is None else {"design_direction": record}
+        yield measured(
+            {
+                "type": "feature",
+                "runs": runs,
+                "flags": {"touches_ui": True},
+                "status": "definition_ready",
+                "design_questions": [question],
+                **extra,
+            }
+        )
+
+
+@pytest.mark.parametrize("node", ROUTES)
+def test_every_router_that_can_return_a_design_step_names_the_question_node(node):
+    """Invariant 6: a router built on `design_step` has `design_question` in its path map, so the
+    ladder naming it never meets a map that lacks it. The question node itself is no such router:
+    it returns `{}` on no open question, and escalates on one."""
+    assert rules.DESIGN_QUESTION in declared_edges()[node]
+
+
+@pytest.mark.parametrize("node", ROUTES)
+def test_a_router_that_returns_the_question_node_has_it_as_a_declared_edge(node):
+    reached = {t for s in question_states() if (t := ROUTES[node](s)) is not None}
+    assert rules.DESIGN_QUESTION not in reached or rules.DESIGN_QUESTION in declared_edges()[node]
+
+
+def test_the_asking_run_never_routes_to_design_review_through_the_graph_routes():
+    asking = measured(
+        {
+            "type": "feature",
+            "flags": {"touches_ui": True},
+            "design_direction": {"commit": X, "state": "ready", "runs": 0},
+            "runs": [{"role": "UX Designer"}, {"role": "UX Lead"}, {"role": "UI Designer"}],
+            "design_questions": [ASKED],
+        }
+    )
+    assert rules.after_ui_screens(asking) == rules.DESIGN_QUESTION
