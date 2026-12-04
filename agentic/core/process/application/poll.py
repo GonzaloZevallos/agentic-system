@@ -2189,14 +2189,10 @@ def gather_merges(
             entry.member is not None and entry.member.waits_on_human and decision.kind == "refuse"
         )
         # The head whose conflict lane is still open belongs to `conflict_lane_round.retakes`, the
-        # one owner of a lane entry: its own turn below never spawns a `land` for it.
-        lane_owned = turn == "head" and rules.lane_open(raw)
-        if (
-            lane_owned
-            and conflict_lanes is not None
-            and cfg is not None
-            and _lanes_on(cfg, conflict_lanes.available)
-        ):
+        # one owner of a lane entry, whatever `max_conflict_lanes` says (the cap limits new lanes,
+        # not the finishing of an open one): its own turn below never spawns a `land` for it.
+        lane_owned = turn == "head" and conflict_lanes is not None and rules.lane_open(raw)
+        if lane_owned and conflict_lanes is not None and conflict_lanes.available > 0:
             lane_members.append(conflict_lane_round.LaneMember(number, raw, False, True, ""))
         if turn == "waiting" and number not in round_.lanes and not owned:
             # GH-588: a pull request that is not the head of the order is left as it is,
@@ -4086,6 +4082,17 @@ def execute(
                 kind,
                 *(("--turn", turn) if turn is not None else ()),
             )
+            if action.lane and reopened:
+                # GH-1404: a lane retake spends the one retake budget (`_spend_lane_budget`), and
+                # the charge lands before the spawn: one that did not land spawns nothing.
+                try:
+                    ports.tracker.comment(task_id, f"{RETAKEN_LANE}conflict lane resume")
+                except ValueError as exc:  # a TrackerCallFailed is one
+                    lines.append(
+                        f"agentic: poll: land #{action.issue} -> retake not charged, "
+                        f"retried next round: {exc}"
+                    )
+                    continue
             try:
                 pid = launcher.spawn(argv)
             except OSError as exc:
@@ -4093,14 +4100,6 @@ def execute(
                 continue
             await_registration(registry, task_id, register_timeout_s, sleep)
             lines.append(f"agentic: poll: land #{action.issue} -> pid {pid}")
-            if reopened:
-                # GH-1404: a lane retake spends the one retake budget (`_spend_lane_budget`).
-                try:
-                    ports.tracker.comment(task_id, f"{RETAKEN_LANE}conflict lane resume")
-                except ValueError as exc:  # a TrackerCallFailed is one: the spawn already happened
-                    lines.append(
-                        f"agentic: poll: land #{action.issue} -> retake comment failed: {exc}"
-                    )
         elif action.kind == "launch":
             registry.record_launch(
                 product, action.issue, now, action.arm, (stack_hints or {}).get(action.issue)
