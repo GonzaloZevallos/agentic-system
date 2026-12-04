@@ -2149,3 +2149,13 @@ tasks:
       - GH-1400
   GH-1395@review:
     cost_usd: 0.0513
+  GH-1401@review:
+    cost_usd: 0.0411
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1401

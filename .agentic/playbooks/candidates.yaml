@@ -3214,3 +3214,13 @@ candidates:
   - finding
   - return
   added_at: '2026-12-04T20:18:46.349+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: For each test, check it fails if the behaviour under test is removed. Assert the positive outcome (what ran, what was refused, what was recorded), not only that nothing happened, since an absence passes on a no-op.
+  confidence: medium
+  seen_in:
+  - GH-1401
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-04T21:09:41.781+00:00'
