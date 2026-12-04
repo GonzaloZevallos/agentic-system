@@ -1246,10 +1246,43 @@ def test_a_repeated_drawing_refusal_ends_at_the_passes_ceiling_not_in_a_loop(tmp
     ]
     ports.documents.save({**_document(ports), "landing": spent})
     world.tick()
+    assert _document(ports)["landing"][-1]["carry_refused"] == "drawing"
+    assert _unit(ports)["reviewed_head"] == HEAD
+    assert not _document(ports).get("review_scopes")
     ports.tracker.head_oid = NEW
     world.landed.clear()
 
-    world.tick()
+    out = world.tick()
 
-    assert world.landed == []  # no re_review: the ceiling escalates instead
+    # The passes ceiling ends it: no re_review is spent, nothing merges (a carried head would
+    # have merged), and the round leaves the unreviewed head to the human.
+    assert world.landed == []
+    assert world.merged == []
     assert world.resumed == []
+    assert out == ["agentic: poll: auto-merge #5 -> left to the human: head_not_reviewed"]
+    steps = [e.get("step") for e in _document(ports)["landing"]]
+    assert steps.count("re_review") == landing_rules.LANDING_PASSES_MAX
+    assert _unit(ports)["reviewed_head"] == HEAD
+
+
+def test_an_empty_covering_record_still_lets_a_dated_rename_carry(tmp_path):
+    ports, _, _ = _dated_world(tmp_path)
+    ports.documents.save({**ports.documents.load("GH-5"), "drawing_checks": EMPTY_RECORD})
+
+    landing.land(
+        "GH-5",
+        _cfg(tmp_path),
+        ports,
+        _HeldLocks(),
+        Upstream("origin/master", ports.workspace.master_sha, None),
+        frozenset(),
+        lambda line: None,
+        clock=lambda: "2026-11-12T00:00:00+00:00",
+        live=frozenset({"renumber"}),
+        turn="head",
+    )
+
+    document = ports.documents.load("GH-5")
+    assert document["adr_renumbered"][-1]["carried"] is True
+    assert "carry_refused" not in document["adr_renumbered"][-1]
+    assert [scope["scope"] for scope in document["review_scopes"]] == ["carried"]

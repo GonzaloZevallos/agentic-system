@@ -363,7 +363,9 @@ sequenceDiagram
    `outcome`: `renamed`; `declined` (`slug_taken` o `unrewritable`, definitivo para la cabeza) o
    `retry` (`generate_failed`, también por timeout, o `unreadable`: gastan el tope pero no son un
    rechazo). Un lease perdido o un modo cambiado no registra nada. El acarreo de la aprobación
-   (`renumber_carries`) no cambia. La pregunta `escalate_adr` fechada nombra la causa y no ofrece
+   (`renumber_carries`) sigue igual, pero `_carries` lo rechaza si hay un registro `drawing_checks` que no
+   se sostiene sobre la cabeza nueva (`rules.drawing_settles`, GH-1401): la entrada guarda
+   `carry_refused` y el siguiente paso es `re_review`. La pregunta `escalate_adr` fechada nombra la causa y no ofrece
    una `Decision:` numérica. Una pregunta numérica sin respuesta se libera sola
    (`landing.released_by_naming`, vía `landing_plan.release`) cuando el stack en el upstream
    declara `dated`: una vez por (cabeza, upstream), sin texto de `Human`; un stack numérico o

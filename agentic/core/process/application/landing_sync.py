@@ -504,14 +504,7 @@ class Carried:
     ) -> list[LandingEntry]:
         """`entries` with the last one of the kind `lane` carrying `carry_refused` when a carry
         was refused (informational: nothing decides from it); otherwise as they were."""
-        out = [landing.entry_of(entry) for entry in entries]
-        if self.refused is None:
-            return out
-        for entry in reversed(out):
-            if conflict_lane.is_conflict_lane(entry) == lane:
-                entry["carry_refused"] = self.refused
-                break
-        return out
+        return landing.with_carry_refused(entries, self.refused, lane=lane)
 
 
 def _carries(

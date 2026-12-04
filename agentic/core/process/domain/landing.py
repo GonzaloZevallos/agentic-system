@@ -2740,6 +2740,19 @@ def _last_index(entries: Sequence[Mapping[str, object]], lane: bool) -> int | No
     return None
 
 
+def with_carry_refused(
+    entries: Sequence[Mapping[str, object]], refused: CarryRefusal | None, *, lane: bool = False
+) -> list[LandingEntry]:
+    """`entries` with the last one of the kind `lane` carrying `carry_refused` (GH-1401, why a
+    landing's carry was held back); unchanged when `refused` is `None`. Informational: nothing
+    decides from it."""
+    out = [entry_of(entry) for entry in entries]
+    index = _last_index(out, lane)
+    if refused is not None and index is not None:
+        out[index]["carry_refused"] = refused
+    return out
+
+
 def with_cost_base(
     entries: Sequence[Mapping[str, object]],
     head: str,
