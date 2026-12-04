@@ -62,7 +62,13 @@ from ..domain.conflict_memo import ConflictMemo
 from ..domain.landing import IssueRef, LandingStep, LandingStepKind
 from ..domain.landing_order import Turn
 from ..domain.pull_memo import PullMemo
-from ..domain.retakes import RESUMED_BY_POLLER, RETAKEN, RETAKEN_AFTER_CRASH, RETAKEN_ORPHANED
+from ..domain.retakes import (
+    RESUMED_BY_POLLER,
+    RETAKEN,
+    RETAKEN_AFTER_CRASH,
+    RETAKEN_LANE,
+    RETAKEN_ORPHANED,
+)
 from ..domain.task import (
     INTEGRATION,
     HeadYield,
@@ -1425,6 +1431,9 @@ def _member(
         lane_sessions_on_sha=lane_spent.on_sha,
         lane_sessions=lane_spent.total,
         lane_open=rules.lane_open(raw),
+        # GH-1404: the merge decision's own first refusal; nothing re-reads the document status.
+        # `landing_order.order` drops it from the head election unless busy, live pass or lane.
+        not_ready=refusal == "not_ready",
     )
 
 
@@ -2135,6 +2144,10 @@ def gather_merges(
             ports, [entry.task_id for entry in round_.entries], now, at_work, out
         )
     lane_pending: list[tuple[OrderEntry, MergeAssessment, str | None]] = []
+    head_member = next(
+        (e.member for e in round_.entries if e.number == round_.head and e.member is not None),
+        None,
+    )
     for entry in round_.entries:
         task_id, number, raw = entry.task_id, entry.number, entry.raw
         assessed = entry.outcome
@@ -2179,9 +2192,37 @@ def gather_merges(
             assessed.report,
             assessed.pull_request,
         )
+        # GH-1404: with nobody leading, a `not_ready` task's refusal says why, not "no head".
         owned = (
-            entry.member is not None and entry.member.waits_on_human and decision.kind == "refuse"
+            entry.member is not None
+            and (entry.member.waits_on_human or (entry.member.not_ready and round_.head is None))
+            and decision.kind == "refuse"
         )
+        # The head whose conflict lane is still open belongs to `conflict_lane_round.retakes`, the
+        # one owner of a lane entry, whatever `max_conflict_lanes` says (the cap limits new lanes,
+        # not the finishing of an open one): its own turn below never spawns a `land` for it.
+        lane_owned = turn == "head" and conflict_lanes is not None and rules.lane_open(raw)
+        if lane_owned and conflict_lanes is not None and conflict_lanes.available > 0:
+            lane_members.append(conflict_lane_round.LaneMember(number, raw, False, True, ""))
+        if (
+            lands is not None
+            and turn != "head"
+            and entry.member is not None
+            and entry.member.not_ready
+            and not (entry.member.busy or entry.member.live_pass or entry.member.lane_open)
+            and decision.kind == "refuse"
+            and decision.reason == "not_ready"
+            and landing_order.queues_before(entry.member, head_member)
+            and (
+                landing_rules.landing_pass(raw) == "unstarted"
+                or landing_plan.stranded_now(ports, task_id, raw)
+            )
+        ):
+            # GH-1404: a `not_ready` task is never head, so the head turn cannot lead it to the
+            # `land` child its unstarted pass or stranded diagnose is owed (GH-257, GH-450): once
+            # its turn would have come (it queues before the head) it is a candidate from its own
+            # place, and the ready head it no longer holds is merged beside it.
+            lands.append(rules.LandCandidate(number, landing_rules.run_kind_of(None, None)))
         if turn == "waiting" and number not in round_.lanes and not owned:
             # GH-588: a pull request that is not the head of the order is left as it is,
             # approved: a clean merge-tree needs no pass, a conflict none until its turn.
@@ -2251,7 +2292,12 @@ def gather_merges(
                 dry_run=dry_run,
                 threads=threads,
             )
-            if lands is not None and decision.reason is not None and turn == "head":
+            if (
+                lands is not None
+                and decision.reason is not None
+                and turn == "head"
+                and not lane_owned
+            ):
                 # Every refusal logged above asks `landing_step` what to do instead; only a
                 # built step not yet dispatched on this head is worth a `land` child.
                 step = _landing_step(
@@ -2311,6 +2357,33 @@ def gather_merges(
         )
     )
     return found
+
+
+def _spend_lane_budget(
+    ports: Ports,
+    sink: ConflictLanes,
+    notices: dict[int, RetakesSpent],
+    now: datetime,
+) -> None:
+    """The lane retakes of `sink` that the task's one retake budget still allows (GH-1404): a
+    retake whose budget is spent is dropped and, unless the issue already carries the notice, is a
+    `RetakesSpent` fact in `notices` (`needs-human` and one `Retakes spent: ` comment); one that is
+    not yet due on `RETAKE_SCHEDULE` is dropped for this round. New lanes are not retakes."""
+    kept: list[conflict_lane_round.ConflictLaneCandidate] = []
+    for candidate in sink.candidates:
+        if not candidate.retake:
+            kept.append(candidate)
+            continue
+        comments = ports.tracker.timestamped_comments(ports.inbox.task_id(candidate.number))
+        used = _retake_budget(comments)
+        if retake_rules.spent(used):
+            if _notice_pending(comments):
+                notices[candidate.number] = RetakesSpent(
+                    candidate.number, "lane", used.used, used.first_at, used.last_at
+                )
+        elif used.used == 0 or now >= retake_rules.due(used, now, timedelta(0)):
+            kept.append(candidate)
+    sink.candidates[:] = kept
 
 
 def _lane_candidate(
@@ -3824,6 +3897,7 @@ _SHAPE_TEXT: Mapping[retake_rules.RetakeShape, str] = {
     "crash": "crashed: the run raised under the graph",
     "orphan": "crashed: the run left no lock",
     "stale": "stale: untouched 24 h",
+    "lane": "stalled: the conflict lane's resume never delivered",
 }
 
 
@@ -4026,9 +4100,8 @@ def execute(
             kind = (land_kinds or {}).get(action.issue, "land_model")
             if not rules.counts_against_cap(kind):
                 registry.record_exempt_attempt(product, action.issue, "land", now)
-            turn = conflict_lane_round.land_turn(
-                action.lane, rules.lane_open(ports.documents.load(task_id) or {})
-            )
+            reopened = rules.lane_open(ports.documents.load(task_id) or {})
+            turn = conflict_lane_round.land_turn(action.lane, reopened)
             argv = _argv(
                 argv0,
                 "land",
@@ -4038,6 +4111,17 @@ def execute(
                 kind,
                 *(("--turn", turn) if turn is not None else ()),
             )
+            if action.lane and reopened:
+                # GH-1404: a lane retake spends the one retake budget (`_spend_lane_budget`), and
+                # the charge lands before the spawn: one that did not land spawns nothing.
+                try:
+                    ports.tracker.comment(task_id, f"{RETAKEN_LANE}conflict lane resume")
+                except ValueError as exc:  # a TrackerCallFailed is one
+                    lines.append(
+                        f"agentic: poll: land #{action.issue} -> retake not charged, "
+                        f"retried next round: {exc}"
+                    )
+                    continue
             try:
                 pid = launcher.spawn(argv)
             except OSError as exc:
@@ -4966,6 +5050,7 @@ def run_once(
                 drawing=drawing_carry,
                 conflict_lanes=lane_round,
             )
+            _spend_lane_budget(ports, lane_round, spent_notices, now)
         for number in reruns:
             blocker_reports.append(rules.BlockerReport())
             # A fresh run is a launch of an issue that already has a document: the launch

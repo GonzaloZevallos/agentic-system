@@ -24,7 +24,7 @@ from agentic.shared.configuration import Configuration
 
 from ..domain import cost_history, design_answer, document, drawing, drawing_answer, rules
 from ..domain import landing as landing_rules
-from ..domain.retakes import RESUMED_BY_POLLER, RETAKES_SPENT
+from ..domain.retakes import RESUMED_BY_POLLER, RETAKEN_LANE, RETAKES_SPENT
 from ..domain.task import (
     DepartureRecord,
     DesignQuestionRecord,
@@ -79,6 +79,7 @@ SYSTEM_COMMENTS = (
     RETAKEN,
     RETAKEN_AFTER_CRASH,
     RETAKEN_ORPHANED,
+    RETAKEN_LANE,
     RETAKES_SPENT,
     AUTO_MERGE_REFUSED,
     FORMAT_HOLD,

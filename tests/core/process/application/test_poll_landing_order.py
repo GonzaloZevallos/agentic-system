@@ -252,7 +252,7 @@ def test_a_stranded_diagnose_that_waits_is_not_a_land_candidate():
     assert "agentic: poll: auto-merge #7 -> waiting" not in " ".join(lines)
 
 
-def test_a_stranded_diagnose_is_the_systems_and_leads_when_it_is_the_oldest():
+def test_a_stranded_diagnose_is_the_systems_and_is_landed_when_it_is_the_oldest():
     ports = _stranded_ports()
     _ready(ports, 7)
     _queued(ports, 7, NEW)
@@ -260,9 +260,9 @@ def test_a_stranded_diagnose_is_the_systems_and_leads_when_it_is_the_oldest():
 
     found, lands, lines = _round(ports, now=NOW)
 
-    assert found == []
+    assert found == [7]  # GH-1404: a not_ready task never heads, so the ready one is found
     assert lands == [rules.LandCandidate(5, "land_model")]  # `land` frees it (GH-257)
-    assert "agentic: poll: auto-merge #7 -> waiting (clean) behind #5" in lines
+    assert "agentic: poll: auto-merge #7 -> waiting (clean) behind #5" not in lines
 
 
 def test_an_unstarted_pass_lands_once_its_turn_comes():
@@ -1475,3 +1475,40 @@ class TestLaneWithCiBesideAReintegratingHead:
 
         assert found == []
         assert not any("fast lane" in line for line in lines)
+
+
+def test_a_not_ready_task_queued_first_does_not_hold_the_ready_one_behind_it():
+    ports = _ports(5, 7)
+    _queued(ports, 7, OLD)
+    _queued(ports, 5, NEW)
+    document = ports.documents.load("GH-7")
+    document["status"] = "developing"
+    ports.documents.save(document)
+
+    found, lands, lines = _round(ports, now=NOW)
+
+    assert found == [5] and lands == []
+    assert lines == ["agentic: poll: auto-merge #7 -> waiting (unread) behind #5"]
+
+
+def test_an_unstarted_not_ready_task_is_landed_from_its_place_without_holding_the_ready_one():
+    # Invariant 3: it never heads; its owed `land` child comes from its own place.
+    unstarted = _ports(5, 7)
+    _queued(unstarted, 7, OLD)
+    _queued(unstarted, 5, NEW)
+    _unstarted(unstarted, 7)
+
+    found, lands, _ = _round(unstarted, now=NOW)
+
+    assert found == [5] and lands == [rules.LandCandidate(7, "land_model")]
+
+    plain = _ports(5, 7)
+    _queued(plain, 7, OLD)
+    _queued(plain, 5, NEW)
+    document = plain.documents.load("GH-7")
+    document["status"] = "developing"
+    plain.documents.save(document)
+
+    found, lands, _ = _round(plain, now=NOW)
+
+    assert found == [5] and lands == []

@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 import pytest
 
 from agentic.core.process.application import conflict_lane_round, poll
+from agentic.core.process.application.ports import IssueComment, IssueState
 from agentic.core.process.application.stack_facts import StackMemo
 from agentic.core.process.domain import conflict_lane, landing_order, rules
 from agentic.core.process.domain import landing as landing_rules
@@ -24,7 +25,7 @@ from tests.core.process.application.test_poll_landing_order import (
     _head_of,
     _three,
 )
-from tests.core.process.application.test_poll_merge import MASTER, _ports
+from tests.core.process.application.test_poll_merge import MASTER, URL, _ports
 from tests.fakes import FakeLauncher, MemoryRunRegistry
 
 NOW = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
@@ -422,3 +423,202 @@ def test_run_once_slots_one_lane_prints_after_the_plan_and_spawns_it_with_the_la
         WAITING.format(6),
         "agentic: poll: conflict lanes: 1 started, 1 unslotted",
     ]
+
+
+GH1029_HEAD = "f50b3c4f6f6249208d5d8cddc0729a7e3e66ac77"
+LANE_PREFIX = "Retaken in the conflict lane: "
+SPENT_PREFIX = "Retakes spent: "
+
+
+def _gh1029(ports, number: int) -> None:
+    """GH-1029's document as apostrophe holds it: `developing` with its only unit `returned`
+    (reviewed 20fe441e, pushed f50b3c4f), four `landing` entries, the last an open conflict-lane
+    `sync_master` with one resume spawn and no `resolved_at`."""
+    document = ports.documents.load(f"GH-{number}")
+    document["status"] = "developing"
+    document["pushed_head"] = GH1029_HEAD
+    document["subtasks"] = {
+        "settings-search": {
+            "id": "settings-search",
+            "status": "returned",
+            "reviewed_head": "20fe441eff88201e44df9802cdfce4ae4a7e8121",
+        }
+    }
+    document["landing"] = [
+        {
+            "at": "2026-11-25T12:54:33+00:00",
+            "head": "2ad445e93616e1cb08510d8341f9fd919f60b31c",
+            "refusal": "merge_conflict",
+            "resolved_at": "2026-11-25T13:53:33+00:00",
+            "resume_spawned_at": "2026-11-25T12:54:34+00:00",
+            "resume_spawns": 1,
+            "runs_base": 33,
+            "step": "sync_master",
+            "upstream": "4f4312ccf5a791db20775249848b6ac41c0b019b",
+        },
+        {
+            "at": "2026-11-29T10:52:47+00:00",
+            "head": "296917c80fb862220a99f57de56868c06241e34d",
+            "refusal": "open_findings",
+            "resolved_at": "2026-11-30T15:06:39+00:00",
+            "runs_base": 39,
+            "step": "fix_important",
+        },
+        {
+            "at": "2026-11-30T16:36:46+00:00",
+            "head": "a00bcc579f63dcc0f3adab7c04d53add046fb945",
+            "refusal": "merge_conflict",
+            "resolved_at": "2026-11-30T17:49:38+00:00",
+            "resume_spawned_at": "2026-11-30T16:36:49+00:00",
+            "resume_spawns": 1,
+            "runs_base": 45,
+            "step": "sync_master",
+            "upstream": "67e709401d0521c9cb23c8b71614a95f2bcb36f0",
+        },
+        {
+            "at": "2026-12-03T17:34:59+00:00",
+            "conflict_lane": True,
+            "head": GH1029_HEAD,
+            "refusal": "merge_conflict",
+            "resume_spawned_at": "2026-12-03T17:35:03+00:00",
+            "resume_spawns": 1,
+            "runs_base": 51,
+            "step": "sync_master",
+            "upstream": "117e417b46aaec5fc91ac5374add3a8e42605f10",
+        },
+    ]
+    ports.documents.save(document)
+    ports.tracker.prs[URL.format(number)] = dataclasses.replace(
+        ports.tracker.prs[URL.format(number)], head_oid=GH1029_HEAD
+    )
+    ports.workspace.conflict_answers[(GH1029_HEAD, MASTER)] = True
+    assert rules.lane_open(ports.documents.load(f"GH-{number}"))
+
+
+def _gh1029_head_scene():
+    """#7 has landed, so #5, shaped as GH-1029, heads the order; #6 waits behind it."""
+    ports = _scene(conflicting=())
+    ports.documents.record_closure("GH-7", {"closed_at": "2026-11-11T00:00:00+00:00"})
+    _gh1029(ports, 5)
+    return ports
+
+
+def _round(ports, tmp_path, launcher, *, alive=frozenset(), cap=None):
+    return poll.run_once(
+        Configuration(product_dir=tmp_path, max_concurrent_runs=2, max_conflict_lanes=cap),
+        ports,
+        MemoryRunRegistry(),
+        launcher,
+        NOW,
+        sleep=_no_sleep,
+        argv0="agentic",
+        lock=_Locks(alive=set(alive)),
+        current_boot="boot-now",
+    )
+
+
+def _comments(ports, prefix: str) -> list[str]:
+    return [
+        text for task, text in ports.tracker.comments if task == "GH-5" and text.startswith(prefix)
+    ]
+
+
+def _lands_of_5(launcher: FakeLauncher) -> list[list[str]]:
+    return [a for a in launcher.spawned if a[1] == "land" and a[a.index("--issue") + 1] == "5"]
+
+
+def test_run_once_relaunches_the_head_gh1029_lane_exactly_once_then_nothing_while_busy(tmp_path):
+    ports = _gh1029_head_scene()
+    launcher = FakeLauncher()
+
+    _round(ports, tmp_path, launcher)
+
+    (spawn,) = _lands_of_5(launcher)
+    assert spawn[spawn.index("--turn") + 1] == "conflict_lane"
+    assert len(_comments(ports, LANE_PREFIX)) == 1
+    assert len(ports.documents.load("GH-5")["landing"]) == 4  # the same entry, no new session
+
+    _round(ports, tmp_path, launcher, alive={"GH-5"})
+
+    assert len(_lands_of_5(launcher)) == 1
+    assert len(_comments(ports, LANE_PREFIX)) == 1
+
+
+def test_run_once_spawns_nothing_for_a_head_lane_when_the_comment_that_charges_fails(tmp_path):
+    ports = _gh1029_head_scene()
+    ports.tracker.comment_failures = 1
+    launcher = FakeLauncher()
+
+    lines = _round(ports, tmp_path, launcher)
+
+    assert _lands_of_5(launcher) == []
+    assert any("retake not charged" in line for line in lines)
+
+
+def test_run_once_still_retakes_the_head_lane_when_the_cap_for_new_lanes_is_zero(tmp_path):
+    ports = _gh1029_head_scene()
+    launcher = FakeLauncher()
+
+    _round(ports, tmp_path, launcher, cap=0)
+
+    (spawn,) = _lands_of_5(launcher)  # one owner: the cap limits new lanes, not an open one
+    assert spawn[spawn.index("--turn") + 1] == "conflict_lane"
+    assert len(_comments(ports, LANE_PREFIX)) == 1
+
+
+def _persist_comments(ports) -> None:
+    """The tracker keeps what was posted: the fake's `timestamped_comments` shows only some."""
+    ports.tracker.timestamped["GH-5"] = [
+        IssueComment(text, "2026-12-03T18:00:00Z")
+        for task, text in ports.tracker.comments
+        if task == "GH-5"
+    ]
+
+
+def test_run_once_with_the_budget_spent_announces_once_and_the_member_waits_on_a_human(tmp_path):
+    ports = _gh1029_head_scene()
+    ports.tracker.timestamped["GH-5"] = [
+        IssueComment(f"{LANE_PREFIX}conflict lane resume", f"2026-12-03T1{hour}:00:00Z")
+        for hour in (1, 2, 3)
+    ]
+    launcher = FakeLauncher()
+
+    _round(ports, tmp_path, launcher)
+
+    assert _lands_of_5(launcher) == []
+    assert len(_comments(ports, SPENT_PREFIX)) == 1
+    assert ("GH-5", "needs-human") in ports.tracker.labels
+
+    _persist_comments(ports)
+    ports.tracker.states[5] = IssueState("OPEN", "", (), None, ("needs-human",))
+    judged: dict[int, bool] = {}
+    lines: list[str] = []
+    poll.gather_merges(
+        ports,
+        frozenset(),
+        MASTER,
+        _Locks(),
+        lines,
+        [],
+        now=NOW,
+        cfg=_cfg(tmp_path),
+        dry_run=False,
+        memo=StackMemo(),
+        judged=judged,
+    )
+    _round(ports, tmp_path, launcher)
+
+    assert judged[5] is True  # the member reads waits_on_human
+    assert _lands_of_5(launcher) == []
+    assert len(_comments(ports, SPENT_PREFIX)) == 1
+
+
+def test_a_lane_retake_not_yet_due_on_the_calendar_is_left_for_a_later_round(tmp_path):
+    ports = _gh1029_head_scene()
+    ports.tracker.timestamped["GH-5"] = [IssueComment(f"{LANE_PREFIX}x", "2026-12-03T11:55:00Z")]
+    launcher = FakeLauncher()
+
+    _round(ports, tmp_path, launcher)
+
+    assert _lands_of_5(launcher) == []
+    assert _comments(ports, SPENT_PREFIX) == []
