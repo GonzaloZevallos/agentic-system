@@ -1,4 +1,4 @@
-Esta página muestra las clases públicas de los módulos del grupo `roles` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 3 de 5, con las clases en orden alfabético por módulo y clase.
+Esta página muestra las clases públicas de los módulos del grupo `roles` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 3 de 6, con las clases en orden alfabético por módulo y clase.
 
 - Padre: [Clases de domain](classes-process-domain.md)
 - Hermanas:
@@ -23,6 +23,7 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
   - [domain: roles (parte 2)](classes-process-domain-roles-2.md)
   - [domain: roles (parte 4)](classes-process-domain-roles-4.md)
   - [domain: roles (parte 5)](classes-process-domain-roles-5.md)
+  - [domain: roles (parte 6)](classes-process-domain-roles-6.md)
   - [domain: state (parte 1)](classes-process-domain-state-1.md)
   - [domain: state (parte 10)](classes-process-domain-state-10.md)
   - [domain: state (parte 11)](classes-process-domain-state-11.md)
@@ -37,6 +38,10 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
 
 ```mermaid
 classDiagram
+    class schemas__CopyReview["CopyReview"]
+    class schemas__CritiqueFinding["CritiqueFinding"]
+    class schemas__DefinitionSize["DefinitionSize"]
+    class schemas__DefinitionTurn["DefinitionTurn"]
     class schemas__Delivery["Delivery"]
     class schemas__DesignDraft["DesignDraft"]
     class schemas__DesignItem["DesignItem"]
@@ -46,23 +51,21 @@ classDiagram
     class schemas__Diagnosis["Diagnosis"]
     class schemas__DrawingCheck["DrawingCheck"]
     class schemas__DrawingDeparture["DrawingDeparture"]
-    class schemas__FinalDesignReview["FinalDesignReview"]
-    class schemas__FinalValidation["FinalValidation"]
-    class schemas__FinalValidationWithAssumptions["FinalValidationWithAssumptions"]
-    class schemas__Finding["Finding"]
-    class schemas__FitBucket["FitBucket"]
-    class schemas__FitDecision["FitDecision"]
-    schemas__FinalDesignReview --|> schemas__DesignReview
-    schemas__FinalValidationWithAssumptions --|> schemas__FinalValidation
 ```
 
 ## Relaciones con otras páginas
 
 - [domain: roles (parte 4)](classes-process-domain-roles-4.md)
+  - `schemas.DefinitionTurn` hereda de `schemas.InterviewTurn`
+  - `schemas.FinalDesignReview` hereda de `schemas.DesignReview`
+- [domain: roles (parte 5)](classes-process-domain-roles-5.md)
+  - `schemas.CopyReview` hereda de `schemas.RoleOutput`
+  - `schemas.DefinitionSize` hereda de `schemas.PlanSize`
   - `schemas.Delivery` hereda de `schemas.RoleOutput`
   - `schemas.DesignDraft` hereda de `schemas.RoleOutput`
   - `schemas.DesignReview` hereda de `schemas.RoleOutput`
   - `schemas.Diagnosis` hereda de `schemas.RoleOutput`
-  - `schemas.FinalValidation` hereda de `schemas.RoleOutput`
-- [domain: roles (parte 5)](classes-process-domain-roles-5.md)
+- [domain: roles (parte 6)](classes-process-domain-roles-6.md)
   - `schemas.UiDesignDraft` hereda de `schemas.DesignDraft`
+  - `schemas.UiDesignItem` hereda de `schemas.DesignItem`
+  - `schemas.UiDesignReview` hereda de `schemas.DesignReview`
