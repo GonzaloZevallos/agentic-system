@@ -3,7 +3,9 @@
 The only composer of patches on `state["design_questions"]`: no other module writes that key.
 The ladder (`rules._design_ladder`) and the `design_question` node read the record only through
 the predicates here. `closed_choice` and `closed_block` read the closed ones for UI Designer's
-check and for the block its input carries. `answers` is the parser of the owner's
+check and for the block its input carries; `token` is the only builder of the `Design <n>` string
+and `answer_tokens` gives the tokens a cite may name; `cite_refusal` and `cite_check` check a UI
+Lead item's cite of the design direction (GH-1354). `answers` is the parser of the owner's
 comments: the only reader of the `Design <n>: <letter>` grammar, it produces the `Reading` of each
 number that `answer_patch` takes; every line it reads comes through `comment_lines.plain_lines`.
 """
@@ -11,12 +13,14 @@ number that `answer_patch` takes; every line it reads comes through `comment_lin
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Mapping, Sequence
-from typing import Final, Literal
+from collections.abc import Callable, Collection, Mapping, Sequence
+from typing import Final, Literal, Protocol
 
 from .comment_lines import plain_lines
+from .refusal import OutputRefusal
+from .refusal_retry import clean_detail, clean_value
 from .roles import UI_DESIGNER
-from .schemas import DesignQuestion
+from .schemas import DesignQuestion, UiDesignItem
 from .task import (
     DesignAnswerRecord,
     DesignOption,
@@ -138,11 +142,17 @@ def closed_choice(state: TaskState, question: DesignQuestion) -> int | None:
     )
 
 
-def closed_block(state: TaskState) -> str:
-    """The block UI Designer's and UI Lead's input carries for the closed questions: `""` when
-    none is closed, else a header and one line per closed question, naming the choice literal and
-    how it closed (the letter with its option text, or the owner's rule)."""
-    lines: list[str] = []
+def token(number: int) -> str:
+    """The `Design <n>` string of question `number`: the only builder of it. The owner answers
+    with it, the closed block shows it after `cite as:` and a cite may name it."""
+    return f"Design {number}"
+
+
+def _closed(state: TaskState) -> list[tuple[str, str]]:
+    """The one walk `closed_block` and `answer_tokens` share: for each closed question, in
+    order, its token and its line of the block, naming the choice literal and how it closed (the
+    letter with its option text, or the owner's rule)."""
+    out: list[tuple[str, str]] = []
     for q in _records(state):
         answer = q.get("answer")
         if answer is None:
@@ -151,8 +161,23 @@ def closed_block(state: TaskState) -> str:
             how = "closed by an owner's rule, see the Human section"
         else:
             how = f"{answer['letter']}, {answer['text']}"
-        lines.append(f"Design {q['number']} - {q['choice']}: {how}")
+        name = token(q["number"])
+        out.append((name, f"{name} - {q['choice']}: {how} (cite as: {name})"))
+    return out
+
+
+def closed_block(state: TaskState) -> str:
+    """The block UI Designer's and UI Lead's input carries for the closed questions: `""` when
+    none is closed, else a header and one line per closed question, naming the choice literal and
+    how it closed, and ending in the token a cite of it names (`(cite as: Design <n>)`)."""
+    lines = [line for _, line in _closed(state)]
     return "\n".join([CLOSED_HEADER, *lines]) if lines else ""
+
+
+def answer_tokens(state: TaskState) -> frozenset[str]:
+    """One token per closed question, one closed by the owner's rule included. Pure: reads only
+    `design_questions`, and no `design_answers` key exists."""
+    return frozenset(name for name, _ in _closed(state))
 
 
 def open_question(state: TaskState) -> DesignQuestionRecord | None:
@@ -267,3 +292,86 @@ def stray_numbers(comments: Sequence[str], open_numbers: Collection[int]) -> lis
             if number not in open_numbers and (number, text) not in out:
                 out.append((number, text))
     return out
+
+
+# -- the cite of the design direction (GH-1354) -----------------------------------------------
+
+Cited = Callable[[str | None, str, Collection[str]], bool]
+"""Whether a cite is a line of the direction text or one of the tokens: Knowledge's rule, which
+Process reaches only through `DesignDirectionJudge.cited`."""
+
+
+class _CiteJudge(Protocol):
+    def cited(self, text: str | None, line: str, tokens: Collection[str]) -> bool: ...
+
+
+def _direction_indices(items: Sequence[UiDesignItem]) -> list[int]:
+    return [
+        i
+        for i, item in enumerate(items)
+        if item.kind == "blocking" and item.criterion == "direction"
+    ]
+
+
+def _cite_refusal(index: int, detail: str, cites: str) -> OutputRefusal:
+    return OutputRefusal(
+        "direction_cite",
+        f"items[{index}].cites",
+        clean_detail(detail),
+        value=clean_value(cites),
+    )
+
+
+def cite_refusal(
+    items: Sequence[UiDesignItem],
+    text: str | None,
+    tokens: Collection[str],
+    cited: Cited,
+) -> OutputRefusal | None:
+    """The `direction_cite` refusal of the first blocking item with `criterion: direction` whose
+    `cites` is empty or that `cited` rejects against `text` and `tokens`; `None` when none is.
+    An observation, and an item with `criterion: other`, pass with an empty `cites`. With no
+    direction text and no tokens nothing can be cited, so the first such item is refused with the
+    way out. Pure: `cited` is the caller's, and nothing is read or written here."""
+    for i in _direction_indices(items):
+        cites = items[i].cites
+        if text is None and not tokens:
+            return _cite_refusal(
+                i,
+                "no direction text and no picks to cite: mark the item `criterion: other`",
+                cites,
+            )
+        if not cites.strip():
+            return _cite_refusal(
+                i,
+                "the item has `criterion: direction` but cites nothing: name the line of the "
+                "design direction or the token after `cite as:`",
+                cites,
+            )
+        if not cited(text, cites, tokens):
+            return _cite_refusal(
+                i,
+                f"`{clean_value(cites)}` is neither a line of the design direction nor a token "
+                "after `cite as:`",
+                cites,
+            )
+    return None
+
+
+def cite_check(
+    state: TaskState, judge: _CiteJudge | None, text: str | None
+) -> Callable[[Sequence[UiDesignItem]], OutputRefusal | None]:
+    """The check of a UI Lead's items that a node builds once its state, judge and direction text
+    are known: `cite_refusal` with the tokens of `answer_tokens(state)` and `judge.cited`. It
+    fails closed: with no judge, any blocking `criterion: direction` item is refused, since its
+    cite cannot be checked."""
+    tokens = answer_tokens(state)
+
+    def check(items: Sequence[UiDesignItem]) -> OutputRefusal | None:
+        if judge is None:
+            for i in _direction_indices(items):
+                return _cite_refusal(i, "the direction cannot be checked", items[i].cites)
+            return None
+        return cite_refusal(items, text, tokens, judge.cited)
+
+    return check

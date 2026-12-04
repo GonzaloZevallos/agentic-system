@@ -613,6 +613,23 @@ class DesignItem(BaseModel):
     text: str = Field(description="The remark itself, one or two sentences")
 
 
+class UiDesignItem(DesignItem):
+    """UI Lead's remark: a `DesignItem` that also says what it rests on. A `blocking` item with
+    `criterion: direction` cites the design direction (`design_answer.cite_refusal` checks it);
+    one with `criterion: other` rests on something else and cites nothing. The base `DesignItem`
+    stays as it is, so UX Lead's schema does not change."""
+
+    criterion: Literal["direction", "other"] = Field(
+        description="`direction`: the item breaks the product's design direction. `other`: it "
+        "rests on anything else"
+    )
+    cites: str = Field(
+        default="",
+        description="With `criterion: direction`: the exact line of the design direction the "
+        "item breaks, or the token shown after `cite as:` in the closed questions",
+    )
+
+
 class DesignDraft(RoleOutput):
     """UX Designer's flow or UI Designer's screens design (ADR-0040): the content is
     the `markdown` itself, nothing structured beyond the usual fields -- the next role
@@ -703,6 +720,17 @@ class DesignReview(RoleOutput):
     )
 
 
+class UiDesignReview(DesignReview):
+    """UI Lead's comparison judgement: a `DesignReview` whose items carry the criterion and the
+    cite. Nothing uses it yet; the base `DesignReview` stays as it is."""
+
+    # A list is invariant, so mypy refuses the narrower item type; the coded ignore is the form
+    # the typing standard sanctions for a narrowing that cannot be written otherwise.
+    items: list[UiDesignItem] = Field(  # type: ignore[assignment]
+        description="Every remark, blocking or observation; empty only when there is none"
+    )
+
+
 class FinalDesignReview(DesignReview):
     """A final-validation design review that also reports the drawing checks it made and
     the departures it found (GH-766 part 5): the schema of the two final leads. Both lists
@@ -715,6 +743,17 @@ class FinalDesignReview(DesignReview):
     departures: list[DrawingDeparture] = Field(
         description="Every visible departure from an approved drawing, one per `departs` "
         "check; empty only when there is none"
+    )
+
+
+class UiFinalDesignReview(FinalDesignReview):
+    """UI Lead's final-validation review: a `FinalDesignReview` whose items carry the criterion
+    and the cite. The base `FinalDesignReview` stays as it is."""
+
+    # A list is invariant, so mypy refuses the narrower item type; the coded ignore is the form
+    # the typing standard sanctions for a narrowing that cannot be written otherwise.
+    items: list[UiDesignItem] = Field(  # type: ignore[assignment]
+        description="Every remark, blocking or observation; empty only when there is none"
     )
 
 

@@ -92,7 +92,8 @@ def _ask_check(state: TaskState, ports: Ports, text: str, moodboard: tuple[str, 
             raise OutputRefusal(
                 "design_question_closed",
                 "design_question",
-                f"the owner already closed this choice as Design {closed}: do not ask it again",
+                "the owner already closed this choice as "
+                f"{design_answer.token(closed)}: do not ask it again",
                 value=question.choice,
             )
         record = state.get("design_direction")

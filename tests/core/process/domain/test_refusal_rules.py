@@ -276,6 +276,7 @@ def test_the_closed_set_of_ids_is_the_one_the_rows_cover():
         "system_category",
         "design_reference_unknown",
         "design_question_closed",
+        "direction_cite",
         "output_missing",
         "schema_invalid",
         "unmapped",
@@ -283,6 +284,7 @@ def test_the_closed_set_of_ids_is_the_one_the_rows_cover():
     covered = {row.rule for row in _ROWS.values()} | {"preview_slice_missing"}
     # `system_category` (GH-1075) is a finding's category refused by `schemas.validate`, pinned in
     # `test_schemas`, not one of the plan and drawing rows above.
+    # `direction_cite` (GH-1354) is raised by `design_answer.cite_refusal`, pinned in its own test.
     # `design_question_closed` (GH-1357) is raised by the `ui_screens` check of the ask part, which
     # owns its text; `test_refusal_retry` pins its fix and `test_format_issue_filing` its marker.
     not_in_rows = {
@@ -291,6 +293,7 @@ def test_the_closed_set_of_ids_is_the_one_the_rows_cover():
         "unmapped",
         "system_category",
         "design_question_closed",
+        "direction_cite",
     }
     assert set(get_args(refusal.RefusalRule)) - not_in_rows == covered
 

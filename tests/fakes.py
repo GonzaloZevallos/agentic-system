@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from agentic.core.knowledge.adapters.filesystem.knowledge import FilesystemKnowledge
-from agentic.core.knowledge.domain import knowledge
+from agentic.core.knowledge.domain import design_direction, knowledge
 from agentic.core.process.adapters.github.tracker import pull_request_number
 from agentic.core.process.adapters.shell import NullStopFlag, ShellCommands, ShellReaper
 from agentic.core.process.application.limits import RunLimits
@@ -2910,7 +2910,8 @@ class FakeDesignDirectionJudge:
     the text in `verdicts`, and `default` (ready) for any other. `reference_keys` answers what
     `keys` holds for the text (empty otherwise) and `key_of` what `key_map` holds for the
     reference (None otherwise); neither normalises anything. Every call is recorded: `calls`
-    for `judge`, `reference_keys_calls` and `key_of_calls`."""
+    for `judge`, `reference_keys_calls`, `key_of_calls` and `cited_calls`. `cited` is
+    `design_direction.cited` itself."""
 
     def __init__(
         self,
@@ -2926,6 +2927,7 @@ class FakeDesignDirectionJudge:
         self.calls: list[tuple[str | None, tuple[str, ...]]] = []
         self.reference_keys_calls: list[tuple[str | None, tuple[str, ...]]] = []
         self.key_of_calls: list[tuple[str, tuple[str, ...]]] = []
+        self.cited_calls: list[tuple[str | None, str, frozenset[str]]] = []
 
     def judge(self, text: str | None, moodboard: tuple[str, ...]) -> DirectionVerdict:
         self.calls.append((text, moodboard))
@@ -2938,6 +2940,11 @@ class FakeDesignDirectionJudge:
     def key_of(self, ref: str, moodboard: tuple[str, ...]) -> str | None:
         self.key_of_calls.append((ref, moodboard))
         return self.key_map.get(ref)
+
+    def cited(self, text: str | None, line: str, tokens: Collection[str]) -> bool:
+        """Knowledge's rule itself, never a copy of it; recorded in `cited_calls`."""
+        self.cited_calls.append((text, line, frozenset(tokens)))
+        return design_direction.cited(text, line, tokens)
 
 
 class FakeSpecValidator:

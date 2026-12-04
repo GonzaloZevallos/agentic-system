@@ -45,6 +45,7 @@ _COMMENT_CLOSE = "-->"
 _HEADING_LINES = {f"## {name}": name for name in HEADINGS}
 _ENTRY_PREFIX = "- "
 _ENTRY_SEPARATOR = " — "
+_LIST_MARKER = re.compile(r"^(?:[-*+]|[0-9]+\.)\s+")
 _URL_FORM = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*://")
 
 
@@ -175,17 +176,31 @@ def _path_key(key: str, moodboard_entries: Collection[str]) -> str | None:
     return path if path in known else None
 
 
-def cited(text: str, line: str, answer_tokens: Collection[str]) -> bool:
+def _unmarked(line: str) -> str:
+    """`line` stripped, without one leading list marker (`-`, `*`, `+` or digits and a `.`,
+    followed by whitespace) and stripped again."""
+    return _LIST_MARKER.sub("", line.strip(), count=1).strip()
+
+
+def cited(text: str | None, line: str, answer_tokens: Collection[str]) -> bool:
     """True when `line` is something the owner wrote or answered: its stripped text equals the
-    stripped text of a non-blank visible line of `text`, or it is exactly one of the
-    `Design <n>` tokens in `answer_tokens`. Compared by text, never by line number; a blank
-    line is never cited, and a line inside a comment is not in the text."""
-    wanted = line.strip()
+    stripped text of one of the `Design <n>` tokens in `answer_tokens`, or equals that of a
+    non-blank visible line of `text`, both without one leading list marker, so `- Sin sombras`
+    and `Sin sombras` are the same line. `None` is no direction text: no line, only tokens.
+    Case, punctuation and emphasis stay exact. Compared by text, never by line number; a blank
+    line is never cited, and a line inside a comment is not in the text.
+
+    Known limit, kept on purpose: the match is blind to sections. A heading, a line of another
+    section than the one the cite means, and the token of a question the owner closed by a rule
+    are all cited."""
+    wanted = _unmarked(line)
     if not wanted:
         return False
-    if line in answer_tokens:
+    if line.strip() in {token.strip() for token in answer_tokens}:
         return True
-    return any(visible.strip() == wanted for visible in _visible_lines(text))
+    if text is None:
+        return False
+    return any(_unmarked(visible) == wanted for visible in _visible_lines(text))
 
 
 def is_direction_path(path: str) -> bool:

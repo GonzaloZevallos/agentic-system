@@ -275,6 +275,35 @@ def test_a_blank_line_is_never_cited():
     assert not cited(TEXT, "", {""})
 
 
+def test_a_token_is_matched_stripped_on_both_sides():
+    assert cited(TEXT, "Design 1 ", TOKENS)
+    assert cited(TEXT, "Design 1", {" Design 1 "})
+    assert cited(None, "Design 1 ", TOKENS)
+
+
+def test_a_line_is_matched_stripped_on_both_sides():
+    assert cited("  Dos espacios\t", "Dos espacios  ", set())
+    assert not cited(None, "Dos espacios", set())  # no text: no line
+
+
+def test_a_list_marker_is_dropped_from_the_cite_and_from_the_line_alike():
+    text = "- Sin sombras\n2. Sin gradientes\n* Sin pills\nSin bordes\n"
+    assert cited(text, "Sin sombras", set())
+    assert cited(text, "- Sin sombras", set())
+    assert cited(text, "+ Sin gradientes", set())
+    assert cited(text, "1. Sin pills", set())
+    assert cited(text, "- Sin bordes", set())
+    assert not cited(text, "-Sin sombras", set())  # a marker needs the space after it
+    assert not cited(text, "- - Sin sombras", set())  # only one marker goes
+
+
+def test_case_punctuation_and_emphasis_stay_exact():
+    text = "- **Sin sombras.**\n"
+    assert cited(text, "**Sin sombras.**", set())
+    assert not cited(text, "Sin sombras.", set())
+    assert not cited(text, "**sin sombras.**", set())
+
+
 # --- is_direction_path ---
 
 

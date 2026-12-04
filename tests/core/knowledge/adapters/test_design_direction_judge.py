@@ -82,3 +82,11 @@ def test_reference_keys_are_the_domain_functions_on_the_same_text():
         "dir/b.png",
     }
     assert judge.reference_keys(None, BOARD) == frozenset()
+
+
+def test_cited_is_the_rule_of_knowledge_with_no_text_meaning_no_lines():
+    judge = DomainDesignDirectionJudge()
+    assert judge.cited(READY, "- No pills.", ())
+    assert judge.cited(None, "Design 1 ", {"Design 1"})
+    assert not judge.cited(None, "No pills.", ())
+    assert not judge.cited(READY, "No squares.", {"Design 1"})

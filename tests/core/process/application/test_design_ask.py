@@ -207,7 +207,10 @@ async def test_a_paraphrase_of_a_closed_choice_is_not_caught(tmp_path):
 
 # -- the closed-questions block --------------------------------------------------------------
 
-BLOCK = "Closed design questions (do not ask them again):\nDesign 1 - Layout of the list: B, Cards"
+BLOCK = (
+    "Closed design questions (do not ask them again):\n"
+    "Design 1 - Layout of the list: B, Cards (cite as: Design 1)"
+)
 
 
 async def test_the_closed_block_reaches_ui_designer_and_ui_lead_only(tmp_path):
@@ -243,7 +246,7 @@ async def test_with_no_closed_question_every_design_prompt_is_what_it_was(tmp_pa
             await node(held, cfg, ports)
             prompts.append(runner.prompts(slug)[0])
         assert prompts[0] == prompts[1]
-        assert "Closed design questions" not in prompts[0]
+        assert "Closed design questions" not in prompts[0] and "cite as:" not in prompts[0]
 
 
 async def test_the_recorded_question_validates_as_the_task_record_with_its_values(tmp_path):

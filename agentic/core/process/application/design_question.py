@@ -38,7 +38,7 @@ def _reason(question: DesignQuestionRecord) -> str:
             line += f" (references: {', '.join(references)})"
         lines.append(line)
     lines.append(f"Recommended: {question['recommended']}")
-    lines.append(f"Answer with `Design {n}: <letter>`.")
+    lines.append(f"Answer with `{design_answer.token(n)}: <letter>`.")
     if question.get("malformed"):
         lines.append(escalation_prompts.DESIGN_OPTION_MALFORMED)
     return "\n".join(lines)
