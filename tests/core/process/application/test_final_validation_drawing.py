@@ -20,7 +20,7 @@ from agentic.core.process.domain.roles import (
     UX_LEAD_FINAL,
     render,
 )
-from agentic.core.process.domain.schemas import DrawingCheck, DrawingDeparture, FinalDesignReview
+from agentic.core.process.domain.schemas import DrawingCheck, DrawingDeparture
 from agentic.core.process.domain.task import WAITING_ON_HUMAN, TaskState, apply
 from agentic.shared.configuration import Configuration
 from tests.fakes import MemoryWorkspace, ScriptedRunner, design_findings, memory_ports
@@ -340,9 +340,7 @@ async def test_without_a_design_no_new_key_and_the_same_rendered_prompts(tmp_pat
     for role in (UX_LEAD_FINAL, UI_LEAD_FINAL):
         # the schema the measurement gave, and the master prompt: the file without its one
         # `{{drawing_rule}}` line, rendered, is exactly what the lead was handed
-        assert [c["role"].schema for c in script.calls if c["slug"] == role.slug] == [
-            FinalDesignReview
-        ]
+        assert [c["role"].schema for c in script.calls if c["slug"] == role.slug] == [role.schema]
         raw = (PROMPTS_DIR / f"{role.slug}.md").read_text()
         assert raw.count("{{drawing_rule}}\n") == 1
         master = render(

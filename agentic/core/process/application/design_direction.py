@@ -6,8 +6,13 @@ and `direction_facts` shapes it as the section a role's `extra_input` carries. W
 
 from __future__ import annotations
 
+from typing import Any
+
+from ..domain import design_answer
+from ..domain.schemas import UiDesignItem
 from ..domain.task import TaskState
 from .ports import DesignDirectionUnreadable, Ports
+from .run_role import Check
 
 DIRECTION_HEADING = (
     "The owner's design direction follows. It takes precedence over the system's design "
@@ -45,3 +50,17 @@ def direction_text(state: TaskState, ports: Ports) -> str:
 def direction_facts(text: str) -> str:
     """The section a design role's `extra_input` gets: `""` for no text."""
     return f"{DIRECTION_HEADING}\n\n{text}" if text else ""
+
+
+def cite_items_check(state: TaskState, ports: Ports, text: str) -> Check:
+    """The in-turn check of UI Lead's items against the direction `text` and the owner's picks
+    (`design_answer.cite_check`): the refusal it returns is raised, since `run_role` only sees a
+    raised one. `text` is `""` with no ready direction, and then nothing can be cited but a pick."""
+    judged = design_answer.cite_check(state, ports.design_direction_judge, text or None)
+
+    def check(data: dict[str, Any]) -> None:
+        refusal = judged([UiDesignItem.model_validate(item) for item in data["items"]])
+        if refusal is not None:
+            raise refusal
+
+    return check

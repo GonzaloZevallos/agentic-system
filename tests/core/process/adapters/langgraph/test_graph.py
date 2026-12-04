@@ -585,7 +585,15 @@ async def test_a_declared_sample_app_reaches_ux_lead_final_and_is_stopped_after(
         ],
         ui_lead_final=[
             design_findings(
-                "approved", items=[{"kind": "blocking", "step": "Home", "text": "off palette"}]
+                "approved",
+                items=[
+                    {
+                        "kind": "blocking",
+                        "step": "Home",
+                        "text": "off palette",
+                        "criterion": "other",
+                    }
+                ],
             )
         ],
         pm_final=[final_validation("approved")],

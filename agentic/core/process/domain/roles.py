@@ -51,6 +51,8 @@ from .schemas import (
     TechAnswers,
     TechPlan,
     UiDesignDraft,
+    UiDesignReview,
+    UiFinalDesignReview,
     Verdict,
 )
 from .task import INTEGRATION
@@ -356,7 +358,7 @@ UI_LEAD = Role(
     name="UI Lead",
     slug="ui_lead",
     kind="verifier",
-    schema=DesignReview,
+    schema=UiDesignReview,
     reads=(
         ORIGINAL,
         "Product Analyst",
@@ -464,7 +466,7 @@ UI_LEAD_FINAL = replace(
     UI_LEAD,
     name="UI Lead: final comparisons",
     slug="ui_lead_final",
-    schema=FinalDesignReview,
+    schema=UiFinalDesignReview,
     reads=(
         ORIGINAL,
         "Product Analyst",

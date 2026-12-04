@@ -675,3 +675,40 @@ def test_delta_without_a_dropped_key_never_emits_the_reset():
     after = {"subtasks": {"a": _unit("approved"), "b": _unit(), "c": _unit()}}
     assert delta(before, after) == {"subtasks": {"a": _unit("approved"), "c": _unit()}}
     assert delta(before, before) == {}
+
+
+def _ui_item(**over):
+    return {"kind": "blocking", "step": "Pay", "text": "no button", **over}
+
+
+def test_design_item_record_carries_criterion_and_cites_only_with_a_cite():
+    from agentic.core.process.domain.task import design_item_record
+
+    plain = design_item_record("ui_lead", "Pay", _ui_item(criterion="other", cites=""))
+    assert plain == {"role_slug": "ui_lead", "kind": "blocking", "step": "Pay", "text": "no button"}
+    bare = design_item_record("ux_lead", "Pay", _ui_item())
+    assert bare == plain | {"role_slug": "ux_lead"}
+    cited = design_item_record(
+        "ui_lead_final", "final", _ui_item(criterion="direction", cites="- no gradients")
+    )
+    assert cited == {
+        "role_slug": "ui_lead_final",
+        "kind": "blocking",
+        "step": "final",
+        "text": "no button",
+        "criterion": "direction",
+        "cites": "- no gradients",
+    }
+
+
+def test_design_items_with_and_without_cites_read_back_identically_from_the_document():
+    from agentic.core.process.domain import document
+    from agentic.core.process.domain.task import design_item_record
+
+    items = [
+        design_item_record("ui_lead", "Pay", _ui_item(criterion="direction", cites="Design 1")),
+        design_item_record("ui_lead", "Pay", _ui_item(criterion="other")),
+        design_item_record("ux_lead", "Pay", {"kind": "observation", "step": "Pay", "text": "t"}),
+    ]
+    state = {"id": "T-1", "title": "t", "description": "d", "design_items": items}
+    assert document.parse(document.render(state), "T-1")["design_items"] == items
