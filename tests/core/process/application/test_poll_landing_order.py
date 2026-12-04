@@ -1475,3 +1475,17 @@ class TestLaneWithCiBesideAReintegratingHead:
 
         assert found == []
         assert not any("fast lane" in line for line in lines)
+
+
+def test_a_not_ready_task_queued_first_does_not_hold_the_ready_one_behind_it():
+    ports = _ports(5, 7)
+    _queued(ports, 7, OLD)
+    _queued(ports, 5, NEW)
+    document = ports.documents.load("GH-7")
+    document["status"] = "developing"
+    ports.documents.save(document)
+
+    found, lands, lines = _round(ports, now=NOW)
+
+    assert found == [5] and lands == []
+    assert lines == ["agentic: poll: auto-merge #7 -> waiting (unread) behind #5"]

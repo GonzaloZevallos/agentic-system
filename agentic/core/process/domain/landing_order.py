@@ -121,7 +121,8 @@ class Member:
     Scope: time is per member, so a new push does not reset it; steps are per sha.
 
     Precedence: `waits_on_human` always drops a member; `waits_on_ci` and `account_paused` drop
-    only a member that is not busy (a busy one is working and must not lose its turn).
+    only a member that is not busy (a busy one is working and must not lose its turn);
+    `not_ready` drops only a member that is neither busy, nor has a `live_pass`, nor a `lane_open`.
 
     Accepted starvation: a yielded member waits behind every member that has not yielded, later
     arrivals included. The wait is bounded by one `HEAD_BUDGET` for each member ahead of it.
@@ -158,7 +159,13 @@ class Member:
     upstream sha and over the task's life, `backed_off` that its conflict work is in backoff and
     `lane_open` that an open lane entry exists from any sha. `clean` is written only as `True`,
     and only by `landing_lane.py`, for fast-lane candidates; `clean=False` is never written today
-    and reads like `None`."""
+    and reads like `None`.
+
+    `not_ready` (GH-1404) is that the task's own merge refusal is `not_ready` (its document is not
+    `ready_for_review`; the caller reads it from the decision, this module derives nothing). Like
+    `waits_on_human` it drops the member from the Cabeza choice and from every lane, so it never
+    holds a ready member behind it, unless it is `busy`, has a `live_pass` or has a `lane_open`:
+    those are working, or `conflict_lane_round.retakes` owes them a relaunch."""
 
     issue: int
     queued_at: datetime | None
@@ -189,6 +196,7 @@ class Member:
     lane_sessions: int = 0
     backed_off: bool = False
     lane_open: bool = False
+    not_ready: bool = False
 
 
 @dataclass(frozen=True)
@@ -523,8 +531,9 @@ def _choose(eligible: list[Member], candidates: list[Member], now: datetime) -> 
 def order(
     members: Iterable[Member], now: datetime, free_slots: int = 0, cap: int | None = None
 ) -> Order:
-    """The order of `members` at `now`. Eligible: not `waits_on_human` or `stack_held`, and not
-    `waits_on_ci` or `account_paused` unless busy. The head is the first by the tiers in the
+    """The order of `members` at `now`. Eligible: not `waits_on_human` or `stack_held`, not
+    `waits_on_ci` or `account_paused` unless busy, and not `not_ready` unless busy, with a live pass
+    or with an open lane. The head is the first by the tiers in the
     module docstring; if it is over budget and another member is eligible it yields (`Yield`, at
     most once per member per call, so several over-budget members in front may yield in one
     call) and the head is chosen again. A lone eligible member never yields.
@@ -545,6 +554,7 @@ def order(
         for m in members
         if not (m.waits_on_human or m.stack_held)
         and (m.busy or not (m.waits_on_ci or m.account_paused))
+        and not (m.not_ready and not (m.busy or m.live_pass or m.lane_open))
     ]
     candidates = [m for m in eligible if not (m.lane_open and m.busy)] or eligible
     done: list[Yield] = []

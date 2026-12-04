@@ -1076,6 +1076,7 @@ LANE_FIELD_VALUES = {
     "lane_sessions": 1,
     "backed_off": True,
     "lane_open": True,
+    "not_ready": True,
 }
 
 
@@ -1514,3 +1515,41 @@ def test_a_member_with_a_live_pass_gets_no_conflict_lane():
     members = [_chead(), _clane(2, live_pass=True), _clane(3)]
     assert _cl(members) == (3,)
     assert _cl([_chead(), _clane(2)]) == (2,)
+
+
+# --- GH-1404: a not_ready member never heads the order ---------------------------------------
+
+
+def test_a_not_ready_member_queued_first_does_not_head_and_the_ready_one_behind_it_does():
+    members = [_m(1, not_ready=True), _m(2)]
+    assert order(members, NOW).head == 2
+    assert order(list(reversed(members)), NOW).head == 2
+
+
+def test_a_lone_not_ready_member_is_nobodys_head():
+    assert order([_m(1, not_ready=True)], NOW).head is None
+
+
+@pytest.mark.parametrize("exception", [{"busy": True}, {"live_pass": True}])
+def test_a_not_ready_member_that_is_busy_or_has_a_live_pass_stays_head(exception):
+    assert order([_m(1, not_ready=True, **exception), _m(2)], NOW).head == 1
+
+
+def test_a_not_ready_member_with_an_open_lane_keeps_its_place():
+    assert order([_m(1, not_ready=True, lane_open=True), _m(2)], NOW).head == 1
+
+
+def test_a_not_ready_member_with_an_open_lane_still_yields_when_the_budget_runs_out():
+    over = HEAD_BUDGET.total_seconds()
+    result = order([_m(1, not_ready=True, lane_open=True, charged_s=over), _m(2)], NOW)
+    assert (result.head, [y.member.issue for y in result.yielded]) == (2, [1])
+
+
+def test_a_not_ready_member_gets_no_lane_beside_the_head():
+    members = [_lane_head(), _cand(2, not_ready=True)]
+    assert order(members, NOW, free_slots=1).lanes == ()
+
+
+def test_a_member_built_without_the_field_is_not_not_ready():
+    assert Member(1, T0, False, False).not_ready is False
+    assert order([_m(1), _m(2)], NOW).head == 1

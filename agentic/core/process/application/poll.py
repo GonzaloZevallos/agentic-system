@@ -1431,6 +1431,10 @@ def _member(
         lane_sessions_on_sha=lane_spent.on_sha,
         lane_sessions=lane_spent.total,
         lane_open=rules.lane_open(raw),
+        # GH-1404: the merge decision's own first refusal; nothing re-reads the document status.
+        # A pass owed a `land` child (`unstarted`, stranded) is still led to it by the head turn.
+        not_ready=refusal == "not_ready"
+        and not (stranded or landing_rules.landing_pass(raw) == "unstarted"),
     )
 
 
@@ -2185,8 +2189,11 @@ def gather_merges(
             assessed.report,
             assessed.pull_request,
         )
+        # GH-1404: with nobody leading, a `not_ready` task's refusal says why, not "no head".
         owned = (
-            entry.member is not None and entry.member.waits_on_human and decision.kind == "refuse"
+            entry.member is not None
+            and (entry.member.waits_on_human or (entry.member.not_ready and round_.head is None))
+            and decision.kind == "refuse"
         )
         # The head whose conflict lane is still open belongs to `conflict_lane_round.retakes`, the
         # one owner of a lane entry, whatever `max_conflict_lanes` says (the cap limits new lanes,
