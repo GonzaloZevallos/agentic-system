@@ -8,6 +8,7 @@ from typing import Any, cast
 import pytest
 
 from agentic.core.process.domain import design_answer as da
+from agentic.core.process.domain.schemas import DesignQuestion
 from agentic.core.process.domain.task import (
     DesignQuestionRecord,
     DesignQuestionTombstone,
@@ -268,3 +269,95 @@ def test_the_valid_pattern_is_case_sensitive_and_the_shaped_one_is_not() -> None
     assert da._ANSWER.flags & re.IGNORECASE == 0
     assert da._SHAPED.match("dEsIgN 3")
     assert not da._ANSWER.match("design 3: A")
+
+
+# -- stray_numbers --------------------------------------------------------------------------
+
+
+def test_stray_numbers_names_each_unopen_number_with_its_comment():
+    comments = ["Design 1: B\nDesign 3: A", "design 4 - C", "Design 1: A"]
+    assert da.stray_numbers(comments, {1, 2}) == [
+        (3, "Design 1: B\nDesign 3: A"),
+        (4, "design 4 - C"),
+    ]
+
+
+def test_stray_numbers_ignores_prose_fences_quotes_and_open_numbers():
+    comments = ["Designing 7 is fun", "> Design 3: A", "```\nDesign 4: A\n```", "Design 2: A"]
+    assert da.stray_numbers(comments, {2}) == []
+
+
+def test_stray_numbers_lists_a_comment_once_per_number():
+    assert da.stray_numbers(["Design 5: A\nDesign 5: B"], set()) == [
+        (5, "Design 5: A\nDesign 5: B")
+    ]
+
+
+def test_stray_numbers_skips_a_number_too_long_to_be_one():
+    assert da.stray_numbers(["Design 1234567: A"], set()) == []
+
+
+# -- closed_choice and closed_block (GH-1357) -----------------------------------------------
+
+
+def _dq(choice: str) -> DesignQuestion:
+    return DesignQuestion.model_validate(
+        {
+            "choice": choice,
+            "options": [
+                {"letter": "A", "text": "Dense", "references": ["r"], "bans_checked": True},
+                {"letter": "B", "text": "Cards", "references": ["r"], "bans_checked": True},
+            ],
+            "recommended": "A",
+        }
+    )
+
+
+def _closed_state() -> TaskState:
+    return _state(
+        _q(1, choice="Layout of the list", answer=_answer("B")),
+        _q(2, choice="Accent colour", commit="c2", answer=_answer(None, closed_by="owner_rule")),
+        _q(3, choice="Still open"),
+        _tomb(4),
+    )
+
+
+@pytest.mark.parametrize(
+    ("choice", "number"),
+    [
+        ("Layout of the list", 1),
+        ("  layout   OF the\tlist ", 1),
+        ("LAYOUT OF THE LIST", 1),
+        ("accent colour", 2),
+    ],
+)
+def test_closed_choice_names_the_answered_question_whatever_case_or_spacing(choice, number):
+    assert da.closed_choice(_closed_state(), _dq(choice)) == number
+
+
+@pytest.mark.parametrize(
+    "choice", ["Still open", "Something new", "The layout of the list", "Layout for the list"]
+)
+def test_closed_choice_is_none_for_an_open_unknown_or_paraphrased_choice(choice):
+    """A paraphrase is not caught: the closed block and the prompt are the guard against it."""
+    assert da.closed_choice(_closed_state(), _dq(choice)) is None
+
+
+def test_closed_choice_ignores_the_commit_and_the_tombstones():
+    state = _state(_q(1, choice="x", commit="old", answer=_answer("A")), _tomb(2))
+    assert da.closed_choice(state, _dq("x")) == 1
+    assert da.closed_choice(_state(), _dq("x")) is None
+
+
+def test_closed_block_is_empty_when_nothing_is_closed():
+    assert da.closed_block(_state()) == ""
+    assert da.closed_block(_state(_q(1), _tomb(2))) == ""
+    assert da.closed_block(cast(TaskState, {})) == ""
+
+
+def test_closed_block_lists_each_closed_question_with_its_resolution():
+    assert da.closed_block(_closed_state()) == (
+        "Closed design questions (do not ask them again):\n"
+        "Design 1 - Layout of the list: B, Cards\n"
+        "Design 2 - Accent colour: closed by an owner's rule, see the Human section"
+    )

@@ -292,6 +292,9 @@ def _pause_node(ports_of: PortsOf):
             at=ports.now(),
             plan_recheck=bool(answer.get("plan_recheck", False)) and "promotion" not in relabel,
         )
+        if (asked := answer.get("design_questions")) is not None:
+            # GH-1357: the list `resume.prepare` got from `design_answer.answer_patch`, as it is.
+            resumed["design_questions"] = asked
         return apply(resumed, relabel)
 
     return pause

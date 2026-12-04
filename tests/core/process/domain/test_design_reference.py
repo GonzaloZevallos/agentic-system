@@ -87,9 +87,9 @@ def test_the_guard_ignores_strings_and_comments():
     assert not {"UiDesignDraft", "unknown_references"} & _used_names(source)
 
 
-def test_nothing_outside_its_own_module_uses_the_check_or_the_inert_schema():
-    """Inert until the activation part lands: that part changes this guard on purpose, when a
-    node calls `unknown_references` and a role's schema becomes `UiDesignDraft`."""
+def test_only_the_activation_uses_the_check_and_the_schema():
+    """Only the activation uses them: `ui_screens` calls `unknown_references` and UI Designer's
+    role schema is `UiDesignDraft`; any other user is a change to make on purpose here."""
     users: dict[str, set[str]] = {"unknown_references": set(), "UiDesignDraft": set()}
     for path in PACKAGE.rglob("*.py"):
         names = _used_names(path.read_text())
@@ -97,6 +97,6 @@ def test_nothing_outside_its_own_module_uses_the_check_or_the_inert_schema():
             if symbol in names:
                 files.add(path.name)
     assert users == {
-        "unknown_references": {"design_reference.py"},
-        "UiDesignDraft": {"schemas.py"},
+        "unknown_references": {"design_reference.py", "design.py"},
+        "UiDesignDraft": {"schemas.py", "roles.py"},
     }

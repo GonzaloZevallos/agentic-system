@@ -61,18 +61,20 @@ def read(final):
 
 
 def ui_script(**more):
-    return script_for(
-        pm=[verdict("approved", flags=UI)],
-        ux_designer=[design_draft()],
-        ux_lead=[design_findings("approved")],
-        ui_designer=[design_draft()],
-        ui_lead=[design_findings("approved")],
-        pm_consolidator=[consolidation("approved")],
-        ux_lead_final=[design_findings("approved")],
-        ui_lead_final=[design_findings("approved")],
-        pm_final=[final_validation("approved")],
-        **{**technical(), **more},
-    )
+    queues = {
+        "pm": [verdict("approved", flags=UI)],
+        "ux_designer": [design_draft()],
+        "ux_lead": [design_findings("approved")],
+        "ui_designer": [design_draft()],
+        "ui_lead": [design_findings("approved")],
+        "pm_consolidator": [consolidation("approved")],
+        "ux_lead_final": [design_findings("approved")],
+        "ui_lead_final": [design_findings("approved")],
+        "pm_final": [final_validation("approved")],
+        **technical(),
+        **more,
+    }
+    return script_for(**queues)
 
 
 def gate_app(script, *, tip=X, found=None, judge=None, note=None, **ports):
@@ -441,3 +443,104 @@ def test_the_asking_run_never_routes_to_design_review_through_the_graph_routes()
         }
     )
     assert rules.after_ui_screens(asking) == rules.DESIGN_QUESTION
+
+
+# -- the question asked and answered through the compiled graph (GH-1357) -------------------
+
+CHOICE = "Layout of the list"
+REFS = {"https://ref/a": "a", "https://ref/b": "b"}
+
+
+def ask_draft(choice: str = CHOICE):
+    option = {"bans_checked": True}
+    draft = design_draft("### Screens\n\nDrawn.")
+    draft.structured_output["design_question"] = {
+        "choice": choice,
+        "options": [
+            {"letter": "A", "text": "Dense table", "references": ["https://ref/a"], **option},
+            {"letter": "B", "text": "Cards", "references": ["https://ref/b"], **option},
+        ],
+        "recommended": "A",
+    }
+    return draft
+
+
+def asking_app(*, ui_designer):
+    script = ui_script(ui_designer=ui_designer)
+    judge = FakeDesignDirectionJudge(keys={"ready": frozenset(REFS.values())}, key_map=REFS)
+    app, fakes, reader = gate_app(script, found={X: ("ready", ())}, judge=judge)
+    return app, script, fakes, reader
+
+
+def owner_resume(paused: dict[str, Any], *comments: str) -> Command:
+    """The graph's resume for the owner's `comments`: the parser and the answer patch the resume
+    use case runs, over the offered letters of each open question."""
+    offered = {q["number"]: {o["letter"] for o in q["options"]} for q in paused["design_questions"]}
+    readings = da.answers(list(comments), offered, [])
+    patch = da.answer_patch(paused, readings, da.runs_mark(paused))
+    return Command(resume={"decision": None, "design_questions": patch["design_questions"]})
+
+
+async def test_a_question_escalates_and_the_owners_letter_reruns_ui_designer_then_ui_lead(config):
+    app, script, _, reader = asking_app(ui_designer=[ask_draft(), design_draft()])
+
+    paused = await app.ainvoke(TASK, config=config)
+
+    assert paused["design_cause"] == "design_option"
+    assert paused["escalation_class"] == "questions"
+    assert [q["number"] for q in paused["design_questions"]] == [1]
+    assert paused["design_questions"][0]["asked_commit"] == X
+    assert "ui_lead" not in script.slugs
+
+    final = await app.ainvoke(owner_resume(paused, "Design 1: B"), config=config)
+
+    assert final["design_questions"][0]["answer"]["letter"] == "B"
+    assert script.slugs.count("ui_designer") == 2 and "ui_lead" in script.slugs
+    pick = f"Design 1 - {CHOICE}: B, Cards"
+    assert pick not in script.prompts("ui_designer")[0]
+    assert pick in script.prompts("ui_designer")[1]
+    assert pick in script.prompts("ui_lead")[0]
+    assert "Closed design questions" not in script.prompts("ux_designer")[0]
+    assert "Closed design questions" not in script.prompts("ux_lead")[0]
+    assert final["status"] == "ready_for_review"
+    assert set(reader.calls) == {X}
+
+
+async def test_when_upstream_moved_between_ask_and_answer_both_roles_read_the_recorded_commit(
+    config,
+):
+    app, script, fakes, reader = asking_app(ui_designer=[ask_draft(), design_draft()])
+    paused = await app.ainvoke(TASK, config=config)
+    asked_at = len(reader.calls)
+
+    fakes.workspace.upstream_answer = Upstream("origin/main", Y, None)
+    reader.found[Y] = ("moved direction", ())
+    final = await app.ainvoke(owner_resume(paused, "Design 1: A"), config=config)
+
+    recorded = final["design_direction"]["commit"]
+    assert recorded == Y
+    after = reader.calls[asked_at:]
+    assert after[0] == Y and set(after) == {Y}  # the gate's reread, then every role at it
+    assert "moved direction" in script.prompts("ui_designer")[1]
+    assert "moved direction" in script.prompts("ui_lead")[0]
+    assert final["design_questions"][0]["asked_commit"] == X
+
+
+async def test_a_malformed_reply_re_escalates_with_the_number_open_and_a_valid_one_then_closes_it(
+    config,
+):
+    app, script, _, _ = asking_app(ui_designer=[ask_draft(), design_draft()])
+    paused = await app.ainvoke(TASK, config=config)
+
+    again = await app.ainvoke(owner_resume(paused, "Design 1: Z"), config=config)
+
+    assert again["design_cause"] == "design_option"
+    [question] = again["design_questions"]
+    assert question["number"] == 1 and question["malformed"] is True
+    assert "answer" not in question
+    assert script.slugs.count("ui_designer") == 1 and "ui_lead" not in script.slugs
+
+    final = await app.ainvoke(owner_resume(again, "Design 1: A"), config=config)
+
+    assert final["design_questions"][0]["answer"]["letter"] == "A"
+    assert script.slugs.count("ui_designer") == 2 and "ui_lead" in script.slugs

@@ -22,6 +22,24 @@ Write, in Markdown, using `###` headings and nothing above `###`:
 1. `### Screens`: one subsection per screen the flow touches, naming the product
    screen or component set it is built from, its states, and the change the PRD
    requires.
+
+When the owner's design direction reaches you in your turn, read it before you draw
+anything. Where it settles a visible choice, draw what it says. Where a choice the
+screens depend on is visible and neither the direction, an owner's rule nor the
+approved drawing settles it, you never decide it yourself: put it to the owner in
+`design_question`, one question per delivery, and still write the `### Screens` you can
+draw without it. A question has two or three options lettered A, B, C in order. Each
+option names one or more entries of the direction's Referencias, exactly as written
+there, on one line, and you checked it against Prohibidos before offering it
+(`bans_checked`). Say which option you recommend. When the direction leaves nothing
+open, leave `design_question` out.
+
+A block named "Closed design questions" in your turn lists the choices the owner
+already closed. You never ask one of them again, nor the same choice in other words:
+draw it as the owner closed it.
+
+Where two sources disagree, this is the order: a live `D-` rule, then the approved
+drawing, then this task's picks together with the direction, then `DESIGN_STANDARDS.md`.
 </Task>
 
 <Hard Limits>
@@ -40,4 +58,6 @@ Write, in Markdown, using `###` headings and nothing above `###`:
 Everything goes in the structured output, in one call:
 
 - `markdown`: the full section above, in Markdown.
+- `design_question`: only when a visible choice is open, as described above; absent
+  otherwise.
 </Output>

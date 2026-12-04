@@ -22,11 +22,13 @@ from typing import Literal, cast, get_type_hints
 
 from agentic.shared.configuration import Configuration
 
-from ..domain import cost_history, document, drawing, drawing_answer, rules
+from ..domain import cost_history, design_answer, document, drawing, drawing_answer, rules
 from ..domain import landing as landing_rules
 from ..domain.retakes import RESUMED_BY_POLLER, RETAKES_SPENT
 from ..domain.task import (
     DepartureRecord,
+    DesignQuestionRecord,
+    DesignQuestionTombstone,
     TaskState,
     TrackerFailure,
     TrackerFailureRecord,
@@ -53,7 +55,7 @@ from .poll import (
     StackUnreadable,
     assess_merge,
 )
-from .ports import GitError, Ports, Workspace
+from .ports import GitError, IssueComment, Ports, Workspace
 from .reflect_run import closed_documents
 from .refusal_note import AUTO_MERGE_REFUSED
 from .run_role import task_cap
@@ -156,6 +158,10 @@ class Resumption:
     # GH-1004: the plan check passed again for the held plan this resume restores
     # (`drawing_answer.plan_stands`). The graph's `pause` node reads it back through `answer()`.
     plan_recheck: bool = False
+    # GH-1357: the design questions this resume answered, exactly as `design_answer.answer_patch`
+    # returned them (that module is their only composer); `None` when the pause was not a design
+    # option or nothing changed. The graph's `pause` node assigns them back through `answer()`.
+    design_questions: tuple[DesignQuestionRecord | DesignQuestionTombstone, ...] | None = None
 
     def answer(self) -> dict[str, object]:
         """What the graph resumes with: the decision, the `--estimate` when given, and the
@@ -167,6 +173,8 @@ class Resumption:
             out["drawing_departures"] = list(self.drawing_answers)
         if self.plan_recheck:
             out["plan_recheck"] = True
+        if self.design_questions is not None:
+            out["design_questions"] = list(self.design_questions)
         return out
 
 
@@ -586,12 +594,18 @@ def prepare(
         )
     decision = None
     answered: list[DepartureRecord] = []
+    design_patch: dict[str, list[DesignQuestionRecord | DesignQuestionTombstone]] | None = None
     plan_recheck = False
     if pending:
         resumed, target = paused, ", ".join(pending)
     else:
         comments = ports.tracker.issue_comments(task_id)
-        if cause is None:
+        if cause is None and paused.get("design_cause") == "design_option":
+            # GH-1357: a design question is answered by number and letter, or by the owner's rule.
+            design_patch, decision = _pending_design(
+                task_id, paused, ports.tracker.timestamped_comments(task_id), cfg.owner_login, ports
+            )
+        elif cause is None:
             decision = human_decision(comments)
         else:
             # GH-766: a drawing pause is answered by number; its text is the one `_pending_drawing`
@@ -661,6 +675,8 @@ def prepare(
             plan_recheck=plan_recheck,
             by_poller=by_poller,
         )
+        if design_patch is not None:
+            patch = {**patch, **design_patch}
         resumed = apply(paused, patch)
         if paused.get("escalation_class") == "estimate":
             _refuse_spent_estimate(task_id, resumed, paused.get("cost_usd", 0.0))
@@ -701,6 +717,9 @@ def prepare(
         estimate=estimate,
         increment=increment,
         drawing_answers=tuple(answered),
+        design_questions=(
+            None if design_patch is None else tuple(design_patch["design_questions"])
+        ),
         drawing_flagged=tuple(
             f"{row['number']}={flags[row['number']]}" for row in answered if row["number"] in flags
         ),
@@ -841,6 +860,69 @@ def _pending_drawing(
     ]
     lines = "\n".join(f"Drawing {n}: {v} (flag)" for n, v in sorted(flags.items()))
     return rows, "\n\n".join([*since, *([lines] if lines else [])])
+
+
+def _design_window(comments: Sequence[IssueComment]) -> list[IssueComment]:
+    """The human comments after the last one that starts with `ESCALATED`, as `comments_since`
+    reads them (system comments dropped, only the escalation resets), with their author kept."""
+    after: list[IssueComment] | None = None
+    for comment in comments:
+        text = _text(comment.body)
+        if text.startswith(ESCALATED):
+            after = []
+        elif text and after is not None and not text.startswith(SYSTEM_COMMENTS):
+            after.append(comment)
+    return after or []
+
+
+def _pending_design(
+    task_id: str,
+    paused: TaskState,
+    comments: Sequence[IssueComment],
+    owner_login: str | None,
+    ports: Ports,
+) -> tuple[dict[str, list[DesignQuestionRecord | DesignQuestionTombstone]] | None, str]:
+    """The answer a design option pause resumes with (GH-1357): the `design_answer.answer_patch`
+    (`None` when it changes nothing) and the decision text, which is every human comment after the
+    last `Escalated:` joined as `_pending_drawing` joins them, so the Human section holds any
+    owner's rule. Raises `ValueError` for a `Design <n>` line naming a number with no open question
+    (the comment to edit or delete is named) and `WaitingOnHuman` when no line reads.
+
+    With `owner_login` set only that author's comments reach the letters and the owner's rule
+    (`ports.knowledge.owner_parse`); any owner's rule in that window closes every open question,
+    whatever its topic. With it empty any human can answer by letter and no rule is read. A
+    malformed reply is recorded on its question, which stays open: the ladder asks it again."""
+    window = _design_window(comments)
+    own = [c for c in window if not owner_login or c.author.casefold() == owner_login.casefold()]
+    held = [q for q in paused.get("design_questions", []) if "unreadable" not in q]
+    open_questions = [q for q in held if "answer" not in q]
+    open_numbers = {q["number"] for q in open_questions}
+    bodies = [_text(c.body) for c in own]
+    if stray := design_answer.stray_numbers(bodies, open_numbers):
+        number, holder = stray[0]
+        raise ValueError(
+            f"{task_id}: the comment after `Escalated:` that says {holder!r} names design "
+            f"question {number}, which has no open question: edit or delete that comment on the "
+            "issue, then resume"
+        )
+    rule = bool(owner_login) and any(ports.knowledge.owner_parse(own, owner_login or ""))
+    readings = design_answer.answers(
+        bodies,
+        {q["number"]: [o["letter"] for o in q["options"]] for q in open_questions},
+        open_numbers if rule else (),
+    )
+    if not readings:
+        unset = (
+            ""
+            if owner_login
+            else " The owner's rules are not read because AGENTIC_OWNER_LOGIN is unset."
+        )
+        raise WaitingOnHuman(
+            f"{task_id} waits on its design question: write a new comment with "
+            f"`Design <n>: <letter>`.{unset}"
+        )
+    patch = design_answer.answer_patch(paused, readings, design_answer.runs_mark(paused))
+    return patch, "\n\n".join(_text(c.body) for c in window)
 
 
 def _unknown_numbers(
