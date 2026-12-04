@@ -142,5 +142,16 @@ def test_a_slotted_lane_gets_the_lane_line_and_the_other_its_stored_waiting_line
     ]
 
 
+def test_the_head_retake_says_so_when_slotted_and_prints_nothing_of_its_own_when_not():
+    head = lane_round.retakes([_member(7, _open_lane_raw(), head=True)])
+    head = (lane_round.ConflictLaneCandidate(7, "sync_master", head[0].kind, True, ""),)
+
+    slotted = lane_round.lines(head, {7}, 1, 7)
+    unslotted = lane_round.lines(head, set(), 0, 7)
+
+    assert slotted[0] == "agentic: poll: auto-merge #7 -> conflict lane retake (sync_master)"
+    assert unslotted == ["agentic: poll: conflict lanes: 0 started, 1 unslotted"]
+
+
 def test_no_candidates_give_no_lines():
     assert lane_round.lines((), set(), 0, 7) == []

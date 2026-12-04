@@ -422,3 +422,68 @@ def test_run_once_slots_one_lane_prints_after_the_plan_and_spawns_it_with_the_la
         WAITING.format(6),
         "agentic: poll: conflict lanes: 1 started, 1 unslotted",
     ]
+
+
+def _retake_comments(ports, number: int, count: int) -> None:
+    from agentic.core.process.application.ports import IssueComment
+    from agentic.core.process.domain.retakes import RETAKEN_LANE
+
+    ports.tracker.timestamped[f"GH-{number}"] = [
+        IssueComment(f"{RETAKEN_LANE}conflict lane resume", "2026-11-10T00:00:00Z")
+        for _ in range(count)
+    ]
+
+
+def _head_lane_scene():
+    ports = _scene(conflicting=())
+    ports.documents.record_closure("GH-7", {"closed_at": "2026-11-11T00:00:00+00:00"})
+    _open_lane(ports, 5)
+    ports.workspace.conflict_answers[(_head_of(5), MASTER)] = True
+    return ports
+
+
+def test_a_head_with_an_open_lane_is_retaken_once_and_its_own_turn_adds_no_land(tmp_path):
+    ports = _head_lane_scene()
+
+    found, lands, _, sink = _gather(ports, tmp_path, available=2)
+    plan = _plan(found, lands, sink, 2)
+    spawned = _spawned_lands(ports, tmp_path, plan)
+
+    assert lands == []  # the head turn never spawns a resume for a lane entry
+    assert [(c.number, c.retake) for c in sink.candidates] == [(5, True)]
+    assert list(spawned) == ["5"]
+    assert spawned["5"][spawned["5"].index("--turn") + 1] == "conflict_lane"
+    assert [text for _, text in ports.tracker.comments if text.startswith("Retaken in")]
+    # the next round the member is busy: nothing is spawned
+    _, busy_lands, _, busy_sink = _gather(ports, tmp_path, 2, busy=frozenset({"GH-5"}))
+    assert busy_lands == [] and busy_sink.candidates == []
+
+
+def test_a_head_lane_whose_retake_budget_is_spent_is_not_spawned_and_is_announced_once(tmp_path):
+    ports = _head_lane_scene()
+    _retake_comments(ports, 5, poll.retake_rules.RETAKE_MAX)
+    found, lands, _, sink = _gather(ports, tmp_path, available=2)
+    notices: dict[int, poll.RetakesSpent] = {}
+
+    poll._spend_lane_budget(ports, sink, notices, ROUND_NOW)
+    plan = _plan(found, lands, sink, 2)
+    spawned = _spawned_lands(ports, tmp_path, plan)
+    poll._announce_spent(ports, _cfg(tmp_path), notices[5])
+
+    assert sink.candidates == [] and spawned == {}
+    assert [t for _, t in ports.tracker.comments if t.startswith("Retakes spent: ")]
+    assert len([t for _, t in ports.tracker.comments if t.startswith("Retakes spent: ")]) == 1
+    assert "GH-5" in {task for task, label in ports.tracker.labels}
+
+
+def test_a_lane_retake_not_yet_due_on_the_calendar_is_left_for_a_later_round(tmp_path):
+    ports = _head_lane_scene()
+    _retake_comments(ports, 5, 1)
+    ports.tracker.timestamped["GH-5"][0] = poll.IssueComment(
+        ports.tracker.timestamped["GH-5"][0].body, "2026-11-11T11:55:00Z"
+    )
+    _, _, _, sink = _gather(ports, tmp_path, available=2)
+
+    poll._spend_lane_budget(ports, sink, {}, ROUND_NOW)
+
+    assert sink.candidates == []

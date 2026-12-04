@@ -145,15 +145,21 @@ def lines(
 ) -> list[str]:
     """What the round prints after the plan: for each candidate, the lane line when the plan
     slotted it (`plan_lane_issues`) and its stored waiting line otherwise, then one line of
-    counts. Nothing at all without candidates."""
+    counts. Nothing at all without candidates. The head's own retake says so (it is beside no one)
+    and, unslotted, prints nothing of its own: the round already said why it is not merged."""
     if not candidates:
         return []
-    out = [
-        f"agentic: poll: auto-merge #{c.number} -> conflict lane beside #{head} ({c.step})"
-        if c.number in plan_lane_issues
-        else c.waiting_line
-        for c in candidates
-    ]
+    out: list[str] = []
+    for c in candidates:
+        if c.number not in plan_lane_issues:
+            if c.waiting_line:
+                out.append(c.waiting_line)
+        elif c.number == head:
+            out.append(f"agentic: poll: auto-merge #{c.number} -> conflict lane retake ({c.step})")
+        else:
+            out.append(
+                f"agentic: poll: auto-merge #{c.number} -> conflict lane beside #{head} ({c.step})"
+            )
     out.append(
         f"agentic: poll: conflict lanes: {conflict_lane_slots} started, "
         f"{len(candidates) - conflict_lane_slots} unslotted"

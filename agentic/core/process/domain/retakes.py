@@ -1,12 +1,13 @@
 """The one retake budget of a task (GH-466, ADR 0082): pure, no I/O.
 
 A retake is the poller resuming a run that is gone: after a reboot, after the run raised under
-the graph, after a kill inside the same boot, or with no lock at all. Every shape draws on the
-same budget of `RETAKE_MAX` retakes per task, follows the same calendar (`RETAKE_SCHEDULE`) and
-resets the same way: when a human answers or resumes the task. This module is the only place
-that counts retake comments, holds the cap, finds the reset boundary and applies a delay, so the
-shapes cannot drift apart again. The callers hand over plain values (comment bodies with their
-`createdAt`, the prefixes the system posts, the prefix of a human's `agentic resume` comment); this
+the graph, after a kill inside the same boot, with no lock at all, or in a conflict lane whose
+resume never delivered. Every shape draws on the same budget of `RETAKE_MAX` retakes per task,
+follows the same calendar (`RETAKE_SCHEDULE`) and resets the same way: when a human answers or
+resumes the task. This module is the only place that counts retake comments, holds the cap, finds
+the reset boundary and applies a delay, so the shapes cannot drift apart again. The callers hand
+over plain values (comment bodies with their `createdAt`, the prefixes the system posts, the prefix
+of a human's `agentic resume` comment); this
 module imports nothing from the application or the adapters.
 """
 
@@ -25,7 +26,9 @@ RETAKE_MAX = 3
 RETAKEN = "Retaken after reboot: "
 RETAKEN_AFTER_CRASH = "Retaken after crash: "
 RETAKEN_ORPHANED = "Retaken with no lock: "
-RETAKE_PREFIXES = (RETAKEN, RETAKEN_AFTER_CRASH, RETAKEN_ORPHANED)
+# GH-1404: the comment of a conflict lane's resume `conflict_lane_round.retakes` relaunched.
+RETAKEN_LANE = "Retaken in the conflict lane: "
+RETAKE_PREFIXES = (RETAKEN, RETAKEN_AFTER_CRASH, RETAKEN_ORPHANED, RETAKEN_LANE)
 
 # The comment a spent budget leaves on the issue, once per budget (`notice_posted`).
 RETAKES_SPENT = "Retakes spent: "
@@ -43,7 +46,7 @@ RETAKE_SCHEDULE: tuple[int, ...] = (15, 30, 60, 120, 120, 120)
 STALE_AFTER = timedelta(hours=24)
 
 # What killed the run, as the poller names it in the notice and the comment.
-RetakeShape = Literal["reboot", "crash", "orphan", "same_boot", "stale"]
+RetakeShape = Literal["reboot", "crash", "orphan", "same_boot", "stale", "lane"]
 
 
 @dataclass(frozen=True)
