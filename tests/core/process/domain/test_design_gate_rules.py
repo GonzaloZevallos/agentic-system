@@ -396,3 +396,139 @@ def test_duplicate_numbers_drop_the_second_and_a_broken_answer_drops_only_the_an
         assert _loaded([_question(1, answer=answer)])[0]["answer"] == answer
     assert "answer" not in _loaded([_question(1, answer={**bad, "closed_by": "x"})])[0]
     assert "malformed" not in _loaded([_question(1, malformed=False)])[0]
+
+
+# -- the ladder's question rungs (GH-1357) ----------------------------------------------------
+
+_OPTIONS: Any = [
+    {"letter": "A", "text": "Dense", "references": ["r1"]},
+    {"letter": "B", "text": "Cards", "references": []},
+]
+_UI_RUNS = ("UX Designer", "UX Lead", "UI Designer")
+_READY: Any = {"commit": None, "state": "ready", "runs": 0}
+
+
+def _feature(*roles: str, **more: Any) -> TaskState:
+    """A UI feature whose UX is done and whose direction was read `ready` before any run."""
+    return _state(runs=_ran(*(roles or _UI_RUNS)), design_direction=dict(_READY), **more)
+
+
+def _fold(state: TaskState, patch: dict[str, Any] | None) -> TaskState:
+    assert patch is not None
+    return cast(TaskState, {**state, **patch})
+
+
+def _ask(state: TaskState, choice: str = "layout") -> TaskState:
+    return _fold(state, design_answer.ask_patch(state, choice, _OPTIONS, "A", None))
+
+
+def _answer(state: TaskState, readings: dict[int, Any]) -> TaskState:
+    patch = design_answer.answer_patch(state, readings, design_answer.runs_mark(state))
+    return _fold(state, patch)
+
+
+def _gate(state: TaskState, direction: str = "ready") -> TaskState:
+    """The state after the gate read `direction`, through the gate's own record shape."""
+    record = {"commit": None, "state": direction, "runs": design_answer.runs_mark(state)}
+    return cast(TaskState, {**state, "design_direction": record})
+
+
+def _with_run(state: TaskState, role: str) -> TaskState:
+    return cast(TaskState, {**state, "runs": [*state["runs"], {"role": role}]})
+
+
+def test_a_task_that_never_asks_takes_the_same_route_as_before():
+    assert rules.design_step(_feature()) == "design_review"
+    assert rules.design_step(_feature("UX Designer", "UX Lead")) == "ui_screens"
+
+
+def test_an_open_question_goes_to_the_question_node_never_to_design_review():
+    asked = _ask(_feature())  # the asking UI Designer run is newest, no UI Lead run yet
+    assert rules.design_step(asked) == "design_question"
+    assert rules.after_design_question(asked) == "design_question"
+    assert rules.after_ui_screens(asked) == "design_question"
+
+
+def test_an_answer_not_reread_goes_to_the_gate_then_a_ready_reading_to_ui_screens():
+    answered = _answer(_ask(_feature()), {1: "B"})
+    assert rules.design_step(answered) == rules.DESIGN_GATE
+    reread = _gate(answered)
+    assert rules.design_step(reread) == "ui_screens"
+    assert rules.after_design_gate(reread) == "ui_screens"
+
+
+def test_a_rerun_of_ui_designer_goes_on_to_design_review():
+    reran = _with_run(_gate(_answer(_ask(_feature()), {1: "A"})), "UI Designer")
+    assert rules.design_step(reran) == "design_review"
+
+
+def test_a_question_closed_by_an_owner_rule_goes_to_the_gate_and_on():
+    closed = _answer(_ask(_feature()), {1: "owner_rule"})
+    assert rules.design_step(closed) == rules.DESIGN_GATE
+    assert rules.design_step(_gate(closed)) == "ui_screens"
+
+
+def test_a_reread_that_finds_the_direction_incomplete_stays_on_the_gate_after_a_resume():
+    answered = _answer(_ask(_feature()), {1: "A"})
+    incomplete = _gate(answered, "incomplete")
+    assert rules.design_step(incomplete) == rules.DESIGN_GATE
+    resumed = _fold(incomplete, rules.resumed(incomplete, None, at=AT))
+    assert rules.design_step(resumed) == rules.DESIGN_GATE
+
+
+def test_two_questions_of_one_run_answered_in_two_comments_ask_before_they_reread():
+    both = _ask(_ask(_feature(), "layout"), "density")
+    first = _answer(both, {1: "A"})
+    assert rules.design_step(first) == "design_question"
+    second = _answer(first, {2: "B"})
+    assert rules.design_step(second) == rules.DESIGN_GATE
+
+
+def test_a_legacy_document_goes_to_the_gate_once_and_then_settles():
+    legacy = _answer(
+        _ask(_state(runs=_ran(*_UI_RUNS), design_direction={"commit": None, "state": "ready"})),
+        {1: "A"},
+    )
+    assert rules.design_step(legacy) == rules.DESIGN_GATE
+    assert rules.design_step(_gate(legacy)) == "ui_screens"
+
+
+def test_the_rungs_read_the_same_from_a_state_rebuilt_by_the_document_round_trip():
+    tombstone: Any = {"number": 2, "unreadable": True}
+    live = _ask(_feature())
+    live = _answer(live, {1: "A"})
+    live = cast(TaskState, {**live, "design_questions": [*live["design_questions"], tombstone]})
+    live = _fold(live, design_answer.ask_patch(live, "density", _OPTIONS, "A", None))
+    for state in (live, _gate(live)):
+        raw = {
+            "design_questions": state["design_questions"],
+            "design_direction": state["design_direction"],
+        }
+        text = document.render(_bare(type="feature", flags={"touches_ui": True}, **raw))
+        loaded = document.parse(text)
+        rebuilt = cast(TaskState, {**state, **{k: loaded[k] for k in raw}})
+        assert rules.design_step(rebuilt) == rules.design_step(state) == "design_question"
+
+
+@pytest.mark.parametrize("direction", [None, {}])
+def test_an_absent_or_empty_direction_is_not_unsettled(direction: Any):
+    answered = _answer(_ask(_feature()), {1: "A"})
+    state = cast(TaskState, {**answered, "design_direction": direction or {}})
+    if direction is None:
+        del state["design_direction"]  # type: ignore[misc]
+    assert design_answer.reread_unsettled(state) is False
+
+
+def test_unsettled_needs_an_answer_and_a_direction_that_is_neither_ready_nor_unread():
+    asked = _ask(_feature())
+    assert design_answer.reread_unsettled(_gate(asked, "incomplete")) is False  # no answer
+    answered = _answer(asked, {1: "A"})
+    assert design_answer.reread_unsettled(_gate(answered, "incomplete")) is True
+    assert design_answer.reread_unsettled(_gate(answered, "absent")) is True
+    assert design_answer.reread_unsettled(_gate(answered, "ready")) is False
+
+
+def test_a_design_option_pause_is_a_humans_and_never_auto_resumable():
+    state = _asked(_ask(_feature()), "design_option")
+    assert rules.pause_kind(state["pause_log"]) == "human"
+    assert rules.auto_resumable(state) is None

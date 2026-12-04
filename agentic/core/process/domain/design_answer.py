@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Final, Literal
 
+from .roles import UI_DESIGNER
 from .task import (
     DesignAnswerRecord,
     DesignOption,
@@ -24,7 +25,6 @@ Reading = Letter | Literal["owner_rule", "malformed"]
 """What the owner's comments say of one question number: a letter, the owner's rule closing it, or
 a reply that is malformed. The parser of the owner's comments produces one per number."""
 
-UI_DESIGNER: Final = "ui_designer"
 
 _Entry = DesignQuestionRecord | DesignQuestionTombstone
 
@@ -152,5 +152,8 @@ def rerun_due(state: TaskState) -> bool:
     if answer is None:
         return False
     runs = state.get("runs", [])
-    last = max((i for i, r in enumerate(runs) if r["role"] == UI_DESIGNER), default=-1)
+    last = max(
+        (i for i, r in enumerate(runs) if r.get("section", r["role"]) == UI_DESIGNER.name),
+        default=-1,
+    )
     return answer["runs"] > last
