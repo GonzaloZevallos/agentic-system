@@ -29,8 +29,8 @@ graph TD
     m_application__design["application.design"]
     m_application__design_direction["application.design_direction"]
     m_application__design_gate["application.design_gate"]
+    m_application__design_question["application.design_question"]
     m_application__diagnose["application.diagnose"]
-    m_application__discard["application.discard"]
     m_application__classify --> g_application__support
     m_application__classify --> g_pkg__agentic__shared
     m_application__classify --> g_pkg__domain
@@ -50,11 +50,11 @@ graph TD
     m_application__design_gate --> g_application__support
     m_application__design_gate --> g_pkg__agentic__shared
     m_application__design_gate --> g_pkg__domain
+    m_application__design_question --> g_application__support
+    m_application__design_question --> g_pkg__agentic__shared
+    m_application__design_question --> g_pkg__domain
     m_application__diagnose --> g_application__checks
     m_application__diagnose --> g_application__support
     m_application__diagnose --> g_pkg__agentic__shared
     m_application__diagnose --> g_pkg__domain
-    m_application__discard --> g_application__support
-    m_application__discard --> g_pkg__agentic__shared
-    m_application__discard --> g_pkg__domain
 ```

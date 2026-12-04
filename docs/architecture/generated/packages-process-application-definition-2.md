@@ -23,6 +23,7 @@ graph TD
     g_application__support["support (grupo)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
     g_pkg__domain["domain (paquete)"]
+    m_application__discard["application.discard"]
     m_application__final_validation["application.final_validation"]
     m_application__footprint_round["application.footprint_round"]
     m_application__interview["application.interview"]
@@ -30,6 +31,9 @@ graph TD
     m_application__qa_performance["application.qa_performance"]
     m_application__spec_draft["application.spec_draft"]
     m_application__validate_prd["application.validate_prd"]
+    m_application__discard --> g_application__support
+    m_application__discard --> g_pkg__agentic__shared
+    m_application__discard --> g_pkg__domain
     m_application__final_validation --> g_application__definition__1
     m_application__final_validation --> g_application__support
     m_application__final_validation --> g_pkg__agentic__shared

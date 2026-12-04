@@ -13,36 +13,40 @@ Esta página muestra los nodos de la fase `design` del grafo de roles y las aris
 ```mermaid
 graph TD
     design_gate["design_gate"]
+    design_question["design_question"]
     design_review["design_review"]
     phase_define["define (fase)"]
     phase_plan["plan (fase)"]
     ui_screens["ui_screens"]
     ux_flow["ux_flow"]
     ux_walk["ux_walk"]
-    write_copy["write_copy"]
+    design_gate -.-> design_question
     design_gate -.-> phase_plan
+    design_gate -.-> ui_screens
     design_gate -.-> ux_flow
-    design_gate -.-> write_copy
+    design_question -.-> design_gate
+    design_question -.-> phase_plan
+    design_question -.-> ui_screens
+    design_review -.-> design_question
     design_review -.-> phase_define
     design_review -.-> phase_plan
     design_review -.-> ui_screens
-    design_review -.-> write_copy
     phase_define -.-> design_gate
+    phase_define -.-> design_question
     phase_define -.-> ui_screens
     phase_define -.-> ux_flow
     phase_define -.-> ux_walk
-    phase_define -.-> write_copy
+    phase_plan -.-> design_question
+    ui_screens -.-> design_question
     ui_screens -.-> design_review
     ui_screens -.-> phase_plan
-    ui_screens -.-> write_copy
+    ux_flow -.-> design_question
     ux_flow -.-> phase_plan
     ux_flow -.-> ux_walk
-    ux_flow -.-> write_copy
+    ux_walk -.-> design_question
     ux_walk -.-> phase_plan
     ux_walk -.-> ui_screens
     ux_walk -.-> ux_flow
-    ux_walk -.-> write_copy
-    write_copy -.-> phase_plan
 ```
 
-Pueden escalar: `design_gate`, `design_review`, `ui_screens`, `ux_flow`, `ux_walk`, `write_copy`
+Pueden escalar: `design_gate`, `design_question`, `design_review`, `ui_screens`, `ux_flow`, `ux_walk`

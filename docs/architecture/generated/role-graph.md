@@ -49,5 +49,6 @@ graph TD
     phase_plan -.-> __end__
     phase_plan -.-> phase_build
     phase_plan -.-> phase_define
+    phase_plan -.-> phase_design
     phase_plan -.-> phase_escalation
 ```
