@@ -125,7 +125,7 @@ def test_a_module_with_no_cluster_in_another_context_names_the_line_to_add() -> 
 
 
 def test_the_grouping_tables_are_sorted_one_per_line_and_name_real_groupings() -> None:
-    for table in (groups.CLASS_GROUPING, groups.MEASUREMENT_CLUSTERS):
+    for table in (groups.CLASS_GROUPING, groups.KNOWLEDGE_CLUSTERS, groups.MEASUREMENT_CLUSTERS):
         assert list(table) == sorted(table)
     assert set(groups.CLASS_GROUPING.values()) <= set(classes.GROUPINGS)
 
