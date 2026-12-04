@@ -90,6 +90,11 @@ INVENTORY: list[tuple[str, str, str]] = [
         "the memo of merge-tree probes per pair: losing it repeats up to 10 local probes a round",
     ),
     (
+        "_poll.drawing_carry",
+        "harmless_loss",
+        "the screens-due reads per (head, master): losing it repeats one diff and stack read a pair",
+    ),
+    (
         "_poll.heal_carry",
         "harmless_loss",
         "the git object heal's memory: losing it heals once more and repeats one stderr line",
@@ -145,6 +150,7 @@ INVENTORY: list[tuple[str, str, str]] = [
     ("run_once.pull_memo", "harmless_loss", "the loop's memo, handed in by `_poll`"),
     ("run_once.footprint_carry", "harmless_loss", "the loop's memo, handed in by `_poll`"),
     ("run_once.heal_carry", "harmless_loss", "the loop's carry, handed in by `_poll`"),
+    ("run_once.drawing_carry", "harmless_loss", "the loop's memo, handed in by `_poll`"),
     # the function-local caches of poll.py
     ("poll.read_version", "rebuilt_each_round", "functools.cache built inside one round"),
     ("poll.tray", "rebuilt_each_round", "functools.cache built inside one round"),
