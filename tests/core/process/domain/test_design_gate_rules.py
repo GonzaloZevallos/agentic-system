@@ -510,13 +510,13 @@ def test_the_rungs_read_the_same_from_a_state_rebuilt_by_the_document_round_trip
         assert rules.design_step(rebuilt) == rules.design_step(state) == "design_question"
 
 
-@pytest.mark.parametrize("direction", [None, {}])
+@pytest.mark.parametrize("direction", [None, {}], ids=["absent", "empty"])
 def test_an_absent_or_empty_direction_is_not_unsettled(direction: Any):
-    answered = _answer(_ask(_feature()), {1: "A"})
-    state = cast(TaskState, {**answered, "design_direction": direction or {}})
-    if direction is None:
-        del state["design_direction"]  # type: ignore[misc]
-    assert design_answer.reread_unsettled(state) is False
+    answered = dict(_answer(_ask(_feature()), {1: "A"}))
+    del answered["design_direction"]
+    if direction is not None:
+        answered["design_direction"] = direction
+    assert design_answer.reread_unsettled(cast(TaskState, answered)) is False
 
 
 def test_unsettled_needs_an_answer_and_a_direction_that_is_neither_ready_nor_unread():

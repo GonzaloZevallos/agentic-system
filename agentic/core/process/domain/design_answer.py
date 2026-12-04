@@ -9,7 +9,7 @@ later and produces the `Reading` of each number this module takes.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Final, Literal
+from typing import Literal
 
 from .roles import UI_DESIGNER
 from .task import (

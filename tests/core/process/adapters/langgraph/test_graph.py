@@ -1343,6 +1343,7 @@ def test_exported_graph_uses_the_default_ports():
         "validate",
         "early_size",
         "design_gate",
+        "design_question",
         "ux_flow",
         "ux_walk",
         "ui_screens",
