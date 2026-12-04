@@ -51,6 +51,7 @@ from . import adr_collision, ci_flakes, ci_push, ci_trust, landing_flakes, landi
 from .checkouts import task_base
 from .deliver import READY
 from .delivered import files_patch, size_patch
+from .drawing_probe import screens_due_since
 from .escalate import ESCALATED
 from .poll import (
     AUTO_MERGED,
@@ -346,6 +347,12 @@ def merge_task(
             if not criteria:
                 criteria.append(_criteria(ports, head, range_base))
             facts = replace(facts, criteria_regressed=criteria[0])
+        # GH-1400: an empty drawing record on a moved head is settled only by the head's own diff
+        # owing no screen; read live, once per decision, on this one master.
+        if head is not None and rules.drawing_probe_wanted(facts):
+            facts = replace(
+                facts, drawing_screens_due=screens_due_since(ports, document, head, master)
+            )
         # GH-876: a stacked child's parent facts, read only when every refusal ahead of the
         # stacking row is ruled out; memoised for the whole call, so the re-decisions after the
         # checks or a fresh run read nothing again. Like the poller's guard (GH-860) but without
@@ -1642,14 +1649,24 @@ def _drawing_evidence(facts: rules.MergeFacts) -> str:
     """What a `drawing_unsettled` refusal says, one fixed line from the structured facts: how
     many rows are open and whether the record's head still covers the pull request's:
     `current` (`rules.head_reviewed` holds), `unreadable` (it is not a full commit id) or
-    `moved` (anything else)."""
+    `moved` (anything else). An empty record on a moved head (GH-1400) adds the screens the
+    head's own change owes, ` screens_due=<n>` or ` screens_due=unread`, and for `n > 0` the
+    fixed clause that the drawing check must run again on this head."""
     if not rules.full_commit_id(facts.drawing_head):
         head = "unreadable"
     elif rules.head_reviewed(facts.drawing_head, facts.close_docs, facts.pr_head):
         head = "current"
     else:
         head = "moved"
-    return f"open={facts.drawing_open} head={head}"
+    line = f"open={facts.drawing_open} head={head}"
+    if not (facts.drawing_empty and head == "moved"):
+        return line
+    due = facts.drawing_screens_due
+    if due is None:
+        return f"{line} screens_due=unread"
+    if due > 0:
+        return f"{line} screens_due={due} the drawing check must run again on this head"
+    return f"{line} screens_due={due}"
 
 
 def _summary_line(comment: str) -> str:
