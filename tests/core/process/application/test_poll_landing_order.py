@@ -1489,3 +1489,26 @@ def test_a_not_ready_task_queued_first_does_not_hold_the_ready_one_behind_it():
 
     assert found == [5] and lands == []
     assert lines == ["agentic: poll: auto-merge #7 -> waiting (unread) behind #5"]
+
+
+def test_an_unstarted_not_ready_task_still_heads_to_be_landed_but_a_plain_one_does_not():
+    # Invariant 3 exception: only the head turn spawns the `land` child an unstarted pass is owed.
+    unstarted = _ports(5, 7)
+    _queued(unstarted, 7, OLD)
+    _queued(unstarted, 5, NEW)
+    _unstarted(unstarted, 7)
+
+    found, lands, _ = _round(unstarted, now=NOW)
+
+    assert found == [] and lands == [rules.LandCandidate(7, "land_model")]
+
+    plain = _ports(5, 7)
+    _queued(plain, 7, OLD)
+    _queued(plain, 5, NEW)
+    document = plain.documents.load("GH-7")
+    document["status"] = "developing"
+    plain.documents.save(document)
+
+    found, lands, _ = _round(plain, now=NOW)
+
+    assert found == [5] and lands == []
