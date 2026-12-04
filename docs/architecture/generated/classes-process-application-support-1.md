@@ -44,7 +44,7 @@ classDiagram
 
 - [application: support (parte 2)](classes-process-application-support-2.md)
   - `ports.AttemptFailed` se asocia con `ports.CheckRuns`
-- [application: support (parte 3)](classes-process-application-support-3.md)
+- [application: support (parte 4)](classes-process-application-support-4.md)
   - `ci_push.PushFailed` hereda de `ports.GitError`
 - [application: support (parte 6)](classes-process-application-support-6.md)
   - `ports.Ports` se asocia con `limits.RunLimits`

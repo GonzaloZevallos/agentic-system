@@ -29,6 +29,8 @@ classDiagram
     class ports__DesignDirectionJudge["DesignDirectionJudge"]
     class ports__DesignDirectionReader["DesignDirectionReader"]
     class ports__DesignDirectionUnreadable["DesignDirectionUnreadable"]
+    class ports__DirectionDecision["DirectionDecision"]
+    class ports__DirectionOutcome["DirectionOutcome"]
     class ports__ExperimentFile["ExperimentFile"]
     class ports__FailurePolicy["FailurePolicy"]
     class ports__FastForwardView["FastForwardView"]
@@ -36,19 +38,10 @@ classDiagram
     class ports__FormatFiler["FormatFiler"]
     class ports__FormatFixReads["FormatFixReads"]
     class ports__FreeSpace["FreeSpace"]
-    class ports__GhCallLog["GhCallLog"]
-    class ports__GitError["GitError"]
 ```
 
 ## Relaciones con otras páginas
 
-- [application: support (parte 1)](classes-process-application-support-1.md)
-  - `ci_push.PushFailed` hereda de `ports.GitError`
 - [application: support (parte 6)](classes-process-application-support-6.md)
   - `ports.Ports` se asocia con `ports.Commands`
   - `ports.Ports` se asocia con `ports.FlagVocabulary`
-  - `ports.Ports` se asocia con `ports.GhCallLog`
-- [application: support (parte 7)](classes-process-application-support-7.md)
-  - `ports.RemergeDiffUnsupported` hereda de `ports.GitError`
-- [application: support (parte 9)](classes-process-application-support-9.md)
-  - `ports.UnstageablePath` hereda de `ports.GitError`
