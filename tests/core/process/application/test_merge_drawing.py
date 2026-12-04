@@ -115,7 +115,7 @@ def test_the_poller_and_the_landing_read_the_same_three_facts_off_one_state():
     sliced = _slice_facts({**_state(), "drawing_checks": record}, pr_head=SLICE_HEAD)
 
     expected = (True, HEAD, 1)
-    assert rules.drawing_merge_facts(raw) == expected
+    assert rules.drawing_merge_facts(raw) == rules.DrawingRecordFacts(True, HEAD, 1, False)
     assert (polled.drawing_checked, polled.drawing_head, polled.drawing_open) == expected
     assert (sliced.drawing_checked, sliced.drawing_head, sliced.drawing_open) == expected
 

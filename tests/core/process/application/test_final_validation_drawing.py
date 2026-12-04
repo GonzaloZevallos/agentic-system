@@ -169,8 +169,8 @@ async def test_no_compare_writes_unverified_never_matches_and_the_merge_refuses(
     rows = patch["drawing_checks"]["rows"]
     assert [r["verdict"] for r in rows] == ["unverified"] and patch["drawing_checks"]["open"] == 1
     assert node.NO_COMPARE_NOTE in patch["sections"]["UI Lead: final comparisons"]
-    checked, head, open_ = rules.drawing_merge_facts(apply(state(), patch))
-    assert (checked, head, open_) == (True, FULL, 1)
+    record = rules.drawing_merge_facts(apply(state(), patch))
+    assert (record.checked, record.head, record.open) == (True, FULL, 1)
 
 
 async def test_a_sample_app_that_did_not_start_is_unverified_with_its_note(tmp_path):
@@ -186,7 +186,8 @@ async def test_a_short_reviewed_head_is_recorded_full(tmp_path):
     assert patch["drawing_checks"]["head"] == FULL
     assert rules.full_commit_id(patch["drawing_checks"]["head"])
     # what the merge reads: the full head, no open row
-    assert rules.drawing_merge_facts(apply(state(reviewed=FULL[:10]), patch)) == (True, FULL, 0)
+    record = rules.drawing_merge_facts(apply(state(reviewed=FULL[:10]), patch))
+    assert record == rules.DrawingRecordFacts(True, FULL, 0, False)
 
 
 async def test_an_unresolvable_head_writes_no_record(tmp_path):
@@ -416,7 +417,7 @@ async def test_a_rejected_row_with_no_fix_pass_stays_open_when_comparisons_are_u
     assert patch["drawing_checks"]["open"] >= 1
     assert "drawing_departures" not in patch
     assert [r["fix_passes"] for r in apply(held, patch)["drawing_departures"]] == [0]
-    assert rules.drawing_merge_facts(apply(held, patch))[2] >= 1
+    assert rules.drawing_merge_facts(apply(held, patch)).open >= 1
 
 
 async def test_a_rejected_row_with_no_fix_pass_needs_a_check_from_the_lead_on_a_due_screen(
