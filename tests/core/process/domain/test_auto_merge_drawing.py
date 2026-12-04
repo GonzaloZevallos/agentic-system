@@ -50,6 +50,15 @@ def _drawing(head: str | None = HEAD, open: int = 0) -> dict[str, Any]:
     return {"drawing_checked": True, "drawing_head": head, "drawing_open": open}
 
 
+def _from_record(record_facts: rules.DrawingRecordFacts) -> dict[str, Any]:
+    return {
+        "drawing_checked": record_facts.checked,
+        "drawing_head": record_facts.head,
+        "drawing_open": record_facts.open,
+        "drawing_empty": record_facts.empty,
+    }
+
+
 def _state(record: Any) -> TaskState:
     return cast(TaskState, {"drawing_checks": record})
 
@@ -117,9 +126,10 @@ def test_the_drawing_refusal_comes_right_after_the_performance_one_and_before_th
 
 def test_a_stored_zero_over_an_unverified_row_refuses_through_the_facts():
     record = {"head": HEAD, "rows": [_row("unverified")], "open": 0}
-    checked, head, open_rows = rules.drawing_merge_facts(_state(record))
-    assert (checked, head, open_rows) == (True, HEAD, 1)
-    assert _decide(drawing_checked=checked, drawing_head=head, drawing_open=open_rows) == REFUSED
+    record_facts = rules.drawing_merge_facts(_state(record))
+    assert (record_facts.checked, record_facts.head, record_facts.open) == (True, HEAD, 1)
+    assert not record_facts.empty
+    assert _decide(**_from_record(record_facts)) == REFUSED
 
 
 @pytest.mark.parametrize(
@@ -138,12 +148,14 @@ def test_a_stored_zero_over_an_unverified_row_refuses_through_the_facts():
     ],
 )
 def test_a_malformed_record_reads_as_checked_and_open_and_refuses(record):
-    checked, head, open_rows = rules.drawing_merge_facts(_state(record))
-    assert checked is True
+    record_facts = rules.drawing_merge_facts(_state(record))
+    assert record_facts.checked is True
     # A head that is not a `str` reads as `None`, which no head covers; every other defect
     # makes the open count at least 1.
-    assert open_rows >= 1 or head is None
-    assert _decide(drawing_checked=checked, drawing_head=head, drawing_open=open_rows) == REFUSED
+    assert record_facts.open >= 1 or record_facts.head is None
+    assert _decide(**_from_record(record_facts)) == REFUSED
+    # Even a probe that found nothing due never lets a malformed record through.
+    assert _decide(**_from_record(record_facts), drawing_screens_due=0) == REFUSED
 
 
 def test_a_well_formed_record_reads_its_head_and_counts_open_rows_by_the_one_predicate():
@@ -155,21 +167,19 @@ def test_a_well_formed_record_reads_its_head_and_counts_open_rows_by_the_one_pre
         _row("something_new"),
     ]
     assert rules.drawing_merge_facts(_state({"head": HEAD, "rows": rows, "open": 0})) == (
-        True,
-        HEAD,
-        3,
+        rules.DrawingRecordFacts(True, HEAD, 3, False)
     )
     closed = [_row("matches"), _row("departs", settled=True)]
     assert rules.drawing_merge_facts(_state({"head": HEAD, "rows": closed, "open": 0})) == (
-        True,
-        HEAD,
-        0,
+        rules.DrawingRecordFacts(True, HEAD, 0, False)
     )
-    assert rules.drawing_merge_facts(_state({"head": HEAD, "rows": closed, "open": 2}))[2] == 2
+    assert rules.drawing_merge_facts(_state({"head": HEAD, "rows": closed, "open": 2})).open == 2
 
 
 def test_no_record_reads_as_not_checked():
-    assert rules.drawing_merge_facts(cast(TaskState, {})) == (False, None, 0)
+    assert rules.drawing_merge_facts(cast(TaskState, {})) == (
+        rules.DrawingRecordFacts(False, None, 0, False)
+    )
 
 
 def test_the_refusal_is_closed_and_left_to_the_human():
@@ -214,3 +224,67 @@ def test_a_malformed_record_is_one_unreadable_line(record):
 
 def test_no_record_gives_no_body_lines():
     assert rules.drawing_body_lines(cast(TaskState, {})) == []
+
+
+# GH-1400: an empty record covers a moved head only when the head's own diff owes no screen.
+EMPTY = {"head": OTHER, "rows": [], "open": 0}
+
+
+def _empty(**over: Any) -> dict[str, Any]:
+    return _from_record(rules.drawing_merge_facts(_state({**EMPTY, **over})))
+
+
+def test_only_a_well_formed_record_with_no_row_and_a_stored_zero_reads_as_empty():
+    assert rules.drawing_merge_facts(_state(EMPTY)) == rules.DrawingRecordFacts(
+        True, OTHER, 0, True
+    )
+    for record in (
+        {**EMPTY, "open": 3},
+        {**EMPTY, "open": True},
+        {**EMPTY, "rows": [_row("matches")]},
+        {**EMPTY, "rows": "x"},
+        "garbage",
+    ):
+        assert not rules.drawing_merge_facts(_state(record)).empty
+
+
+def test_an_empty_record_with_a_moved_head_and_no_screen_due_does_not_refuse():
+    assert _decide(**_empty(), drawing_screens_due=0) == MergeDecision("merge", None)
+
+
+@pytest.mark.parametrize("due", [1, 4, None])
+def test_an_empty_record_with_a_moved_head_refuses_when_a_screen_is_due_or_unread(due):
+    assert _decide(**_empty(), drawing_screens_due=due) == REFUSED
+
+
+def test_without_the_fact_an_empty_record_with_a_moved_head_refuses_as_before():
+    assert _decide(**_empty()) == REFUSED
+
+
+@pytest.mark.parametrize("due", [0, 1, None])
+def test_a_record_with_a_row_and_a_moved_head_refuses_whatever_the_fact(due):
+    open_row = _empty(rows=[_row("unverified")])
+    settled = _empty(rows=[_row("departs", settled=True)])
+    assert _decide(**open_row, drawing_screens_due=due) == REFUSED
+    assert _decide(**settled, drawing_screens_due=due) == REFUSED
+
+
+@pytest.mark.parametrize("due", [0, None])
+def test_a_stored_open_count_over_no_row_refuses_on_a_moved_head(due):
+    assert _decide(**_empty(open=3), drawing_screens_due=due) == REFUSED
+
+
+def test_an_empty_record_that_covers_the_head_merges_without_the_fact():
+    assert _decide(**_empty(head=HEAD)) == MergeDecision("merge", None)
+
+
+def test_the_probe_is_wanted_exactly_when_the_fact_alone_would_change_the_decision():
+    assert rules.drawing_probe_wanted(_facts(**_empty()))
+    # a row, a stored open, a covered head, no record, or an earlier refusal: nothing to read
+    assert not rules.drawing_probe_wanted(_facts(**_empty(rows=[_row("unverified")])))
+    assert not rules.drawing_probe_wanted(_facts(**_empty(open=2)))
+    assert not rules.drawing_probe_wanted(_facts(**_empty(head=HEAD)))
+    assert not rules.drawing_probe_wanted(_facts())
+    assert not rules.drawing_probe_wanted(_facts(**_empty(), reviewed_head=OTHER))
+    # a fact already present does not change the answer: the predicate sets it itself
+    assert rules.drawing_probe_wanted(_facts(**_empty(), drawing_screens_due=1))

@@ -90,6 +90,7 @@ from .core.process.application import stop as stopmod
 from .core.process.application.budget_round import BudgetCarry, budget_round
 from .core.process.application.conflict_record import ConflictCarry
 from .core.process.application.delivered import files_patch, size_patch
+from .core.process.application.drawing_probe import DrawingCarry
 from .core.process.application.dry_run import DryRunRefused, read_only_ports
 from .core.process.application.escalate import NEEDS_HUMAN
 from .core.process.application.footprint_round import FootprintCarry
@@ -1874,6 +1875,7 @@ async def _poll(
         master_red_carry = MasterRedCarry()  # GH-1244: the red shas handled, per process
         pull_memo = PullMemo()  # GH-1322: delivered PR reads, validated per round, per process
         heal_carry = pollmod.HealCarry()  # GH-1296: the git object heal, per process
+        drawing_carry = DrawingCarry()  # GH-1400: the screens-due reads of each pair, per process
         release_carry = FormatReleaseCarry()  # GH-1020: what was said and spent, per process
         rate_limited_until: datetime | None = None  # GH-1214: skip rounds until this instant
         try:
@@ -1924,6 +1926,7 @@ async def _poll(
                             master_red_carry=master_red_carry,
                             pull_memo=pull_memo,
                             heal_carry=heal_carry,
+                            drawing_carry=drawing_carry,
                         ):
                             print(line, flush=True)
                     except TrackerCallFailed as exc:  # a stalled `gh` ends this round

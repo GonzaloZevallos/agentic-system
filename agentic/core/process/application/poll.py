@@ -49,6 +49,7 @@ from ..domain import (
     stacking,
     terminal_states,
 )
+from ..domain import drawing_probe as drawing_memo
 from ..domain import landing as landing_rules
 from ..domain import pull_memo as pull_memos
 from ..domain import retakes as retake_rules
@@ -105,6 +106,7 @@ from .conflict_record import (
     begin_round,
     record_conflicts,
 )
+from .drawing_probe import DrawingCarry, screens_due_since
 from .format_release import FormatReleaseCarry, release_fixed_holds
 from .issue_reads import ServedRound, serve_round
 from .master_health import MasterRedCarry
@@ -437,7 +439,7 @@ def _merge_facts(
     step = checks.get("failed_step")
     partition = rules.important_partition(raw)
     perf_convened, perf_verdict, perf_head = rules.perf_merge_facts(raw)
-    drawing_checked, drawing_head, drawing_open = rules.drawing_merge_facts(raw)
+    drawing_record = rules.drawing_merge_facts(raw)
     # GH-784: the one call of `merge.escalation_hold`, in the assembly the poller and the verb both
     # build their facts on (`merge` imports this module, so the import is late). `comments` is
     # the issue's thread, `None` only when the read failed (a caller that did not read passes `[]`).
@@ -487,9 +489,10 @@ def _merge_facts(
         perf_convened=perf_convened,
         perf_verdict=perf_verdict,
         perf_head=perf_head,
-        drawing_checked=drawing_checked,
-        drawing_head=drawing_head,
-        drawing_open=drawing_open,
+        drawing_checked=drawing_record.checked,
+        drawing_head=drawing_record.head,
+        drawing_open=drawing_record.open,
+        drawing_empty=drawing_record.empty,
         # GH-395: GitHub's reading of this head, off the pull request already read.
         github_conflicting=rules.github_conflicting(pull_request, pr_head),
     )
@@ -865,6 +868,23 @@ def _thread(
     return comments
 
 
+def _drawing_screens_due(
+    ports: Ports, raw: TaskState, head: str, master: str, carry: DrawingCarry | None
+) -> int | None:
+    """The screens-due fact (GH-1400): served from the carry's memo for the exact pair, else read
+    through `screens_due_since` when due (a new pair, or an unread one past its TTL) and
+    observed. An unread pair not yet due is `None`, so it refuses without another read. Without
+    a carry, a live read."""
+    if carry is None:
+        return screens_due_since(ports, raw, head, master)
+    pair = (head, master)
+    if not drawing_memo.due(carry.memo, pair):
+        return drawing_memo.served(carry.memo, pair)
+    value = screens_due_since(ports, raw, head, master)
+    carry.memo = drawing_memo.observe(carry.memo, pair, value)
+    return value
+
+
 def assess_merge(
     ports: Ports,
     task_id: str,
@@ -881,6 +901,7 @@ def assess_merge(
     conflicts_memo: ConflictRound | None = None,
     pulls: PullRound | None = None,
     ci_round: CiRound | None = None,
+    drawing: DrawingCarry | None = None,
 ) -> MergeAssessment | Abandoned:
     """`rules.auto_merge_decision` over the facts the poller has, shared by `gather_merges`
     and `landing.land` so both decide the same way. `Abandoned` for a pull request closed
@@ -894,7 +915,10 @@ def assess_merge(
     no stacking read at all. Only the poller round passes `threads` (GH-1212): the merge-decision
     thread read may then be served from the round's memo; every other caller reads live. Only the
     poller round passes `pulls` (GH-1322): the pull request is then read through its memo, under
-    `pr_read` when it reads live."""
+    `pr_read` when it reads live. Only the poller loop passes `drawing` (GH-1400): the screens-due
+    fact of an empty drawing record on a moved head is then served from its memo per
+    `(pr_head, master)` and read at most once while the pair holds; without it the fact is read
+    live."""
     reference = raw.get("pull_request")
     try:
         if reference and pulls is not None:
@@ -962,6 +986,16 @@ def assess_merge(
         # findings, the conflict and the CI. Git is asked only now, like the conflict probe.
         facts = replace(
             facts, criteria_regressed=read_criteria(ports, facts.pr_head, current_master)
+        )
+        decision = rules.auto_merge_decision(gated(facts))
+    if facts.pr_head is not None and rules.drawing_probe_wanted(gated(facts)):
+        # GH-1400: an empty drawing record on a moved head is settled only by the head's own
+        # diff owing no screen; read it now, once per pair, and decide again.
+        facts = replace(
+            facts,
+            drawing_screens_due=_drawing_screens_due(
+                ports, raw, facts.pr_head, current_master, drawing
+            ),
         )
         decision = rules.auto_merge_decision(gated(facts))
     if (
@@ -1452,6 +1486,7 @@ def evaluate_landing_order(
     candidates: Sequence[LandingCandidate] | None = None,
     ci_round: CiRound | None = None,
     available: int = 0,
+    drawing: DrawingCarry | None = None,
 ) -> LandingRound:
     """The first phase (GH-588): `assess_merge` over every task with a pull request and no
     `closed_at`, and the head of the landing order over them (`landing_order.advance`, the one
@@ -1525,6 +1560,7 @@ def evaluate_landing_order(
                 conflicts_memo=conflicts_memo,
                 pulls=pulls,
                 ci_round=ci_round,
+                drawing=drawing,
             )
         except StackUnreadable as unreadable:
             # Its pull request is open and recorded: still a member (an unreadable base is
@@ -2001,6 +2037,7 @@ def gather_merges(
     conflicting: set[int] | None = None,
     judged: dict[int, bool] | None = None,
     pulls: PullRound | None = None,
+    drawing: DrawingCarry | None = None,
     conflict_lanes: ConflictLanes | None = None,
 ) -> list[int]:
     """Every delivered, unclosed task `rules.auto_merge_decision` finds worth a merge
@@ -2083,6 +2120,7 @@ def gather_merges(
         candidates=candidates,
         ci_round=ci_round,
         available=conflict_lanes.available if conflict_lanes is not None else 0,
+        drawing=drawing,
     )
     lane_members: list[conflict_lane_round.LaneMember] = []
     lane_steps: dict[int, LandingStep] = {}
@@ -4574,6 +4612,7 @@ def run_once(
     footprint_carry: footprint_round.FootprintCarry | None = None,
     pull_memo: PullMemo | None = None,
     heal_carry: HealCarry | None = None,
+    drawing_carry: DrawingCarry | None = None,
 ) -> list[str]:
     """One round: gather, decide (`rules.poll_plan`), carry out. The slot count and the
     launch candidates are read under `registry.exclusive()` together (Tech Lead plan):
@@ -4891,6 +4930,11 @@ def run_once(
         lands: list[rules.LandCandidate] = []
         reruns: list[int] = []
         lane_round = ConflictLanes(0 if starts_nothing else available)
+        if drawing_carry is not None:
+            # GH-1400: one round older, and only the pairs of this master are kept.
+            drawing_carry.memo = drawing_memo.prune(
+                drawing_memo.next_round(drawing_carry.memo), upstream().sha
+            )
         if awaiting_merge(ports):
             merges = gather_merges(
                 ports,
@@ -4919,6 +4963,7 @@ def run_once(
                 conflicting=conflicting,
                 judged=judged,
                 pulls=pulls,
+                drawing=drawing_carry,
                 conflict_lanes=lane_round,
             )
         for number in reruns:

@@ -19,6 +19,7 @@ graph TD
     g_domain__machine__2["machine parte 2 (grupo)"]
     g_domain__roles["roles (grupo)"]
     g_domain__state["state (grupo)"]
+    m_domain__reaping["domain.reaping"]
     m_domain__refusal["domain.refusal"]
     m_domain__refusal_retry["domain.refusal_retry"]
     m_domain__regenerate["domain.regenerate"]

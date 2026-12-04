@@ -14,6 +14,7 @@ import pytest
 from agentic.core.process.application import deliver, landing_plan, merge, poll
 from agentic.core.process.application.ports import Upstream
 from agentic.core.process.domain import rules
+from agentic.core.process.domain.design import Capture, Design
 from agentic.core.process.domain.task import TaskState
 from tests.core.process.application.test_poll import _cfg
 from tests.core.process.application.test_poll_merge import HEAD, MASTER, URL, _ports
@@ -102,7 +103,8 @@ def test_the_verb_refuses_a_moved_drawing_head_with_the_evidence_and_the_hand_of
     assert (result.kind, result.reason) == ("refused", "drawing_unsettled")
     [(_, comment)] = ports.tracker.comments
     assert comment.splitlines()[0] == f"Auto-merge refused: {HEAD} drawing_unsettled"
-    assert "open=0 head=moved" in comment.splitlines()
+    # GH-1400: an empty record on a moved head names the fact it could not read (no design here).
+    assert "open=0 head=moved screens_due=unread" in comment.splitlines()
 
 
 def test_the_poller_and_the_landing_read_the_same_three_facts_off_one_state():
@@ -115,7 +117,7 @@ def test_the_poller_and_the_landing_read_the_same_three_facts_off_one_state():
     sliced = _slice_facts({**_state(), "drawing_checks": record}, pr_head=SLICE_HEAD)
 
     expected = (True, HEAD, 1)
-    assert rules.drawing_merge_facts(raw) == expected
+    assert rules.drawing_merge_facts(raw) == rules.DrawingRecordFacts(True, HEAD, 1, False)
     assert (polled.drawing_checked, polled.drawing_head, polled.drawing_open) == expected
     assert (sliced.drawing_checked, sliced.drawing_head, sliced.drawing_open) == expected
 
@@ -140,3 +142,123 @@ def test_the_delivery_block_is_the_body_lines_and_empty_without_a_record():
     state = cast(TaskState, {"drawing_checks": _record()})
     assert deliver._drawing_preface(state) == "Drawing not verified: Home home.png"
     assert deliver._drawing_preface(cast(TaskState, {})) == ""
+
+
+# GH-1400: an empty record on a moved head, the three evidence lines, and the verb's own read.
+SCREENS = Design(
+    prototype="docs/design",
+    entry="home.png",
+    sample_app="run app",
+    compare="uv run compare",
+    captures=(Capture(image="docs/design/home.png", screen="Home", paths=("web/home*",)),),
+)
+EMPTY_MOVED = {"drawing_head": OTHER, "drawing_open": 0, "drawing_empty": True}
+
+
+@pytest.mark.parametrize(
+    ("due", "line"),
+    [
+        (None, "open=0 head=moved screens_due=unread"),
+        (0, "open=0 head=moved screens_due=0"),
+        (2, "open=0 head=moved screens_due=2 the drawing check must run again on this head"),
+    ],
+)
+def test_an_empty_record_on_a_moved_head_names_the_screens_due(due, line):
+    facts = _facts(drawing_checked=True, drawing_screens_due=due, **EMPTY_MOVED)
+    assert merge._drawing_evidence(facts) == line
+
+
+def test_every_other_evidence_line_has_no_screens_due():
+    for over in (
+        {**EMPTY_MOVED, "drawing_empty": False},
+        {**EMPTY_MOVED, "drawing_head": HEAD},
+        {**EMPTY_MOVED, "drawing_open": 1, "drawing_empty": False},
+    ):
+        assert "screens_due" not in merge._drawing_evidence(
+            _facts(drawing_checked=True, drawing_screens_due=3, **over)
+        )
+
+
+def _verb(tmp_path, touched):
+    ports = _ports(5, drawing_checks=_record(OTHER, rows=[], open=0))
+    ports.stack.declared_design = SCREENS
+    ports.workspace.touched_by[(MASTER, HEAD)] = touched
+    result = merge.merge_task(
+        "GH-5",
+        5,
+        _cfg(tmp_path),
+        ports,
+        Upstream("origin/master", MASTER, None),
+        frozenset(),
+        lambda _line: None,
+    )
+    return ports, result
+
+
+def test_the_verb_refuses_an_empty_record_whose_head_owes_a_screen(tmp_path):
+    ports, result = _verb(tmp_path, ("web/home.tsx",))
+    assert (result.kind, result.reason) == ("refused", "drawing_unsettled")
+    [(_, comment)] = ports.tracker.comments
+    line = "open=0 head=moved screens_due=1 the drawing check must run again on this head"
+    assert line in comment.splitlines()
+
+
+def test_the_verb_does_not_refuse_drawing_when_the_empty_record_owes_no_screen(tmp_path):
+    ports, result = _verb(tmp_path, ("README.md",))
+    assert result.reason != "drawing_unsettled"
+    assert ports.workspace.touched_reads.count((MASTER, HEAD)) >= 1
+
+
+def _assess(ports, carry=None):
+    raw = ports.documents.load("GH-5")
+    return poll.assess_merge(
+        ports, "GH-5", raw, 5, frozenset(), MASTER, cfg=None, memo=poll.StackMemo(), drawing=carry
+    )
+
+
+def _polled(touched, record=None, design=SCREENS):
+    ports = _ports(5, drawing_checks=record or _record(OTHER, rows=[], open=0))
+    ports.stack.declared_design = design
+    ports.workspace.touched_by[(MASTER, HEAD)] = touched
+    return ports
+
+
+def test_the_poller_does_not_hold_an_empty_record_whose_head_owes_no_screen():
+    from agentic.core.process.application.drawing_probe import DrawingCarry
+    from agentic.core.process.domain import landing
+
+    ports = _polled(("README.md",))
+    carry = DrawingCarry()
+    first = _assess(ports, carry)
+    assert first.decision.reason != "drawing_unsettled"
+    assert "drawing_unsettled" in landing.HUMAN_OWNED_REFUSALS
+    # the second round on the same pair serves from the memo: no new diff
+    reads = len(ports.workspace.touched_reads)
+    again = _assess(ports, carry)
+    assert again.decision.reason != "drawing_unsettled"
+    assert len(ports.workspace.touched_reads) == reads
+
+
+def test_the_poller_keeps_holding_an_empty_record_whose_head_owes_a_screen():
+    from agentic.core.process.application.drawing_probe import DrawingCarry
+
+    ports = _polled(("web/home.tsx",))
+    assert _assess(ports, DrawingCarry()).decision.reason == "drawing_unsettled"
+
+
+def test_the_poller_keeps_holding_a_record_with_an_open_row_and_reads_nothing():
+    from agentic.core.process.application.drawing_probe import DrawingCarry
+
+    ports = _polled(("README.md",), _record(OTHER, open=1))
+    assert _assess(ports, DrawingCarry()).decision.reason == "drawing_unsettled"
+    assert ports.workspace.touched_reads == []
+
+
+def test_an_unread_pair_is_not_read_again_before_its_ttl():
+    from agentic.core.process.application.drawing_probe import DrawingCarry
+
+    ports = _polled(("README.md",), design=None)
+    carry = DrawingCarry()
+    assert _assess(ports, carry).decision.reason == "drawing_unsettled"
+    assert _assess(ports, carry).decision.reason == "drawing_unsettled"
+    assert ports.workspace.touched_reads == []

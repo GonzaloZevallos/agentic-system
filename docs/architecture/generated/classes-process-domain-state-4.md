@@ -16,6 +16,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
   - [domain: machine (parte 4)](classes-process-domain-machine-4.md)
   - [domain: machine (parte 5)](classes-process-domain-machine-5.md)
   - [domain: machine (parte 6)](classes-process-domain-machine-6.md)
+  - [domain: machine (parte 7)](classes-process-domain-machine-7.md)
   - [domain: playbook (parte 1)](classes-process-domain-playbook-1.md)
   - [domain: playbook (parte 2)](classes-process-domain-playbook-2.md)
   - [domain: roles (parte 1)](classes-process-domain-roles-1.md)
@@ -36,6 +37,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class spec_approval__Comment["Comment"]
     class spec_delivery__DraftReading["DraftReading"]
     class spec_delivery__Screen["Screen"]
     class spec_delivery__SpecContract["SpecContract"]
@@ -50,7 +52,6 @@ classDiagram
     class task__AssumptionRow["AssumptionRow"]
     class task__Carried["Carried"]
     class task__CarveRecord["CarveRecord"]
-    class task__ChangesRequested["ChangesRequested"]
     spec_delivery__SpecStatePatch --> spec_delivery__SpecContract
     spec_route__SpecRefusalPatch --> spec_delivery__SpecRefusalRecord
 ```

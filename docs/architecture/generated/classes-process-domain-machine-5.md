@@ -1,4 +1,4 @@
-Esta página muestra las clases públicas de los módulos del grupo `machine` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 5 de 6, con las clases en orden alfabético por módulo y clase.
+Esta página muestra las clases públicas de los módulos del grupo `machine` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 5 de 7, con las clases en orden alfabético por módulo y clase.
 
 - Padre: [Clases de domain](classes-process-domain.md)
 - Hermanas:
@@ -15,6 +15,7 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
   - [domain: machine (parte 3)](classes-process-domain-machine-3.md)
   - [domain: machine (parte 4)](classes-process-domain-machine-4.md)
   - [domain: machine (parte 6)](classes-process-domain-machine-6.md)
+  - [domain: machine (parte 7)](classes-process-domain-machine-7.md)
   - [domain: playbook (parte 1)](classes-process-domain-playbook-1.md)
   - [domain: playbook (parte 2)](classes-process-domain-playbook-2.md)
   - [domain: roles (parte 1)](classes-process-domain-roles-1.md)
@@ -36,6 +37,12 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
+    class retakes__Budget["Budget"]
+    class scratch__KeptFolder["KeptFolder"]
+    class scratch__Leftover["Leftover"]
+    class scratch__Orphans["Orphans"]
+    class scratch__Owner["Owner"]
+    class scratch__OwnerEntry["OwnerEntry"]
     class scratch__OwnerRecord["OwnerRecord"]
     class scratch__PartitionFolder["PartitionFolder"]
     class scratch__PartitionListing["PartitionListing"]
@@ -44,12 +51,4 @@ classDiagram
     class scratch__ScratchListing["ScratchListing"]
     class scratch__SpaceReading["SpaceReading"]
     class scratch__SweepDecision["SweepDecision"]
-    class scratch__TaskFolder["TaskFolder"]
-    class stage0_rotation__Green["Green"]
-    class stage0_rotation__Heartbeat["Heartbeat"]
-    class stage0_rotation__Keep["Keep"]
-    class stage0_rotation__Prepared["Prepared"]
-    class stage0_rotation__Proceed["Proceed"]
-    class stage0_rotation__Red["Red"]
-    stage0_rotation__Proceed --> stage0_rotation__Green
 ```

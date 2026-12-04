@@ -6821,6 +6821,10 @@ MergeRefusal = Literal[
   pr_head)`, not `same_commit`: PM's final validation leaves the `close_docs` commit on top of
   the head the drawing was verified on, and a strict comparison would hold every task with a
   design. Open is `drawing_open > 0`. Right after `perf_unverified`. Left to the human.
+  An empty record (no row, a stored 0: `drawing_empty`) has nothing a new head can depart from
+  (GH-1400): on a head it does not cover it is let through only when the head's own change
+  owes no screen (`drawing_screens_due == 0`, read by `application.drawing_probe`); a count
+  above 0 or an unread one (`None`) refuses, and a record with any row never reads the fact.
 - `criteria_over_cap` (GH-334): the head puts a criteria document past `CRITERIA_MAX_LINES`
   while making it longer than the merge base had it (`MergeFacts.criteria_regressed`, the
   messages naming file and count). The state master already holds is not refused, only what
@@ -7035,6 +7039,11 @@ class MergeFacts:
     drawing_checked: bool = False
     drawing_head: str | None = None
     drawing_open: int = 0
+    # GH-1400: the record has no row and a stored 0 (`DrawingRecordFacts.empty`), and what the
+    # head's own change owes: the screens due on it (`application.drawing_probe.screens_due_since`),
+    # `None` when unread. Only an empty record with a moved head and a 0 here is let through.
+    drawing_empty: bool = False
+    drawing_screens_due: int | None = None
     criteria_regressed: tuple[str, ...] | None = ()
     ci_plan_only: tuple[str, ...] = ()
     ci_red_on_base: tuple[str, ...] = ()
@@ -7250,29 +7259,46 @@ def _drawing_rows(record: Mapping[str, object]) -> list[Mapping[str, object]] | 
     return rows
 
 
-def drawing_merge_facts(state: TaskState) -> tuple[bool, str | None, int]:
-    """`(checked, head, open)` for `MergeFacts`, the only reader of the `drawing_checks` record
+@dataclass(frozen=True)
+class DrawingRecordFacts:
+    """What `drawing_merge_facts` reads off a `drawing_checks` record, for `MergeFacts`
+    (`drawing_checked`, `drawing_head`, `drawing_open`, `drawing_empty`). `empty` is True only
+    for a well-formed record with no row at all and a stored open of the `int` 0 (GH-1400):
+    nothing a new head could depart from."""
+
+    checked: bool
+    head: str | None
+    open: int
+    empty: bool
+
+
+def drawing_merge_facts(state: TaskState) -> DrawingRecordFacts:
+    """The `DrawingRecordFacts` for `MergeFacts`, the only reader of the `drawing_checks` record
     (GH-766 part 5). `checked` is the record being present at all, so a present one never reads
     as absent, whatever it holds. `head` is the stored head when it is a `str`. `open` is the
     larger of the stored count (an `int` >= 0, else 1) and the rows still open by
     `drawing.row_is_open`, so a stored 0 over an unverified row is open; a `rows` that is not a
-    list of mappings with a `str` verdict makes it at least 1. Nothing but this function
-    judges the record; no record reads `(False, None, 0)`."""
+    list of mappings with a `str` verdict makes it at least 1. `empty` is a well-formed `rows`
+    that is `[]` with a stored `open` that is the `int` 0 (GH-1400). Nothing but this function
+    judges the record; no record reads `DrawingRecordFacts(False, None, 0, False)`."""
     if "drawing_checks" not in state:
-        return (False, None, 0)
+        return DrawingRecordFacts(False, None, 0, False)
     record = state["drawing_checks"]
     if not isinstance(record, Mapping):
-        return (True, None, 1)
+        return DrawingRecordFacts(True, None, 1, False)
     head = record.get("head")
+    head_str = head if isinstance(head, str) else None
     stored = record.get("open")
     stored_open = stored if isinstance(stored, int) and not isinstance(stored, bool) else 1
     rows = _drawing_rows(record)
     if rows is None or stored_open < 0:
-        return (True, head if isinstance(head, str) else None, max(stored_open, 1))
+        return DrawingRecordFacts(True, head_str, max(stored_open, 1), False)
     counted = sum(
         1 for row in rows if drawing.row_is_open(str(row["verdict"]), row.get("settled") is True)
     )
-    return (True, head if isinstance(head, str) else None, max(stored_open, counted))
+    return DrawingRecordFacts(
+        True, head_str, max(stored_open, counted), not rows and stored_open == 0
+    )
 
 
 _DRAWING_REF_MAX = 240
@@ -7359,6 +7385,17 @@ def ci_trusted(untrusted: bool | None, dispatched: bool | None) -> bool:
     return untrusted is False or dispatched is True
 
 
+def _drawing_covers(facts: MergeFacts) -> bool:
+    """Whether the `drawing_checks` record settles `facts.pr_head`: it covers the head and holds
+    nothing open, or (GH-1400) it is empty, holds a full head, and the head's own change owes no
+    screen (`drawing_screens_due == 0`; `None` is unread and never settles)."""
+    if not full_commit_id(facts.drawing_head) or facts.drawing_open != 0:
+        return False
+    if head_reviewed(facts.drawing_head, facts.close_docs, facts.pr_head):
+        return True
+    return facts.drawing_empty and facts.drawing_screens_due == 0
+
+
 def auto_merge_decision(facts: MergeFacts) -> MergeDecision:
     """The one place the conditions of an automatic merge live (GH-178, ADR-0045); no
     adapter, CLI or poller re-derives any of them. Checked in this order and refused at the
@@ -7416,11 +7453,7 @@ def auto_merge_decision(facts: MergeFacts) -> MergeDecision:
         and same_commit(facts.perf_head, facts.pr_head)
     ):
         return MergeDecision("refuse", "perf_unverified")
-    if facts.drawing_checked and not (
-        full_commit_id(facts.drawing_head)
-        and head_reviewed(facts.drawing_head, facts.close_docs, facts.pr_head)
-        and facts.drawing_open == 0
-    ):
+    if facts.drawing_checked and not _drawing_covers(facts):
         return MergeDecision("refuse", "drawing_unsettled")
     if facts.criteria_regressed is None:
         return MergeDecision("refuse", "criteria_unreadable")
@@ -7584,6 +7617,16 @@ def conflict_probe_wanted(facts: MergeFacts) -> bool:
     return auto_merge_decision(replace(facts, conflicts=True)) == MergeDecision(
         "refuse", "merge_conflict"
     )
+
+
+def drawing_probe_wanted(facts: MergeFacts) -> bool:
+    """Whether the screens-due read is worth running for `facts` (GH-1400): the only answer to
+    that question, derived from the order of `auto_merge_decision`. It is worth it exactly when
+    not knowing is `drawing_unsettled` and a 0 would not be, that is, an empty record that does
+    not cover the head and no refusal ahead of the drawing one."""
+    unread = auto_merge_decision(replace(facts, drawing_screens_due=None))
+    clean = auto_merge_decision(replace(facts, drawing_screens_due=0))
+    return unread == MergeDecision("refuse", "drawing_unsettled") and clean != unread
 
 
 def criteria_probe_wanted(facts: MergeFacts) -> bool:
