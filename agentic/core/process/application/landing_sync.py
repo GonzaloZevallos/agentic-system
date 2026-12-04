@@ -433,16 +433,17 @@ def _synced(context: LandingContext, state: TaskState, unit: str, sha: str) -> R
             ports=ports,
             master=sha,
         )
+        noted = result.noting(resolved, context.lane)
         settled: TaskState = {
             **state,
             "subtasks": result.subtasks,
             "review_scopes": result.scopes,
-            "landing": result.noting(resolved, context.lane),
+            "landing": noted,
         }
         if rows is not None:
             settled["stack_restacks"] = rows
         ports.documents.save(settled)
-        record_landing(context, resolved)
+        record_landing(context, noted)
         if result.carried:
             context.log(
                 f"agentic: land: {context.task_id}: master synced, verdict carried to {merged.head}"
