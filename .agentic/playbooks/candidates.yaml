@@ -3204,3 +3204,13 @@ candidates:
   - finding
   - return
   added_at: '2026-12-04T07:29:33.896+00:00'
+- slug: developer
+  category: standard-seams
+  lesson: When a declared check forces an edit to an enforcement artefact outside your seams (generator wiring, guard, grouping table), add a test that hands it a case it must reject, and say in the delivery why.
+  confidence: medium
+  seen_in:
+  - GH-1395
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-04T20:18:46.349+00:00'
