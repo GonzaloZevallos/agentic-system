@@ -2159,3 +2159,20 @@ tasks:
       item_id: developer-2
       tasks:
       - GH-1401
+  GH-1397@review:
+    cost_usd: 0.0377
+    applied:
+    - op: bump
+      slug: developer
+      category: standard-typing-silenced
+      lesson: ''
+      item_id: developer-3
+      tasks:
+      - GH-1397
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1397
