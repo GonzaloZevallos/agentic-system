@@ -77,3 +77,15 @@ async def test_the_first_open_question_is_the_one_asked(cfg):
     patch = await run(cfg, answered, question(2))
 
     assert "Design question 2:" in patch["escalated"]
+
+
+async def test_the_fourth_escalation_on_its_own_pause_log_is_the_cap(cfg):
+    state = cast(TaskState, {"id": "GH-12", "design_questions": [question()], "pause_log": []})
+    causes = []
+    for _ in range(4):
+        patch = await design_question.design_question(state, cfg, memory_ports())
+        causes.append(patch["design_cause"])
+        state = cast(TaskState, {**state, "pause_log": [*state["pause_log"], *patch["pause_log"]]})
+
+    assert causes == ["design_option"] * 3 + ["design_cap"]
+    assert [e["design_cause"] for e in state["pause_log"]] == causes

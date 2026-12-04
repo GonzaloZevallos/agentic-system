@@ -600,7 +600,7 @@ def prepare(
         resumed, target = paused, ", ".join(pending)
     else:
         comments = ports.tracker.issue_comments(task_id)
-        if cause is None and paused.get("design_cause") == "design_option":
+        if cause is None and rules.design_option_pause(paused.get("design_cause")):
             # GH-1357: a design question is answered by number and letter, or by the owner's rule.
             design_patch, decision = _pending_design(
                 task_id, paused, ports.tracker.timestamped_comments(task_id), cfg.owner_login, ports

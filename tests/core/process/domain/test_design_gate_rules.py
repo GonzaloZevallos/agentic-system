@@ -12,6 +12,7 @@ import pytest
 from agentic.core.process.application import design_gate
 from agentic.core.process.domain import design_answer, document, rules
 from agentic.core.process.domain.escalation_prompts import (
+    ANSWER_DESIGN,
     ESCALATION_PROMPTS,
     AskedCause,
     prompt_for,
@@ -566,3 +567,67 @@ def test_after_design_question_never_returns_the_question_node_with_no_open_ques
     for state in (answered, _gate(answered), _with_run(_gate(answered), "UI Designer")):
         assert design_answer.open_question(state) is None
         assert rules.after_design_question(state) != rules.DESIGN_QUESTION
+
+
+# -- the per-task design-question round cap (design_cap) --------------------------------------
+
+
+def test_direction_escalations_spend_no_option_round():
+    state = _state(pause_log=_log("design_direction", "design_direction", "design_direction"))
+    assert rules.design_question_rounds(state) == 0
+    assert rules.design_option_cause(state) == "design_option"
+
+
+@pytest.mark.parametrize(
+    ("causes", "rounds", "cause"),
+    [
+        ([], 0, "design_option"),
+        (["design_option"] * 2, 2, "design_option"),
+        (["design_option"] * 3, 3, "design_cap"),
+        (["design_option"] * 2 + ["design_cap"], 3, "design_cap"),
+        (["design_option"] * 4 + ["design_direction"], 4, "design_cap"),
+    ],
+)
+def test_option_rounds_count_both_causes_and_the_third_is_the_cap(
+    causes: list[str], rounds: int, cause: str
+):
+    state = _state(pause_log=_log(*causes))
+    assert rules.design_question_rounds(state) == rounds
+    assert rules.design_option_cause(state) == cause
+
+
+def test_option_rounds_do_not_move_the_direction_cap():
+    state = _state(pause_log=_log(*["design_option"] * 3, "design_cap"))
+    assert rules.design_cause_for(state) == "design_direction"
+    assert rules.DIRECTION_CAUSES == {"design_direction", "design_direction_cap"}
+
+
+@pytest.mark.parametrize(
+    ("cause", "expected"),
+    [
+        ("design_option", True),
+        ("design_cap", True),
+        ("design_direction", False),
+        ("design_direction_cap", False),
+        (None, False),
+    ],
+)
+def test_design_option_pause_is_true_for_both_question_causes_only(cause: object, expected: bool):
+    assert rules.design_option_pause(cause) is expected
+
+
+def test_the_cap_row_offers_both_options_and_names_the_cap_not_a_repeat():
+    question, recommended, options = prompt_for("questions", "design_cap")
+    assert recommended == ANSWER_DESIGN
+    assert options == (ANSWER_DESIGN, "gh issue edit {issue} --remove-label agentic")
+    assert str(rules.DESIGN_QUESTION_ROUNDS_MAX) in question
+    assert "again" not in question and "repeat" not in question
+
+
+def test_a_document_with_the_cap_cause_reads_back():
+    entry = rules.logged(rules.escalation("questions", "why", design_cause="design_cap"), at=AT)
+    text = document.render(_bare(design_cause="design_cap", pause_log=entry["pause_log"]))
+    loaded = document.parse(text)
+    assert loaded["design_cause"] == "design_cap"
+    assert loaded["pause_log"][-1]["design_cause"] == "design_cap"
+    assert "design_cause" not in document.parse(text.replace("design_cap", "design_nope", 1))

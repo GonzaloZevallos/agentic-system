@@ -425,11 +425,12 @@ GateState = Literal["absent", "incomplete", "ready", "unread"]
 """What the design direction gate read: the three states of the product's design direction file
 (`absent`, `incomplete`, `ready`) plus `unread`, which only the gate node produces when it could
 not read the file at all. Only `ready` lets a UI task go on."""
-DesignCause = Literal["design_direction", "design_direction_cap", "design_option"]
+DesignCause = Literal["design_direction", "design_direction_cap", "design_option", "design_cap"]
 """Why a `questions` pause asks the owner about design: for the design direction file
 (`design_direction`, `design_direction_cap`) or to pick one of the options UI Designer offered
-(`design_option`). Never a `MechanicalCause`: the poller must not retake it, so it never goes
-into `escalation_cause`."""
+(`design_option`, or `design_cap` once the task has used its rounds: presentation only, the task
+behaves as under `design_option`). Never a `MechanicalCause`: the poller must not retake it, so it
+never goes into `escalation_cause`."""
 
 
 class DesignDirectionRecord(TypedDict):

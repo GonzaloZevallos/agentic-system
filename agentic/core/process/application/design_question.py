@@ -2,9 +2,11 @@
 pauses until the owner answers `Design <n>: <letter>` on the issue. No role and no model runs
 here, and `questions_for_human` stays empty: the answer is a letter, not a `Decision:`.
 
-The only module that builds a `design_option` escalation. It acts only on an open question
-(`design_answer.open_question`); with none it returns `{}`, so a stray route here is harmless and
-a bare resume asks the same question again, at zero cost."""
+The only module that builds a `design_option` or `design_cap` escalation
+(`rules.design_option_cause` picks). It acts only on an open question
+(`design_answer.open_question`); with none it returns `{}`, so a stray route here is harmless.
+Every re-escalation spends a round, a bare resume and a malformed reply included: a bare resume
+asks the same question again."""
 
 from __future__ import annotations
 
@@ -46,5 +48,7 @@ async def design_question(state: TaskState, cfg: Configuration, ports: Ports) ->
     question = design_answer.open_question(state)
     if question is None:
         return {}
-    escalation = rules.escalation("questions", _reason(question), design_cause="design_option")
+    escalation = rules.escalation(
+        "questions", _reason(question), design_cause=rules.design_option_cause(state)
+    )
     return rules.logged(dict(escalation), at=ports.now())

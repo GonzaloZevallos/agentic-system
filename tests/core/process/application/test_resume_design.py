@@ -168,3 +168,12 @@ def test_one_comment_answers_two_open_questions(cfg):
         _asked(_question(1), _question(2)), cfg, _ports((OWNER, "Design 1: A\nDesign 2: B"))
     )
     assert [q["answer"]["letter"] for q in _questions(r)] == ["A", "B"]
+
+
+@pytest.mark.parametrize("cause", ["design_option", "design_cap"])
+def test_both_question_causes_resume_on_the_owners_letter(cfg, cause):
+    state = {**_asked(), "design_cause": cause}
+    r = _prepare(state, cfg, _ports((OWNER, "Design 1: A")))
+    assert _questions(r)[0]["answer"]["letter"] == "A"
+    assert design_answer.open_question(r.resumed) is None
+    assert r.resumed.get("design_cause") is None
