@@ -201,8 +201,10 @@ sequenceDiagram
    reducer en el mismo patch, que arma `agentic/core/process/domain/drawing_answer.py:resume_patch`
    sobre `rules.resumed`; el cli nunca las siembra.
 
-   Una pausa `design_cause: design_option` (GH-1357) se responde por número y letra. Cuando
-   `agentic/core/process/domain/drawing_answer.py:prompt_cause` es `None` y la causa es esa,
+   Una pausa `design_cause: design_option` o `design_cause: design_cap` (GH-1357) se responde por
+   número y letra; `agentic/core/process/domain/rules.py:design_option_pause` las trata igual
+   (`design_cap` es solo presentación: el tope de rondas por tarea). Cuando
+   `agentic/core/process/domain/drawing_answer.py:prompt_cause` es `None` y la causa es una de esas,
    `agentic/core/process/application/resume.py:_pending_design` lee los comentarios con autor
    posteriores al último `Escalated: `; con `owner_login` solo cuentan los de ese autor, y sin él
    cualquier humano contesta una letra y no se lee ninguna regla del dueño. Un `Design <n>` sobre
