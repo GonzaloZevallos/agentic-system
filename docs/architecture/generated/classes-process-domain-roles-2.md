@@ -1,4 +1,4 @@
-Esta página muestra las clases públicas de los módulos del grupo `roles` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 2 de 5, con las clases en orden alfabético por módulo y clase.
+Esta página muestra las clases públicas de los módulos del grupo `roles` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 2 de 6, con las clases en orden alfabético por módulo y clase.
 
 - Padre: [Clases de domain](classes-process-domain.md)
 - Hermanas:
@@ -23,6 +23,7 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
   - [domain: roles (parte 3)](classes-process-domain-roles-3.md)
   - [domain: roles (parte 4)](classes-process-domain-roles-4.md)
   - [domain: roles (parte 5)](classes-process-domain-roles-5.md)
+  - [domain: roles (parte 6)](classes-process-domain-roles-6.md)
   - [domain: state (parte 1)](classes-process-domain-state-1.md)
   - [domain: state (parte 10)](classes-process-domain-state-10.md)
   - [domain: state (parte 11)](classes-process-domain-state-11.md)
@@ -37,6 +38,8 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
 
 ```mermaid
 classDiagram
+    class roles__Interview["Interview"]
+    class roles__Pair["Pair"]
     class roles__Prompt["Prompt"]
     class roles__Role["Role"]
     class schemas__Answers["Answers"]
@@ -48,25 +51,17 @@ classDiagram
     class schemas__ConsultationWithAssumptions["ConsultationWithAssumptions"]
     class schemas__CopyDraft["CopyDraft"]
     class schemas__CopyFinding["CopyFinding"]
-    class schemas__CopyReview["CopyReview"]
-    class schemas__CritiqueFinding["CritiqueFinding"]
-    class schemas__DefinitionSize["DefinitionSize"]
-    class schemas__DefinitionTurn["DefinitionTurn"]
+    roles__Interview --> roles__Role
+    roles__Pair --> roles__Role
     schemas__ConsultationWithAssumptions --|> schemas__Consultation
 ```
 
 ## Relaciones con otras páginas
 
-- [domain: roles (parte 1)](classes-process-domain-roles-1.md)
-  - `roles.Interview` se asocia con `roles.Role`
-  - `roles.Pair` se asocia con `roles.Role`
-- [domain: roles (parte 4)](classes-process-domain-roles-4.md)
+- [domain: roles (parte 5)](classes-process-domain-roles-5.md)
   - `schemas.Answers` hereda de `schemas.RoleOutput`
   - `schemas.CarveOutOutput` hereda de `schemas.RoleOutput`
   - `schemas.Classification` hereda de `schemas.RoleOutput`
   - `schemas.Consolidation` hereda de `schemas.RoleOutput`
   - `schemas.Consultation` hereda de `schemas.RoleOutput`
   - `schemas.CopyDraft` hereda de `schemas.RoleOutput`
-  - `schemas.CopyReview` hereda de `schemas.RoleOutput`
-  - `schemas.DefinitionSize` hereda de `schemas.PlanSize`
-  - `schemas.DefinitionTurn` hereda de `schemas.InterviewTurn`

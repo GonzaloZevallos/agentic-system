@@ -42,6 +42,13 @@ def test_a_closed_design_question_is_told_not_to_be_asked_again():
     )
 
 
+def test_a_direction_cite_refusal_says_how_to_cite_or_mark_the_item_other():
+    assert FIX["direction_cite"] == (
+        "Cite the exact line of the design direction, or the token after `cite as:`, that the "
+        "item breaks; or mark the item `criterion: other`."
+    )
+
+
 def test_output_missing_says_the_work_is_committed():
     assert FIX["output_missing"] == OUTPUT_MISSING_FIX
 

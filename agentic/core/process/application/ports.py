@@ -3210,6 +3210,12 @@ class DesignDirectionJudge(Protocol):
         pointing at nothing readable."""
         ...
 
+    def cited(self, text: str | None, line: str, tokens: Collection[str]) -> bool:
+        """Whether `line` is something the owner wrote in the direction `text` (None when the
+        commit has no direction file: no line to match) or one of the answer `tokens` the owner
+        gave. Knowledge's one rule: Process never compares a cite to direction text itself."""
+        ...
+
 
 class SpecValidator(Protocol):
     """Whether a spec's text is a valid, approved contract for a slice (GH-594): the decision

@@ -15,7 +15,9 @@ from typing import Literal
 # plan and drawing refusals a check raises as an `OutputRefusal`; `system_category` a finding
 # that names a category only the system writes (GH-1075); `design_reference_unknown` a design
 # option that cites a reference the direction's Referencias does not hold (GH-1357);
-# `design_question_closed` a design question whose choice the owner already closed (GH-1357).
+# `design_question_closed` a design question whose choice the owner already closed (GH-1357);
+# `direction_cite` a blocking design item that breaks the direction without citing a line of it
+# or an answer the owner gave (GH-1354).
 RefusalRule = Literal[
     "preview_slice_missing",
     "visible_without_drawing_check",
@@ -29,6 +31,7 @@ RefusalRule = Literal[
     "system_category",
     "design_reference_unknown",
     "design_question_closed",
+    "direction_cite",
     "output_missing",
     "schema_invalid",
     "unmapped",

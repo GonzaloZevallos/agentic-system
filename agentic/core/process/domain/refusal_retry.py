@@ -56,6 +56,10 @@ FIX: Final[Mapping[RefusalRule, str]] = {
         "The owner already closed this choice: do not ask it again, and follow the "
         "closed-questions block of your input, which holds the owner's answer."
     ),
+    "direction_cite": (
+        "Cite the exact line of the design direction, or the token after `cite as:`, that the "
+        "item breaks; or mark the item `criterion: other`."
+    ),
     "output_missing": (
         "Your work is committed; call the delivery tool now with your result. Do not redo the work."
     ),

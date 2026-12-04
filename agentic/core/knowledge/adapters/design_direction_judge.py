@@ -8,6 +8,7 @@ here, not a silent default.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import assert_never
 
 from ...process.domain.task import DirectionVerdict
@@ -37,3 +38,8 @@ class DomainDesignDirectionJudge:
         if "\n" in ref or "\r" in ref or " — " in ref:
             return None
         return design_direction.reference_key(f"- {ref}", moodboard)
+
+    def cited(self, text: str | None, line: str, tokens: Collection[str]) -> bool:
+        """Whether `line` is a line of the direction `text` or one of the answer `tokens`:
+        Knowledge's rule, `design_direction.cited`, with no text meaning no lines."""
+        return design_direction.cited(text, line, tokens)

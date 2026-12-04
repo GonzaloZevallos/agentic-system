@@ -201,8 +201,9 @@ def test_visible_exists_only_in_the_definition_turn():
 def test_drawing_checks_and_departures_exist_only_in_answers_consultation_and_subclasses():
     owners = {s.Answers, s.Consultation} | _subclasses(s.Answers) | _subclasses(s.Consultation)
     assert owners >= {s.Answers, s.Consultation, s.ConsultationWithAssumptions}
-    # The final review is the one other owner (a role gets it in 5.2); DesignReview stays clean.
-    owners = owners | {FinalDesignReview}
+    # The final review is the one other owner (a role gets it in 5.2), with UI Lead's narrowed
+    # copy of it; DesignReview stays clean.
+    owners = owners | {FinalDesignReview, s.UiFinalDesignReview}
     assert _with_field("drawing_checks") == owners
     assert _with_field("departures") == owners
 

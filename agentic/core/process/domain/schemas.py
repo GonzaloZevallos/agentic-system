@@ -613,6 +613,23 @@ class DesignItem(BaseModel):
     text: str = Field(description="The remark itself, one or two sentences")
 
 
+class UiDesignItem(DesignItem):
+    """UI Lead's remark: a `DesignItem` that also says what it rests on. A `blocking` item with
+    `criterion: direction` cites the design direction (`design_answer.cite_refusal` checks it);
+    one with `criterion: other` rests on something else and cites nothing. The base `DesignItem`
+    stays as it is, so UX Lead's schema does not change."""
+
+    criterion: Literal["direction", "other"] = Field(
+        description="`direction`: the item breaks the product's design direction. `other`: it "
+        "rests on anything else"
+    )
+    cites: str = Field(
+        default="",
+        description="With `criterion: direction`: the exact line of the design direction the "
+        "item breaks, or the token shown after `cite as:` in the closed questions",
+    )
+
+
 class DesignDraft(RoleOutput):
     """UX Designer's flow or UI Designer's screens design (ADR-0040): the content is
     the `markdown` itself, nothing structured beyond the usual fields -- the next role
@@ -707,6 +724,33 @@ class FinalDesignReview(DesignReview):
     """A final-validation design review that also reports the drawing checks it made and
     the departures it found (GH-766 part 5): the schema of the two final leads. Both lists
     are required and may be empty."""
+
+    drawing_checks: list[DrawingCheck] = Field(
+        description="One check per question or screen compared against its approved "
+        "drawing; empty only when none was due"
+    )
+    departures: list[DrawingDeparture] = Field(
+        description="Every visible departure from an approved drawing, one per `departs` "
+        "check; empty only when there is none"
+    )
+
+
+class UiDesignReview(RoleOutput):
+    """UI Lead's comparison judgement: the shape of a `DesignReview` whose items carry the
+    criterion and the cite. A sibling of `DesignReview`, not a subclass: a list is invariant, so
+    narrowing its `items` in a subclass would need a silenced line. Nothing uses it yet."""
+
+    verdict: Literal["approved", "returned"]
+    reason: str = Field(description="One line. On `returned`, what the thinker must fix")
+    items: list[UiDesignItem] = Field(
+        description="Every remark, blocking or observation; empty only when there is none"
+    )
+
+
+class UiFinalDesignReview(UiDesignReview):
+    """UI Lead's final-validation review: a `UiDesignReview` that also reports the drawing checks
+    it made and the departures it found, like `FinalDesignReview`. Both lists are required and
+    may be empty."""
 
     drawing_checks: list[DrawingCheck] = Field(
         description="One check per question or screen compared against its approved "

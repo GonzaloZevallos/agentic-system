@@ -7,13 +7,16 @@ from typing import Any, cast
 
 import pytest
 
+from agentic.core.knowledge.domain import design_direction
 from agentic.core.process.domain import design_answer as da
-from agentic.core.process.domain.schemas import DesignQuestion
+from agentic.core.process.domain import schemas
+from agentic.core.process.domain.schemas import DesignQuestion, UiDesignItem, UiDesignReview
 from agentic.core.process.domain.task import (
     DesignQuestionRecord,
     DesignQuestionTombstone,
     TaskState,
 )
+from tests.fakes import FakeDesignDirectionJudge
 
 OPTIONS: Any = [
     {"letter": "A", "text": "Dense table", "references": ["r1"]},
@@ -358,6 +361,124 @@ def test_closed_block_is_empty_when_nothing_is_closed():
 def test_closed_block_lists_each_closed_question_with_its_resolution():
     assert da.closed_block(_closed_state()) == (
         "Closed design questions (do not ask them again):\n"
-        "Design 1 - Layout of the list: B, Cards\n"
-        "Design 2 - Accent colour: closed by an owner's rule, see the Human section"
+        "Design 1 - Layout of the list: B, Cards (cite as: Design 1)\n"
+        "Design 2 - Accent colour: closed by an owner's rule, see the Human section "
+        "(cite as: Design 2)"
     )
+
+
+# -- tokens and the cite check (GH-1354) ------------------------------------------------------
+
+DIRECTION = (
+    "## Concepto\nCálido y sobrio.\n## Tokens\n- radius 4\n"
+    "## Prohibidos\n- Sin sombras duras.\n- No pills.\n"
+)
+
+
+def _item(cites: str = "", kind: str = "blocking", criterion: str = "direction") -> UiDesignItem:
+    return UiDesignItem.model_validate(
+        {"kind": kind, "step": "s", "text": "t", "criterion": criterion, "cites": cites}
+    )
+
+
+def _refusal(items: list[UiDesignItem], text: str | None = DIRECTION, tokens=frozenset()):
+    return da.cite_refusal(items, text, tokens, design_direction.cited)
+
+
+def test_token_is_the_only_shape_of_a_design_number():
+    assert da.token(3) == "Design 3"
+
+
+def test_answer_tokens_names_each_closed_question_the_owner_rule_included():
+    assert da.answer_tokens(_closed_state()) == {"Design 1", "Design 2"}
+    assert da.answer_tokens(_state(_q(1), _tomb(2))) == frozenset()
+    assert da.answer_tokens(cast(TaskState, {})) == frozenset()
+
+
+def test_an_item_citing_the_exact_prohibidos_line_passes():
+    assert _refusal([_item("- Sin sombras duras.")]) is None
+    assert _refusal([_item("Sin sombras duras.")]) is None
+
+
+def test_a_line_not_in_the_direction_is_refused_with_direction_cite():
+    refusal = _refusal([_item("Sin sombras duras."), _item("Todo con sombras")])
+    assert refusal is not None
+    assert (refusal.rule, refusal.field) == ("direction_cite", "items[1].cites")
+    assert "Todo con sombras" in refusal.detail and refusal.value == "Todo con sombras"
+
+
+def test_an_empty_cite_on_a_direction_item_is_refused():
+    refusal = _refusal([_item("")])
+    assert refusal is not None and refusal.field == "items[0].cites"
+
+
+def test_a_cite_differing_only_in_case_is_refused():
+    assert _refusal([_item("sin sombras duras.")]) is not None
+
+
+def test_observations_and_other_items_pass_with_an_empty_cite():
+    items = [_item("", kind="observation"), _item("", criterion="other")]
+    assert _refusal(items) is None
+    assert _refusal(items, None) is None
+
+
+def test_the_owner_picks_b_and_the_token_after_cite_as_is_accepted():
+    state = _state(_q(1, choice="Radius", answer=_answer("B")))
+    block = da.closed_block(state)
+    token = re.search(r"\(cite as: (.+)\)$", block)
+    assert token is not None
+    assert _refusal([_item(token.group(1))], DIRECTION, da.answer_tokens(state)) is None
+    assert _refusal([_item(f" {token.group(1)} ")], DIRECTION, da.answer_tokens(state)) is None
+
+
+def test_known_limit_the_old_tokens_line_is_still_cited():
+    state = _state(_q(1, choice="Radius", answer=_answer("B")))
+    assert _refusal([_item("- radius 4")], DIRECTION, da.answer_tokens(state)) is None
+
+
+def test_known_limit_the_token_of_an_owner_rule_question_is_cited():
+    state = _state(_q(2, answer=_answer(None, closed_by="owner_rule")))
+    assert _refusal([_item("Design 2")], DIRECTION, da.answer_tokens(state)) is None
+
+
+def test_known_limit_a_heading_is_cited():
+    assert _refusal([_item("## Tokens")]) is None
+
+
+def test_no_text_and_no_tokens_name_the_other_criterion_as_the_way_out():
+    refusal = _refusal([_item("anything")], None)
+    assert refusal is not None and refusal.rule == "direction_cite"
+    assert refusal.detail == (
+        "no direction text and no picks to cite: mark the item `criterion: other`"
+    )
+
+
+def test_cite_check_without_a_judge_fails_closed_on_a_direction_item():
+    state = _closed_state()
+    refusal = da.cite_check(state, None, DIRECTION)([_item("Sin sombras duras.")])
+    assert refusal is not None and refusal.detail == "the direction cannot be checked"
+    assert da.cite_check(state, None, DIRECTION)([_item("", criterion="other")]) is None
+
+
+def test_cite_check_asks_the_judge_with_the_tokens_of_the_state():
+    judge = FakeDesignDirectionJudge()
+    check = da.cite_check(_closed_state(), judge, DIRECTION)
+    assert check([_item("Design 2"), _item("- No pills.")]) is None
+    assert check([_item("Design 9")]) is not None
+    assert judge.cited_calls[0] == (DIRECTION, "Design 2", frozenset({"Design 1", "Design 2"}))
+
+
+def test_a_blocking_item_without_a_criterion_fails_validation_in_both_ui_schemas():
+    raw = {
+        "markdown": "m",
+        "verdict": "returned",
+        "reason": "r",
+        "items": [{"kind": "blocking", "step": "s", "text": "t"}],
+    }
+    with pytest.raises(ValueError, match="criterion"):
+        schemas.validate(UiDesignReview, raw, {})
+    final = {**raw, "drawing_checks": [], "departures": []}
+    with pytest.raises(ValueError, match="criterion"):
+        schemas.validate(schemas.UiFinalDesignReview, final, {})
+    ok = {**raw, "items": [{**raw["items"][0], "criterion": "other"}]}
+    assert schemas.validate(UiDesignReview, ok, {})["items"][0]["cites"] == ""
