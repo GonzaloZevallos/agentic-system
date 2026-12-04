@@ -16,10 +16,12 @@ Esta página muestra los módulos del grupo `machine` de `domain` y los imports 
 ```mermaid
 graph TD
     g_domain__checks["checks (grupo)"]
+    g_domain__machine__2["machine parte 2 (grupo)"]
     g_domain__machine__3["machine parte 3 (grupo)"]
     g_domain__state["state (grupo)"]
     m_domain__account_reset["domain.account_reset"]
     m_domain__boot["domain.boot"]
+    m_domain__comment_lines["domain.comment_lines"]
     m_domain__conflict_memo["domain.conflict_memo"]
     m_domain__etag_cache["domain.etag_cache"]
     m_domain__exempt_queue["domain.exempt_queue"]
@@ -28,12 +30,11 @@ graph TD
     m_domain__git_objects["domain.git_objects"]
     m_domain__github_access["domain.github_access"]
     m_domain__github_budget["domain.github_budget"]
-    m_domain__instant["domain.instant"]
     m_domain__account_reset --> g_domain__state
     m_domain__exempt_queue --> g_domain__state
     m_domain__footprint --> g_domain__checks
     m_domain__footprint --> g_domain__state
     m_domain__gh_calls --> m_domain__github_access
+    m_domain__git_objects --> g_domain__machine__2
     m_domain__git_objects --> g_domain__machine__3
-    m_domain__git_objects --> m_domain__instant
 ```
