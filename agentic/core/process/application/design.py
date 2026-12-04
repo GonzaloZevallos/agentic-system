@@ -22,8 +22,9 @@ from dataclasses import replace
 
 from agentic.shared.configuration import Configuration
 
-from ..domain import rules
+from ..domain import design_answer, design_reference, rules
 from ..domain.design import NO_DESIGN_NOTE, compare_facts, design_facts, design_rules
+from ..domain.refusal import OutputRefusal
 from ..domain.roles import (
     PAIR_PM_PA,
     PAIR_UI_LEAD,
@@ -36,11 +37,12 @@ from ..domain.roles import (
     Pair,
     Role,
 )
-from ..domain.task import WAITING_ON_HUMAN, TaskState
+from ..domain.schemas import DesignQuestion
+from ..domain.task import WAITING_ON_HUMAN, DesignOption, TaskState
 from .checkouts import SetupFailed, task_base, task_checkout_in_thread
-from .design_direction import direction_facts, direction_text
+from .design_direction import direction_facts, direction_read, direction_text
 from .ports import Ports
-from .run_role import finish, run_role, with_context
+from .run_role import Check, finish, run_role, with_context
 
 
 async def ux_flow(state: TaskState, cfg: Configuration, ports: Ports) -> TaskState:
@@ -69,10 +71,81 @@ async def ux_flow(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
     return finish(state, patch, ports)
 
 
+def _joined(*blocks: str) -> str:
+    """The non-empty `blocks` of an `extra_input`, a blank line apart: with only one, that block
+    as it is, so a role with no closed question gets the bytes it always got."""
+    return "\n\n".join(block for block in blocks if block)
+
+
+def _ask_check(state: TaskState, ports: Ports, text: str, moodboard: tuple[str, ...]) -> Check:
+    """UI Designer's own rule over a draft that carries a `design_question`; a draft without one
+    passes untouched. It refuses, in this order: a choice the owner already closed
+    (`design_question_closed`), a question with no ready recorded direction or no judge to read its
+    Referencias (`design_reference_unknown`), and a reference that is not an entry of Referencias.
+    It fails closed: nothing it cannot verify reaches `ask_patch`."""
+
+    def check(data: dict) -> None:
+        if data.get("design_question") is None:
+            return
+        question = DesignQuestion.model_validate(data["design_question"])
+        if (closed := design_answer.closed_choice(state, question)) is not None:
+            raise OutputRefusal(
+                "design_question_closed",
+                "design_question",
+                f"the owner already closed this choice as Design {closed}: do not ask it again",
+                value=question.choice,
+            )
+        record = state.get("design_direction")
+        if record is None or record["state"] != "ready" or record["commit"] is None:
+            raise OutputRefusal(
+                "design_reference_unknown", "design_question", "no ready design direction recorded"
+            )
+        judge = ports.design_direction_judge
+        if judge is None:
+            raise OutputRefusal(
+                "design_reference_unknown",
+                "design_question",
+                "the direction's Referencias cannot be read",
+            )
+        known = judge.reference_keys(text, moodboard)
+        bad = design_reference.unknown_references(
+            question, known, lambda reference: judge.key_of(reference, moodboard)
+        )
+        if bad:
+            raise design_reference.refusal(bad)
+
+    return check
+
+
+def _asked(state: TaskState, question: dict) -> TaskState:
+    """The patch that records UI Designer's validated `question`, asked at the commit the
+    direction was read at; empty when the same open question is already there. Never called with
+    no commit: the check refused a question without one."""
+    record = state.get("design_direction")
+    commit = None if record is None else record["commit"]
+    if commit is None:
+        return {}
+    options: list[DesignOption] = [
+        {"letter": o["letter"], "text": o["text"], "references": list(o["references"])}
+        for o in question["options"]
+    ]
+    patch = design_answer.ask_patch(
+        state, question["choice"], options, question["recommended"], commit
+    )
+    return {} if patch is None else {"design_questions": patch["design_questions"]}
+
+
 async def ui_screens(state: TaskState, cfg: Configuration, ports: Ports) -> TaskState:
     """UI Designer writes the screens design over the flow UX Lead already validated,
-    or rewrites it on a return from UI Lead's own comparisons."""
-    text = await asyncio.to_thread(direction_text, state, ports)
+    or rewrites it on a return from UI Lead's own comparisons.
+
+    It may also put one design question to the owner. It fails closed: a question is recorded
+    only when its choice is not already closed, a ready direction is recorded at a commit, the
+    judge can read its Referencias and every reference is one of them; otherwise the draft is
+    refused and, past the retries, the task pauses as a failure. The direction is read once, at
+    the commit `state["design_direction"]` records, and the closed questions reach the role as
+    their own block."""
+    text, moodboard = await asyncio.to_thread(direction_read, state, ports)
     try:
         task = await task_checkout_in_thread(state, cfg, ports)
     except SetupFailed as unprepared:
@@ -80,7 +153,7 @@ async def ui_screens(state: TaskState, cfg: Configuration, ports: Ports) -> Task
     extra = ("UI Lead",)
     facts = design_facts(ports.stack.design(task_base(state, ports)))
     prompt = with_context(state, UI_DESIGNER, ports, task.path, facts, extra) if facts else None
-    _, patch = await run_role(
+    output, patch = await run_role(
         state,
         UI_DESIGNER,
         cfg,
@@ -88,13 +161,21 @@ async def ui_screens(state: TaskState, cfg: Configuration, ports: Ports) -> Task
         cwd=task.path,
         extra_sections=extra,
         prompt=prompt,
-        extra_input=direction_facts(text),
+        extra_input=_joined(direction_facts(text), design_answer.closed_block(state)),
+        check=_ask_check(state, ports, text, moodboard),
     )
+    if output is not None and output.data.get("design_question") is not None:
+        patch |= _asked(state, output.data["design_question"])
     return finish(state, patch, ports)
 
 
 async def _lead_walk(
-    state: TaskState, cfg: Configuration, ports: Ports, role: Role, pair: Pair
+    state: TaskState,
+    cfg: Configuration,
+    ports: Ports,
+    role: Role,
+    pair: Pair,
+    closed: str = "",
 ) -> TaskState:
     """The shape UX Lead's walk and UI Lead's comparisons share: validate the
     thinker's latest write, with the product's `design` block as data and, when it
@@ -113,7 +194,13 @@ async def _lead_walk(
     facts = "\n\n".join(filter(None, [design_facts(design_block), compare_facts(design_block)]))
     prompt = with_context(state, widened, ports, task.path, facts) if facts else None
     output, patch = await run_role(
-        state, widened, cfg, ports, cwd=task.path, prompt=prompt, extra_input=direction_facts(text)
+        state,
+        widened,
+        cfg,
+        ports,
+        cwd=task.path,
+        prompt=prompt,
+        extra_input=_joined(direction_facts(text), closed),
     )
     if output is None:
         return finish(state, patch, ports)
@@ -143,7 +230,9 @@ async def ux_walk(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
 
 
 async def design_review(state: TaskState, cfg: Configuration, ports: Ports) -> TaskState:
-    return await _lead_walk(state, cfg, ports, UI_LEAD, PAIR_UI_LEAD)
+    return await _lead_walk(
+        state, cfg, ports, UI_LEAD, PAIR_UI_LEAD, closed=design_answer.closed_block(state)
+    )
 
 
 async def consolidate(state: TaskState, cfg: Configuration, ports: Ports) -> TaskState:

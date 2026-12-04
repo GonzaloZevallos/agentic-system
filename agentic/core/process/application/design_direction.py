@@ -15,24 +15,31 @@ DIRECTION_HEADING = (
 )
 
 
-def direction_text(state: TaskState, ports: Ports) -> str:
-    """The direction text at the recorded commit; `""` when no record says `ready`.
+def direction_read(state: TaskState, ports: Ports) -> tuple[str, tuple[str, ...]]:
+    """The direction text and the files of its moodboard at the recorded commit, in one read;
+    `("", ())` when no record says `ready`.
 
     Raises `DesignDirectionUnreadable` for a ready record whose direction cannot be read: no
     reader wired, a reader that raises it (its own cause passes through) or one that returns
     no text. It never answers a default text and never logs."""
     record = state.get("design_direction")
     if record is None or record["state"] != "ready":
-        return ""
+        return "", ()
     source, commit = ports.design_direction_reader, record["commit"]
     if source is None:
         raise DesignDirectionUnreadable("git")
     if commit is None:
         raise DesignDirectionUnreadable("commit")
-    text, _ = source.read(commit)
+    text, moodboard = source.read(commit)
     if not text:
         raise DesignDirectionUnreadable("commit")
-    return text
+    return text, moodboard
+
+
+def direction_text(state: TaskState, ports: Ports) -> str:
+    """The direction text at the recorded commit; `""` when no record says `ready`. Raises what
+    `direction_read` raises."""
+    return direction_read(state, ports)[0]
 
 
 def direction_facts(text: str) -> str:

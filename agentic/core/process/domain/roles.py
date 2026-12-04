@@ -50,6 +50,7 @@ from .schemas import (
     StackProposal,
     TechAnswers,
     TechPlan,
+    UiDesignDraft,
     Verdict,
 )
 from .task import INTEGRATION
@@ -343,7 +344,7 @@ UI_DESIGNER = Role(
     name="UI Designer",
     slug="ui_designer",
     kind="actor",
-    schema=DesignDraft,
+    schema=UiDesignDraft,
     reads=(ORIGINAL, "Product Analyst", "PM", "UX Designer", "UX Lead", "UI Designer"),
     criteria=("product", "design"),
     tools=READ_CODE,

@@ -2,7 +2,8 @@
 
 The only composer of patches on `state["design_questions"]`: no other module writes that key.
 The ladder (`rules._design_ladder`) and the `design_question` node read the record only through
-the predicates here. Nothing writes a question yet. `answers` is the parser of the owner's
+the predicates here. `closed_choice` and `closed_block` read the closed ones for UI Designer's
+check and for the block its input carries. `answers` is the parser of the owner's
 comments: the only reader of the `Design <n>: <letter>` grammar, it produces the `Reading` of each
 number that `answer_patch` takes; every line it reads comes through `comment_lines.plain_lines`.
 """
@@ -15,6 +16,7 @@ from typing import Final, Literal
 
 from .comment_lines import plain_lines
 from .roles import UI_DESIGNER
+from .schemas import DesignQuestion
 from .task import (
     DesignAnswerRecord,
     DesignOption,
@@ -33,6 +35,8 @@ _ANSWER = re.compile(r"^\s*Design ([1-9][0-9]{0,5}): ([A-C])\s*$")
 _SHAPED = re.compile(r"^\s*(?i:Design)\s*([0-9]+)")
 _DIGITS_MAX = 6
 _LETTERS: Final[Mapping[str, Letter]] = {"A": "A", "B": "B", "C": "C"}
+
+CLOSED_HEADER = "Closed design questions (do not ask them again):"
 
 _Entry = DesignQuestionRecord | DesignQuestionTombstone
 
@@ -115,6 +119,40 @@ def answer_patch(
         else:
             out.append(_answered(q, readings[q["number"]], at_runs))
     return {"design_questions": out} if out != entries else None
+
+
+def _norm(choice: str) -> str:
+    return " ".join(choice.casefold().split())
+
+
+def closed_choice(state: TaskState, question: DesignQuestion) -> int | None:
+    """The number of an answered question (by letter or by the owner's rule) whose `choice` equals
+    the draft's after `casefold()` and whitespace collapse; `None` when there is none. The commit
+    is not compared: a closed choice stays closed at any commit. A paraphrase is not caught: the
+    real guard is the closed block of UI Designer's input and its prompt, this only catches the
+    literal repeat."""
+    wanted = _norm(question.choice)
+    return next(
+        (q["number"] for q in _records(state) if "answer" in q and _norm(q["choice"]) == wanted),
+        None,
+    )
+
+
+def closed_block(state: TaskState) -> str:
+    """The block UI Designer's and UI Lead's input carries for the closed questions: `""` when
+    none is closed, else a header and one line per closed question, naming the choice literal and
+    how it closed (the letter with its option text, or the owner's rule)."""
+    lines: list[str] = []
+    for q in _records(state):
+        answer = q.get("answer")
+        if answer is None:
+            continue
+        if answer["closed_by"] == "owner_rule":
+            how = "closed by an owner's rule, see the Human section"
+        else:
+            how = f"{answer['letter']}, {answer['text']}"
+        lines.append(f"Design {q['number']} - {q['choice']}: {how}")
+    return "\n".join([CLOSED_HEADER, *lines]) if lines else ""
 
 
 def open_question(state: TaskState) -> DesignQuestionRecord | None:
