@@ -13,7 +13,7 @@ from typing import Any
 from agentic.shared.configuration import Configuration
 
 from ..domain import design_answer, escalation_prompts, rules
-from ..domain.task import DesignQuestionRecord
+from ..domain.task import DesignQuestionRecord, TaskState
 from .ports import Ports
 
 _DELIMITERS = ("<!--", "-->", "{{")
@@ -42,7 +42,7 @@ def _reason(question: DesignQuestionRecord) -> str:
     return "\n".join(lines)
 
 
-async def design_question(state: Any, cfg: Configuration, ports: Ports) -> dict[str, Any]:
+async def design_question(state: TaskState, cfg: Configuration, ports: Ports) -> dict[str, Any]:
     question = design_answer.open_question(state)
     if question is None:
         return {}

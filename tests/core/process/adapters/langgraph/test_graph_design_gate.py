@@ -11,9 +11,12 @@ import pytest
 from langgraph.types import Command
 
 from agentic import composition
+from agentic.core.process.application import design_gate
 from agentic.core.process.application.ports import Upstream
+from agentic.core.process.domain import design_answer as da
 from agentic.core.process.domain import rules
 from agentic.core.process.domain.task import DirectionVerdict
+from agentic.shared.configuration import Configuration
 from tests.core.process.adapters.langgraph.test_graph import (
     TASK,
     Fakes,
@@ -21,6 +24,7 @@ from tests.core.process.adapters.langgraph.test_graph import (
     script_for,
     technical,
 )
+from tests.core.process.application.test_design_gate import build as gate_ports
 from tests.fakes import (
     FakeDesignDirectionJudge,
     FakeDesignDirectionReader,
@@ -234,6 +238,7 @@ ROUTES = {
     "write_copy": rules.after_write_copy,
     "pause": rules.resume_target,
 }
+QUESTION_ROUTE = {rules.DESIGN_QUESTION: rules.after_design_question}
 RUNS = [
     [],
     [{"role": "UX Designer"}],
@@ -325,18 +330,105 @@ def question_states():
         )
 
 
+ROLE_OF = {
+    "ux_flow": "UX Designer",
+    "ux_walk": "UX Lead",
+    "ui_screens": "UI Designer",
+    "design_review": "UI Lead",
+    "consolidate": "PM: consolidation",
+    "write_copy": "Tech Writer",
+}
+OFFERED: Any = [{"letter": "A", "text": "Dense", "references": []}]
+STEPS = {
+    rules.DESIGN_GATE,
+    rules.DESIGN_QUESTION,
+    "ux_flow",
+    "ux_walk",
+    "ui_screens",
+    "design_review",
+    "consolidate",
+    "write_copy",
+    "plan",
+}
+
+
+async def applied(step: str, state: dict[str, Any], cfg) -> list[dict[str, Any]]:
+    """The states `step`'s node can leave `state` in, through the real patches: the gate's own
+    patch, the run a role adds, a question UI Designer asks or not, the owner's answer by letter
+    or by rule through `answer_patch` with `runs_mark`."""
+    if step == rules.DESIGN_GATE:
+        patch = await design_gate.design_gate(state, cfg, gate_ports())
+        return [{**state, "design_direction": patch["design_direction"]}]
+    if step == rules.DESIGN_QUESTION:
+        return [
+            {**state, **da.answer_patch(state, {1: reading}, da.runs_mark(state))}
+            for reading in ("A", "owner_rule")
+        ]
+    ran = {**state, "runs": [*state["runs"], {"role": ROLE_OF[step]}]}
+    asking = da.ask_patch(ran, "layout", OFFERED, "A", None)
+    if step == "ui_screens" and not state.get("design_questions") and asking:
+        return [ran, {**ran, **asking}]
+    return [ran]
+
+
+async def walk(state: dict[str, Any], cfg, seen: list, depth: int = 0) -> None:
+    """Every (node, state after it) the ladder leads through, from `state`, until it falls through
+    to the plan. Each state is one a router is really asked on."""
+    step = rules.design_step(state)
+    if step is None or depth > 14:
+        return
+    for after in await applied(step, state, cfg):
+        seen.append((step, after))
+        await walk(after, cfg, seen, depth + 1)
+
+
+async def reached(tmp_path):
+    cfg = Configuration(product_dir=tmp_path)
+    start = measured(
+        {
+            "type": "feature",
+            "flags": {"touches_ui": True, "touches_copy": True},
+            "status": "definition_ready",
+            "runs": [],
+        }
+    )
+    seen: list = []
+    await walk(start, cfg, seen)
+    routers = {**ROUTES, rules.DESIGN_QUESTION: rules.after_design_question}
+    found: dict[str, set[str]] = {}
+    for step, state in seen:
+        found.setdefault(step, set()).add(routers[step](state) or "none")
+    return found
+
+
 @pytest.mark.parametrize("node", ROUTES)
 def test_every_router_that_can_return_a_design_step_names_the_question_node(node):
     """Invariant 6: a router built on `design_step` has `design_question` in its path map, so the
-    ladder naming it never meets a map that lacks it. The question node itself is no such router:
-    it returns `{}` on no open question, and escalates on one."""
+    ladder naming it never meets a map that lacks it. The question node's own router is no
+    exception to the next test: it never returns itself, as the node escalates on an open one."""
     assert rules.DESIGN_QUESTION in declared_edges()[node]
 
 
-@pytest.mark.parametrize("node", ROUTES)
-def test_a_router_that_returns_the_question_node_has_it_as_a_declared_edge(node):
-    reached = {t for s in question_states() if (t := ROUTES[node](s)) is not None}
-    assert rules.DESIGN_QUESTION not in reached or rules.DESIGN_QUESTION in declared_edges()[node]
+async def test_the_walk_goes_through_every_design_node(tmp_path):
+    """The walk is not vacuous: it meets the gate, the question node and each design role."""
+    assert set(await reached(tmp_path)) == {rules.DESIGN_GATE, rules.DESIGN_QUESTION, *ROLE_OF}
+
+
+async def test_every_design_step_value_a_design_router_returns_is_a_key_of_its_path_map(tmp_path):
+    """Over the states the real patches lead each design node to, whatever `design_step` returns
+    (the plan when it returns nothing) is a declared edge of that node: no route meets a map
+    without it. `design_question` among the routers, which falls through to the gate or beyond."""
+    declared = declared_edges()
+    for node, values in (await reached(tmp_path)).items():
+        assert values - {"none"} <= STEPS, node
+        assert values - {"none"} <= declared[node], (node, values - declared[node])
+
+
+@pytest.mark.parametrize("node", ["validate", "early_size", "pause"])
+def test_an_entry_router_names_every_design_step_it_can_return(node):
+    """The entries ask the ladder with the design branch untouched or paused anywhere in it: they
+    must name the question node and the gate, the nodes a question reaches."""
+    assert {rules.DESIGN_GATE, rules.DESIGN_QUESTION, "ux_flow", "plan"} <= declared_edges()[node]
 
 
 def test_the_asking_run_never_routes_to_design_review_through_the_graph_routes():

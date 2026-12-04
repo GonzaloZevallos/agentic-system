@@ -1,12 +1,13 @@
 """The design question node (GH-1357): no role, no model; it pauses the owner on an open question
 and does nothing without one."""
 
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from agentic.core.process.application import design_question
 from agentic.core.process.domain import escalation_prompts, rules
+from agentic.core.process.domain.task import TaskState
 from agentic.shared.configuration import Configuration
 from tests.fakes import memory_ports
 
@@ -35,7 +36,7 @@ def cfg(tmp_path):
 
 
 async def run(cfg, *questions: Any):
-    state: Any = {"id": "GH-12", "design_questions": list(questions)}
+    state = cast(TaskState, {"id": "GH-12", "design_questions": list(questions)})
     return await design_question.design_question(state, cfg, memory_ports())
 
 

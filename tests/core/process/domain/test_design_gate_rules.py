@@ -3,10 +3,13 @@ and its cap, the prompt rows and the document round trip. Nothing here reads Kno
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, cast, get_args
 
+import anyio
 import pytest
 
+from agentic.core.process.application import design_gate
 from agentic.core.process.domain import design_answer, document, rules
 from agentic.core.process.domain.escalation_prompts import (
     ESCALATION_PROMPTS,
@@ -15,10 +18,13 @@ from agentic.core.process.domain.escalation_prompts import (
 )
 from agentic.core.process.domain.task import (
     DesignCause,
+    DirectionVerdict,
     GateState,
     PauseEntry,
     TaskState,
 )
+from agentic.shared.configuration import Configuration
+from tests.core.process.application.test_design_gate import build as gate_ports
 
 AT = "2026-12-03T10:00:00Z"
 SPEC: Any = {"path": "docs/specs/a.md", "slice": "s1"}
@@ -428,9 +434,12 @@ def _answer(state: TaskState, readings: dict[int, Any]) -> TaskState:
 
 
 def _gate(state: TaskState, direction: str = "ready") -> TaskState:
-    """The state after the gate read `direction`, through the gate's own record shape."""
-    record = {"commit": None, "state": direction, "runs": design_answer.runs_mark(state)}
-    return cast(TaskState, {**state, "design_direction": record})
+    """The state after the real gate node read `direction` on the fake upstream: its own patch,
+    so a change to what the gate records changes every ladder row."""
+    verdict = None if direction == "ready" else DirectionVerdict(cast(GateState, direction), ())
+    ports = gate_ports(verdict=verdict)
+    patch = anyio.run(design_gate.design_gate, state, Configuration(product_dir=Path(".")), ports)
+    return cast(TaskState, {**state, "design_direction": patch["design_direction"]})
 
 
 def _with_run(state: TaskState, role: str) -> TaskState:
@@ -532,3 +541,28 @@ def test_a_design_option_pause_is_a_humans_and_never_auto_resumable():
     state = _asked(_ask(_feature()), "design_option")
     assert rules.pause_kind(state["pause_log"]) == "human"
     assert rules.auto_resumable(state) is None
+
+
+# -- after_design_question --------------------------------------------------------------------
+
+
+def test_after_design_question_is_nowhere_once_the_task_escalated():
+    asked = _ask(_feature())
+    assert rules.after_design_question(cast(TaskState, {**asked, "escalated": "why"})) is None
+
+
+def test_after_design_question_goes_to_the_next_design_node_or_the_plan():
+    answered = _answer(_ask(_feature()), {1: "A"})
+    assert rules.after_design_question(answered) == rules.DESIGN_GATE
+    assert rules.after_design_question(_gate(answered)) == "ui_screens"
+    assert rules.after_design_question(_state(flags={})) == "plan"
+
+
+@pytest.mark.parametrize("reading", ["A", "B", "owner_rule"])
+def test_after_design_question_never_returns_the_question_node_with_no_open_question(
+    reading: Any,
+):
+    answered = _answer(_ask(_feature()), {1: reading})
+    for state in (answered, _gate(answered), _with_run(_gate(answered), "UI Designer")):
+        assert design_answer.open_question(state) is None
+        assert rules.after_design_question(state) != rules.DESIGN_QUESTION
