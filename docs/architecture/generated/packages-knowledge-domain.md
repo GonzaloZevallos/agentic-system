@@ -8,6 +8,7 @@ Esta página muestra los módulos de la capa `domain` de `agentic.core.knowledge
 graph TD
     g_pkg__agentic__core__process["agentic.core.process (paquete)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
+    m_domain__criteria_lines["domain.criteria_lines"]
     m_domain__design_direction["domain.design_direction"]
     m_domain__flags["domain.flags"]
     m_domain__knowledge["domain.knowledge"]
@@ -16,8 +17,10 @@ graph TD
     m_domain__spec["domain.spec"]
     m_domain__stack["domain.stack"]
     m_domain__stack_checks["domain.stack_checks"]
+    m_domain__design_direction --> m_domain__criteria_lines
     m_domain__knowledge --> g_pkg__agentic__core__process
     m_domain__knowledge --> g_pkg__agentic__shared
+    m_domain__knowledge --> m_domain__criteria_lines
     m_domain__knowledge --> m_domain__design_direction
     m_domain__knowledge --> m_domain__owner_rules
     m_domain__knowledge_index --> g_pkg__agentic__core__process

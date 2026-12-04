@@ -26,6 +26,7 @@ from agentic.core.process.domain.schemas import SLUG
 from agentic.shared.owner_decisions import OWNER_DECISIONS as _OWNER_DECISIONS
 
 from . import owner_rules
+from .criteria_lines import CRITERIA_MAX_LINES, line_count
 from .design_direction import DESIGN_DIRECTION
 
 PRODUCT_SUBDIR = Path("docs/product")
@@ -55,10 +56,6 @@ DESIGN_HEADING = "## Design standards"
 # role says so.
 WRITING_STANDARDS = "WRITING_STANDARDS.md"
 WRITING_HEADING = "## Writing standards"
-# A criteria document never grows silently: past this many lines it is reported, never
-# refused or rewritten (ADR-0055).
-CRITERIA_MAX_LINES = 300
-
 # The owner's decisions (GH-431): the rules the owner gave in answering escalations, one file
 # per scope -- the product's own, and the system's about how it works on any product. Declared
 # once in `agentic.shared.owner_decisions` (NFC; `core.process` may import only `shared`) and
@@ -175,11 +172,6 @@ def check_slug(capability: str) -> None:
         )
 
 
-def _line_count(text: str) -> int:
-    """The one place a criteria document's lines are counted."""
-    return len(text.splitlines())
-
-
 def _cap_message(name: str, count: int, note: str = "") -> str:
     """The one text of the cap: file, count and cap, then what to do about it."""
     return (
@@ -197,7 +189,7 @@ def criteria_over_cap(texts: dict[str, str]) -> list[str]:
     return [
         _cap_message(name, count)
         for name, text in texts.items()
-        if (count := _line_count(text)) > CRITERIA_MAX_LINES
+        if (count := line_count(text)) > CRITERIA_MAX_LINES
     ]
 
 
@@ -209,8 +201,8 @@ def criteria_regressions(base: Mapping[str, str], head: Mapping[str, str]) -> li
     return [
         _cap_message(name, count, f", {before} at the base")
         for name, text in head.items()
-        if (count := _line_count(text)) > CRITERIA_MAX_LINES
-        and count > (before := _line_count(base[name]) if name in base else 0)
+        if (count := line_count(text)) > CRITERIA_MAX_LINES
+        and count > (before := line_count(base[name]) if name in base else 0)
     ]
 
 
@@ -229,7 +221,7 @@ def owner_over_cap(texts: dict[str, str]) -> list[str]:
         f"`{name}`: {count} lines in force (cap {OWNER_DECISIONS_MAX_LINES}); every role reads "
         "them whole, so strike or merge the rules that no longer apply"
         for name, text in texts.items()
-        if (count := _line_count(owner_rules.live(text))) > OWNER_DECISIONS_MAX_LINES
+        if (count := line_count(owner_rules.live(text))) > OWNER_DECISIONS_MAX_LINES
     ]
 
 

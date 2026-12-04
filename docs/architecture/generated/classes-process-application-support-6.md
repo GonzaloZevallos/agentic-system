@@ -23,6 +23,8 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__NotifyFailed["NotifyFailed"]
+    class ports__NotifySettings["NotifySettings"]
     class ports__NullGhCallLog["NullGhCallLog"]
     class ports__OpenPullRequestRow["OpenPullRequestRow"]
     class ports__OpenPullRequests["OpenPullRequests"]
@@ -36,8 +38,6 @@ classDiagram
     class ports__ProductKnowledge["ProductKnowledge"]
     class ports__ProductStack["ProductStack"]
     class ports__Prompts["Prompts"]
-    class ports__QueueEntry["QueueEntry"]
-    class ports__RateLimitWatch["RateLimitWatch"]
     ports__Ports --> ports__ProcessReaper
     ports__Ports --> ports__ProductKnowledge
     ports__Ports --> ports__ProductStack
@@ -59,8 +59,8 @@ classDiagram
 - [application: support (parte 3)](classes-process-application-support-3.md)
   - `ports.Ports` se asocia con `ports.Commands`
   - `ports.Ports` se asocia con `ports.FlagVocabulary`
-  - `ports.Ports` se asocia con `ports.GhCallLog`
 - [application: support (parte 4)](classes-process-application-support-4.md)
+  - `ports.Ports` se asocia con `ports.GhCallLog`
   - `ports.Ports` se asocia con `ports.Inbox`
 - [application: support (parte 7)](classes-process-application-support-7.md)
   - `ports.Ports` se asocia con `ports.RoleRunner`

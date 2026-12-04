@@ -7,7 +7,8 @@ group (ADR-0076).
 
 `CLUSTERS` does the same for the modules of the process package diagrams (GH-430 part 2).
 `CLASS_GROUPING` says how the class pages of each layer are grouped and `MEASUREMENT_CLUSTERS`
-holds the clusters of the one layer of `measurement` that needs them (GH-430 part 4).
+holds the clusters of the one layer of `measurement` that needs them (GH-430 part 4);
+`KNOWLEDGE_CLUSTERS` does the same for the domain of `knowledge`.
 """
 
 from __future__ import annotations
@@ -294,19 +295,30 @@ CLUSTERS: Mapping[str, str] = {
 }
 
 # How the class pages of each layer are grouped, keyed `<context>/<layer>`: `clusters` takes the
-# cluster of each module from `CLUSTERS` (process) or `MEASUREMENT_CLUSTERS` (measurement), `kind`
-# one page per adapter kind with the loose modules in `toplevel`, `layer` the whole layer in one
-# page (it fails when the layer has more classes than a diagram holds). One entry per line,
-# sorted; a layer with no entry fails the generator by name, with the line to paste.
+# cluster of each module from `CLUSTERS` (process), `KNOWLEDGE_CLUSTERS` or `MEASUREMENT_CLUSTERS`,
+# `kind` one page per adapter kind with the loose modules in `toplevel`, `layer` the whole layer
+# in one page (it fails when the layer has more classes than a diagram holds). One entry per
+# line, sorted; a layer with no entry fails the generator by name, with the line to paste.
 CLASS_GROUPING: Mapping[str, str] = {
     "knowledge/adapters": "layer",
-    "knowledge/domain": "layer",
+    "knowledge/domain": "clusters",
     "measurement/adapters": "layer",
     "measurement/application": "clusters",
     "measurement/domain": "clusters",
     "process/adapters": "kind",
     "process/application": "clusters",
     "process/domain": "clusters",
+}
+
+# The cluster of each module of `agentic/core/knowledge/domain`, keyed like `CLUSTERS`
+# (`<layer>.<module>`): with the design direction's result types the domain has more public
+# classes than a diagram holds. One entry per line, sorted; a module with a class and no entry
+# fails the generator by name.
+KNOWLEDGE_CLUSTERS: Mapping[str, str] = {
+    "domain.design_direction": "design_direction",
+    "domain.knowledge_index": "documents",
+    "domain.owner_rules": "documents",
+    "domain.stack": "documents",
 }
 
 # The cluster of each module of `agentic/core/measurement/domain` and `.../application`, keyed

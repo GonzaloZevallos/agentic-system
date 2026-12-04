@@ -13,7 +13,7 @@ from agentic.core.process.adapters.langgraph.graph import build_graph
 from agentic.core.process.adapters.telemetry import NoTelemetry
 from agentic.core.process.application.owner_rules import owner_rules
 from agentic.core.process.application.ports import Checkout, CommandResult, IssueComment
-from agentic.core.process.domain import rules
+from agentic.core.process.domain import design_answer, rules
 from agentic.core.process.domain.task import INTEGRATION
 from agentic.shared.configuration import Configuration
 from agentic.shared.owner_decisions import OWNER_DECISIONS
@@ -287,3 +287,178 @@ async def test_under_an_open_pull_request_the_step_only_observes_the_head(tmp_pa
     patch = await owner_rules(state, cfg, ports)
 
     assert patch == {"owner_rules_seen": "h2"} and not fakes.workspace.path_commits
+
+
+# --- the owner's design picks in the direction file (GH-1395) ---------------------------------
+
+DIRECTION = "docs/product/design-direction.md"
+MOODBOARD = "docs/product/design-system/moodboard/ref.md"
+DIRECTION_TEXT = (
+    "# Dirección\n\n## Decisiones\n\n- 2026-11-01 · Design 1 (GH-9): old\n\n## Otra\n\nx\n"
+)
+OFFERED = [
+    {"letter": "A", "text": "Compact rows", "references": []},
+    {"letter": "B", "text": "Roomy cards", "references": []},
+    {"letter": "C", "text": "Table", "references": []},
+]
+
+
+def picked(reading="B", choice="layout"):
+    """A state whose design question was asked and answered through the real record builders."""
+    asked = design_answer.ask_patch(dict(TASK), choice, OFFERED, "A", None)
+    state = {**TASK, **asked, "subtasks": {"api": {"status": "approved", "reviewed_head": "h1"}}}
+    return {**state, **design_answer.answer_patch(state, {1: reading}, 1)}
+
+
+def run_node(tmp_path, state, comments=(), owner=OWNER, direction=DIRECTION_TEXT, **hooks):
+    fakes = Fakes()
+    fakes.workspace = RealPathWorkspace(tmp_path / "checkout")
+    fakes.tracker.timestamped["GH-1"] = list(comments)
+    root = fakes.workspace.root
+    if direction is not None:
+        (root / DIRECTION).parent.mkdir(parents=True, exist_ok=True)
+        (root / DIRECTION).write_bytes(direction.encode("utf-8"))
+    cfg = Configuration(product_dir=tmp_path, owner_login=owner)
+    ports = replace(
+        default_ports(cfg),
+        workspace=fakes.workspace,
+        tracker=fakes.tracker,
+        documents=MemoryDocuments(),
+        now=lambda: "2026-12-04T10:00:00Z",
+        **hooks,
+    )
+    return fakes, cfg, ports
+
+
+def direction_of(fakes):
+    return (fakes.workspace.root / DIRECTION).read_bytes().decode("utf-8")
+
+
+LINE = "- 2026-12-04 · Design 1 (GH-1): layout: B — Roomy cards"
+
+
+async def test_a_pick_is_written_without_a_login_and_the_note_stays(tmp_path):
+    fakes, cfg, ports = run_node(tmp_path, picked(), owner="")
+    patch = await owner_rules(picked(), cfg, ports)
+
+    assert LINE in direction_of(fakes)
+    assert "AGENTIC_OWNER_LOGIN unset" in patch["sections"]["Owner rules"]
+    assert patch["close_docs"]["paths"] == [DIRECTION]
+
+
+async def test_a_pick_is_written_when_the_comments_cannot_be_read_and_the_note_stays(tmp_path):
+    fakes, cfg, ports = run_node(tmp_path, picked())
+
+    def broken(task_id):
+        raise OSError("tracker down")
+
+    fakes.tracker.timestamped_comments = broken
+    patch = await owner_rules(picked(), cfg, ports)
+
+    assert LINE in direction_of(fakes)
+    assert "could not be read" in patch["sections"]["Owner rules"]
+
+
+async def test_a_pick_is_written_when_no_rule_parses(tmp_path):
+    fakes, cfg, ports = run_node(tmp_path, picked(), comments=[comment("hola")])
+    patch = await owner_rules(picked(), cfg, ports)
+
+    assert LINE in direction_of(fakes)
+    assert "sections" not in patch
+
+
+async def test_without_picks_the_patch_is_as_before_in_every_early_branch(tmp_path):
+    asked = {**picked(), "design_questions": []}
+    asked = {**asked, **design_answer.ask_patch(asked, "layout", OFFERED, "A", None)}
+    for state, owner, comments, note in (
+        (TASK, "", [], "AGENTIC_OWNER_LOGIN unset"),
+        (asked, OWNER, "broken", "could not be read"),
+        (asked, OWNER, [comment("hola")], None),
+    ):
+        fakes, cfg, ports = run_node(
+            tmp_path, state, owner=owner, comments=comments if comments != "broken" else []
+        )
+        if comments == "broken":
+            fakes.tracker.timestamped_comments = _raise
+        patch = await owner_rules(state, cfg, ports)
+
+        assert "close_docs" not in patch
+        assert ("sections" in patch) == bool(note)
+        assert not fakes.workspace.path_commits
+        assert direction_of(fakes) == DIRECTION_TEXT
+
+
+def _raise(task_id):
+    raise OSError("tracker down")
+
+
+async def test_two_runs_leave_one_line_and_the_second_commits_nothing(tmp_path):
+    fakes, cfg, ports = run_node(tmp_path, picked())
+    first = await owner_rules(picked(), cfg, ports)
+    second = await owner_rules(picked(), cfg, ports)
+
+    assert direction_of(fakes).count("Design 1 (GH-1)") == 1
+    assert len(fakes.workspace.path_commits) == 1
+    assert first["close_docs"]["paths"] == [DIRECTION]
+    assert "close_docs" not in second
+
+
+async def test_a_crlf_direction_file_is_not_rewritten_on_the_second_run(tmp_path):
+    crlf = DIRECTION_TEXT.replace("\n", "\r\n")
+    fakes, cfg, ports = run_node(tmp_path, picked(), direction=crlf)
+    await owner_rules(picked(), cfg, ports)
+    await owner_rules(picked(), cfg, ports)
+
+    assert direction_of(fakes) == f"{crlf}{LINE}\r\n"  # `## Otra` is no heading of the file
+    assert len(fakes.workspace.path_commits) == 1
+
+
+async def test_only_the_direction_and_the_owner_file_are_committed_never_the_moodboard(tmp_path):
+    fakes, cfg, ports = run_node(tmp_path, picked(), comments=[comment("Owner's rule: Una regla.")])
+    moodboard = fakes.workspace.root / MOODBOARD
+    moodboard.parent.mkdir(parents=True)
+    moodboard.write_text("ref", encoding="utf-8")
+    patch = await owner_rules(picked(), cfg, ports)
+
+    (_, relatives, _) = fakes.workspace.path_commits[0]
+    assert len(fakes.workspace.path_commits) == 1
+    assert set(relatives) == {PRODUCT_FILE, DIRECTION}
+    assert set(patch["close_docs"]["paths"]) == {PRODUCT_FILE, DIRECTION}
+
+
+async def test_a_pick_closed_by_an_owners_rule_writes_nothing(tmp_path):
+    state = picked(reading="owner_rule")
+    fakes, cfg, ports = run_node(tmp_path, state)
+    patch = await owner_rules(state, cfg, ports)
+
+    assert direction_of(fakes) == DIRECTION_TEXT
+    assert not fakes.workspace.path_commits and "close_docs" not in patch
+
+
+async def test_a_missing_direction_file_is_told_and_nothing_is_created(tmp_path):
+    fakes, cfg, ports = run_node(tmp_path, picked(), direction=None)
+    patch = await owner_rules(picked(), cfg, ports)
+
+    assert patch["owner_rules_elsewhere"] == [
+        {
+            "cls": "design_heading",
+            "rule": "design pick Design 1 (GH-1): layout: B — Roomy cards",
+        }
+    ]
+    assert not (fakes.workspace.root / "docs").exists()
+    assert not fakes.workspace.path_commits and not patch.get("escalated")
+
+
+async def test_a_direction_file_over_its_cap_is_told_with_the_line_count(tmp_path):
+    full = "## Decisiones\n" + "".join(f"- l{n}\n" for n in range(299))
+    fakes, cfg, ports = run_node(tmp_path, picked(), direction=full)
+    patch = await owner_rules(picked(), cfg, ports)
+
+    assert patch["owner_rules_elsewhere"] == [
+        {
+            "cls": "design_lines_cap",
+            "rule": "design pick Design 1 (GH-1) (design-direction.md would reach 301 lines, "
+            "cap 300): layout: B — Roomy cards",
+        }
+    ]
+    assert direction_of(fakes) == full and not fakes.workspace.path_commits

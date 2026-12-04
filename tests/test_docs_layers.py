@@ -124,8 +124,26 @@ def test_a_module_with_no_cluster_in_another_context_names_the_line_to_add() -> 
     assert "measurement" in str(raised.value)
 
 
+def test_the_knowledge_domain_is_grouped_by_the_cluster_table_and_a_module_outside_it_fails() -> (
+    None
+):
+    # The `docs` check forced the knowledge domain onto clusters (its public classes passed a
+    # diagram), and that edit is the generator's, which the writer's declared seams cannot show.
+    assert groups.CLASS_GROUPING["knowledge/domain"] == "clusters"
+    grouping = groups.CLASS_GROUPING
+    table = groups.KNOWLEDGE_CLUSTERS
+    known = _parsed("knowledge", "domain", ["design_direction.DirectionEntry", "stack.Stack"])
+    result = _pages(known, "knowledge", "domain", table, grouping)
+    assert "knowledge-domain-design_direction" in result and "knowledge-domain-documents" in result
+    with pytest.raises(ValueError) as raised:
+        _pages(
+            _parsed("knowledge", "domain", ["mystery.M"]), "knowledge", "domain", table, grouping
+        )
+    assert '"domain.mystery": "<cluster>",' in str(raised.value)
+
+
 def test_the_grouping_tables_are_sorted_one_per_line_and_name_real_groupings() -> None:
-    for table in (groups.CLASS_GROUPING, groups.MEASUREMENT_CLUSTERS):
+    for table in (groups.CLASS_GROUPING, groups.KNOWLEDGE_CLUSTERS, groups.MEASUREMENT_CLUSTERS):
         assert list(table) == sorted(table)
     assert set(groups.CLASS_GROUPING.values()) <= set(classes.GROUPINGS)
 

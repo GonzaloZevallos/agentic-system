@@ -158,7 +158,11 @@ def _module_dir(module: str) -> Path:
 
 def cluster_table(context: str) -> Mapping[str, str]:
     """The table of clusters of `context` in `groups.py`; empty for a context with none."""
-    tables = {"process": groups.CLUSTERS, "measurement": groups.MEASUREMENT_CLUSTERS}
+    tables = {
+        "process": groups.CLUSTERS,
+        "knowledge": groups.KNOWLEDGE_CLUSTERS,
+        "measurement": groups.MEASUREMENT_CLUSTERS,
+    }
     return tables.get(context, {})
 
 

@@ -1,10 +1,11 @@
-Esta página muestra las clases públicas de todos los módulos de `agentic.core.knowledge.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo.
+Esta página muestra las clases públicas de los módulos del grupo `documents` de `agentic.core.knowledge.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo.
 
 - Padre: [Clases de domain](classes-knowledge-domain.md)
+- Hermanas:
+  - [domain: design_direction](classes-knowledge-domain-design_direction.md)
 
 ```mermaid
 classDiagram
-    class design_direction__DirectionReading["DirectionReading"]
     class knowledge_index__KnowledgeIndex["KnowledgeIndex"]
     class owner_rules__Entry["Entry"]
     class owner_rules__OwnerRule["OwnerRule"]

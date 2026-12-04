@@ -185,6 +185,9 @@ def test_the_rejection_classes_are_a_closed_set():
         "link",
         "too_long",
         "unknown_scope",
+        # Not the parser's: the owner's design picks the direction file could not take (GH-1395).
+        "design_heading",
+        "design_lines_cap",
     }
 
 

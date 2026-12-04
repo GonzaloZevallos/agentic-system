@@ -159,3 +159,43 @@ def test_the_two_fields_round_trip_and_are_absent_when_unset():
     back = document.parse(text)
     assert back["owner_rules_seen"] == HEAD
     assert back["owner_rules_elsewhere"] == elsewhere
+
+
+# --- the design direction in the close commit (GH-1395) ---------------------------------------
+
+
+DIRECTION = "docs/product/design-direction.md"
+OWNER_FILE = "docs/decisiones-del-dueño.md"
+
+
+def test_the_close_commit_of_the_direction_and_the_owner_file_covers_the_head():
+    """The direction file is a capability file and the owner's file an owner-decision one: a
+    close commit with exactly those two is reviewed; one more path outside `docs/product/`
+    is not."""
+    ok = rules.extend_close_docs(None, HEAD, LATER, [DIRECTION, OWNER_FILE])
+    assert ok is not None and set(ok["paths"]) == {DIRECTION, OWNER_FILE}
+    assert rules.head_reviewed(HEAD, ok, LATER)
+    wider = rules.extend_close_docs(
+        record(), HEAD, LATER, [DIRECTION, OWNER_FILE, "docs/orquestacion.md"]
+    )
+    assert wider is not None and not rules.head_reviewed(HEAD, wider, LATER)
+
+
+def test_the_ready_comment_lists_a_design_pick_the_direction_could_not_take():
+    block = rules.owner_rules_block(
+        [
+            {
+                "cls": "design_heading",
+                "rule": "design pick Design 2 (GH-7): layout: B — Dense grid",
+            },
+            {
+                "cls": "design_lines_cap",
+                "rule": "design pick Design 3 (GH-7) (design-direction.md would reach 301 lines, "
+                "cap 300): density: A — Compact",
+            },
+        ]
+    )
+    assert "(design_heading): design pick Design 2 (GH-7): layout: B — Dense grid" in block
+    assert (
+        "(design_lines_cap): design pick Design 3 (GH-7) (design-direction.md would reach" in block
+    )

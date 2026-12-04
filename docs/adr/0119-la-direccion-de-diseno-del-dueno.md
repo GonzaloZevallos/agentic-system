@@ -72,4 +72,16 @@ y su registro > DESIGN_STANDARDS.md
   llegar a `design_direction_cap` con el archivo en buen estado; aceptado.
 - Un moodboard de más de 500 archivos falla con una causa cerrada: lo resuelve la parte 2.
 
+## Adenda: el registro de decisiones al cierre
+
+- Las elecciones del dueño se escriben en `## Decisiones` de la dirección al cierre de la tarea,
+  una línea por elección, para que obliguen a las tareas siguientes.
+- Hay un solo escritor, `design_direction.with_decisions`, puro; lee la sección con el mismo
+  recorrido que `state` y no reconoce fences.
+- Sus resultados son `written`, `heading` y `over_cap`; los dos últimos no escriben y quedan como
+  fila para el dueño, nunca escalan.
+- Aceptamos el choque entre tareas en paralelo: no hay orden estable ni `merge=union`; la segunda
+  tarea lo resuelve con un `sync_master`.
+- Una fila `design_lines_cap` es la señal para podar el archivo.
+
 Ningún código, test ni prompt cita este ADR por número.

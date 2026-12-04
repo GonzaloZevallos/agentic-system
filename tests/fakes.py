@@ -40,6 +40,8 @@ from agentic.core.process.application.ports import (
     DesignDirectionJudge,
     DesignDirectionReader,
     DesignDirectionUnreadable,
+    DirectionDecision,
+    DirectionOutcome,
     ExperimentFile,
     FastForwardView,
     FlagVocabulary,
@@ -398,6 +400,15 @@ class MemoryKnowledge:
 
     def owner_append(self, text: str, entries: Sequence[OwnerRuleEntry]) -> str:
         return FilesystemKnowledge(Path(".")).owner_append(text, entries)
+
+    @property
+    def direction_path(self) -> str:
+        return FilesystemKnowledge(Path(".")).direction_path
+
+    def direction_decisions(
+        self, text: str | None, entries: Sequence[DirectionDecision]
+    ) -> DirectionOutcome:
+        return FilesystemKnowledge(Path(".")).direction_decisions(text, entries)
 
     def regressions(self, base_texts: dict[str, str], head_texts: dict[str, str]) -> list[str]:
         return knowledge.criteria_regressions(base_texts, head_texts)
