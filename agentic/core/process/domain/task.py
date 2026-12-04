@@ -2339,11 +2339,22 @@ class CiGhostDispatch(TypedDict):
     escalated: bool
 
 
-OwnerRuleRejection = Literal["system", "newline", "template", "link", "too_long", "unknown_scope"]
+OwnerRuleRejection = Literal[
+    "system",
+    "newline",
+    "template",
+    "link",
+    "too_long",
+    "unknown_scope",
+    "design_heading",
+    "design_lines_cap",
+]
 """Why an owner rule is not written, the closed class of a `Rejected` (`core.knowledge`
 `owner_rules`): `system` is a rule for the system that this repo has no file for; `newline`,
 `template`, `link` and `too_long` are the text limits of invariant 4; `unknown_scope` is a
-marker with a parenthesis the grammar does not name."""
+marker with a parenthesis the grammar does not name. `design_heading` and `design_lines_cap`
+are an owner's design pick that the direction file could not take: it has no single
+`## Decisiones`, or the line would pass the file's cap."""
 
 
 class OwnerRuleElsewhere(TypedDict):

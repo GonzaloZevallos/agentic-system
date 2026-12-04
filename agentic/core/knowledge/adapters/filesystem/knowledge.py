@@ -13,10 +13,15 @@ from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 from typing import Any
 
-from agentic.core.process.application.ports import IssueComment, OwnerRuleEntry
+from agentic.core.process.application.ports import (
+    DirectionDecision,
+    DirectionOutcome,
+    IssueComment,
+    OwnerRuleEntry,
+)
 from agentic.core.process.domain.task import OwnerRuleElsewhere
 
-from ...domain import design_direction, knowledge, knowledge_index, owner_rules
+from ...domain import criteria_lines, design_direction, knowledge, knowledge_index, owner_rules
 
 
 class FilesystemKnowledge:
@@ -160,6 +165,28 @@ class FilesystemKnowledge:
                 for e in entries
             ],
         )
+
+    @property
+    def direction_path(self) -> str:
+        """The design direction file, relative to the product's root."""
+        return design_direction.DESIGN_DIRECTION
+
+    def direction_decisions(
+        self, text: str | None, entries: Sequence[DirectionDecision]
+    ) -> DirectionOutcome:
+        """The owner's picks written into the direction text by its only writer; the one place a
+        process `DirectionDecision` becomes a knowledge `DirectionEntry`."""
+        result = design_direction.with_decisions(
+            text,
+            [design_direction.DirectionEntry(d.number, d.issue, d.date, d.text) for d in entries],
+        )
+        if isinstance(result, design_direction.DecisionsWritten):
+            return DirectionOutcome("written", text=result.text)
+        if isinstance(result, design_direction.DecisionsOverCap):
+            return DirectionOutcome(
+                "over_cap", lines=result.lines, cap=criteria_lines.CRITERIA_MAX_LINES
+            )
+        return DirectionOutcome("heading")
 
     def brief(self, root: Path | None = None) -> str | None:
         """The product's `BRIEF.md`, or None when it has not written one yet

@@ -513,6 +513,21 @@ class ProductKnowledge(Protocol):
         entry it replaces struck through; `text` itself when nothing is new (GH-431)."""
         ...
 
+    @property
+    def direction_path(self) -> str:
+        """The design direction file, relative to the product's root: where the owner's design
+        picks are logged. The process side asks and never spells it."""
+        ...
+
+    def direction_decisions(
+        self, text: str | None, entries: Sequence[DirectionDecision]
+    ) -> DirectionOutcome:
+        """The direction file's `text` (`None` when the product has none) with the picks of
+        `entries` written in its `## Decisiones`: `written` (the new, or the same, text),
+        `heading` (no single section to write under) or `over_cap` (the file would pass the line
+        cap, `lines` is what it would have). Nothing is written by this call."""
+        ...
+
     def regressions(self, base_texts: dict[str, str], head_texts: dict[str, str]) -> list[str]:
         """One message per criteria document over the line cap at the head and longer than
         at the base (GH-334). Both are file name -> text and hold only files that exist
@@ -1867,6 +1882,29 @@ class OwnerRuleEntry:
     replaces: str | None
     created_at: str
     url: str
+
+
+@dataclass(frozen=True)
+class DirectionDecision:
+    """One design pick of the owner to log in the direction file: the question's `number`, the
+    task's `issue`, the `date` (`YYYY-MM-DD`) and the `text` picked."""
+
+    number: int
+    issue: int
+    date: str
+    text: str
+
+
+@dataclass(frozen=True)
+class DirectionOutcome:
+    """What writing picks into the direction file came to: `text` is the file's new text when
+    `outcome` is `written`; `lines` is what the file would have, and `cap` the most it may have,
+    when it is `over_cap`."""
+
+    outcome: Literal["written", "heading", "over_cap"]
+    text: str | None = None
+    lines: int | None = None
+    cap: int | None = None
 
 
 @dataclass(frozen=True)
