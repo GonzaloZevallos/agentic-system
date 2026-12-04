@@ -2176,3 +2176,14 @@ tasks:
       item_id: developer-2
       tasks:
       - GH-1397
+  GH-1404@review:
+    cost_usd: 0.0801
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1404
+    decisions: 1

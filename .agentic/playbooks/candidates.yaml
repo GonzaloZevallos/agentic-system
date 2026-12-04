@@ -3224,3 +3224,23 @@ candidates:
   - finding
   - return
   added_at: '2026-12-04T21:09:41.781+00:00'
+- slug: developer
+  category: spec-scope
+  lesson: Do every numbered step of the brief, including diagnosis or recording steps, and write its result in your section. Build test fixtures from the real data shape the brief names, not a generic scene.
+  confidence: medium
+  seen_in:
+  - GH-1404
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-04T22:59:47.287+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: Never relax an invariant the plan states by adding an exception. If you think it is unsatisfiable, record the invariant, a command with its output, and the shipped version, and add a test that pins the exception.
+  confidence: medium
+  seen_in:
+  - GH-1404
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-04T22:59:47.287+00:00'
