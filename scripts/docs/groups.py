@@ -68,7 +68,7 @@ ESCALATION_TITLE = "Escalado y reanudación"
 # from this table. One entry per line, sorted: a new module is one line. A module with no entry
 # fails the generator by name, with the line to paste; there is no default cluster (ADR-0076).
 CLUSTERS: Mapping[str, str] = {
-    "application.adr_collision": "landing",
+    "application.adr_collision": "checks",
     "application.api_break": "checks",
     "application.archive": "lifecycle",
     "application.board_sync": "reflection",

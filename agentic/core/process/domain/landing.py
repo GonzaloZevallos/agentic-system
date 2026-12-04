@@ -30,6 +30,7 @@ from .task import (
     AdrDecidedBy,
     AdrDecisionOutcome,
     Carried,
+    CarryRefusal,
     CiLogRecord,
     DiagnosisVerdict,
     FailureReason,
@@ -1815,6 +1816,9 @@ def entry_of(raw: Mapping[str, object]) -> LandingEntry:
     for cause in (*get_args(ci.CiCause), *get_args(RenumberCause)):
         if raw.get("cause") == cause:
             out["cause"] = cause
+    for refused in get_args(CarryRefusal):
+        if raw.get("carry_refused") == refused:
+            out["carry_refused"] = refused
     for mode in get_args(RenumberMode):
         if raw.get("mode") == mode:
             out["mode"] = mode
@@ -2734,6 +2738,19 @@ def _last_index(entries: Sequence[Mapping[str, object]], lane: bool) -> int | No
         if conflict_lane.is_conflict_lane(entries[index]) == lane:
             return index
     return None
+
+
+def with_carry_refused(
+    entries: Sequence[Mapping[str, object]], refused: CarryRefusal | None, *, lane: bool = False
+) -> list[LandingEntry]:
+    """`entries` with the last one of the kind `lane` carrying `carry_refused` (GH-1401, why a
+    landing's carry was held back); unchanged when `refused` is `None`. Informational: nothing
+    decides from it."""
+    out = [entry_of(entry) for entry in entries]
+    index = _last_index(out, lane)
+    if refused is not None and index is not None:
+        out[index]["carry_refused"] = refused
+    return out
 
 
 def with_cost_base(

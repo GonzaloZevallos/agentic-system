@@ -1554,10 +1554,8 @@ def test_an_applied_decision_whose_spec_changed_at_the_new_head_is_not_carried(t
     assert document["subtasks"]["only"]["reviewed_head"] == head
     assert "reviewed_head_carried_from" not in document["subtasks"]["only"]
     assert not document.get("review_scopes")
-    assert any(
-        f"apply_adr_decision applied, pushed {entry['head_after']} (review not carried)" in line
-        for line in lines
-    )
+    pushed = f"apply_adr_decision applied, pushed {entry['head_after']}"
+    assert any(f"{pushed} (spec changed, review not carried)" in line for line in lines)
 
 
 def test_an_applied_decision_whose_spec_is_intact_is_still_carried(tmp_path, monkeypatch):
@@ -1582,3 +1580,43 @@ def test_an_applied_decision_without_a_spec_never_reads_one(tmp_path):
 
     entry = _apply_entry(ports)
     assert ports.documents.load("GH-5")["subtasks"]["only"]["reviewed_head"] == entry["head_after"]
+
+
+# ---- the drawing carry gate (GH-1401) ----------------------------------------------------
+
+_DRAWING_ROWS = {
+    "head": "a" * 40,
+    "rows": [{"subject": "Home", "ref": "home.png", "verdict": "matches"}],
+    "open": 0,
+}
+
+
+def test_an_applied_decision_under_a_drawing_record_that_does_not_settle_is_not_carried(tmp_path):
+    ports, head, paths = _gh_652_world(tmp_path)
+    ports.documents.save({**ports.documents.load("GH-5"), "drawing_checks": _DRAWING_ROWS})
+
+    _, lines = _round(tmp_path, ports, paths=paths)
+
+    entry = _apply_entry(ports)
+    assert entry["outcome"] == "applied", (entry, lines)
+    document = ports.documents.load("GH-5")
+    assert document["subtasks"]["only"]["reviewed_head"] == head
+    assert not document.get("review_scopes")
+    assert entry["carry_refused"] == "drawing"
+    pushed = f"apply_adr_decision applied, pushed {entry['head_after']}"
+    note = "(drawing record does not settle, review not carried)"
+    assert any(f"{pushed} {note}" in line for line in lines)
+
+
+def test_an_applied_decision_under_an_empty_covering_record_is_still_carried(tmp_path):
+    ports, _, paths = _gh_652_world(tmp_path)
+    empty = {"head": "a" * 40, "rows": [], "open": 0}
+    ports.documents.save({**ports.documents.load("GH-5"), "drawing_checks": empty})
+
+    _, lines = _round(tmp_path, ports, paths=paths)
+
+    entry = _apply_entry(ports)
+    document = ports.documents.load("GH-5")
+    assert document["subtasks"]["only"]["reviewed_head"] == entry["head_after"]
+    assert "carry_refused" not in entry
+    assert not any("review not carried" in line for line in lines)

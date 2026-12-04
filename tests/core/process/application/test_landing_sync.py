@@ -29,6 +29,7 @@ from agentic.core.process.domain import landing as landing_rules
 from agentic.core.process.domain import playbook, rules
 from agentic.core.process.domain.check_results import check_key
 from agentic.core.process.domain.ci import CiVerdict
+from agentic.core.process.domain.design import Capture, Design
 from agentic.core.process.domain.docs import Docs, conflict_line
 from agentic.core.process.domain.rules import Commit
 from agentic.core.process.domain.task import TaskState
@@ -1017,7 +1018,7 @@ def test_a_renumber_whose_spec_changed_at_the_new_head_is_not_carried(tmp_path):
     assert "reviewed_head_carried_from" not in document["subtasks"]["only"]
     assert not document.get("review_scopes")
     assert document["adr_renumbered"][-1]["carried"] is False
-    assert any(f"pushed {new} (review not carried)" in line for line in lines)
+    assert any(f"pushed {new} (spec changed, review not carried)" in line for line in lines)
 
 
 def test_a_renumber_whose_spec_is_intact_is_still_carried(tmp_path):
@@ -1074,4 +1075,214 @@ def test_a_dated_rename_whose_spec_changed_at_the_new_head_is_not_carried(tmp_pa
     assert document["subtasks"]["only"]["reviewed_head"] == head
     assert not document.get("review_scopes")
     assert document["adr_renumbered"][-1]["carried"] is False
-    assert any("(review not carried)" in line for line in lines)
+    assert any("(spec changed, review not carried)" in line for line in lines)
+
+
+# ---- GH-1401: a carry under a drawing record that does not settle -------------------------
+
+DRAWN = Design(
+    prototype="docs/design",
+    entry="home.png",
+    sample_app="run app",
+    compare="uv run compare",
+    captures=(Capture(image="docs/design/home.png", screen="Home", paths=("web/home*",)),),
+)
+EMPTY_RECORD = {"head": HEAD, "rows": [], "open": 0}
+ROWS_RECORD = {
+    "head": HEAD,
+    "rows": [{"subject": "Home", "ref": "home.png", "verdict": "matches"}],
+    "open": 0,
+}
+DRAWING = "(drawing record does not settle, review not carried)"
+
+
+def _behind_drawn(tmp_path, record, touched=("upstream.py",)):
+    ports, world = _behind(tmp_path, **({"drawing_checks": record} if record else {}))
+    ports.stack.declared_design = DRAWN
+    ports.workspace.touched_by[(MASTER, NEW)] = touched
+    _diffs(ports, merged=("upstream.py",), own=("feature.py",))
+    return ports, world
+
+
+def _refused(ports, world) -> None:
+    unit = _unit(ports)
+    assert unit["reviewed_head"] == HEAD
+    assert "reviewed_head_carried_from" not in unit
+    assert not _document(ports).get("review_scopes")
+    assert ports.workspace.pushed  # master was merged and the branch pushed all the same
+    [entry] = _document(ports)["landing"]
+    assert entry["resolved_at"]
+    assert entry["carry_refused"] == "drawing"
+    assert any(f"master synced, pushed {NEW} {DRAWING}" in line for line in world.lines)
+    assert not any("verdict carried" in line for line in world.lines)
+
+
+def test_a_sync_without_a_drawing_record_carries_and_reads_no_screens(tmp_path):
+    ports, world = _behind_drawn(tmp_path, None)
+
+    world.tick()
+
+    assert _unit(ports)["reviewed_head"] == NEW
+    assert ports.workspace.touched_reads == []
+    assert "carry_refused" not in _document(ports)["landing"][0]
+
+
+def test_a_sync_under_an_empty_record_whose_head_owes_no_screen_carries(tmp_path):
+    ports, world = _behind_drawn(tmp_path, EMPTY_RECORD)
+
+    world.tick()
+
+    assert _unit(ports)["reviewed_head"] == NEW
+    assert ports.workspace.touched_reads == [(MASTER, NEW)]  # read on the published head
+
+
+def test_a_sync_under_an_empty_record_whose_head_owes_a_screen_is_not_carried(tmp_path):
+    ports, world = _behind_drawn(tmp_path, EMPTY_RECORD, touched=("web/home.tsx",))
+
+    world.tick()
+
+    _refused(ports, world)
+
+
+def test_a_sync_under_an_empty_record_whose_screens_cannot_be_read_is_not_carried(tmp_path):
+    ports, world = _behind_drawn(tmp_path, EMPTY_RECORD)
+    ports.workspace.touched_error = "scripted"
+
+    world.tick()
+
+    _refused(ports, world)
+
+
+def test_a_sync_under_a_record_with_rows_is_not_carried_and_reads_nothing(tmp_path):
+    ports, world = _behind_drawn(tmp_path, ROWS_RECORD)
+
+    world.tick()
+
+    _refused(ports, world)
+    assert ports.workspace.touched_reads == []
+
+
+def test_a_refused_sync_carry_makes_the_next_landing_step_a_re_review(tmp_path):
+    ports, world = _behind_drawn(tmp_path, EMPTY_RECORD, touched=("web/home.tsx",))
+    world.tick()
+    ports.tracker.head_oid = NEW
+    world.landed.clear()
+
+    world.tick()
+
+    assert [r.step for r in world.landed] == ["re_review"]
+    assert world.merged == []
+
+
+def test_a_failed_push_returns_delivered_once_with_no_read_and_no_row(tmp_path):
+    ports, world = _behind_drawn(tmp_path, EMPTY_RECORD, touched=("web/home.tsx",))
+    ports.workspace.push_failures = 1
+
+    world.tick()
+
+    assert ports.workspace.touched_reads == []
+    assert _unit(ports)["reviewed_head"] == HEAD
+    assert not _document(ports).get("review_scopes")
+    assert not any("master synced" in line for line in world.lines)
+
+
+def test_a_drawing_refused_renumber_carries_nothing_and_says_why(tmp_path):
+    ports, head = _renumber_world(tmp_path)
+    ports.documents.save({**ports.documents.load("GH-5"), "drawing_checks": ROWS_RECORD})
+
+    lines = _renumber_land(tmp_path, ports)
+
+    document = ports.documents.load("GH-5")
+    new = ports.workspace.branch_commits[-1].sha
+    assert document["subtasks"]["only"]["reviewed_head"] == head
+    assert not document.get("review_scopes")
+    assert document["adr_renumbered"][-1]["carry_refused"] == "drawing"
+    assert document["landing"][-1]["carry_refused"] == "drawing"
+    assert any(f"pushed {new} {DRAWING}" in line for line in lines)
+
+
+def test_an_empty_covering_record_still_lets_a_renumber_carry(tmp_path):
+    ports, _ = _renumber_world(tmp_path)
+    ports.documents.save({**ports.documents.load("GH-5"), "drawing_checks": EMPTY_RECORD})
+
+    _renumber_land(tmp_path, ports)
+
+    document = ports.documents.load("GH-5")
+    assert document["adr_renumbered"][-1]["carried"] is True
+    assert "carry_refused" not in document["adr_renumbered"][-1]
+
+
+def test_a_drawing_refused_dated_rename_carries_nothing_and_says_why(tmp_path):
+    ports, head, _ = _dated_world(tmp_path)
+    ports.documents.save({**ports.documents.load("GH-5"), "drawing_checks": ROWS_RECORD})
+    lines: list[str] = []
+
+    landing.land(
+        "GH-5",
+        _cfg(tmp_path),
+        ports,
+        _HeldLocks(),
+        Upstream("origin/master", ports.workspace.master_sha, None),
+        frozenset(),
+        lines.append,
+        clock=lambda: "2026-11-12T00:00:00+00:00",
+        live=frozenset({"renumber"}),
+        turn="head",
+    )
+
+    document = ports.documents.load("GH-5")
+    assert document["subtasks"]["only"]["reviewed_head"] == head
+    assert not document.get("review_scopes")
+    assert document["adr_renumbered"][-1]["carry_refused"] == "drawing"
+    assert any(DRAWING in line for line in lines)
+
+
+def test_a_repeated_drawing_refusal_ends_at_the_passes_ceiling_not_in_a_loop(tmp_path):
+    ports, world = _behind_drawn(tmp_path, EMPTY_RECORD, touched=("web/home.tsx",))
+    spent = [
+        {"head": str(i) * 40, "step": "re_review", "at": "2026-10-13T00:00:00+00:00"}
+        | {"resolved_at": "2026-10-13T01:00:00+00:00"}
+        for i in range(landing_rules.LANDING_PASSES_MAX)
+    ]
+    ports.documents.save({**_document(ports), "landing": spent})
+    world.tick()
+    assert _document(ports)["landing"][-1]["carry_refused"] == "drawing"
+    assert _unit(ports)["reviewed_head"] == HEAD
+    assert not _document(ports).get("review_scopes")
+    ports.tracker.head_oid = NEW
+    world.landed.clear()
+
+    out = world.tick()
+
+    # The passes ceiling ends it: no re_review is spent, nothing merges (a carried head would
+    # have merged), and the round leaves the unreviewed head to the human.
+    assert world.landed == []
+    assert world.merged == []
+    assert world.resumed == []
+    assert out == ["agentic: poll: auto-merge #5 -> left to the human: head_not_reviewed"]
+    steps = [e.get("step") for e in _document(ports)["landing"]]
+    assert steps.count("re_review") == landing_rules.LANDING_PASSES_MAX
+    assert _unit(ports)["reviewed_head"] == HEAD
+
+
+def test_an_empty_covering_record_still_lets_a_dated_rename_carry(tmp_path):
+    ports, _, _ = _dated_world(tmp_path)
+    ports.documents.save({**ports.documents.load("GH-5"), "drawing_checks": EMPTY_RECORD})
+
+    landing.land(
+        "GH-5",
+        _cfg(tmp_path),
+        ports,
+        _HeldLocks(),
+        Upstream("origin/master", ports.workspace.master_sha, None),
+        frozenset(),
+        lambda line: None,
+        clock=lambda: "2026-11-12T00:00:00+00:00",
+        live=frozenset({"renumber"}),
+        turn="head",
+    )
+
+    document = ports.documents.load("GH-5")
+    assert document["adr_renumbered"][-1]["carried"] is True
+    assert "carry_refused" not in document["adr_renumbered"][-1]
+    assert [scope["scope"] for scope in document["review_scopes"]] == ["carried"]

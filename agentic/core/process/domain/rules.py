@@ -7385,15 +7385,41 @@ def ci_trusted(untrusted: bool | None, dispatched: bool | None) -> bool:
     return untrusted is False or dispatched is True
 
 
-def _drawing_covers(facts: MergeFacts) -> bool:
-    """Whether the `drawing_checks` record settles `facts.pr_head`: it covers the head and holds
-    nothing open, or (GH-1400) it is empty, holds a full head, and the head's own change owes no
-    screen (`drawing_screens_due == 0`; `None` is unread and never settles)."""
-    if not full_commit_id(facts.drawing_head) or facts.drawing_open != 0:
+def drawing_settles(
+    record: DrawingRecordFacts,
+    close_docs: CloseDocs | None,
+    head: str | None,
+    screens_due: int | None,
+) -> bool:
+    """Whether the `drawing_checks` record `record` settles `head`: it holds a full head and
+    nothing open, and it either covers the head (`head_reviewed`) or (GH-1400) it is empty and
+    the head's own change owes no screen (`screens_due == 0`; `None` is unread and never
+    settles). The one copy of these conditions (GH-1401): the merge gate (`_drawing_covers`) and
+    the landing carry (`_carries`) both decide through it."""
+    if not full_commit_id(record.head) or record.open != 0:
         return False
-    if head_reviewed(facts.drawing_head, facts.close_docs, facts.pr_head):
+    if head_reviewed(record.head, close_docs, head):
         return True
-    return facts.drawing_empty and facts.drawing_screens_due == 0
+    return record.empty and screens_due == 0
+
+
+def drawing_carry_probe_wanted(
+    record: DrawingRecordFacts, close_docs: CloseDocs | None, head: str | None
+) -> bool:
+    """Whether reading the screens a head owes could change `drawing_settles` (GH-1401): the
+    answer differs between an unread count and a zero one. Derived from the predicate, so the
+    two never disagree about when a read is worth its diff."""
+    return drawing_settles(record, close_docs, head, None) != drawing_settles(
+        record, close_docs, head, 0
+    )
+
+
+def _drawing_covers(facts: MergeFacts) -> bool:
+    """Whether the `drawing_checks` record settles `facts.pr_head`, through `drawing_settles`."""
+    record = DrawingRecordFacts(
+        facts.drawing_checked, facts.drawing_head, facts.drawing_open, facts.drawing_empty
+    )
+    return drawing_settles(record, facts.close_docs, facts.pr_head, facts.drawing_screens_due)
 
 
 def auto_merge_decision(facts: MergeFacts) -> MergeDecision:

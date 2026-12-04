@@ -561,20 +561,22 @@ def _finish(
             holds=carried,
             cause="renumber",
             ports=context.ports,
+            master=None,
             at=(context.clock or _now)(),
         )
+        noted = result.noting(resolved)
         context.ports.documents.save(
             {
                 **current,
                 "subtasks": result.subtasks,
                 "review_scopes": result.scopes,
-                "landing": resolved,
+                "landing": noted,
             }
         )
-        record_landing(context, resolved)
+        record_landing(context, noted)
         context.log(
             f"agentic: land: {context.task_id}: apply_adr_decision applied, pushed {head_after}"
-            + ("" if result.carried else " (review not carried)")
+            + ("" if result.carried else result.note())
         )
         return
     context.ports.documents.save({**current, "landing": resolved})
