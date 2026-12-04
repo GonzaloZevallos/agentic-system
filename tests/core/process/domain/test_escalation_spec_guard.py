@@ -28,6 +28,9 @@ ALLOWED: dict[tuple[str, str], str] = {
     (f"{APPLICATION}/design_gate.py", "design_gate"): (
         "the design direction pause of a UI task: a spec delivery never reaches the gate"
     ),
+    (f"{APPLICATION}/design_question.py", "design_question"): (
+        "the owner's design question on a UI task: a spec delivery never reaches the design branch"
+    ),
     (f"{APPLICATION}/landing_fix.py", "_escalate"): (
         "delivery-mechanics questions (landing, CI, ADR collisions), not doubts about the "
         "spec's behaviour"

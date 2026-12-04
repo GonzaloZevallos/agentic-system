@@ -159,7 +159,7 @@ def _flags(state: TaskState) -> tuple[bool, bool]:
 def test_both_are_false_with_nothing_answered():
     assert _flags(_state()) == (False, False)
     assert _flags(_state(_tomb(1))) == (False, False)
-    assert _flags(_state(_q(1), runs=_ran("ui_designer"))) == (False, False)
+    assert _flags(_state(_q(1), runs=_ran("UI Designer"))) == (False, False)
 
 
 @pytest.mark.parametrize(
@@ -185,11 +185,11 @@ def test_reread_due_compares_the_answer_runs_with_the_direction_runs(
     [
         (1, [], True),  # no UI Designer run reads -1
         (1, ["pm", "developer"], True),
-        (1, ["ui_designer"], True),  # index 0
-        (1, ["pm", "ui_designer"], False),  # index 1: equal is not due
-        (1, ["ui_designer", "pm", "ui_designer"], False),  # the latest one counts
-        (1, ["pm", "ui_designer", "pm", "developer"], False),
-        (3, ["pm", "ui_designer", "pm", "developer"], True),  # one more
+        (1, ["UI Designer"], True),  # index 0
+        (1, ["pm", "UI Designer"], False),  # index 1: equal is not due
+        (1, ["UI Designer", "pm", "UI Designer"], False),  # the latest one counts
+        (1, ["pm", "UI Designer", "pm", "developer"], False),
+        (3, ["pm", "UI Designer", "pm", "developer"], True),  # one more
     ],
 )
 def test_rerun_due_compares_with_the_latest_ui_designer_run_index(

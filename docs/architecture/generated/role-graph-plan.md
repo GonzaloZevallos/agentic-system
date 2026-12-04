@@ -20,16 +20,21 @@ graph TD
     plan["plan"]
     split["split"]
     tracker_only["tracker_only"]
+    write_copy["write_copy"]
     phase_classify -.-> plan
     phase_define -.-> plan
     phase_define -.-> split
+    phase_define -.-> write_copy
     phase_design -.-> plan
+    phase_design -.-> write_copy
     plan -.-> phase_build
     plan -.-> phase_define
     plan -.-> split
     plan -.-> tracker_only
     split -.-> __end__
     tracker_only -.-> __end__
+    write_copy -.-> phase_design
+    write_copy -.-> plan
 ```
 
-Pueden escalar: `plan`, `split`, `tracker_only`
+Pueden escalar: `plan`, `split`, `tracker_only`, `write_copy`

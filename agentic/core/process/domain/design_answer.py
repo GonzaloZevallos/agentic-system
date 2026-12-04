@@ -1,9 +1,10 @@
 """The design question record (GH-1357): asking, answering and the ladder predicates. Pure.
 
 The only composer of patches on `state["design_questions"]`: no other module writes that key.
-Nothing routes on it and no node calls this yet. `answers` is the parser of the owner's comments:
-the only reader of the `Design <n>: <letter>` grammar, it produces the `Reading` of each number
-that `answer_patch` takes; every line it reads comes through `comment_lines.plain_lines`.
+The ladder (`rules._design_ladder`) and the `design_question` node read the record only through
+the predicates here. Nothing writes a question yet. `answers` is the parser of the owner's
+comments: the only reader of the `Design <n>: <letter>` grammar, it produces the `Reading` of each
+number that `answer_patch` takes; every line it reads comes through `comment_lines.plain_lines`.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from collections.abc import Collection, Mapping, Sequence
 from typing import Final, Literal
 
 from .comment_lines import plain_lines
+from .roles import UI_DESIGNER
 from .task import (
     DesignAnswerRecord,
     DesignOption,
@@ -26,7 +28,6 @@ Reading = Letter | Literal["owner_rule", "malformed"]
 """What the owner's comments say of one question number: a letter, the owner's rule closing it, or
 a reply that is malformed. `answers` produces one per number."""
 
-UI_DESIGNER: Final = "ui_designer"
 
 _ANSWER = re.compile(r"^\s*Design ([1-9][0-9]{0,5}): ([A-C])\s*$")
 _SHAPED = re.compile(r"^\s*(?i:Design)\s*([0-9]+)")
@@ -125,11 +126,31 @@ def _latest_answer(state: TaskState) -> DesignAnswerRecord | None:
     return next((a for q in reversed(_records(state)) if (a := q.get("answer"))), None)
 
 
+def runs_mark(state: TaskState) -> int:
+    """The runs coordinate: how many runs the state holds. The one place that computes it. The
+    design gate records it as `design_direction.runs` and the answer patch must take it as
+    `at_runs`, so an answer and a reading are always compared on the same scale."""
+    return len(state.get("runs", []))
+
+
 def reread_due(state: TaskState) -> bool:
     """Whether the latest answer came after the design direction was last read: its `runs` is above
-    the direction's (absent reads 0). `False` when no question is answered."""
+    the direction's (absent reads 0). `False` when no question is answered.
+
+    The strict `>` holds: a question is written only by a UI Designer run that lands, a landed run
+    grows `runs`, a run that fails never enters `runs`, and the gate runs no role. So an answer
+    whose mark equals `design_direction.runs`, with no run in between, cannot happen."""
     answer = _latest_answer(state)
     return answer is not None and answer["runs"] > state.get("design_direction", {}).get("runs", 0)
+
+
+def reread_unsettled(state: TaskState) -> bool:
+    """Whether a question is answered and the direction last read is neither unread nor `ready`:
+    the reread found it wanting, so the gate stays due until it reads `ready`. An absent or empty
+    direction is not unsettled."""
+    if _latest_answer(state) is None:
+        return False
+    return state.get("design_direction", {}).get("state") not in (None, "ready")
 
 
 def rerun_due(state: TaskState) -> bool:
@@ -139,7 +160,10 @@ def rerun_due(state: TaskState) -> bool:
     if answer is None:
         return False
     runs = state.get("runs", [])
-    last = max((i for i, r in enumerate(runs) if r["role"] == UI_DESIGNER), default=-1)
+    last = max(
+        (i for i, r in enumerate(runs) if r.get("section", r["role"]) == UI_DESIGNER.name),
+        default=-1,
+    )
     return answer["runs"] > last
 
 

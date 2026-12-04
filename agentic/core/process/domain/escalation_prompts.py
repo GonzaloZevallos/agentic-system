@@ -144,6 +144,9 @@ ESCALATION_PROMPTS[("questions", "design_direction_cap")] = (
     RESUME,
     (RESUME, _REMOVE_LABEL),
 )
+DESIGN_OPTION_MALFORMED: Final = (
+    "answer with one letter, or give a free-text decision as Owner's rule:"
+)
 ESCALATION_PROMPTS[("questions", "design_option")] = (
     "UI Designer offered design options. Pick one letter for each open design question.",
     ANSWER_DESIGN,

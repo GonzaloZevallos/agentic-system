@@ -53,6 +53,7 @@ from ...application.define import define
 from ...application.deliver import deliver
 from ...application.design import consolidate, design_review, ui_screens, ux_flow, ux_walk
 from ...application.design_gate import design_gate
+from ...application.design_question import design_question
 from ...application.develop import develop
 from ...application.diagnose import diagnose
 from ...application.discard import discard
@@ -417,6 +418,7 @@ def build_graph(
     # feature, through `rules.design_step` (`after_validate`/`resume_target`/each
     # node's own `after_*`), never wired to any other node directly.
     graph.add_node(rules.DESIGN_GATE, _system_node(design_gate, shared))
+    graph.add_node(rules.DESIGN_QUESTION, _system_node(design_question, shared))
     graph.add_node("ux_flow", _node(ux_flow, UX_DESIGNER, shared, telemetry, arm_for))
     graph.add_node("ux_walk", _node(ux_walk, UX_LEAD, shared, telemetry, arm_for))
     graph.add_node("ui_screens", _node(ui_screens, UI_DESIGNER, shared, telemetry, arm_for))
@@ -470,6 +472,7 @@ def build_graph(
             "early_size",
             rules.DESIGN_GATE,
             "ux_flow",
+            rules.DESIGN_QUESTION,
             "write_copy",
             "plan",
             "discard",
@@ -485,6 +488,7 @@ def build_graph(
             "ux_flow",
             "ux_walk",
             "ui_screens",
+            rules.DESIGN_QUESTION,
             "write_copy",
             "plan",
             ESCALATE,
@@ -493,32 +497,43 @@ def build_graph(
     graph.add_conditional_edges(
         rules.DESIGN_GATE,
         _route(rules.after_design_gate),
-        ["ux_flow", "write_copy", "plan", ESCALATE],
+        ["ux_flow", "ui_screens", rules.DESIGN_QUESTION, "write_copy", "plan", ESCALATE],
     )
     graph.add_conditional_edges(
-        "ux_flow", _route(rules.after_ux_flow), ["ux_walk", "write_copy", "plan", ESCALATE]
+        rules.DESIGN_QUESTION,
+        _route(rules.after_design_question),
+        [rules.DESIGN_GATE, "ui_screens", "write_copy", "plan", ESCALATE],
+    )
+    graph.add_conditional_edges(
+        "ux_flow",
+        _route(rules.after_ux_flow),
+        ["ux_walk", rules.DESIGN_QUESTION, "write_copy", "plan", ESCALATE],
     )
     graph.add_conditional_edges(
         "ux_walk",
         _route(rules.after_ux_walk),
-        ["ux_flow", "ui_screens", "write_copy", "plan", ESCALATE],
+        ["ux_flow", "ui_screens", rules.DESIGN_QUESTION, "write_copy", "plan", ESCALATE],
     )
     graph.add_conditional_edges(
         "ui_screens",
         _route(rules.after_ui_screens),
-        ["design_review", "write_copy", "plan", ESCALATE],
+        ["design_review", rules.DESIGN_QUESTION, "write_copy", "plan", ESCALATE],
     )
     graph.add_conditional_edges(
         "design_review",
         _route(rules.after_design_review),
-        ["ui_screens", "consolidate", "write_copy", "plan", ESCALATE],
+        ["ui_screens", "consolidate", rules.DESIGN_QUESTION, "write_copy", "plan", ESCALATE],
     )
     graph.add_conditional_edges(
         "consolidate",
         _route(rules.after_consolidate),
-        ["define", "ux_flow", "write_copy", "plan", ESCALATE],
+        ["define", "ux_flow", rules.DESIGN_QUESTION, "write_copy", "plan", ESCALATE],
     )
-    graph.add_conditional_edges("write_copy", _route(rules.after_write_copy), ["plan", ESCALATE])
+    graph.add_conditional_edges(
+        "write_copy",
+        _route(rules.after_write_copy),
+        [rules.DESIGN_QUESTION, "plan", ESCALATE],
+    )
     graph.add_conditional_edges(
         "plan",
         _route(rules.after_plan),
@@ -569,6 +584,7 @@ def build_graph(
             "ux_flow",
             "ux_walk",
             "ui_screens",
+            rules.DESIGN_QUESTION,
             "design_review",
             "consolidate",
             "write_copy",

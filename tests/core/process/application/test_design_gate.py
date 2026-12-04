@@ -7,7 +7,7 @@ import pytest
 
 from agentic.core.process.application import design_gate, escalate
 from agentic.core.process.application.ports import Upstream
-from agentic.core.process.domain import escalation_prompts, rules
+from agentic.core.process.domain import design_answer, escalation_prompts, rules
 from agentic.core.process.domain.task import DirectionVerdict
 from agentic.shared.configuration import Configuration
 from tests.fakes import (
@@ -51,7 +51,7 @@ async def test_a_ready_direction_returns_only_the_record(cfg):
 
     patch = await run(ports, cfg)
 
-    assert patch == {"design_direction": {"commit": SHA, "state": "ready"}}
+    assert patch == {"design_direction": {"commit": SHA, "state": "ready", "runs": 0}}
     assert ports.design_direction_judge.calls == [(TEXT, ("a.png",))]
     assert ports.workspace.upstream_calls == 1
 
@@ -61,7 +61,7 @@ async def test_an_absent_direction_asks_the_owner_with_no_questions(cfg):
 
     patch = await run(ports, cfg)
 
-    assert patch["design_direction"] == {"commit": SHA, "state": "absent"}
+    assert patch["design_direction"] == {"commit": SHA, "state": "absent", "runs": 0}
     assert patch["escalation_class"] == "questions"
     assert patch["design_cause"] == "design_direction"
     assert patch["escalation_cause"] is None
@@ -108,7 +108,7 @@ async def test_an_upstream_that_is_not_a_clean_tip_is_unread_by_its_cause(
 
     patch = await run(ports, cfg)
 
-    assert patch["design_direction"] == {"commit": commit, "state": "unread"}
+    assert patch["design_direction"] == {"commit": commit, "state": "unread", "runs": 0}
     assert cause in patch["escalated"]
     assert "missing" not in patch["escalated"]
     assert ports.design_direction_reader.calls == []
@@ -127,7 +127,7 @@ async def test_a_reader_that_raises_is_unread_with_its_cause_and_keeps_the_sha(c
 
     patch = await run(ports, cfg)
 
-    assert patch["design_direction"] == {"commit": SHA, "state": "unread"}
+    assert patch["design_direction"] == {"commit": SHA, "state": "unread", "runs": 0}
     assert "could not be read (commit)" in patch["escalated"]
     assert "missing" not in patch["escalated"]
 
@@ -138,7 +138,7 @@ async def test_an_unwired_port_is_unread_and_keeps_the_sha(cfg, missing):
 
     patch = await run(ports, cfg)
 
-    assert patch["design_direction"] == {"commit": SHA, "state": "unread"}
+    assert patch["design_direction"] == {"commit": SHA, "state": "unread", "runs": 0}
     assert "is not wired" in patch["escalated"]
 
 
@@ -158,7 +158,7 @@ async def test_the_record_replaces_an_earlier_one_whole(cfg):
 
     patch = await run(build(), cfg, state)
 
-    assert patch["design_direction"] == {"commit": SHA, "state": "ready"}
+    assert patch["design_direction"] == {"commit": SHA, "state": "ready", "runs": 0}
 
 
 @pytest.mark.parametrize("cause", ["design_direction", "design_direction_cap"])
@@ -176,3 +176,23 @@ def test_the_escalation_block_shows_the_design_direction_row(cfg, cause):
     question, _, _ = escalation_prompts.prompt_for("questions", cause)
     assert f"Question: {question}" in text.splitlines()
     assert question != escalation_prompts.prompt_for("questions")[0]
+
+
+@pytest.mark.parametrize(
+    ("verdict", "reader", "state"),
+    [
+        (None, None, "ready"),
+        (DirectionVerdict("incomplete", ("Concepto",)), None, "incomplete"),
+        (None, FakeDesignDirectionReader({}), "unread"),
+    ],
+    ids=["ready", "incomplete", "unread"],
+)
+async def test_every_path_records_the_runs_mark_in_the_one_direction_patch(
+    cfg, verdict, reader, state
+):
+    runs = [{"role": "UX Designer"}, {"role": "UI Designer"}, {"role": "UI Lead"}]
+
+    patch = await run(build(verdict=verdict, reader=reader), cfg, {"runs": runs})
+
+    assert patch["design_direction"]["state"] == state
+    assert patch["design_direction"]["runs"] == design_answer.runs_mark({"runs": runs}) == 3

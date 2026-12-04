@@ -30,6 +30,7 @@ graph TD
     m_domain__copy --> g_domain__state
     m_domain__denials --> g_domain__roles__2
     m_domain__design_answer --> g_domain__machine
+    m_domain__design_answer --> g_domain__roles__2
     m_domain__design_answer --> g_domain__state
     m_domain__design_reference --> g_domain__machine
     m_domain__design_reference --> g_domain__roles__2
