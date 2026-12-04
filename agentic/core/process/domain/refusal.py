@@ -13,7 +13,8 @@ from typing import Literal
 # `output_missing` the role delivered no structured output, `schema_invalid` the schema's
 # own validation refused it, `unmapped` a `ValueError` no rule claims yet; the rest are the
 # plan and drawing refusals a check raises as an `OutputRefusal`; `system_category` a finding
-# that names a category only the system writes (GH-1075).
+# that names a category only the system writes (GH-1075); `design_reference_unknown` a design
+# option that cites a reference the direction's Referencias does not hold (GH-1357).
 RefusalRule = Literal[
     "preview_slice_missing",
     "visible_without_drawing_check",
@@ -25,6 +26,7 @@ RefusalRule = Literal[
     "estimated_files_empty",
     "estimate_below_spent_floor",
     "system_category",
+    "design_reference_unknown",
     "output_missing",
     "schema_invalid",
     "unmapped",

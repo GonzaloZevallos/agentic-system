@@ -9,6 +9,7 @@ from agentic.core.knowledge.domain.design_direction import (
     cited,
     is_direction_path,
     reference_key,
+    reference_keys,
     state,
 )
 
@@ -26,6 +27,52 @@ def direction(
         f"# Dirección\n\n## Concepto\n{concepto}\n\n## Referencias\n{referencias}\n\n"
         f"## Tokens\n{tokens}\n\n## Prohibidos\n{prohibidos}\n{extra}"
     )
+
+
+# --- reference_keys ---
+
+
+def test_reference_keys_are_the_keys_of_the_entries_url_and_moodboard():
+    text = direction(
+        referencias="- https://Example.com/a/#top — home\n- ./a.png\n- notes\n- dir/b.png"
+    )
+    assert reference_keys(text, BOARD) == {"https://example.com/a", "a.png", "dir/b.png"}
+
+
+def test_no_file_has_no_reference_keys():
+    assert reference_keys(None, BOARD) == frozenset()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        None,
+        "",
+        direction() + "## Referencias\n- https://other.example/z\n",
+        direction().replace("## Referencias", "<!-- ## Referencias -->"),
+        direction().replace("## Referencias", "### Referencias"),
+        direction().replace("\n", "\r\n"),
+        direction().replace("\n", "\r"),
+        direction(referencias="<!-- - https://example.com/a -->"),
+        direction(referencias="- ghost.png"),
+        direction(referencias="- a.png"),
+    ],
+    ids=[
+        "none",
+        "empty",
+        "repeated-heading",
+        "commented-heading",
+        "h3-heading",
+        "crlf",
+        "lone-cr",
+        "reference-in-comment",
+        "not-in-moodboard",
+        "moodboard-entry",
+    ],
+)
+def test_referencias_is_filled_exactly_when_there_is_a_reference_key(text):
+    filled = "Referencias" not in state(text, BOARD).unfilled
+    assert filled == bool(reference_keys(text, BOARD))
 
 
 # --- state ---

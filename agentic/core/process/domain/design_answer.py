@@ -2,15 +2,18 @@
 
 The only composer of patches on `state["design_questions"]`: no other module writes that key.
 The ladder (`rules._design_ladder`) and the `design_question` node read the record only through
-the predicates here. Nothing writes a question yet; the parser of the owner's comments arrives
-later and produces the `Reading` of each number this module takes.
+the predicates here. Nothing writes a question yet. `answers` is the parser of the owner's
+comments: the only reader of the `Design <n>: <letter>` grammar, it produces the `Reading` of each
+number that `answer_patch` takes; every line it reads comes through `comment_lines.plain_lines`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Literal
+import re
+from collections.abc import Collection, Mapping, Sequence
+from typing import Final, Literal
 
+from .comment_lines import plain_lines
 from .roles import UI_DESIGNER
 from .task import (
     DesignAnswerRecord,
@@ -23,8 +26,13 @@ from .task import (
 
 Reading = Letter | Literal["owner_rule", "malformed"]
 """What the owner's comments say of one question number: a letter, the owner's rule closing it, or
-a reply that is malformed. The parser of the owner's comments produces one per number."""
+a reply that is malformed. `answers` produces one per number."""
 
+
+_ANSWER = re.compile(r"^\s*Design ([1-9][0-9]{0,5}): ([A-C])\s*$")
+_SHAPED = re.compile(r"^\s*(?i:Design)\s*([0-9]+)")
+_DIGITS_MAX = 6
+_LETTERS: Final[Mapping[str, Letter]] = {"A": "A", "B": "B", "C": "C"}
 
 _Entry = DesignQuestionRecord | DesignQuestionTombstone
 
@@ -157,3 +165,49 @@ def rerun_due(state: TaskState) -> bool:
         default=-1,
     )
     return answer["runs"] > last
+
+
+def answers(
+    comments: Sequence[str],
+    offered: Mapping[int, Collection[Letter]],
+    owner_rule_marked: Collection[int],
+) -> Mapping[int, Reading]:
+    """What the owner's `comments` say of each question number in `offered`, the letters each
+    question offered. The grammar is a whole line `Design <n>: <letter>` (`_ANSWER`, case
+    sensitive); every other line starting `Design <digit>` in any case (`_SHAPED`) is a reading
+    too, `malformed`, never prose. A number not in `offered` is absent, whatever the lines say.
+
+    `comments` are the owner-authored bodies, in order, posted after the oldest question in
+    `offered` was asked. A line naming a number before its question existed is the caller's to
+    exclude, which is safe because numbers are never reused. Fenced and quoted lines are ignored.
+
+    In one comment a number whose lines all give the same letter reads that letter; two letters,
+    or any malformed line, read `malformed`. Across comments the later reading replaces the
+    earlier: a clean letter repairs a malformed one and a malformed line replaces a letter.
+
+    `owner_rule_marked` holds the numbers the owner's rule closes, filtered by time per number by
+    the caller, while letter lines are not. A number in it that no `Design <n>` line of any
+    comment names reads `owner_rule`; if a line names it, its reading stands, whatever the
+    comment order."""
+    out: dict[int, Reading] = {}
+    for text in comments:
+        seen: dict[int, set[Reading]] = {}
+        for line in plain_lines(text):
+            valid = _ANSWER.match(line)
+            if valid:
+                number = int(valid.group(1))
+                if number in offered:
+                    letter = _LETTERS[valid.group(2)]
+                    seen.setdefault(number, set()).add(
+                        letter if letter in offered[number] else "malformed"
+                    )
+                continue
+            shaped = _SHAPED.match(line)
+            if shaped and len(shaped.group(1)) <= _DIGITS_MAX and int(shaped.group(1)) in offered:
+                seen.setdefault(int(shaped.group(1)), set()).add("malformed")
+        for number, readings in seen.items():
+            out[number] = next(iter(readings)) if len(readings) == 1 else "malformed"
+    for number in owner_rule_marked:
+        if number in offered and number not in out:
+            out[number] = "owner_rule"
+    return out

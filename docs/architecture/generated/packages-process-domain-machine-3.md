@@ -8,17 +8,18 @@ Esta página muestra los módulos del grupo `machine` de `domain` y los imports 
   - [domain: machine (parte 1)](packages-process-domain-machine-1.md)
   - [domain: machine (parte 2)](packages-process-domain-machine-2.md)
   - [domain: playbook](packages-process-domain-playbook.md)
-  - [domain: roles](packages-process-domain-roles.md)
+  - [domain: roles (parte 1)](packages-process-domain-roles-1.md)
+  - [domain: roles (parte 2)](packages-process-domain-roles-2.md)
   - [domain: state (parte 1)](packages-process-domain-state-1.md)
   - [domain: state (parte 2)](packages-process-domain-state-2.md)
 
 ```mermaid
 graph TD
     g_domain__checks["checks (grupo)"]
-    g_domain__machine__1["machine parte 1 (grupo)"]
     g_domain__machine__2["machine parte 2 (grupo)"]
     g_domain__roles["roles (grupo)"]
     g_domain__state["state (grupo)"]
+    m_domain__refusal["domain.refusal"]
     m_domain__refusal_retry["domain.refusal_retry"]
     m_domain__regenerate["domain.regenerate"]
     m_domain__retakes["domain.retakes"]
@@ -34,5 +35,5 @@ graph TD
     m_domain__stage0_rotation --> g_domain__state
     m_domain__stage0_window --> g_domain__checks
     m_domain__stage0_window --> m_domain__stage0_rotation
-    m_domain__thread_memo --> g_domain__machine__1
+    m_domain__thread_memo --> g_domain__machine__2
 ```

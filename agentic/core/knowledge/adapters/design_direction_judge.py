@@ -1,5 +1,6 @@
-"""`DesignDirectionJudge` over `knowledge.domain.design_direction.state`: the one translation of
-Knowledge's reading into the verdict Process's gate acts on.
+"""`DesignDirectionJudge` over `knowledge.domain.design_direction`: the one translation of
+Knowledge's reading into the verdict Process's gate acts on, and of its reference keys into
+what Process compares a design option's references with.
 
 No I/O. The mapping is exhaustive over `DirectionState`, so a state added there is a type error
 here, not a silent default.
@@ -25,3 +26,14 @@ class DomainDesignDirectionJudge:
                 return DirectionVerdict("ready", reading.unfilled)
             case _ as unreachable:
                 assert_never(unreachable)
+
+    def reference_keys(self, text: str | None, moodboard: tuple[str, ...]) -> frozenset[str]:
+        return design_direction.reference_keys(text, moodboard)
+
+    def key_of(self, ref: str, moodboard: tuple[str, ...]) -> str | None:
+        """The key of a bare reference: what its own `## Referencias` entry would give. A
+        reference that is not one line, or that carries a note, is no entry: None. The only
+        place a bare reference is written as the entry line `reference_key` reads."""
+        if "\n" in ref or "\r" in ref or " — " in ref:
+            return None
+        return design_direction.reference_key(f"- {ref}", moodboard)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, cast
 
 import pytest
@@ -202,3 +203,68 @@ def test_the_predicates_read_the_latest_answered_question():
     state = _state(_q(1, answer=_answer(runs=9)), _q(2, answer=_answer(runs=1)), _q(3))
     state["design_direction"] = {"commit": None, "state": "ready", "runs": 1}
     assert da.reread_due(state) is False
+
+
+OFFER: dict[int, tuple[str, ...]] = {1: ("A", "B"), 2: ("A", "B", "C"), 7: ("A", "B")}
+
+ANSWERS_CASES: list[Any] = [
+    pytest.param(["Design 1: A"], (), {1: "A"}, id="valid letter"),
+    pytest.param(["Design 1: C"], (), {1: "malformed"}, id="letter not offered"),
+    pytest.param(["design 1: a"], (), {1: "malformed"}, id="lowercase"),
+    pytest.param(["Design 1: a"], (), {1: "malformed"}, id="lowercase letter only"),
+    pytest.param(["DESIGN 1: A"], (), {1: "malformed"}, id="uppercase word"),
+    pytest.param(["Design 1: A please"], (), {1: "malformed"}, id="trailing text"),
+    pytest.param(["Design 1:A"], (), {1: "malformed"}, id="no space"),
+    pytest.param(["Design 7 is B"], (), {7: "malformed"}, id="prose naming a number"),
+    pytest.param(["Design 1: A\nDesign 1: B"], (), {1: "malformed"}, id="contradiction"),
+    pytest.param(["Design 1: A\nDesign 1: A"], (), {1: "A"}, id="same letter twice"),
+    pytest.param(["Design 1: A", "Design 1: B"], (), {1: "B"}, id="last wins across comments"),
+    pytest.param(["Design 1: Z", "Design 1: B"], (), {1: "B"}, id="clean repairs malformed"),
+    pytest.param(
+        ["Design 1: A", "Design 1 was a mistake"], (), {1: "malformed"}, id="prose replaces letter"
+    ),
+    pytest.param(
+        ["Design 1: A\nDesign 2: C"], (), {1: "A", 2: "C"}, id="two numbers in one comment"
+    ),
+    pytest.param([], (1,), {1: "owner_rule"}, id="rule alone closes"),
+    pytest.param(["thanks, go ahead"], (1,), {1: "owner_rule"}, id="rule with unrelated prose"),
+    pytest.param(["Design 1: Z"], (1,), {1: "malformed"}, id="rule plus malformed stays open"),
+    pytest.param(["Design 1: B"], (1,), {1: "B"}, id="rule plus letter takes the letter"),
+    pytest.param(
+        ["Design 1: B", "unrelated"], (1,), {1: "B"}, id="letter first, rule later: letter"
+    ),
+    pytest.param(["unrelated", "Design 1: B"], (1,), {1: "B"}, id="rule first, letter later"),
+    pytest.param(["Design 2: A"], (1,), {1: "owner_rule", 2: "A"}, id="rule on another number"),
+    pytest.param(["Design 9: A"], (), {}, id="number not offered"),
+    pytest.param(["Design 9: A"], (9,), {}, id="rule on a number not offered"),
+    pytest.param(["Design 0: A"], (), {}, id="zero"),
+    pytest.param(["Design 1234567: A"], (), {}, id="seven digits"),
+    pytest.param(["Design 1234567: A"], (7,), {7: "owner_rule"}, id="seven digits name nothing"),
+    pytest.param(["Design 0000001: A"], (1,), {1: "owner_rule"}, id="long run is skipped"),
+    pytest.param(["Design 007: A"], (), {7: "malformed"}, id="leading zero is shaped, not valid"),
+    pytest.param(["```\nDesign 1: A\n```"], (), {}, id="fenced ignored"),
+    pytest.param(["> Design 1: A"], (), {}, id="quoted ignored"),
+    pytest.param(["```\nDesign 1: Z\n```"], (1,), {1: "owner_rule"}, id="fenced does not name"),
+    pytest.param(["Design 1: A\r\nDesign 2: B\r\n"], (), {1: "A", 2: "B"}, id="CRLF"),
+    pytest.param(["   Design 1: B   "], (), {1: "B"}, id="whitespace around"),
+    pytest.param(["\tDesign 1: B"], (), {1: "B"}, id="leading tab"),
+    pytest.param([], (), {}, id="no comments"),
+    pytest.param([""], (), {}, id="empty comment"),
+]
+
+
+@pytest.mark.parametrize(("comments", "marked", "expected"), ANSWERS_CASES)
+def test_answers(comments: list[str], marked: tuple[int, ...], expected: dict[int, str]) -> None:
+    assert dict(da.answers(comments, OFFER, marked)) == expected
+
+
+def test_a_huge_digit_run_raises_nothing_and_changes_nothing() -> None:
+    huge = "Design " + "9" * 5000 + ": A"
+    assert dict(da.answers([huge, "Design 1: B"], OFFER, ())) == {1: "B"}
+    assert dict(da.answers([huge], OFFER, ())) == {}
+
+
+def test_the_valid_pattern_is_case_sensitive_and_the_shaped_one_is_not() -> None:
+    assert da._ANSWER.flags & re.IGNORECASE == 0
+    assert da._SHAPED.match("dEsIgN 3")
+    assert not da._ANSWER.match("design 3: A")

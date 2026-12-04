@@ -238,7 +238,6 @@ ROUTES = {
     "write_copy": rules.after_write_copy,
     "pause": rules.resume_target,
 }
-QUESTION_ROUTE = {rules.DESIGN_QUESTION: rules.after_design_question}
 RUNS = [
     [],
     [{"role": "UX Designer"}],
