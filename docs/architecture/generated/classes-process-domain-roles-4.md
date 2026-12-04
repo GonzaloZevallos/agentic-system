@@ -65,5 +65,3 @@ classDiagram
   - `schemas.LandingDiagnosis` hereda de `schemas.RoleOutput`
   - `schemas.PRD` hereda de `schemas.RoleOutput`
   - `schemas.SolutionTurn` hereda de `schemas.InterviewTurn`
-- [domain: roles (parte 6)](classes-process-domain-roles-6.md)
-  - `schemas.UiFinalDesignReview` hereda de `schemas.FinalDesignReview`

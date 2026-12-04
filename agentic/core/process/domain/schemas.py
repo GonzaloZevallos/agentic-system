@@ -720,17 +720,6 @@ class DesignReview(RoleOutput):
     )
 
 
-class UiDesignReview(DesignReview):
-    """UI Lead's comparison judgement: a `DesignReview` whose items carry the criterion and the
-    cite. Nothing uses it yet; the base `DesignReview` stays as it is."""
-
-    # A list is invariant, so mypy refuses the narrower item type; the coded ignore is the form
-    # the typing standard sanctions for a narrowing that cannot be written otherwise.
-    items: list[UiDesignItem] = Field(  # type: ignore[assignment]
-        description="Every remark, blocking or observation; empty only when there is none"
-    )
-
-
 class FinalDesignReview(DesignReview):
     """A final-validation design review that also reports the drawing checks it made and
     the departures it found (GH-766 part 5): the schema of the two final leads. Both lists
@@ -746,14 +735,30 @@ class FinalDesignReview(DesignReview):
     )
 
 
-class UiFinalDesignReview(FinalDesignReview):
-    """UI Lead's final-validation review: a `FinalDesignReview` whose items carry the criterion
-    and the cite. The base `FinalDesignReview` stays as it is."""
+class UiDesignReview(RoleOutput):
+    """UI Lead's comparison judgement: the shape of a `DesignReview` whose items carry the
+    criterion and the cite. A sibling of `DesignReview`, not a subclass: a list is invariant, so
+    narrowing its `items` in a subclass would need a silenced line. Nothing uses it yet."""
 
-    # A list is invariant, so mypy refuses the narrower item type; the coded ignore is the form
-    # the typing standard sanctions for a narrowing that cannot be written otherwise.
-    items: list[UiDesignItem] = Field(  # type: ignore[assignment]
+    verdict: Literal["approved", "returned"]
+    reason: str = Field(description="One line. On `returned`, what the thinker must fix")
+    items: list[UiDesignItem] = Field(
         description="Every remark, blocking or observation; empty only when there is none"
+    )
+
+
+class UiFinalDesignReview(UiDesignReview):
+    """UI Lead's final-validation review: a `UiDesignReview` that also reports the drawing checks
+    it made and the departures it found, like `FinalDesignReview`. Both lists are required and
+    may be empty."""
+
+    drawing_checks: list[DrawingCheck] = Field(
+        description="One check per question or screen compared against its approved "
+        "drawing; empty only when none was due"
+    )
+    departures: list[DrawingDeparture] = Field(
+        description="Every visible departure from an approved drawing, one per `departs` "
+        "check; empty only when there is none"
     )
 
 

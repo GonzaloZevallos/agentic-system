@@ -87,4 +87,5 @@ classDiagram
 - [domain: roles (parte 6)](classes-process-domain-roles-6.md)
   - `schemas.TechAnswersWithAssumptions` hereda de `schemas.TechAnswers`
   - `schemas.TechPlan` hereda de `schemas.RoleOutput`
+  - `schemas.UiDesignReview` hereda de `schemas.RoleOutput`
   - `schemas.Verdict` hereda de `schemas.RoleOutput`

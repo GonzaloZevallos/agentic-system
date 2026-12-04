@@ -249,6 +249,42 @@ async def test_with_no_closed_question_every_design_prompt_is_what_it_was(tmp_pa
         assert "Closed design questions" not in prompts[0] and "cite as:" not in prompts[0]
 
 
+_BASE = (
+    "## Original request\n\nHome\n\nd\n\n## PM\n\n### Consolidated definition\n\nOk."
+    "\n\n## UX Designer\n\nflow"
+)
+_DIRECTION = (
+    "\n\nThe owner's design direction follows. It takes precedence over the system's design "
+    "standards wherever they conflict.\n\n## Referencias\n- https://ref/a\n- https://ref/b"
+)
+
+
+@pytest.mark.parametrize(
+    ("with_direction", "expected"),
+    [(False, _BASE), (True, _BASE + _DIRECTION)],
+    ids=["no direction recorded", "ui task with no closed question"],
+)
+@pytest.mark.parametrize(
+    ("slug", "node", "queue"),
+    [
+        ("ui_designer", ui_screens, [design_draft()]),
+        ("ui_lead", design_review, [design_findings("approved")]),
+    ],
+)
+async def test_the_prompt_of_ui_designer_and_ui_lead_is_the_bytes_it_was_before_cite_as(
+    tmp_path, slug, node, queue, with_direction, expected
+):
+    """The expected strings were captured by running the same scenario at `481208a0`, before
+    the closed block took its `cite as:` suffix; with nothing closed no byte of them may change."""
+    held = state()
+    if not with_direction:
+        del held["design_direction"]
+    ports, runner = wired()
+    runner.queues = {slug: list(queue)}
+    await node(held, Configuration(product_dir=tmp_path), ports)
+    assert runner.prompts(slug)[0] == expected
+
+
 async def test_the_recorded_question_validates_as_the_task_record_with_its_values(tmp_path):
     ports, _ = wired()
     patch = await ui_screens(state(), Configuration(product_dir=tmp_path), ports)

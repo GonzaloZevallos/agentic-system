@@ -68,4 +68,3 @@ classDiagram
 - [domain: roles (parte 6)](classes-process-domain-roles-6.md)
   - `schemas.UiDesignDraft` hereda de `schemas.DesignDraft`
   - `schemas.UiDesignItem` hereda de `schemas.DesignItem`
-  - `schemas.UiDesignReview` hereda de `schemas.DesignReview`
