@@ -329,13 +329,20 @@ def yielded(m: Member, reason: YieldReason, now: datetime) -> Member:
     )
 
 
+def _queue_key(m: Member) -> tuple[bool, datetime, int]:
+    """`(queued_at, issue)`, an unstamped member after every stamped one."""
+    return (m.queued_at is None, m.queued_at or datetime.min, m.issue)
+
+
 def _first(members: Iterable[Member]) -> Member | None:
     """The first by `(queued_at, issue)`; an unstamped member goes after every stamped one."""
-    ordered = sorted(
-        members,
-        key=lambda m: (m.queued_at is None, m.queued_at or datetime.min, m.issue),
-    )
+    ordered = sorted(members, key=_queue_key)
     return ordered[0] if ordered else None
+
+
+def queues_before(m: Member, other: Member | None) -> bool:
+    """Whether `m` is ahead of `other` by `(queued_at, issue)`; ahead of nobody (`None`)."""
+    return other is None or _queue_key(m) < _queue_key(other)
 
 
 def integrates(kind: str) -> bool:

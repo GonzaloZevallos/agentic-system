@@ -1432,9 +1432,8 @@ def _member(
         lane_sessions=lane_spent.total,
         lane_open=rules.lane_open(raw),
         # GH-1404: the merge decision's own first refusal; nothing re-reads the document status.
-        # A pass owed a `land` child (`unstarted`, stranded) is still led to it by the head turn.
-        not_ready=refusal == "not_ready"
-        and not (stranded or landing_rules.landing_pass(raw) == "unstarted"),
+        # `landing_order.order` drops it from the head election unless busy, live pass or lane.
+        not_ready=refusal == "not_ready",
     )
 
 
@@ -2145,6 +2144,10 @@ def gather_merges(
             ports, [entry.task_id for entry in round_.entries], now, at_work, out
         )
     lane_pending: list[tuple[OrderEntry, MergeAssessment, str | None]] = []
+    head_member = next(
+        (e.member for e in round_.entries if e.number == round_.head and e.member is not None),
+        None,
+    )
     for entry in round_.entries:
         task_id, number, raw = entry.task_id, entry.number, entry.raw
         assessed = entry.outcome
@@ -2201,6 +2204,25 @@ def gather_merges(
         lane_owned = turn == "head" and conflict_lanes is not None and rules.lane_open(raw)
         if lane_owned and conflict_lanes is not None and conflict_lanes.available > 0:
             lane_members.append(conflict_lane_round.LaneMember(number, raw, False, True, ""))
+        if (
+            lands is not None
+            and turn != "head"
+            and entry.member is not None
+            and entry.member.not_ready
+            and not (entry.member.busy or entry.member.live_pass or entry.member.lane_open)
+            and decision.kind == "refuse"
+            and decision.reason == "not_ready"
+            and landing_order.queues_before(entry.member, head_member)
+            and (
+                landing_rules.landing_pass(raw) == "unstarted"
+                or landing_plan.stranded_now(ports, task_id, raw)
+            )
+        ):
+            # GH-1404: a `not_ready` task is never head, so the head turn cannot lead it to the
+            # `land` child its unstarted pass or stranded diagnose is owed (GH-257, GH-450): once
+            # its turn would have come (it queues before the head) it is a candidate from its own
+            # place, and the ready head it no longer holds is merged beside it.
+            lands.append(rules.LandCandidate(number, landing_rules.run_kind_of(None, None)))
         if turn == "waiting" and number not in round_.lanes and not owned:
             # GH-588: a pull request that is not the head of the order is left as it is,
             # approved: a clean merge-tree needs no pass, a conflict none until its turn.

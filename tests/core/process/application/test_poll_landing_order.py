@@ -252,7 +252,7 @@ def test_a_stranded_diagnose_that_waits_is_not_a_land_candidate():
     assert "agentic: poll: auto-merge #7 -> waiting" not in " ".join(lines)
 
 
-def test_a_stranded_diagnose_is_the_systems_and_leads_when_it_is_the_oldest():
+def test_a_stranded_diagnose_is_the_systems_and_is_landed_when_it_is_the_oldest():
     ports = _stranded_ports()
     _ready(ports, 7)
     _queued(ports, 7, NEW)
@@ -260,9 +260,9 @@ def test_a_stranded_diagnose_is_the_systems_and_leads_when_it_is_the_oldest():
 
     found, lands, lines = _round(ports, now=NOW)
 
-    assert found == []
+    assert found == [7]  # GH-1404: a not_ready task never heads, so the ready one is found
     assert lands == [rules.LandCandidate(5, "land_model")]  # `land` frees it (GH-257)
-    assert "agentic: poll: auto-merge #7 -> waiting (clean) behind #5" in lines
+    assert "agentic: poll: auto-merge #7 -> waiting (clean) behind #5" not in lines
 
 
 def test_an_unstarted_pass_lands_once_its_turn_comes():
@@ -1491,8 +1491,8 @@ def test_a_not_ready_task_queued_first_does_not_hold_the_ready_one_behind_it():
     assert lines == ["agentic: poll: auto-merge #7 -> waiting (unread) behind #5"]
 
 
-def test_an_unstarted_not_ready_task_still_heads_to_be_landed_but_a_plain_one_does_not():
-    # Invariant 3 exception: only the head turn spawns the `land` child an unstarted pass is owed.
+def test_an_unstarted_not_ready_task_is_landed_from_its_place_without_holding_the_ready_one():
+    # Invariant 3: it never heads; its owed `land` child comes from its own place.
     unstarted = _ports(5, 7)
     _queued(unstarted, 7, OLD)
     _queued(unstarted, 5, NEW)
@@ -1500,7 +1500,7 @@ def test_an_unstarted_not_ready_task_still_heads_to_be_landed_but_a_plain_one_do
 
     found, lands, _ = _round(unstarted, now=NOW)
 
-    assert found == [] and lands == [rules.LandCandidate(7, "land_model")]
+    assert found == [5] and lands == [rules.LandCandidate(7, "land_model")]
 
     plain = _ports(5, 7)
     _queued(plain, 7, OLD)

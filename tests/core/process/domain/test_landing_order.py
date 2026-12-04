@@ -45,6 +45,7 @@ from agentic.core.process.domain.landing_order import (
     observed,
     order,
     over_budget,
+    queues_before,
     resumed,
     turn_of,
     turn_patch,
@@ -1553,3 +1554,11 @@ def test_a_not_ready_member_gets_no_lane_beside_the_head():
 def test_a_member_built_without_the_field_is_not_not_ready():
     assert Member(1, T0, False, False).not_ready is False
     assert order([_m(1), _m(2)], NOW).head == 1
+
+
+def test_queues_before_follows_the_head_election_order_and_rejects_a_later_or_unstamped_member():
+    assert queues_before(_m(1), _m(2)) and queues_before(_m(1), None)
+    assert not queues_before(_m(2), _m(1))
+    assert not queues_before(_m(1), _m(1))
+    assert not queues_before(_m(1, queued_at=None), _m(2))
+    assert queues_before(_m(2), _m(1, queued_at=None))
