@@ -1,7 +1,9 @@
 """The conflict lanes of one poll round (GH-1335), pure: no port, clock or disk.
 
 A conflict lane is a landing-order member that is not the head and resolves its own conflict with
-master beside it (GH-1303). The poller evaluates the facts (the members, their documents, the
+master beside it (GH-1303). Once its entry is open, `retakes` is its only owner whether the member
+is still waiting or has since become the head: the head's own turn never relaunches a lane entry.
+The poller evaluates the facts (the members, their documents, the
 step each would take) and this module arranges them: the lane retakes first, then the new lanes
 `landing_order.advance` chose; the slots the retakes leave; the run kind each registers under; the
 one decider of `--turn conflict_lane`; and the lines printed once the plan is known. It never
@@ -61,11 +63,13 @@ def _lane_step(raw: TaskState) -> LandingStepKind | None:
 
 
 def retakes(members: Sequence[LaneMember]) -> tuple[ConflictLaneCandidate, ...]:
-    """The lanes to retake, in the order of `members`: not the head, not busy, and with
-    `rules.lane_open`. A retake with no readable step registers like any step-less recovery."""
+    """The lanes to retake, in the order of `members`: not busy and with `rules.lane_open`, the
+    head or not. This is the single owner of an open lane entry: the head's own turn answers
+    `not_live` for it (`rules.live_landing` leaves lane entries out) and never spawns a resume for
+    it. A retake with no readable step registers like any step-less recovery."""
     out: list[ConflictLaneCandidate] = []
     for member in members:
-        if member.head or member.busy or not rules.lane_open(member.raw):
+        if member.busy or not rules.lane_open(member.raw):
             continue
         step = _lane_step(member.raw)
         out.append(

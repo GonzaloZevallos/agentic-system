@@ -34,7 +34,7 @@ def test_land_turn_is_conflict_lane_when_either_says_so(lane_action, lane_open, 
     assert lane_round.land_turn(lane_action, lane_open) == turn
 
 
-def test_a_non_head_non_busy_member_with_an_open_lane_is_a_retake():
+def test_a_non_busy_member_with_an_open_lane_is_a_retake_head_or_not():
     members = [
         _member(7, _open_lane_raw(), head=True),
         _member(5, _open_lane_raw(), busy=True),
@@ -44,8 +44,14 @@ def test_a_non_head_non_busy_member_with_an_open_lane_is_a_retake():
 
     retaken = lane_round.retakes(members)
 
-    assert [r.number for r in retaken] == [6]
-    assert retaken[0].retake is True
+    assert [r.number for r in retaken] == [7, 6]
+    assert all(r.retake for r in retaken)
+
+
+def test_a_busy_head_with_an_open_lane_is_not_retaken_and_a_head_without_one_neither():
+    members = [_member(7, _open_lane_raw(), head=True, busy=True), _member(8, head=True)]
+
+    assert lane_round.retakes(members) == ()
 
 
 def test_free_slots_are_the_available_ones_less_the_retakes_never_below_zero():
