@@ -25,15 +25,12 @@ graph TD
     g_application__support["support (grupo)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
     g_pkg__domain["domain (paquete)"]
-    m_application__adr_collision["application.adr_collision"]
     m_application__close_issues["application.close_issues"]
     m_application__closed["application.closed"]
     m_application__landing["application.landing"]
     m_application__landing_adr["application.landing_adr"]
     m_application__landing_fix["application.landing_fix"]
     m_application__landing_flakes["application.landing_flakes"]
-    m_application__adr_collision --> g_application__support
-    m_application__adr_collision --> g_pkg__domain
     m_application__close_issues --> g_application__support
     m_application__close_issues --> g_pkg__domain
     m_application__closed --> g_application__support
@@ -50,15 +47,14 @@ graph TD
     m_application__landing_adr --> g_application__lifecycle
     m_application__landing_adr --> g_application__support
     m_application__landing_adr --> g_pkg__domain
-    m_application__landing_adr --> m_application__adr_collision
     m_application__landing_adr --> m_application__landing_fix
     m_application__landing_fix --> g_application__build
+    m_application__landing_fix --> g_application__checks
     m_application__landing_fix --> g_application__landing__2
     m_application__landing_fix --> g_application__lifecycle
     m_application__landing_fix --> g_application__support
     m_application__landing_fix --> g_pkg__agentic__shared
     m_application__landing_fix --> g_pkg__domain
-    m_application__landing_fix --> m_application__adr_collision
     m_application__landing_flakes --> g_application__support
     m_application__landing_flakes --> g_pkg__agentic__shared
     m_application__landing_flakes --> g_pkg__domain
