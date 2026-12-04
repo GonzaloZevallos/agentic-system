@@ -291,3 +291,38 @@ async def test_final_with_a_single_block_keeps_its_input_bytes(tmp_path):
         f"\n\nThe owner's design direction follows. It takes precedence over "
         f"the system's design standards wherever they conflict.\n\n{TEXT}"
     )
+
+
+# -- the prompts -----------------------------------------------------------------------------
+
+PROMPT_HASHES = {
+    "ux_lead": "92993775",  # untouched by GH-1354 part 5
+    "ux_lead_final": "31df710f",  # untouched by GH-1354 part 5
+    "ui_lead": "9a36591c",
+    "ui_lead_final": "ccbf81c4",
+}
+
+
+@pytest.mark.parametrize("slug", PROMPT_HASHES)
+def test_the_prompt_bytes_are_pinned(slug):
+    from agentic.core.process.domain.roles import PROMPTS_DIR, prompt_hash
+
+    raw = (PROMPTS_DIR / f"{slug}.md").read_text(encoding="utf-8")
+    assert prompt_hash(raw) == PROMPT_HASHES[slug]
+
+
+@pytest.mark.parametrize("slug", ["ui_lead", "ui_lead_final"])
+def test_the_ui_prompts_hold_the_precedence_in_order_and_never_an_adr_number(slug):
+    from agentic.core.process.domain.roles import PROMPTS_DIR
+
+    raw = (PROMPTS_DIR / f"{slug}.md").read_text(encoding="utf-8")
+    flat = " ".join(raw.split())
+    order = [
+        "a live `D-` rule",
+        "the approved drawing",
+        "this task's picks",
+        "`DESIGN_STANDARDS.md`",
+    ]
+    assert [flat.index(tier) for tier in order] == sorted(flat.index(tier) for tier in order)
+    assert "`criterion`" in raw and "cite as:" in raw and "Prohibidos" in raw and "Tokens" in raw
+    assert "ADR-" not in raw

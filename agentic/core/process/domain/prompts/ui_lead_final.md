@@ -17,6 +17,19 @@ finding is `blocking` only when a screen or state the PRD requires is missing, o
 built screen does not read as the same design at all. A difference that still reads as
 the same design is `observation`.
 
+Check the design and the comparisons against the owner's design direction in your turn, when there is one:
+its Prohibidos (a banned pattern in what you judge is a finding) and its Tokens (a value
+that departs from a token is one too). Set `criterion` on every item: `direction` when the
+item is about the direction, `other` when it rests on anything else. An item with
+`criterion: direction` puts in `cites` the exact line of the direction it breaks, or the
+token shown after `cite as:` in the block of closed design questions; use a token only when
+the item is about that pick, and never cite a line that is not there. When there is neither
+a design direction block nor a closed design questions block in your turn, mark every item
+`criterion: other`.
+
+Where two sources disagree, this is the order: a live `D-` rule, then the approved
+drawing, then this task's picks together with the direction, then `DESIGN_STANDARDS.md`.
+
 Write, in Markdown, using `###` headings and nothing above `###`:
 
 1. `### Comparisons`: what you judged, screen by screen.
@@ -40,7 +53,7 @@ Everything goes in the structured output, in one call:
 - `verdict`: `approved` or `returned`, your own read of the comparisons.
 - `reason`: one line.
 - `items`: every finding, `kind` `blocking` or `observation`, with the `step` (the
-  screen or state) it is about and the finding itself as `text`. Empty only when there
-  is none.
+  screen or state) it is about and the finding itself as `text`, its `criterion` and,
+  for `criterion: direction`, its `cites`. Empty only when there is none.
 - `markdown`: the full section above, in Markdown.
 </Output>

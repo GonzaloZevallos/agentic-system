@@ -6,6 +6,8 @@ and `direction_facts` shapes it as the section a role's `extra_input` carries. W
 
 from __future__ import annotations
 
+from typing import Any
+
 from ..domain import design_answer
 from ..domain.schemas import UiDesignItem
 from ..domain.task import TaskState
@@ -56,7 +58,7 @@ def cite_items_check(state: TaskState, ports: Ports, text: str) -> Check:
     raised one. `text` is `""` with no ready direction, and then nothing can be cited but a pick."""
     judged = design_answer.cite_check(state, ports.design_direction_judge, text or None)
 
-    def check(data: dict) -> None:
+    def check(data: dict[str, Any]) -> None:
         refusal = judged([UiDesignItem.model_validate(item) for item in data["items"]])
         if refusal is not None:
             raise refusal
