@@ -28,6 +28,13 @@ def test_every_fix_is_one_non_empty_line():
     assert all(text.strip() and "\n" not in text for text in FIX.values())
 
 
+def test_an_unknown_design_reference_is_told_to_use_the_referencias_entries():
+    assert FIX["design_reference_unknown"] == (
+        "Each reference must be exactly one entry of the direction's Referencias (a URL or a "
+        "moodboard path), on one line, without ' — ' or a note: use the references listed there."
+    )
+
+
 def test_output_missing_says_the_work_is_committed():
     assert FIX["output_missing"] == OUTPUT_MISSING_FIX
 

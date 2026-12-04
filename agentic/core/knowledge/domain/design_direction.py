@@ -1,10 +1,11 @@
 """The design direction of a product: what the owner wrote down about how it should look.
 
 Pure: nothing here reads a file or runs git. The adapters hand it text and the names of the
-moodboard files; it answers four questions and each has one decider:
+moodboard files; it answers five questions and each has one decider:
 
 - `state`: is the direction absent, incomplete or ready.
 - `reference_key`: what an entry of `## Referencias` points at (the one normaliser).
+- `reference_keys`: the keys of the entries of `## Referencias`.
 - `cited`: is a line something the owner wrote, or an answer they gave.
 - `is_direction_path`: is a path the direction or under the moodboard.
 
@@ -89,6 +90,15 @@ def state(text: str | None, moodboard_entries: Collection[str]) -> DirectionRead
     content, and fills the section it falls in."""
     if text is None:
         return DirectionReading("absent", REQUIRED)
+    sections = _sections(text)
+    unfilled = tuple(name for name in REQUIRED if not _filled(name, sections, moodboard_entries))
+    return DirectionReading("incomplete" if unfilled else "ready", unfilled)
+
+
+def _sections(text: str) -> dict[str, list[str]]:
+    """The non-blank visible lines under each heading, the one walk `state` and
+    `reference_keys` share: the first occurrence of a heading wins, and lines before the
+    first heading belong to no section."""
     content: dict[str, list[str]] = {}
     current: str | None = None
     for line in _visible_lines(text):
@@ -98,15 +108,26 @@ def state(text: str | None, moodboard_entries: Collection[str]) -> DirectionRead
             current = name
         elif current is not None and line.strip():
             content[current].append(line)
-    unfilled = tuple(name for name in REQUIRED if not _filled(name, content, moodboard_entries))
-    return DirectionReading("incomplete" if unfilled else "ready", unfilled)
+    return content
 
 
-def _filled(name: str, content: dict[str, list[str]], moodboard_entries: Collection[str]) -> bool:
-    lines = content.get(name, [])
+def reference_keys(text: str | None, moodboard_entries: Collection[str]) -> frozenset[str]:
+    """The keys of the entries of `## Referencias`: what `reference_key` gives for each of its
+    lines, without the lines that are not entries. No file has none."""
+    if text is None:
+        return frozenset()
+    return _keys(_sections(text), moodboard_entries)
+
+
+def _keys(sections: dict[str, list[str]], moodboard_entries: Collection[str]) -> frozenset[str]:
+    keys = (reference_key(line, moodboard_entries) for line in sections.get("Referencias", []))
+    return frozenset(key for key in keys if key is not None)
+
+
+def _filled(name: str, sections: dict[str, list[str]], moodboard_entries: Collection[str]) -> bool:
     if name == "Referencias":
-        return any(reference_key(line, moodboard_entries) is not None for line in lines)
-    return bool(lines)
+        return bool(_keys(sections, moodboard_entries))
+    return bool(sections.get(name))
 
 
 def reference_key(entry: str, moodboard_entries: Collection[str]) -> str | None:

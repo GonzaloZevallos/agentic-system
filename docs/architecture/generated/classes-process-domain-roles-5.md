@@ -36,12 +36,15 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
 
 ```mermaid
 classDiagram
+    class schemas__Ruling["Ruling"]
+    class schemas__SolutionTurn["SolutionTurn"]
     class schemas__StackProposal["StackProposal"]
     class schemas__Subtask["Subtask"]
     class schemas__TechAnswers["TechAnswers"]
     class schemas__TechAnswersWithAssumptions["TechAnswersWithAssumptions"]
     class schemas__TechPlan["TechPlan"]
     class schemas__TechPlanWithAssumptions["TechPlanWithAssumptions"]
+    class schemas__UiDesignDraft["UiDesignDraft"]
     class schemas__Verdict["Verdict"]
     class schemas__VerdictWithSpecDraft["VerdictWithSpecDraft"]
     class stack_signals__Signals["Signals"]
@@ -55,7 +58,11 @@ classDiagram
 
 ## Relaciones con otras páginas
 
+- [domain: roles (parte 3)](classes-process-domain-roles-3.md)
+  - `schemas.UiDesignDraft` hereda de `schemas.DesignDraft`
 - [domain: roles (parte 4)](classes-process-domain-roles-4.md)
+  - `schemas.Ruling` hereda de `schemas.RoleOutput`
+  - `schemas.SolutionTurn` hereda de `schemas.InterviewTurn`
   - `schemas.StackProposal` hereda de `schemas.RoleOutput`
   - `schemas.TechAnswers` hereda de `schemas.RoleOutput`
   - `schemas.TechPlan` hereda de `schemas.RoleOutput`

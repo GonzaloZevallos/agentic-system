@@ -12,7 +12,15 @@ import pytest
 from agentic.core.process.application.ports import Checkout
 from agentic.core.process.application.run_role import refusal_field
 from agentic.core.process.application.validate_prd import _with_draft_check
-from agentic.core.process.domain import cost_history, drawing, refusal, schemas, spec_delivery, task
+from agentic.core.process.domain import (
+    cost_history,
+    design_reference,
+    drawing,
+    refusal,
+    schemas,
+    spec_delivery,
+    task,
+)
 from agentic.core.process.domain.roles import ROLES, TECH_LEAD
 from agentic.core.process.domain.task import OutputRefusal
 from agentic.shared.configuration import Configuration
@@ -180,6 +188,15 @@ _ROWS = {
         ),
         tuple(_INTERVIEWEES),
     ),
+    # Inert until the activation part: no role's schema declares `design_question` yet.
+    "design_reference_unknown": Row(
+        "design_reference_unknown",
+        "design_question",
+        "these references are not entries of the direction's Referencias: ghost.png, "
+        "https://other.example/z",
+        lambda: design_reference.refusal(["ghost.png", "https://other.example/z"]),
+        (),
+    ),
 }
 
 
@@ -257,6 +274,7 @@ def test_the_closed_set_of_ids_is_the_one_the_rows_cover():
         "estimated_files_empty",
         "estimate_below_spent_floor",
         "system_category",
+        "design_reference_unknown",
         "output_missing",
         "schema_invalid",
         "unmapped",

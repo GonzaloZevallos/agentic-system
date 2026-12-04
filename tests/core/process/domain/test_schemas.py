@@ -2035,3 +2035,101 @@ def test_definition_size_validates_with_parts_absent_and_with_parts_present():
     assert [part["title"] for part in sized["parts"]] == ["T", "T"]
     with pytest.raises(ValueError):
         schemas.validate(schemas.DefinitionSize, {**base, "estimated_files": -1}, {})
+
+
+# --- the design question of the UI Designer (GH-1357) ---
+
+
+def _option(letter: str, **over: Any) -> dict:
+    return {
+        "letter": letter,
+        "text": f"option {letter}",
+        "references": ["https://example.com/a"],
+        "bans_checked": True,
+        **over,
+    }
+
+
+def _question(letters: str = "AB", **over: Any) -> dict:
+    return {
+        "choice": "Which tone for the home?",
+        "options": [_option(letter) for letter in letters],
+        "recommended": "A",
+        **over,
+    }
+
+
+def _ui_draft(**question_over: Any) -> dict:
+    return {"markdown": "### Screens", "design_question": _question(**question_over)}
+
+
+@pytest.mark.parametrize("letters", ["AB", "ABC"])
+def test_a_ui_draft_accepts_a_question_of_two_or_three_options(letters):
+    out = schemas.validate(schemas.UiDesignDraft, _ui_draft(letters=letters), VOCAB)
+    assert [o["letter"] for o in out["design_question"]["options"]] == list(letters)
+
+
+@pytest.mark.parametrize("extra", [{}, {"design_question": None}])
+def test_a_ui_draft_accepts_no_question(extra):
+    out = schemas.validate(schemas.UiDesignDraft, {"markdown": "m", **extra}, VOCAB)
+    assert out["design_question"] is None
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"letters": "AC"},
+        {"letters": "BA"},
+        {"letters": "A"},
+        {"letters": "ABCD"},
+        {"recommended": "C"},
+        {"recommended": "D"},
+        {"choice": "line one\nline two"},
+        {"choice": "  "},
+        {"options": [_option("A"), _option("B", references=[])]},
+        {"options": [_option("A"), _option("B", references=["a\nb"])]},
+        {"options": [_option("A"), _option("B", references=[" "])]},
+        {"options": [_option("A"), _option("B", bans_checked=False)]},
+        {"options": [_option("A"), _option("B", text=" ")]},
+    ],
+    ids=[
+        "letters-A-C",
+        "letters-B-A",
+        "one-option",
+        "four-options",
+        "recommended-not-offered",
+        "recommended-not-a-letter",
+        "choice-with-newline",
+        "choice-blank",
+        "empty-references",
+        "reference-with-newline",
+        "blank-reference",
+        "bans-not-checked",
+        "blank-text",
+    ],
+)
+def test_a_ui_draft_refuses_a_malformed_question(over):
+    with pytest.raises(ValueError):
+        schemas.validate(schemas.UiDesignDraft, _ui_draft(**over), VOCAB)
+
+
+def test_a_string_of_references_is_refused_as_schema_invalid_not_coerced():
+    bad = _option("B", references="- a\n- b")
+    with pytest.raises(ValueError):
+        schemas.validate(schemas.UiDesignDraft, _ui_draft(options=[_option("A"), bad]), VOCAB)
+
+
+def test_the_ui_draft_schema_builds_with_an_optional_question():
+    out = schemas.json_schema(schemas.UiDesignDraft, VOCAB)
+    json.dumps(out)
+    assert "design_question" in out["properties"]
+    assert "design_question" not in out["required"]
+    assert {"DesignQuestion", "DesignOption"} <= set(out["$defs"])
+
+
+def test_the_ux_designers_schema_is_still_the_base_draft():
+    from agentic.core.process.domain.roles import UX_DESIGNER
+
+    assert UX_DESIGNER.schema is schemas.DesignDraft
+    assert "design_question" not in schemas.json_schema(UX_DESIGNER.schema, VOCAB)["properties"]
+    assert schemas.UiDesignDraft.__mro__[1] is schemas.DesignDraft

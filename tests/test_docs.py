@@ -1197,7 +1197,9 @@ def test_every_process_module_has_a_cluster_and_the_pages_fit_the_caps_and_the_b
     # 35 once application.conflict_record (GH-1229 1b-ii) joins the checks cluster: one page more.
     # 36 once adapters.github gets open_pull_requests.py (GH-1321 1): its page splits in three.
     # 37 once domain.etag_cache (GH-1071 part 5) joins the machine cluster: it splits in three.
-    assert len(pages) <= 37
+    # 38 once domain.design_answer and domain.design_reference (GH-1357) share the roles cluster:
+    # one page more.
+    assert len(pages) <= 38
     texts = render.package_pages(pages)
     for path, text in texts.items():
         assert render.diagram_budget(text) == [], path

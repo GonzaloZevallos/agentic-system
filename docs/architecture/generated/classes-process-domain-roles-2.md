@@ -59,8 +59,6 @@ classDiagram
 - [domain: roles (parte 1)](classes-process-domain-roles-1.md)
   - `roles.Interview` se asocia con `roles.Role`
   - `roles.Pair` se asocia con `roles.Role`
-- [domain: roles (parte 3)](classes-process-domain-roles-3.md)
-  - `schemas.DefinitionTurn` hereda de `schemas.InterviewTurn`
 - [domain: roles (parte 4)](classes-process-domain-roles-4.md)
   - `schemas.Answers` hereda de `schemas.RoleOutput`
   - `schemas.CarveOutOutput` hereda de `schemas.RoleOutput`
@@ -70,3 +68,4 @@ classDiagram
   - `schemas.CopyDraft` hereda de `schemas.RoleOutput`
   - `schemas.CopyReview` hereda de `schemas.RoleOutput`
   - `schemas.DefinitionSize` hereda de `schemas.PlanSize`
+  - `schemas.DefinitionTurn` hereda de `schemas.InterviewTurn`

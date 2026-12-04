@@ -2907,20 +2907,37 @@ READY_DIRECTION_TEXT = "## Concepto\nready direction"
 
 class FakeDesignDirectionJudge:
     """The design direction gate's judge without Knowledge: `judge` answers what is scripted for
-    the text in `verdicts`, and `default` (ready) for any other. Every call is in `calls`."""
+    the text in `verdicts`, and `default` (ready) for any other. `reference_keys` answers what
+    `keys` holds for the text (empty otherwise) and `key_of` what `key_map` holds for the
+    reference (None otherwise); neither normalises anything. Every call is recorded: `calls`
+    for `judge`, `reference_keys_calls` and `key_of_calls`."""
 
     def __init__(
         self,
         verdicts: Mapping[str | None, DirectionVerdict] | None = None,
         default: DirectionVerdict = DirectionVerdict("ready", ()),
+        keys: Mapping[str | None, frozenset[str]] | None = None,
+        key_map: Mapping[str, str] | None = None,
     ) -> None:
         self.verdicts = dict(verdicts or {})
         self.default = default
+        self.keys = dict(keys or {})
+        self.key_map = dict(key_map or {})
         self.calls: list[tuple[str | None, tuple[str, ...]]] = []
+        self.reference_keys_calls: list[tuple[str | None, tuple[str, ...]]] = []
+        self.key_of_calls: list[tuple[str, tuple[str, ...]]] = []
 
     def judge(self, text: str | None, moodboard: tuple[str, ...]) -> DirectionVerdict:
         self.calls.append((text, moodboard))
         return self.verdicts.get(text, self.default)
+
+    def reference_keys(self, text: str | None, moodboard: tuple[str, ...]) -> frozenset[str]:
+        self.reference_keys_calls.append((text, moodboard))
+        return self.keys.get(text, frozenset())
+
+    def key_of(self, ref: str, moodboard: tuple[str, ...]) -> str | None:
+        self.key_of_calls.append((ref, moodboard))
+        return self.key_map.get(ref)
 
 
 class FakeSpecValidator:
