@@ -92,7 +92,7 @@ INVENTORY: list[tuple[str, str, str]] = [
     (
         "_poll.drawing_carry",
         "harmless_loss",
-        "the screens-due reads per (head, master): losing it repeats a diff and a stack read a pair",
+        "the screens-due reads per (head, master): losing it repeats a diff and a stack read",
     ),
     (
         "_poll.heal_carry",
