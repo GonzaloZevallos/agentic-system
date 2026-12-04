@@ -29,7 +29,7 @@ from typing import Any
 
 from agentic.shared.configuration import Configuration
 
-from ..domain import drawing, drawing_answer, plan_settlement, rules
+from ..domain import design_answer, drawing, drawing_answer, plan_settlement, rules
 from ..domain.design import (
     NO_COMPARE_NOTE,
     NO_SAMPLE_APP_NOTE,
@@ -42,9 +42,17 @@ from ..domain.design import (
 )
 from ..domain.roles import PAIR_PM_TECH_LEAD, PM_FINAL, UI_LEAD_FINAL, UX_LEAD_FINAL, Role
 from ..domain.schemas import DrawingCheck, DrawingDeparture
-from ..domain.task import INTEGRATION, WAITING_ON_HUMAN, DrawingRow, TaskState, apply
+from ..domain.task import (
+    INTEGRATION,
+    WAITING_ON_HUMAN,
+    DrawingRow,
+    TaskState,
+    apply,
+    design_item_record,
+)
 from .checkouts import task_base
-from .design_direction import direction_facts, direction_text
+from .design import joined
+from .design_direction import cite_items_check, direction_facts, direction_text
 from .ports import Checkout, Ports, SampleAppHandle
 from .run_role import Check, Output, finish, run_role, with_context
 
@@ -200,6 +208,16 @@ def _drawing_check(state: TaskState, due_images: list[str] | None) -> Check:
     return check
 
 
+def _composed(*checks: Check) -> Check:
+    """The `checks` run in order over the same output: the first that raises is the refusal."""
+
+    def check(data: dict[str, Any]) -> None:
+        for each in checks:
+            each(data)
+
+    return check
+
+
 async def _ux_lead_final(
     state: TaskState,
     cfg: Configuration,
@@ -249,8 +267,7 @@ def _design_items_patch(role_slug: str, output: Output | None) -> TaskState:
         return {}
     return {
         "design_items": [
-            {"role_slug": role_slug, "kind": item["kind"], "step": "final", "text": item["text"]}
-            for item in output.data["items"]
+            design_item_record(role_slug, "final", item) for item in output.data["items"]
         ]
     }
 
@@ -281,9 +298,12 @@ async def _ui_lead_final(
         filter(None, [design_facts(design_block), compare_facts(design_block), _due_facts(screens)])
     )
     prompt = with_context(state, role, ports, cwd, facts) if facts else None
-    check = None
+    cite = cite_items_check(state, ports, text)
+    check = cite
     if design_block is not None:
-        check = _drawing_check(state, [c.image for c in due] if comparable else None)
+        check = _composed(
+            _drawing_check(state, [c.image for c in due] if comparable else None), cite
+        )
     output, patch = await run_role(
         state,
         role,
@@ -292,7 +312,7 @@ async def _ui_lead_final(
         check=check,
         cwd=cwd,
         prompt=prompt,
-        extra_input=direction_facts(text),
+        extra_input=joined(direction_facts(text), design_answer.closed_block(state)),
     )
     if output is not None and design_block is not None and due and not comparable:
         written = patch["sections"][UI_LEAD_FINAL.name]

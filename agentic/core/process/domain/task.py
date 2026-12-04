@@ -18,7 +18,7 @@ several nodes over a copy of the state and has to hand the parent what it added.
 from __future__ import annotations
 
 import operator
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import (
     Annotated,
@@ -1782,6 +1782,27 @@ class DesignItemRecord(TypedDict):
     kind: Literal["observation", "blocking"]
     step: str
     text: str
+    # UI Lead's own items only (GH-1354): what the item rests on and the line it cites. Written
+    # only when the item cites something, so every other record keeps the shape it always had.
+    criterion: NotRequired[Literal["direction", "other"]]
+    cites: NotRequired[str]
+
+
+def design_item_record(role_slug: str, step: str, item: Mapping[str, Any]) -> DesignItemRecord:
+    """The `design_items` record of a lead's `item`, recorded under `step`: `role_slug`, `kind`,
+    `step` and `text` always, and `criterion` and `cites` only when the item cites something --
+    the one builder of a UI Lead's record, so an item that cites nothing (UX Lead's included) is
+    stored as it always was."""
+    record: DesignItemRecord = {
+        "role_slug": role_slug,
+        "kind": item["kind"],
+        "step": step,
+        "text": item["text"],
+    }
+    if item.get("cites"):
+        record["criterion"] = item["criterion"]
+        record["cites"] = item["cites"]
+    return record
 
 
 class Subtask(TypedDict, total=False):

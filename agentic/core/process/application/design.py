@@ -18,6 +18,7 @@ treatment `denial_note`/`cold_fallback_note` already get."""
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import replace
 
 from agentic.shared.configuration import Configuration
@@ -38,9 +39,9 @@ from ..domain.roles import (
     Role,
 )
 from ..domain.schemas import DesignQuestion
-from ..domain.task import WAITING_ON_HUMAN, DesignOption, TaskState
+from ..domain.task import WAITING_ON_HUMAN, DesignOption, TaskState, design_item_record
 from .checkouts import SetupFailed, task_base, task_checkout_in_thread
-from .design_direction import direction_facts, direction_read, direction_text
+from .design_direction import cite_items_check, direction_facts, direction_read, direction_text
 from .ports import Ports
 from .run_role import Check, finish, run_role, with_context
 
@@ -71,7 +72,7 @@ async def ux_flow(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
     return finish(state, patch, ports)
 
 
-def _joined(*blocks: str) -> str:
+def joined(*blocks: str) -> str:
     """The non-empty `blocks` of an `extra_input`, a blank line apart: with only one, that block
     as it is, so a role with no closed question gets the bytes it always got."""
     return "\n\n".join(block for block in blocks if block)
@@ -162,7 +163,7 @@ async def ui_screens(state: TaskState, cfg: Configuration, ports: Ports) -> Task
         cwd=task.path,
         extra_sections=extra,
         prompt=prompt,
-        extra_input=_joined(direction_facts(text), design_answer.closed_block(state)),
+        extra_input=joined(direction_facts(text), design_answer.closed_block(state)),
         check=_ask_check(state, ports, text, moodboard),
     )
     if output is not None and output.data.get("design_question") is not None:
@@ -177,13 +178,16 @@ async def _lead_walk(
     role: Role,
     pair: Pair,
     closed: str = "",
+    check_for: Callable[[TaskState, Ports, str], Check] | None = None,
 ) -> TaskState:
     """The shape UX Lead's walk and UI Lead's comparisons share: validate the
     thinker's latest write, with the product's `design` block as data and, when it
     declares `compare`, the one `Bash` rule to run it; return to the thinker within the
     pair's limit, or escalate past it; record every item -- blocking or observation --
     into `design_items`, from structured output alone, approved or returned alike
-    (ADR-0040; a lead never returns to a Developer, README.md, 4, §13)."""
+    (ADR-0040; a lead never returns to a Developer, README.md, 4, §13). `check_for`, when given,
+    builds the in-turn check of the lead's output from the direction text read above (UI Lead's
+    cites, GH-1354); UX Lead's walk passes none."""
     text = await asyncio.to_thread(direction_text, state, ports)
     try:
         task = await task_checkout_in_thread(state, cfg, ports)
@@ -201,14 +205,14 @@ async def _lead_walk(
         ports,
         cwd=task.path,
         prompt=prompt,
-        extra_input=_joined(direction_facts(text), closed),
+        extra_input=joined(direction_facts(text), closed),
+        check=check_for(state, ports, text) if check_for else None,
     )
     if output is None:
         return finish(state, patch, ports)
     data = output.data
     patch["design_items"] = [
-        {"role_slug": role.slug, "kind": item["kind"], "step": item["step"], "text": item["text"]}
-        for item in data["items"]
+        design_item_record(role.slug, item["step"], item) for item in data["items"]
     ]
     if design_block is None:
         patch["sections"] = {
@@ -232,7 +236,13 @@ async def ux_walk(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
 
 async def design_review(state: TaskState, cfg: Configuration, ports: Ports) -> TaskState:
     return await _lead_walk(
-        state, cfg, ports, UI_LEAD, PAIR_UI_LEAD, closed=design_answer.closed_block(state)
+        state,
+        cfg,
+        ports,
+        UI_LEAD,
+        PAIR_UI_LEAD,
+        closed=design_answer.closed_block(state),
+        check_for=cite_items_check,
     )
 
 
