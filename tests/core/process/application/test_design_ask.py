@@ -4,13 +4,21 @@ of UI Designer's and UI Lead's input, through the real nodes on the in-memory po
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Any
+from typing import Any, get_args
 
 import pytest
+from pydantic import TypeAdapter, ValidationError
 
 from agentic.core.process.application.design import design_review, ui_screens, ux_flow, ux_walk
 from agentic.core.process.application.ports import Ports
-from agentic.core.process.domain.task import DesignQuestionRecord, TaskState
+from agentic.core.process.domain import rules
+from agentic.core.process.domain.roles import PROMPTS_DIR, prompt_hash
+from agentic.core.process.domain.task import (
+    DesignQuestionRecord,
+    MechanicalCause,
+    TaskState,
+    apply,
+)
 from agentic.shared.configuration import Configuration
 from tests.fakes import (
     FakeDesignDirectionJudge,
@@ -181,6 +189,11 @@ async def test_a_closed_choice_re_asked_is_refused_whatever_the_commit(tmp_path,
     assert "design_cause" not in patch and "design_questions" not in patch
     assert patch["failures"][-1]["rule"] == "design_question_closed"
     assert "Design 1" in str(patch["failures"][-1])
+    # A format failure the poller retakes by rule, never a mechanical cause of its own.
+    after = apply(held, patch)
+    assert rules.auto_resumable(after) == "check"
+    assert "check" not in get_args(MechanicalCause)
+    assert not any("cause" in entry for entry in patch["pause_log"])
 
 
 async def test_a_paraphrase_of_a_closed_choice_is_not_caught(tmp_path):
@@ -233,10 +246,16 @@ async def test_with_no_closed_question_every_design_prompt_is_what_it_was(tmp_pa
         assert "Closed design questions" not in prompts[0]
 
 
-async def test_the_recorded_question_has_exactly_the_keys_of_the_task_record(tmp_path):
+async def test_the_recorded_question_validates_as_the_task_record_with_its_values(tmp_path):
     ports, _ = wired()
     patch = await ui_screens(state(), Configuration(product_dir=tmp_path), ports)
     [question] = patch["design_questions"]
+    record = TypeAdapter(DesignQuestionRecord).validate_python(question, strict=True)
+    assert record["number"] == 1 and record["asked_commit"] == COMMIT
+    assert [o["letter"] for o in record["options"]] == ["A", "B"]
+    assert record["recommended"] in {"A", "B"}
+    with pytest.raises(ValidationError):  # the record's literals are checked, not only its keys
+        TypeAdapter(DesignQuestionRecord).validate_python({**question, "recommended": "D"})
     assert set(question) == {"number", "choice", "options", "recommended", "asked_commit"}
     assert set(question["options"][0]) == {"letter", "text", "references"}
 
@@ -248,3 +267,9 @@ def test_ux_designer_keeps_its_plain_schema_and_ui_designer_has_the_question_fie
     assert UX_DESIGNER.schema is DesignDraft
     assert "design_question" not in UX_DESIGNER.schema.model_fields
     assert "design_question" in UI_DESIGNER.schema.model_fields
+
+
+def test_ux_designer_prompt_is_byte_for_byte_what_it_was():
+    """The hash of `ux_designer.md` as GH-1357 found it: changing the prompt is a deliberate act."""
+    raw = (PROMPTS_DIR / "ux_designer.md").read_text(encoding="utf-8")
+    assert prompt_hash(raw) == "49c262a4"
