@@ -560,3 +560,10 @@ def test_line_count_is_what_splitlines_counts():
     assert line_count("") == 0
     assert line_count("a\nb") == 2
     assert line_count("a\r\nb c\n") == 3
+
+
+def test_a_comment_token_in_the_date_cannot_reach_the_line():
+    odd = DirectionEntry(number=1, issue=7, date="2026 --> 12\n<!--", text="x")
+    line = written(with_decisions("## Decisiones\n", [odd])).splitlines()[-1]
+    assert "-->" not in line and "<!--" not in line
+    assert line.endswith("Design 1 (GH-7): x")

@@ -310,7 +310,7 @@ def _token(entry: DirectionEntry) -> str:
 
 
 def _entry_line(entry: DirectionEntry) -> str:
-    return f"- {_flat(entry.date)} · {_token(entry)}: {_clean(entry.text)}"
+    return f"- {_clean(entry.date)} · {_token(entry)}: {_clean(entry.text)}"
 
 
 def with_decisions(text: str | None, entries: Sequence[DirectionEntry]) -> DecisionsResult:
