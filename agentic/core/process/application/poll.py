@@ -4095,7 +4095,12 @@ def execute(
             lines.append(f"agentic: poll: land #{action.issue} -> pid {pid}")
             if reopened:
                 # GH-1404: a lane retake spends the one retake budget (`_spend_lane_budget`).
-                ports.tracker.note(task_id, f"{RETAKEN_LANE}conflict lane resume")
+                try:
+                    ports.tracker.comment(task_id, f"{RETAKEN_LANE}conflict lane resume")
+                except ValueError as exc:  # a TrackerCallFailed is one: the spawn already happened
+                    lines.append(
+                        f"agentic: poll: land #{action.issue} -> retake comment failed: {exc}"
+                    )
         elif action.kind == "launch":
             registry.record_launch(
                 product, action.issue, now, action.arm, (stack_hints or {}).get(action.issue)
