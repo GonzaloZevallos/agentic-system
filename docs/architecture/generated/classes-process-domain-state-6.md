@@ -16,6 +16,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
   - [domain: machine (parte 4)](classes-process-domain-machine-4.md)
   - [domain: machine (parte 5)](classes-process-domain-machine-5.md)
   - [domain: machine (parte 6)](classes-process-domain-machine-6.md)
+  - [domain: machine (parte 7)](classes-process-domain-machine-7.md)
   - [domain: playbook (parte 1)](classes-process-domain-playbook-1.md)
   - [domain: playbook (parte 2)](classes-process-domain-playbook-2.md)
   - [domain: roles (parte 1)](classes-process-domain-roles-1.md)
@@ -36,6 +37,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__DesignOption["DesignOption"]
     class task__DesignQuestionRecord["DesignQuestionRecord"]
     class task__DesignQuestionTombstone["DesignQuestionTombstone"]
     class task__DirectionVerdict["DirectionVerdict"]
@@ -50,7 +52,6 @@ classDiagram
     class task__EstimateRevision["EstimateRevision"]
     class task__EvaluatedPatch["EvaluatedPatch"]
     class task__EvaluationRef["EvaluationRef"]
-    class task__Failure["Failure"]
     task__DrawingEscalationPatch --> task__DrawingEscalation
     task__DrawingEscalationPatch --|> task__EscalationPatch
 ```

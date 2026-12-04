@@ -16,6 +16,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
   - [domain: machine (parte 4)](classes-process-domain-machine-4.md)
   - [domain: machine (parte 5)](classes-process-domain-machine-5.md)
   - [domain: machine (parte 6)](classes-process-domain-machine-6.md)
+  - [domain: machine (parte 7)](classes-process-domain-machine-7.md)
   - [domain: playbook (parte 1)](classes-process-domain-playbook-1.md)
   - [domain: playbook (parte 2)](classes-process-domain-playbook-2.md)
   - [domain: roles (parte 1)](classes-process-domain-roles-1.md)
@@ -36,6 +37,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class rules__PollAction["PollAction"]
     class rules__PollPlan["PollPlan"]
     class rules__PushPlan["PushPlan"]
     class rules__ReportedFailure["ReportedFailure"]
@@ -50,5 +52,4 @@ classDiagram
     class size_budget__NumstatRow["NumstatRow"]
     class size_budget__PlanSize["PlanSize"]
     class spec_approval__ApprovalReading["ApprovalReading"]
-    class spec_approval__Comment["Comment"]
 ```

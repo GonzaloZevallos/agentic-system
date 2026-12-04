@@ -19,6 +19,7 @@ graph TD
     g_domain__machine__3["machine parte 3 (grupo)"]
     g_domain__roles["roles (grupo)"]
     g_domain__state["state (grupo)"]
+    m_domain__github_budget["domain.github_budget"]
     m_domain__instant["domain.instant"]
     m_domain__issue_cache["domain.issue_cache"]
     m_domain__launch_order["domain.launch_order"]
@@ -29,7 +30,6 @@ graph TD
     m_domain__poller_units["domain.poller_units"]
     m_domain__rate_limit["domain.rate_limit"]
     m_domain__rate_limit_wait["domain.rate_limit_wait"]
-    m_domain__reaping["domain.reaping"]
     m_domain__notify --> g_domain__state
     m_domain__notify_message --> g_domain__roles
     m_domain__notify_message --> g_domain__state

@@ -16,6 +16,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
   - [domain: machine (parte 4)](classes-process-domain-machine-4.md)
   - [domain: machine (parte 5)](classes-process-domain-machine-5.md)
   - [domain: machine (parte 6)](classes-process-domain-machine-6.md)
+  - [domain: machine (parte 7)](classes-process-domain-machine-7.md)
   - [domain: playbook (parte 1)](classes-process-domain-playbook-1.md)
   - [domain: playbook (parte 2)](classes-process-domain-playbook-2.md)
   - [domain: roles (parte 1)](classes-process-domain-roles-1.md)
@@ -41,6 +42,7 @@ classDiagram
     class rules__CiGate["CiGate"]
     class rules__Commit["Commit"]
     class rules__Deferred["Deferred"]
+    class rules__DrawingRecordFacts["DrawingRecordFacts"]
     class rules__FastForwardBlock["FastForwardBlock"]
     class rules__ImportantPartition["ImportantPartition"]
     class rules__InterviewProgress["InterviewProgress"]
@@ -50,5 +52,4 @@ classDiagram
     class rules__LockFacts["LockFacts"]
     class rules__MergeDecision["MergeDecision"]
     class rules__MergeFacts["MergeFacts"]
-    class rules__PollAction["PollAction"]
 ```

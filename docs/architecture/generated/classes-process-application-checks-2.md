@@ -23,6 +23,7 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
 
 ```mermaid
 classDiagram
+    class perf__PerfInterrupted["PerfInterrupted"]
     class perf__PerfRefused["PerfRefused"]
     class perf__Report["Report"]
     class presubmit__CheckoutPresubmit["CheckoutPresubmit"]
