@@ -211,3 +211,21 @@ def answers(
         if number in offered and number not in out:
             out[number] = "owner_rule"
     return out
+
+
+def stray_numbers(comments: Sequence[str], open_numbers: Collection[int]) -> list[tuple[int, str]]:
+    """Each number a `Design <n>` line names that is not in `open_numbers`, with the comment that
+    holds the line, in order and without repeats of the same pair. A line counts as `answers`
+    counts it: a whole `Design <n>: <letter>` (`_ANSWER`) or any shaped one (`_SHAPED`) read through
+    `plain_lines`, so a fenced or quoted line names nothing. Pure: the caller decides what an
+    unknown number costs (resume refuses it, as it does an unknown drawing departure)."""
+    out: list[tuple[int, str]] = []
+    for text in comments:
+        for line in plain_lines(text):
+            hit = _ANSWER.match(line) or _SHAPED.match(line)
+            if hit is None or len(hit.group(1)) > _DIGITS_MAX:
+                continue
+            number = int(hit.group(1))
+            if number not in open_numbers and (number, text) not in out:
+                out.append((number, text))
+    return out

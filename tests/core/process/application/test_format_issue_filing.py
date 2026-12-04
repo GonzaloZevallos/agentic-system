@@ -151,6 +151,13 @@ def test_a_new_issue_is_opened_labelled_needs_triage_and_ends_with_the_marker():
     assert b.lines == ["agentic: format issue: parts_when_fits: opened"]
 
 
+def test_a_closed_design_question_files_its_own_marker():
+    b = Built()
+    record, rows = b.file([failure("design_question_closed")])
+    assert rows == [] and record is not None and record["rule"] == "design_question_closed"
+    assert b.tracker.opened[0][1].rstrip().splitlines()[-1] == fi.marker("design_question_closed")
+
+
 def test_an_existing_marked_issue_is_commented_not_reopened_using_the_lowest_number():
     b = Built(
         [

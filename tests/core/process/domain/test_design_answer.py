@@ -268,3 +268,29 @@ def test_the_valid_pattern_is_case_sensitive_and_the_shaped_one_is_not() -> None
     assert da._ANSWER.flags & re.IGNORECASE == 0
     assert da._SHAPED.match("dEsIgN 3")
     assert not da._ANSWER.match("design 3: A")
+
+
+# -- stray_numbers --------------------------------------------------------------------------
+
+
+def test_stray_numbers_names_each_unopen_number_with_its_comment():
+    comments = ["Design 1: B\nDesign 3: A", "design 4 - C", "Design 1: A"]
+    assert da.stray_numbers(comments, {1, 2}) == [
+        (3, "Design 1: B\nDesign 3: A"),
+        (4, "design 4 - C"),
+    ]
+
+
+def test_stray_numbers_ignores_prose_fences_quotes_and_open_numbers():
+    comments = ["Designing 7 is fun", "> Design 3: A", "```\nDesign 4: A\n```", "Design 2: A"]
+    assert da.stray_numbers(comments, {2}) == []
+
+
+def test_stray_numbers_lists_a_comment_once_per_number():
+    assert da.stray_numbers(["Design 5: A\nDesign 5: B"], set()) == [
+        (5, "Design 5: A\nDesign 5: B")
+    ]
+
+
+def test_stray_numbers_skips_a_number_too_long_to_be_one():
+    assert da.stray_numbers(["Design 1234567: A"], set()) == []

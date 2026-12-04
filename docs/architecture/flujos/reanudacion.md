@@ -201,6 +201,19 @@ sequenceDiagram
    reducer en el mismo patch, que arma `agentic/core/process/domain/drawing_answer.py:resume_patch`
    sobre `rules.resumed`; el cli nunca las siembra.
 
+   Una pausa `design_cause: design_option` (GH-1357) se responde por número y letra. Cuando
+   `agentic/core/process/domain/drawing_answer.py:prompt_cause` es `None` y la causa es esa,
+   `agentic/core/process/application/resume.py:_pending_design` lee los comentarios con autor
+   posteriores al último `Escalated: `; con `owner_login` solo cuentan los de ese autor, y sin él
+   cualquier humano contesta una letra y no se lee ninguna regla del dueño. Un `Design <n>` sobre
+   un número sin pregunta abierta es un `ValueError` que nombra el comentario
+   (`agentic/core/process/domain/design_answer.py:stray_numbers`); sin lectura espera
+   (`WaitingOnHuman`, con la gramática `Design <n>: <letra>`). Las lecturas pasan por
+   `agentic/core/process/domain/design_answer.py:answer_patch` (una respuesta mal formada marca la
+   pregunta y sigue abierta). Las preguntas viajan en `Resumption.answer`
+   (`design_questions`, solo si hay) y `_pause_node` las asigna tal como las devolvió
+   `answer_patch`.
+
    Esta pausa también nace en el plan, antes de construir nada. Con un `design` declarado en el
    commit base, `agentic/core/process/application/plan.py:_finished` mira, antes de la promoción
    y de `agentic/core/process/application/plan.py:_asked`, el plan que queda en pie: si trae

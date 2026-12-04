@@ -14,7 +14,8 @@ from typing import Literal
 # own validation refused it, `unmapped` a `ValueError` no rule claims yet; the rest are the
 # plan and drawing refusals a check raises as an `OutputRefusal`; `system_category` a finding
 # that names a category only the system writes (GH-1075); `design_reference_unknown` a design
-# option that cites a reference the direction's Referencias does not hold (GH-1357).
+# option that cites a reference the direction's Referencias does not hold (GH-1357);
+# `design_question_closed` a design question whose choice the owner already closed (GH-1357).
 RefusalRule = Literal[
     "preview_slice_missing",
     "visible_without_drawing_check",
@@ -27,6 +28,7 @@ RefusalRule = Literal[
     "estimate_below_spent_floor",
     "system_category",
     "design_reference_unknown",
+    "design_question_closed",
     "output_missing",
     "schema_invalid",
     "unmapped",

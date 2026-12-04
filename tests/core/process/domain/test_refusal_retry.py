@@ -35,6 +35,13 @@ def test_an_unknown_design_reference_is_told_to_use_the_referencias_entries():
     )
 
 
+def test_a_closed_design_question_is_told_not_to_be_asked_again():
+    assert FIX["design_question_closed"] == (
+        "The owner already closed this choice: do not ask it again, and follow the "
+        "closed-questions block of your input, which holds the owner's answer."
+    )
+
+
 def test_output_missing_says_the_work_is_committed():
     assert FIX["output_missing"] == OUTPUT_MISSING_FIX
 

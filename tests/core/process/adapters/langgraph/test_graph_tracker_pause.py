@@ -6,6 +6,7 @@ from langgraph.types import Command
 
 from agentic.core.process.adapters.langgraph.graph import ESCALATE
 from agentic.core.process.application import resume
+from agentic.core.process.application.ports import IssueComment
 from agentic.core.process.domain import drawing, drawing_answer, tracker_items
 from agentic.core.process.domain.landing import waits_on_human
 from agentic.shared.configuration import Configuration
@@ -160,3 +161,45 @@ async def test_a_drawing_answer_resumes_a_pause_seeded_from_the_document(config)
 async def test_a_plain_resume_has_no_drawing_departures_key():
     plain = resume.Resumption("GH-1", "checkpoint", {}, {}, "x", "plan", 1.0)
     assert "drawing_departures" not in plain.answer()
+
+
+async def test_a_design_answer_resumes_a_pause_the_graph_reached_itself(config):
+    """GH-1357: the design question the owner answered reaches the state through the pause node."""
+    options = [{"letter": "A", "text": "Dense", "references": []}]
+    question = {
+        "number": 1,
+        "choice": "layout",
+        "options": options,
+        "recommended": "A",
+        "asked_commit": "c1",
+    }
+    state = {
+        "id": "GH-1",
+        "title": "t",
+        "description": "d",
+        "type": "feature",
+        "status": "waiting_on_human",
+        "escalation_class": "questions",
+        "escalated": "Design question 1: layout",
+        "design_cause": "design_option",
+        "design_questions": [question],
+    }
+    app = compiled(script_for(), fakes=Fakes())
+    await app.aupdate_state(config, state, as_node="escalate")
+    await app.ainvoke(None, config=config)
+    snapshot = await app.aget_state(config)
+    ports = memory_ports()
+    ports.tracker.timestamped["GH-1"] = [
+        IssueComment("Escalated: asks", "2026-12-04T10:00:00Z", "bot"),
+        IssueComment("Design 1: A", "2026-12-04T10:01:00Z", "zeta"),
+    ]
+    r = resume.prepare(
+        "GH-1",
+        snapshot.values,
+        "checkpoint",
+        Configuration(product_dir="/tmp/p", owner_login="zeta"),
+        ports,
+    )
+    final = await _answered_state(app, config, r)
+    assert final["design_questions"][0]["answer"]["letter"] == "A"
+    assert not final.get("design_cause")
