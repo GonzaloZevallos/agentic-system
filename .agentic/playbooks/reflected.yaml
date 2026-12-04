@@ -1,6 +1,6 @@
 started_at: '2026-10-25T11:49:24.156+00:00'
-summaries: 45
-summarised: 453
+summaries: 46
+summarised: 463
 tasks:
   GH-344@review:
     cost_usd: 0.0846
@@ -2108,3 +2108,20 @@ tasks:
     cost_usd: 0.04
   GH-1384@review:
     cost_usd: 0.0404
+  GH-1386@review:
+    cost_usd: 0.0542
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1386
+    - op: bump
+      slug: developer
+      category: standard-typing-silenced
+      lesson: ''
+      item_id: developer-3
+      tasks:
+      - GH-1386
