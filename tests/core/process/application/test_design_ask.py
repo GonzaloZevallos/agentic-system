@@ -231,3 +231,20 @@ async def test_with_no_closed_question_every_design_prompt_is_what_it_was(tmp_pa
             prompts.append(runner.prompts(slug)[0])
         assert prompts[0] == prompts[1]
         assert "Closed design questions" not in prompts[0]
+
+
+async def test_the_recorded_question_has_exactly_the_keys_of_the_task_record(tmp_path):
+    ports, _ = wired()
+    patch = await ui_screens(state(), Configuration(product_dir=tmp_path), ports)
+    [question] = patch["design_questions"]
+    assert set(question) == {"number", "choice", "options", "recommended", "asked_commit"}
+    assert set(question["options"][0]) == {"letter", "text", "references"}
+
+
+def test_ux_designer_keeps_its_plain_schema_and_ui_designer_has_the_question_field():
+    from agentic.core.process.domain.roles import UI_DESIGNER, UX_DESIGNER
+    from agentic.core.process.domain.schemas import DesignDraft
+
+    assert UX_DESIGNER.schema is DesignDraft
+    assert "design_question" not in UX_DESIGNER.schema.model_fields
+    assert "design_question" in UI_DESIGNER.schema.model_fields
