@@ -2104,3 +2104,5 @@ tasks:
   GH-1385@review:
     cost_usd: 0.0458
     decisions: 1
+  GH-1388@review:
+    cost_usd: 0.04
