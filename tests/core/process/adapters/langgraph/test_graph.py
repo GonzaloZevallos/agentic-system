@@ -252,6 +252,13 @@ class _Rooted:
     def owner_over_cap(self, texts):
         return self.inner.owner_over_cap(texts)
 
+    @property
+    def direction_path(self):
+        return self.inner.direction_path
+
+    def direction_decisions(self, text, entries):
+        return self.inner.direction_decisions(text, entries)
+
     def regressions(self, base_texts, head_texts):
         return self.inner.regressions(base_texts, head_texts)
 
