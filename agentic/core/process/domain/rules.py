@@ -4905,6 +4905,35 @@ def design_cause_for(state: TaskState) -> DesignCause:
     )
 
 
+# How many design-question rounds a task spends before the next one is worded as the cap. The cap
+# only changes the prompt row (`design_cap`): no round is ever refused, and nothing else compares
+# the `pause_log` with it.
+DESIGN_QUESTION_ROUNDS_MAX: Final = escalation_prompts.DESIGN_QUESTION_ROUNDS_MAX
+# The causes a round counts: the cap cause is a round too, and the task behaves the same under both.
+OPTION_CAUSES: Final[frozenset[DesignCause]] = frozenset({"design_option", "design_cap"})
+
+
+def design_question_rounds(state: TaskState) -> int:
+    """How many design-question rounds the whole `pause_log` holds: the entries carrying an
+    `OPTION_CAUSES` cause. Every re-escalation spends one, a malformed reply and a bare resume
+    included; a `design_direction` entry never does."""
+    return sum(1 for e in state.get("pause_log", []) if e.get("design_cause") in OPTION_CAUSES)
+
+
+def design_option_cause(state: TaskState) -> DesignCause:
+    """The `design_cause` of the design question escalation about to be raised: `design_option`
+    until `DESIGN_QUESTION_ROUNDS_MAX` rounds are counted, then `design_cap`. Presentation only:
+    the route, the answer grammar and the clearing on resume are the same under both."""
+    spent = design_question_rounds(state) >= DESIGN_QUESTION_ROUNDS_MAX
+    return "design_cap" if spent else "design_option"
+
+
+def design_option_pause(cause: object) -> bool:
+    """Whether `cause` is a design question's: the one place that treats `design_option` and
+    `design_cap` alike."""
+    return cause in OPTION_CAUSES
+
+
 def poller_retakes(state: TaskState) -> bool:
     """Whether the poller retakes this pause on its own, the one source of the board's
     "se retoma sola" (GH-877): not held on its format retakes, `auto_resumable`, and not a
