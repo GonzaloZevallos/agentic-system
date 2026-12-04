@@ -1555,7 +1555,8 @@ def test_an_applied_decision_whose_spec_changed_at_the_new_head_is_not_carried(t
     assert "reviewed_head_carried_from" not in document["subtasks"]["only"]
     assert not document.get("review_scopes")
     assert any(
-        f"apply_adr_decision applied, pushed {entry['head_after']} (review not carried)" in line
+        f"apply_adr_decision applied, pushed {entry['head_after']} (spec changed, review not carried)"
+        in line
         for line in lines
     )
 

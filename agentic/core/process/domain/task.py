@@ -1994,6 +1994,9 @@ own, with a synthesized "keep the rule's moves" decision. An entry that answers 
 carries no `decided_by` and a `decision_at` instead; `landing` re-exports it."""
 
 
+CarryRefusal = Literal["spec", "drawing"]
+
+
 class LandingEntry(TypedDict, total=False):
     """One landing step of the task document's `landing` list (GH-239): the idempotency
     key is `(head, step)`; `refusal` is the `MergeRefusal` it answered, `at` when it was
@@ -2083,6 +2086,9 @@ class LandingEntry(TypedDict, total=False):
     outcome: AdrDecisionOutcome | RenumberOutcome
     moves: list[list[str]]
     head_after: str
+    # GH-1401, the landing entry a carry was refused in: why (`CarryRefusal`). Informational,
+    # nothing decides from it; absent when the carry was made or never asked.
+    carry_refused: CarryRefusal
     # GH-570, an `apply_adr_decision` entry that ended `checks_red`, both optional: which checks
     # were red (`presubmit.red_checks`, sanitized there, at most `RED_CHECKS_MAX`) and how many
     # more were left out. Never the raw log; absent on an entry written before.

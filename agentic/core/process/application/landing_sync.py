@@ -34,8 +34,10 @@ from ..domain.docs import Docs, conflict_line
 from ..domain.roles import pair_for
 from ..domain.task import (
     INTEGRATION,
+    CarryRefusal,
     ChangeCategory,
     ChangesRequested,
+    LandingEntry,
     ReviewScopeRecord,
     ScopeCause,
     StackRestack,
@@ -44,7 +46,7 @@ from ..domain.task import (
     add_review_scopes,
     add_stack_restacks,
 )
-from . import docs_settlement, review_scope, spec_guard
+from . import docs_settlement, drawing_probe, review_scope, spec_guard
 from . import resume as resuming
 from .adr_collision import adr_collision
 from .checkouts import Checkout, SetupFailed, task_base, task_checkout
@@ -422,13 +424,20 @@ def _synced(context: LandingContext, state: TaskState, unit: str, sha: str) -> R
         resolved = landing.resolve_open(written, _now(), cost, lane=context.lane)
         rows = _restacked(context, state, written, resolved)
         result = _carries(
-            state, unit, scope[1], merged.head, holds=True, cause=scope[0].cause, ports=ports
+            state,
+            unit,
+            scope[1],
+            merged.head,
+            holds=True,
+            cause=scope[0].cause,
+            ports=ports,
+            master=sha,
         )
         settled: TaskState = {
             **state,
             "subtasks": result.subtasks,
             "review_scopes": result.scopes,
-            "landing": resolved,
+            "landing": result.noting(resolved, context.lane),
         }
         if rows is not None:
             settled["stack_restacks"] = rows
@@ -440,8 +449,8 @@ def _synced(context: LandingContext, state: TaskState, unit: str, sha: str) -> R
             )
         else:
             context.log(
-                f"agentic: land: {context.task_id}: master synced, pushed {merged.head} "
-                "(spec changed, review not carried)"
+                f"agentic: land: {context.task_id}: master synced, pushed {merged.head}"
+                + result.note()
             )
     return None
 
@@ -471,11 +480,37 @@ def _restacked(
 class Carried:
     """What `_carries` decided: the `subtasks` and `review_scopes` to store, and whether the
     verdict moved to the new head. A log or a record that says whether a review was carried
-    reads `carried`, never the domain verdict alone."""
+    reads `carried`, never the domain verdict alone. `refused` is why a verdict the domain
+    would carry was held back (GH-1401): `spec` (the spec changed at the head) or `drawing` (the
+    `drawing_checks` record does not settle on it); `None` when it carried or never could."""
 
     subtasks: dict[str, Subtask]
     scopes: list[ReviewScopeRecord]
     carried: bool
+    refused: CarryRefusal | None = None
+
+    def note(self) -> str:
+        """The parenthesis a log line ends with when the review was not carried, naming the
+        reason `refused` says."""
+        if self.refused == "spec":
+            return " (spec changed, review not carried)"
+        if self.refused == "drawing":
+            return " (drawing record does not settle, review not carried)"
+        return " (review not carried)"
+
+    def noting(
+        self, entries: Sequence[Mapping[str, object]], lane: bool = False
+    ) -> list[LandingEntry]:
+        """`entries` with the last one of the kind `lane` carrying `carry_refused` when a carry
+        was refused (informational: nothing decides from it); otherwise as they were."""
+        out = [landing.entry_of(entry) for entry in entries]
+        if self.refused is None:
+            return out
+        for entry in reversed(out):
+            if conflict_lane.is_conflict_lane(entry) == lane:
+                entry["carry_refused"] = self.refused
+                break
+        return out
 
 
 def _carries(
@@ -487,6 +522,7 @@ def _carries(
     holds: bool,
     cause: ScopeCause,
     ports: Ports,
+    master: str | None,
     at: str | None = None,
 ) -> Carried:
     """The only caller of `landing.scope_patch` in the landings (ADR-0048, ADR-0089): the
@@ -495,14 +531,21 @@ def _carries(
     renumber) and the unit has a verdict to carry, `unit`'s `reviewed_head` moves to `head`
     and the `review_scopes` entry (`carried`, `cause`) is appended in the same patch; otherwise
     both are unchanged and nothing is recorded. A delivery under a spec carries only when the
-    spec is intact at `head` (`spec_guard.intact_at`, read only when `holds` and `reviewed`)."""
+    spec is intact at `head` (`spec_guard.intact_at`, read only when `holds` and `reviewed`),
+    checked first. Under a `drawing_checks` record the carry also needs the drawing to settle
+    on `head` (GH-1401, `drawing_probe.carry_settles`, the only reader), whatever moved the
+    head: `master` is the upstream sha a sync merged and a step with no upstream move passes
+    `None`. A refused carry leaves `reviewed_head` where it was, so the next landing step is a
+    new review and the final validation runs again on the head."""
     scopes = state.get("review_scopes", [])
-    if (
-        not holds
-        or not reviewed
-        or not spec_delivery.spec_carry_ok(holds, spec_guard.intact_at(state, ports, head))
-    ):
-        return Carried(dict(state["subtasks"]), scopes, False)
+    refused: CarryRefusal | None = None
+    if holds and reviewed:
+        if not spec_delivery.spec_carry_ok(holds, spec_guard.intact_at(state, ports, head)):
+            refused = "spec"
+        elif not drawing_probe.carry_settles(ports, state, head, master):
+            refused = "drawing"
+    if not holds or not reviewed or refused is not None:
+        return Carried(dict(state["subtasks"]), scopes, False, refused)
     subtasks, record = landing.scope_patch(
         state["subtasks"], unit, "carried", cause, reviewed, head, at or _now()
     )
@@ -606,6 +649,7 @@ def renumber_adr(context: LandingContext) -> None:
         holds=landing.renumber_carries(changes) and rules.same_commit(reviewed, head),
         cause="renumber",
         ports=ports,
+        master=None,
     )
     record: dict[str, str | bool] = {
         "from": ", ".join(adr_numbers.old_numbers(dict(found.moves))),
@@ -614,7 +658,11 @@ def renumber_adr(context: LandingContext) -> None:
         "head_after": new_head,
         "carried": result.carried,
     }
-    resolved = landing.resolve_open(all_entries(state), _now(), state.get("cost_usd", 0.0))
+    if result.refused is not None:
+        record["carry_refused"] = result.refused
+    resolved = result.noting(
+        landing.resolve_open(all_entries(state), _now(), state.get("cost_usd", 0.0))
+    )
     ports.documents.save(
         {
             **state,
@@ -627,7 +675,7 @@ def renumber_adr(context: LandingContext) -> None:
     record_landing(context, resolved)
     context.log(
         f"agentic: land: {context.task_id}: renumbered {record['from']} -> {record['to']}, "
-        f"pushed {new_head}" + ("" if result.carried else " (review not carried)")
+        f"pushed {new_head}" + ("" if result.carried else result.note())
     )
 
 
@@ -787,6 +835,7 @@ def _renamed_by_date(
         holds=landing.renumber_carries(changes) and rules.same_commit(reviewed, head),
         cause="renumber",
         ports=ports,
+        master=None,
     )
 
     def stem(path: str) -> str:
@@ -800,6 +849,8 @@ def _renamed_by_date(
         "head_after": new_head,
         "carried": carry.carried,
     }
+    if carry.refused is not None:
+        record["carry_refused"] = carry.refused
     ports.documents.save(
         {
             **stamped,
@@ -810,7 +861,7 @@ def _renamed_by_date(
     )
     context.log(
         f"agentic: land: {task}: renamed {record['from']} -> {record['to']}, pushed {new_head}"
-        + ("" if carry.carried else " (review not carried)")
+        + ("" if carry.carried else carry.note())
     )
 
 

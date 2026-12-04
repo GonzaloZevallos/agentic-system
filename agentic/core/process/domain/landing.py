@@ -30,6 +30,7 @@ from .task import (
     AdrDecidedBy,
     AdrDecisionOutcome,
     Carried,
+    CarryRefusal,
     CiLogRecord,
     DiagnosisVerdict,
     FailureReason,
@@ -1815,6 +1816,9 @@ def entry_of(raw: Mapping[str, object]) -> LandingEntry:
     for cause in (*get_args(ci.CiCause), *get_args(RenumberCause)):
         if raw.get("cause") == cause:
             out["cause"] = cause
+    for refused in get_args(CarryRefusal):
+        if raw.get("carry_refused") == refused:
+            out["carry_refused"] = refused
     for mode in get_args(RenumberMode):
         if raw.get("mode") == mode:
             out["mode"] = mode

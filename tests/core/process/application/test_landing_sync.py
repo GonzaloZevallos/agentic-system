@@ -1017,7 +1017,7 @@ def test_a_renumber_whose_spec_changed_at_the_new_head_is_not_carried(tmp_path):
     assert "reviewed_head_carried_from" not in document["subtasks"]["only"]
     assert not document.get("review_scopes")
     assert document["adr_renumbered"][-1]["carried"] is False
-    assert any(f"pushed {new} (review not carried)" in line for line in lines)
+    assert any(f"pushed {new} (spec changed, review not carried)" in line for line in lines)
 
 
 def test_a_renumber_whose_spec_is_intact_is_still_carried(tmp_path):
@@ -1074,4 +1074,4 @@ def test_a_dated_rename_whose_spec_changed_at_the_new_head_is_not_carried(tmp_pa
     assert document["subtasks"]["only"]["reviewed_head"] == head
     assert not document.get("review_scopes")
     assert document["adr_renumbered"][-1]["carried"] is False
-    assert any("(review not carried)" in line for line in lines)
+    assert any("(spec changed, review not carried)" in line for line in lines)
