@@ -3184,3 +3184,13 @@ candidates:
   - finding
   - return
   added_at: '2026-12-03T20:33:40.763+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: When you add a guard or check that rejects things, add a test that feeds it sources it must reject, and one it must accept. Running it only on the current clean tree does not show it detects anything.
+  confidence: medium
+  seen_in:
+  - GH-1384
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-04T02:06:13.970+00:00'
