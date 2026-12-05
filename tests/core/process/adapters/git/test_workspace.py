@@ -2152,3 +2152,16 @@ def test_repo_origin_never_raises_nor_carries_the_failure_text(product, monkeypa
 
     monkeypatch.setattr(subprocess, "run", fail)
     assert GitRepoOrigin(product).url() is None
+
+
+def test_full_sha_resolves_a_short_rev_to_the_whole_commit_id_and_raises_for_an_unknown_one(
+    product,
+):
+    ws = GitWorkspace(product, IDENTITY)
+    full = git("rev-parse", "HEAD", cwd=product)
+    assert ws.full_sha(product, ws.head(product)) == full
+    assert ws.full_sha(product, "HEAD") == full
+    with pytest.raises(GitError):
+        ws.full_sha(product, "deadbeef")
+    with pytest.raises(GitError):
+        ws.full_sha(product, "not-a-rev")

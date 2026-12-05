@@ -9,7 +9,7 @@ from agentic import composition
 from agentic.core.process.adapters.filesystem import FilesystemTaskDocuments
 from agentic.core.process.adapters.filesystem import documents as filesystem_documents
 from agentic.core.process.adapters.filesystem.documents import system_commit
-from agentic.core.process.domain import document
+from agentic.core.process.domain import document, task
 
 
 def test_save_then_load_in_the_product_repo(tmp_path):
@@ -669,3 +669,19 @@ def test_the_forms_of_a_run_round_trip_and_a_document_saved_without_them_still_l
     assert "forms" not in path.read_text(encoding="utf-8")
     loaded = documents.load("T-2")["runs"][0]
     assert "forms" not in loaded and "forms_dropped" not in loaded
+
+
+def test_the_green_heads_of_a_run_survive_a_save_and_a_document_without_them_loads_empty(tmp_path):
+    """GH-1126: `RoleRun.green_heads` round trips through `save`; an older run reads empty."""
+    documents = FilesystemTaskDocuments(tmp_path)
+    greens = {"tests": "a" * 40, "lint": "b" * 40}
+    documents.save(
+        {"id": "T-1", "title": "t", "description": "d", "runs": [_run(green_heads=greens)]}
+    )
+    assert documents.load("T-1")["runs"][0]["green_heads"] == greens
+
+    documents.save({"id": "T-2", "title": "t", "description": "d", "runs": [_run()]})
+    loaded = documents.load("T-2")
+    assert "green_heads" not in loaded["runs"][0]
+    older = {**loaded["runs"][0], "section": "Developer: a", "slug": "developer"}
+    assert task.green_heads_for({**loaded, "runs": [older]}, "a") == {}

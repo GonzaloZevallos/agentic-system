@@ -179,6 +179,7 @@ class EvaluationWorkspace:
             "first_parent_commits",
             "first_parent_since",
             "full_head",
+            "full_sha",
             "gain_paths",
             "git_version",
             "head",
