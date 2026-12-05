@@ -32,7 +32,8 @@ import subprocess
 import tempfile
 import time
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from functools import partial
@@ -153,6 +154,34 @@ class _Identity:
     options: Mapping[str, str]
 
 
+def kept_errors(
+    result: subprocess.CompletedProcess[str],
+) -> subprocess.CompletedProcess[str] | None:
+    """A failed `gh api graphql` result whose stdout is a GraphQL response carrying `errors`,
+    handed back as a success (exit 0); `None` for any other failure. `gh` exits 1 on such a
+    response but still prints the body, and the callers read the errors from it."""
+    try:
+        body = json.loads(result.stdout)
+    except ValueError:
+        return None
+    if isinstance(body, dict) and "errors" in body:
+        return subprocess.CompletedProcess(result.args, 0, result.stdout, result.stderr)
+    return None
+
+
+@contextmanager
+def json_input(query: str, variables: Mapping[str, object]) -> Iterator[str]:
+    """The path of a temporary JSON body `{query, variables}` for `gh api graphql --input`
+    (ADR-0073), removed when the block ends."""
+    handle, name = tempfile.mkstemp(prefix="board-", suffix=".json")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(json.dumps({"query": query, "variables": variables}))
+        yield name
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
 def _chunks(costs: Mapping[int, int], limit: int) -> list[tuple[int, ...]]:
     """The issues in ascending order, grouped so each group's total cost stays within `limit`.
     An issue is never split: one that alone costs more than `limit` travels by itself."""
@@ -247,12 +276,9 @@ class GhBoard:
         result = self.run(args, **{**kwargs, "check": False})
         if result.returncode == 0:
             return result
-        try:
-            body = json.loads(result.stdout)
-        except ValueError:
-            body = None
-        if isinstance(body, dict) and "errors" in body:
-            return subprocess.CompletedProcess(result.args, 0, result.stdout, result.stderr)
+        kept = kept_errors(result)
+        if kept is not None:
+            return kept
         self._exit = result.returncode
         raise subprocess.CalledProcessError(result.returncode, args, result.stdout, result.stderr)
 
@@ -269,13 +295,8 @@ class GhBoard:
     def _graphql(
         self, query: str, variables: Mapping[str, object], *, write: bool = False
     ) -> dict[str, Any]:
-        handle, name = tempfile.mkstemp(prefix="board-", suffix=".json")
-        try:
-            with os.fdopen(handle, "w", encoding="utf-8") as out:
-                out.write(json.dumps({"query": query, "variables": variables}))
+        with json_input(query, variables) as name:
             text = self._gh("api", "graphql", "--input", name, write=write)
-        finally:
-            Path(name).unlink(missing_ok=True)
         try:
             body = json.loads(text)
         except ValueError as exc:
@@ -536,7 +557,7 @@ def _blamed(error: object) -> set[int]:
     return {int(match.group(1)) for match in matches if match is not None}
 
 
-def _describe(error: object) -> str:
+def describe(error: object) -> str:
     """One error as GitHub described it: only `message`, `extensions.code` and `path`."""
     if not isinstance(error, dict):
         return "unreadable error"
@@ -547,7 +568,7 @@ def _describe(error: object) -> str:
 
 def _summary(errors: object) -> str:
     items = errors if isinstance(errors, list) else [errors]
-    text = "; ".join(_describe(error) for error in items[:ERRORS_SHOWN])
+    text = "; ".join(describe(error) for error in items[:ERRORS_SHOWN])
     if len(items) > ERRORS_SHOWN:
         text += f"; +{len(items) - ERRORS_SHOWN} more"
     return " ".join(text.split())[:ERROR_SUMMARY_CHARS]
@@ -579,7 +600,7 @@ def _options_of(node: Mapping[str, Any]) -> dict[str, str]:
     return {str(o["name"]): str(o["id"]) for o in node.get("options", [])}
 
 
-def _field_nodes(raw_nodes: Sequence[Mapping[str, Any]]) -> tuple[FieldNode, ...]:
+def field_nodes(raw_nodes: Sequence[Mapping[str, Any]]) -> tuple[FieldNode, ...]:
     """The identity query's field nodes as the domain reads them: empty nodes skipped, a
     missing colour or description the default, missing options none."""
     return tuple(
@@ -610,7 +631,7 @@ def _first_missing_etapa(node: Mapping[str, Any]) -> str | None:
 def _etapa_field(nodes: Sequence[Mapping[str, Any]], name: str) -> Mapping[str, Any]:
     """The field node that carries the Etapa options: the SINGLE_SELECT `Etapa`, even when it
     is incomplete (no fallback then), else the built-in `Status` when it has all five."""
-    picked = etapa_field(_field_nodes(nodes))
+    picked = etapa_field(field_nodes(nodes))
     if picked is None:
         raise ValueError(
             f"the board project {name} has no SINGLE_SELECT field {ETAPA_FIELD!r} "
