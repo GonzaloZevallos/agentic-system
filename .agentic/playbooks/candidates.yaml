@@ -2115,3 +2115,1152 @@ candidates:
   sources:
   - finding
   added_at: '2026-11-17T03:04:06.173+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: When you write a reducer or merge, check each stated invariant (commutativity, normalisation, identity) on every branch, including an empty side, and test both argument orders.
+  confidence: medium
+  seen_in:
+  - GH-863
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-17T04:35:31.113+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When you change behaviour that a hand-written flow doc describes, grep the docs for the old behaviour and update them in the same change.
+  confidence: medium
+  seen_in:
+  - GH-863
+  sources:
+  - finding
+  added_at: '2026-11-17T04:35:31.113+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: When the plan says reads go through a shared memo or cache, route every new read through it, keyed at the granularity the invariant names, and add a test with doubles that counts the calls.
+  confidence: medium
+  seen_in:
+  - GH-898
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-17T18:33:25.133+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When a change adds or alters a persisted key, a read or write, or a flow that a doc under docs/architecture describes, update that doc in the same change and grep every function name it cites.
+  confidence: medium
+  seen_in:
+  - GH-893
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-18T01:15:31.985+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When you write a new key into a persisted record, declare it in that record's typed definition and in the helper that copies the record, so a later rewrite does not drop it and readers need no untyped access.
+  confidence: medium
+  seen_in:
+  - GH-893
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-18T01:15:31.985+00:00'
+- slug: developer_integrator
+  category: process-suite-red
+  lesson: On the integrated head, run the full test directories of every package the subtasks touched, and update test fakes or stubs of any shared seam that one subtask now calls and the other subtask's tests fake.
+  confidence: medium
+  seen_in:
+  - GH-647
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-18T04:27:03.824+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: When a test enforces a rule by inspecting source, put the check in a helper and add a case that feeds it a violating input and shows it rejects; make the match exact, not a prefix.
+  confidence: medium
+  seen_in:
+  - GH-899
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-18T13:35:32.144+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: When a test comment or name claims to check all calls of a kind, assert the full list of those calls, not just a count of one; remove helpers you wrote and left unused.
+  confidence: medium
+  seen_in:
+  - GH-899
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-18T13:35:32.144+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: For each plan invariant, enumerate every branch or refusal it covers, check each one against the invariant's exact wording, and assert that wording in a test per branch before you claim it in the coverage map.
+  confidence: medium
+  seen_in:
+  - GH-983
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-19T21:55:06.914+00:00'
+- slug: developer
+  category: process-suite-red
+  lesson: When you add a field or change a shared structure, grep the tests for suites that pin it (expected sets, schemas, snapshots) and run those whole test files before you deliver, not only the new tests.
+  confidence: medium
+  seen_in:
+  - GH-1008
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-21T02:40:16.605+00:00'
+- slug: developer
+  category: process-suite-red
+  lesson: When you add an entry to a registry, cluster map or other ordered table, keep it in its sorted place and run the tests that cover that table, such as the docs tests, before you deliver.
+  confidence: medium
+  seen_in:
+  - GH-935
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-21T06:49:06.049+00:00'
+- slug: tech_lead_platform
+  category: human-decision
+  lesson: Keep every tracker item's text at most 240 characters; put longer detail in the task document and link it, so the TechPlan output validates.
+  confidence: medium
+  seen_in:
+  - GH-935
+  sources:
+  - human_decision
+  added_at: '2026-11-21T06:49:06.049+00:00'
+- slug: developer
+  category: standard-other
+  lesson: Before you write a helper, look for an existing one with the same logic and call or reuse it, even if it is private to another module, rather than copying its body where the two can drift.
+  confidence: low
+  seen_in:
+  - GH-1009
+  sources:
+  - finding
+  added_at: '2026-11-21T07:19:34.113+00:00'
+- slug: tech_lead_platform
+  category: plan-calibration
+  lesson: When a plan adds a repair or fallback branch, trace the real validation path to confirm an earlier guard does not make it unreachable, and require a test that reaches it through that path.
+  confidence: medium
+  seen_in:
+  - GH-1016
+  sources:
+  - finding
+  added_at: '2026-11-21T08:56:05.723+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When you add a port, module or public boundary, update the hand-written architecture docs (port and component tables) in the same change; regenerated diagrams alone do not cover them.
+  confidence: medium
+  seen_in:
+  - GH-1030
+  sources:
+  - finding
+  added_at: '2026-11-21T11:59:28.800+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When you change a flow's behaviour, update the architecture docs that describe it in the same change, then run the docs generator so the docs check stays green.
+  confidence: medium
+  seen_in:
+  - GH-1032
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-21T15:37:38.600+00:00'
+- slug: developer
+  category: spec-behaviour
+  lesson: When you add a parameter or flag, grep every call site on the path to the entry point and pass it through each one. Do not stop at the function that consumes it.
+  confidence: medium
+  seen_in:
+  - GH-1032
+  sources:
+  - finding
+  added_at: '2026-11-21T15:37:38.600+00:00'
+- slug: developer
+  category: spec-scope
+  lesson: When you change a port contract or a flow, update the matching docs/architecture pages in the same change, and grep them for the flow's steps and the port's name before you deliver.
+  confidence: medium
+  seen_in:
+  - GH-1038
+  sources:
+  - finding
+  added_at: '2026-11-21T22:50:00.511+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: When you route a new case into an existing code path, read what that path emits (comments, labels, side effects) and check it against each plan invariant before you deliver.
+  confidence: medium
+  seen_in:
+  - GH-1038
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-21T22:50:00.511+00:00'
+- slug: tech_lead_platform
+  category: plan-calibration
+  lesson: Before a brief demands that an existing test pass unchanged, check that test against the new spec; if the spec makes it false, name the test and the allowed edit in the brief.
+  confidence: medium
+  seen_in:
+  - GH-878
+  sources:
+  - finding
+  added_at: '2026-11-22T00:50:47.366+00:00'
+- slug: developer
+  category: spec-behaviour
+  lesson: When code copies, merges or patches stored records, add a test where the record already holds the key you write, so a second application updates it instead of crashing.
+  confidence: medium
+  seen_in:
+  - GH-1047
+  sources:
+  - finding
+  added_at: '2026-11-22T02:57:22.636+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: When a doc sentence cites a limit, cap, threshold or notice, name the symbol that sets it with its module and give its current value from the code. Do not name only the classifier that reads it.
+  confidence: medium
+  seen_in:
+  - GH-1033
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-22T03:48:37.175+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: For each plan invariant of the form 'never neither A nor B', order the steps so the fallback is released only after the replacement lands, and test the case where the replacing step fails.
+  confidence: medium
+  seen_in:
+  - GH-1048
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-22T18:42:10.817+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: Before you deliver, grep your diff for each invariant in the brief and confirm no code reads guarded data directly. Use only the accessors the invariant names, or add a public reader.
+  confidence: medium
+  seen_in:
+  - GH-1060
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-23T07:45:00.604+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: 'For each test you write, check that it can fail: make sure the fake''s output depends on the input you set up, so the assertion would break if the behavior under test were removed.'
+  confidence: low
+  seen_in:
+  - GH-1092
+  sources:
+  - finding
+  added_at: '2026-11-23T17:15:37.098+00:00'
+- slug: developer
+  category: process-suite-red
+  lesson: When you edit a shared config or attribute file, find and run the existing tests that guard it, by searching the tests for its name, even if the full suite times out before reaching them. Quote the result.
+  confidence: medium
+  seen_in:
+  - GH-1090
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-23T18:05:22.226+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: When an invariant or brief gives an exact command, run and report it verbatim; do not append flags such as -q or -p no:cacheprovider. If you need a variant, say so and also run the exact form.
+  confidence: medium
+  seen_in:
+  - GH-1076
+  sources:
+  - finding
+  added_at: '2026-11-23T21:57:26.224+00:00'
+- slug: developer
+  category: process-suite-red
+  lesson: When you edit a shared test registry or conformance table, run the repo's read-coverage and affected-tests guard tests on the real tree before you deliver, not only the tests for your own seam.
+  confidence: medium
+  seen_in:
+  - GH-1093
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-23T22:12:08.252+00:00'
+- slug: developer
+  category: spec-behaviour
+  lesson: When the brief states an ordering or invariant for every public function (such as which helper runs first), check each public function you write against it before you deliver.
+  confidence: medium
+  seen_in:
+  - GH-1097
+  sources:
+  - finding
+  added_at: '2026-11-23T22:42:22.218+00:00'
+- slug: developer
+  category: spec-scope
+  lesson: Before you deliver, re-read the brief and check each literal requirement, such as a title, header or name, against the deliverable. Do not settle for the same content appearing elsewhere in the file.
+  confidence: medium
+  seen_in:
+  - GH-1091
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-23T23:50:08.237+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: When an invariant says a function must return a safe value on bad input, guard every numeric parameter for finiteness (NaN, inf), not only the parsed one, and add a test case for each parameter.
+  confidence: medium
+  seen_in:
+  - GH-1106
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-24T07:06:05.628+00:00'
+- slug: developer
+  category: spec-scope
+  lesson: When the brief says to read a value from a named source, read it there and cite it; never substitute a guessed or assumed value, and do not leave a comment admitting you did not read it.
+  confidence: medium
+  seen_in:
+  - GH-1077
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-24T07:54:05.108+00:00'
+- slug: developer
+  category: spec-scope
+  lesson: Before you deliver, tick off every evidence item the brief asks for (counts, forced-failure demos, reruns) and record each one in your section; do not deliver with an item missing.
+  confidence: medium
+  seen_in:
+  - GH-1077
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-24T07:54:05.108+00:00'
+- slug: developer
+  category: process-suite-red
+  lesson: Before you deliver, run every declared check a new module can affect, such as docs generation and registries, not only the tests you touched. Fix any budget or generated-output failure before handing off.
+  confidence: medium
+  seen_in:
+  - GH-1098
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-24T08:47:01.801+00:00'
+- slug: developer
+  category: process-suite-red
+  lesson: When a change adds or splits modules or generated pages, run the tests that cap or count them by name, and do not rely on a full run that may time out. Show those tests green before you deliver.
+  confidence: medium
+  seen_in:
+  - GH-1107
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-26T10:15:32.092+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: Check each plan invariant against every exit path, including errors raised by helpers you call, not only the main path. Add a test for each failure path before you deliver.
+  confidence: medium
+  seen_in:
+  - GH-1089
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-26T16:06:02.640+00:00'
+- slug: developer
+  category: process-suite-red
+  lesson: When you add files of a new kind, such as fixtures or data, run the declared affected-only tests check on your head before you deliver, and add the mapping row it asks for.
+  confidence: medium
+  seen_in:
+  - GH-1089
+  sources:
+  - finding
+  added_at: '2026-11-26T16:06:02.640+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When you change a rule, limit or flow, search the docs for the old behavior and update every page that describes it in the same change, before you deliver.
+  confidence: medium
+  seen_in:
+  - GH-1114
+  sources:
+  - finding
+  added_at: '2026-11-26T16:51:25.926+00:00'
+- slug: developer
+  category: standard-seams
+  lesson: Never loosen a guard (cap, threshold, allowlist) outside the brief's seams to make a check pass. Fit the change within the limit, or record the check output showing it cannot hold under Decisions and assumptions.
+  confidence: medium
+  seen_in:
+  - GH-1129
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-26T19:57:26.059+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When you add or change a component, step or adapter, search the hand-written docs for it and update them in the same change. Regenerating the generated pages does not cover them.
+  confidence: medium
+  seen_in:
+  - GH-1152
+  sources:
+  - finding
+  added_at: '2026-11-26T23:49:05.013+00:00'
+- slug: developer_integrator
+  category: standard-other
+  lesson: Before you approve the integration, check that hand-written docs describing the changed components, steps or adapters were updated. Do not accept updates to the generated pages alone.
+  confidence: medium
+  seen_in:
+  - GH-1152
+  sources:
+  - finding
+  added_at: '2026-11-26T23:49:05.013+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: When you add or keep an entry in a list the plan or an ADR invariant says must be documented, update that record in the same change and check every invariant against your diff before you deliver.
+  confidence: medium
+  seen_in:
+  - GH-1081
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-27T04:50:16.331+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When you add a port, adapter or module, update every hand-written doc that inventories them (such as architecture port tables) in the same change, even if the port has no callers yet.
+  confidence: medium
+  seen_in:
+  - GH-1158
+  sources:
+  - finding
+  added_at: '2026-11-27T08:30:22.372+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When a change alters what a component does or how it is wired, grep the hand-written docs (architecture tables, component notes) for its names and update every stale statement in the same change.
+  confidence: medium
+  seen_in:
+  - GH-1159
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-27T13:06:25.196+00:00'
+- slug: developer
+  category: spec-behaviour
+  lesson: 'When a loop reads paged or partial data, check every exit path against the documented contract: a page missing its cursor or an early stop must mark the result incomplete, never whole.'
+  confidence: medium
+  seen_in:
+  - GH-1151
+  sources:
+  - finding
+  added_at: '2026-11-27T15:21:30.184+00:00'
+- slug: developer_integrator
+  category: spec-behaviour
+  lesson: At integration, re-read the docstrings and ADR addenda of the code you merge and test each loop exit path against them, especially paths where a partial result could be reported as complete.
+  confidence: low
+  seen_in:
+  - GH-1151
+  sources:
+  - finding
+  added_at: '2026-11-27T15:21:30.184+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: Before you deliver, grep the code for each plan invariant your change touches. When a dependency is missing, skip the step instead of adding a fallback that wires it in a second place.
+  confidence: medium
+  seen_in:
+  - GH-1183
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-27T17:15:50.364+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When your change alters a key flow (what a loop or round does, or who consumes a shared resource), update the matching docs/architecture pages in the same change, with file and symbol references.
+  confidence: medium
+  seen_in:
+  - GH-1183
+  sources:
+  - finding
+  added_at: '2026-11-27T17:15:50.364+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When you change a run flow (a new gate, exit code or step), update the matching docs/architecture flow page in the same change, and check that each claim in it holds for every path.
+  confidence: medium
+  seen_in:
+  - GH-1162
+  sources:
+  - finding
+  added_at: '2026-11-27T20:01:18.148+00:00'
+- slug: developer
+  category: spec-scope
+  lesson: When the brief says to reuse an existing fixture or helper, search the test tree for it and import it before writing any new one; add only the small extra step the scenario needs, at the call site.
+  confidence: medium
+  seen_in:
+  - GH-1163
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-27T22:19:34.099+00:00'
+- slug: developer_integrator
+  category: plan-invariant
+  lesson: In tests, build expected user-facing texts from the domain constants the code defines, never as literals. Before you deliver, grep the tests for the literal text and fix every hit.
+  confidence: medium
+  seen_in:
+  - GH-1165
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-28T00:57:26.271+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: Before you deliver, turn each plan invariant into a grep over your whole diff, tests included, and run it. If a value has a domain constant, use the constant, never a repeated literal.
+  confidence: medium
+  seen_in:
+  - GH-1164
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-28T00:57:26.271+00:00'
+- slug: developer_integrator
+  category: plan-invariant
+  lesson: On the integrated branch, run the grep each plan invariant implies over production code and tests. Fix any repeated literal of a domain value by using the domain constant or function.
+  confidence: medium
+  seen_in:
+  - GH-1164
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-28T00:57:26.271+00:00'
+- slug: developer
+  category: process-suite-red
+  lesson: When you add a node or edge to a shared flow, search the whole test suite for every test that drives the flow through it, not just the neighbouring directory, and run those tests before you deliver.
+  confidence: medium
+  seen_in:
+  - GH-1027
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-28T05:05:16.948+00:00'
+- slug: developer
+  category: process-suite-red
+  lesson: When you add a field or Protocol to a shared contract such as Ports, find and update every mirror and inventory that tracks it (test fakes, conformance lists), then run the full declared tests check before you deliver.
+  confidence: medium
+  seen_in:
+  - GH-1062
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-28T07:53:40.295+00:00'
+- slug: tech_lead_platform
+  category: human-decision
+  lesson: Before writing 'existing tests pass without being edited', check whether the required change alters an exact-value assertion, such as a pinned session env; if so, name those tests as allowed edits.
+  confidence: medium
+  seen_in:
+  - GH-927
+  sources:
+  - human_decision
+  added_at: '2026-11-28T08:23:06.857+00:00'
+- slug: developer
+  category: standard-seams
+  lesson: Before you edit a test or limit outside your declared seams, such as a raised cap, stop and get the plan to declare it. Do not change it silently, even when the new work forces it.
+  confidence: medium
+  seen_in:
+  - GH-1057
+  sources:
+  - finding
+  added_at: '2026-11-28T10:14:29.934+00:00'
+- slug: tech_lead_platform
+  category: plan-calibration
+  lesson: Before the plan relies on another issue to bring a piece (wiring, adapter, constructor call), read what that issue actually delivers and name who constructs the new component, or plan that wiring yourself.
+  confidence: medium
+  seen_in:
+  - GH-1058
+  sources:
+  - finding
+  added_at: '2026-11-28T12:02:25.033+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: Before you write a try or except, check the plan's invariants for what it may wrap. Keep it around only the allowed calls, and move pure builders and other logic outside it.
+  confidence: medium
+  seen_in:
+  - GH-1204
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-28T14:03:18.033+00:00'
+- slug: developer
+  category: spec-behaviour
+  lesson: When the input facts could not be read, return the item as not judged and do not advance any cursor. Cover that path with a round-level test at the public seam.
+  confidence: low
+  seen_in:
+  - GH-1204
+  sources:
+  - finding
+  added_at: '2026-11-28T14:03:18.033+00:00'
+- slug: developer_integrator
+  category: spec-behaviour
+  lesson: For each config flag or switch the brief names, read it where the behaviour happens, and add a test with the flag off that asserts nothing is read, sent or written.
+  confidence: medium
+  seen_in:
+  - GH-1204
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-28T14:03:18.033+00:00'
+- slug: developer
+  category: spec-behaviour
+  lesson: When you document what a component does or does not do, list every branch and output from the code, then check the docs list against it, so no case or field is missing from the list or summary.
+  confidence: low
+  seen_in:
+  - GH-1209
+  sources:
+  - finding
+  added_at: '2026-11-28T17:15:40.379+00:00'
+- slug: developer
+  category: standard-other
+  lesson: Import test fakes and helpers from the shared tests/fakes package, never from another test module, so test files stay decoupled and setup stays cheap.
+  confidence: medium
+  seen_in:
+  - GH-996
+  sources:
+  - finding
+  added_at: '2026-11-28T18:06:09.785+00:00'
+- slug: tech_lead_platform
+  category: human-decision
+  lesson: Check the plan's hand-written file count against the 15 file cap before you submit it; when over, split shared port and adapter work into a follow-up issue instead of escalating to a narrow decision.
+  confidence: medium
+  seen_in:
+  - GH-996
+  sources:
+  - human_decision
+  added_at: '2026-11-28T18:06:09.785+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When a change alters a flow, refusal reason, or who owns a state, grep docs/architecture for the old behavior and update those docs in the same change, listing every remaining path.
+  confidence: medium
+  seen_in:
+  - GH-1217
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-28T19:06:25.758+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When your change alters behaviour that a docs page or glossary describes, grep the docs for the old wording and update them in the same change, or flag in your return that the plan left them unplaced.
+  confidence: medium
+  seen_in:
+  - GH-1216
+  sources:
+  - finding
+  added_at: '2026-11-28T20:52:40.973+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When a change alters a key flow (a path that skips, adds or reorders steps), search docs/architecture for statements about that flow and update them in the same change, with file and symbol references.
+  confidence: medium
+  seen_in:
+  - GH-1214
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-28T22:54:07.291+00:00'
+- slug: developer
+  category: standard-seams
+  lesson: Do not edit a repo guard (page caps, allowance lists, inventories) outside the declared seams. Look for a change that avoids it; if none, record the command and output proving it in Decisions.
+  confidence: medium
+  seen_in:
+  - GH-1198
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-28T23:10:08.236+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: 'When an invariant cannot hold beside another, do not map it as met: record in Decisions the command output that proves it, state the shipped variant, and mark it claimed unsatisfiable in Coverage.'
+  confidence: medium
+  seen_in:
+  - GH-1198
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-28T23:10:08.236+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: When the brief states an invariant, make the code satisfy it. Never widen a test with an allowlist to let a violation pass. If it truly cannot hold, record the command and output in Decisions and assumptions.
+  confidence: medium
+  seen_in:
+  - GH-1157
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-29T03:23:56.569+00:00'
+- slug: developer
+  category: process-suite-red
+  lesson: After merging the base into your branch, rerun the guard and convention tests the base brought in, and fix your new tests that break them, before you deliver.
+  confidence: medium
+  seen_in:
+  - GH-1157
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-29T03:23:56.569+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: When the brief names a single source of truth for a value, grep the whole diff and its callers for any other code that recomputes it, and remove those paths before you deliver.
+  confidence: medium
+  seen_in:
+  - GH-1226
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-30T12:36:57.629+00:00'
+- slug: developer
+  category: spec-behaviour
+  lesson: When a change alters the behaviour a flow or architecture doc describes, search docs for the old statement and update it in the same change, with a file or symbol reference.
+  confidence: medium
+  seen_in:
+  - GH-1226
+  sources:
+  - finding
+  added_at: '2026-11-30T12:36:57.629+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: When a plan invariant cannot hold as written, record it under Decisions and assumptions with the invariant, a test showing why, and the version you shipped. A note to the Tech Lead alone is not enough.
+  confidence: medium
+  seen_in:
+  - GH-1262
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-30T17:20:33.033+00:00'
+- slug: developer
+  category: standard-seams
+  lesson: Never relax a cap, allowlist or other enforcement check outside the brief's declared seams to make your change pass. Change your design to fit, or record the failing run for each attempt under Decisions and assumptions.
+  confidence: medium
+  seen_in:
+  - GH-1248
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-30T18:13:53.146+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: After you add a guard or early return, re-check every exit against each invariant in the brief, such as reset on every non-success outcome. If an invariant cannot hold, say which one and show the evidence.
+  confidence: medium
+  seen_in:
+  - GH-1248
+  sources:
+  - finding
+  added_at: '2026-11-30T18:13:53.146+00:00'
+- slug: developer
+  category: spec-scope
+  lesson: Before you deliver a brief, check each brief item's literal wording, such as terms it says to name or cite, against your diff, and fix any item you only paraphrased.
+  confidence: medium
+  seen_in:
+  - GH-1241
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-30T19:54:49.141+00:00'
+- slug: developer
+  category: spec-behaviour
+  lesson: When a generated reference renders a default or absence value, check the rendered text against what the reader returns, and regenerate it. A passing reader test does not prove the docs are right.
+  confidence: low
+  seen_in:
+  - GH-1254
+  sources:
+  - finding
+  - return
+  added_at: '2026-11-30T22:35:40.335+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: If a brief invariant cannot hold because a declared check forces the change, record it under Decisions and assumptions before delivering. Name the invariant, paste the check output and state the version shipped.
+  confidence: medium
+  seen_in:
+  - GH-1254
+  sources:
+  - finding
+  added_at: '2026-11-30T22:35:40.335+00:00'
+- slug: developer
+  category: standard-seams
+  lesson: Do not edit enforcement artefacts such as guards or allowance lists that sit outside the declared seams. Change your test inputs so the guard does not trip, for example by loading real values instead of literals.
+  confidence: medium
+  seen_in:
+  - GH-1254
+  sources:
+  - finding
+  added_at: '2026-11-30T22:35:40.335+00:00'
+- slug: developer
+  category: spec-behaviour
+  lesson: When a brief requires an exact type for decoded input, validate that exact type, not just the known pitfall such as bool for int, and test near-miss values like 1.0 or '1' against the brief.
+  confidence: medium
+  seen_in:
+  - GH-1278
+  sources:
+  - finding
+  added_at: '2026-12-01T00:25:03.345+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: When you rewrite or reparametrize a test, diff its cases against the brief's named variants and keep each one; a dropped row such as label next to put and drop leaves that write path unasserted.
+  confidence: medium
+  seen_in:
+  - GH-1277
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-01T00:41:28.536+00:00'
+- slug: developer
+  category: standard-seams
+  lesson: When a declared check refuses over a file you touched, do not edit the guard or selector outside your declared seams. Stay inside the seams, and report the refusal and its cause in your delivery.
+  confidence: medium
+  seen_in:
+  - GH-1301
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-01T03:54:17.211+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: Before you deliver, walk each plan invariant against every claim you wrote, and cite the exact symbol and file wherever the plan requires it, including claims about tests.
+  confidence: medium
+  seen_in:
+  - GH-1300
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-01T05:10:54.249+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: Before you deliver, list each invariant in the plan and check the code against it, error messages and chained exceptions included. Add a test that asserts the forbidden thing is absent, not only a keyword.
+  confidence: medium
+  seen_in:
+  - GH-1302
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-01T07:02:22.145+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: Never depart from a plan invariant silently. Record the command or test output that shows it cannot hold, and the version you shipped instead. If it can hold, make the code obey it.
+  confidence: medium
+  seen_in:
+  - GH-1302
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-01T07:02:22.145+00:00'
+- slug: developer
+  category: process-suite-red
+  lesson: When a new test reads repo files (tree scans, globs), run the repo's coverage and guard tests, such as the affected-tests guard, before you deliver, and scope the reads or register them.
+  confidence: medium
+  seen_in:
+  - GH-1310
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-01T09:52:46.796+00:00'
+- slug: developer_integrator
+  category: spec-missing-test
+  lesson: For each case the brief lists, assert every outcome it names, including each function it says reads or returns something, before you deliver. Do not stop at the first two views.
+  confidence: medium
+  seen_in:
+  - GH-1310
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-01T09:52:46.796+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: For each invariant in the plan, list every output path it covers (exceptions, stderr, logs, report fields) and check each one in the code. Add a test that asserts the forbidden value is absent.
+  confidence: medium
+  seen_in:
+  - GH-1313
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-01T10:14:24.652+00:00'
+- slug: developer
+  category: spec-scope
+  lesson: 'Treat every deliverable the brief names as a checklist item: tests listed by name in your section, and hand-written docs updated when the flow they describe changes. Tick each off before you deliver.'
+  confidence: medium
+  seen_in:
+  - GH-1291
+  sources:
+  - finding
+  added_at: '2026-12-01T10:29:01.641+00:00'
+- slug: developer_integrator
+  category: spec-missing-test
+  lesson: When the brief names several channels or callers an assertion must cover, check that the test asserts every one of them, and assert each one on its own, not through an or-joined condition.
+  confidence: medium
+  seen_in:
+  - GH-1320
+  sources:
+  - finding
+  added_at: '2026-12-01T11:15:53.018+00:00'
+- slug: developer
+  category: process-suite-red
+  lesson: Before you deliver, run the full declared tests check, not only the tests you touched. Repo-wide guard tests flag new path literals in tests as file reads, so build such paths from constants or cover them as the guard prescribes.
+  confidence: medium
+  seen_in:
+  - GH-1253
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-02T14:48:32.504+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: When you write a test that guards a rule (an ast or import check), also feed it a source it must reject, including nested forms such as if or try blocks, so it is shown to fail and not only to pass.
+  confidence: medium
+  seen_in:
+  - GH-1242
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-02T16:46:08.923+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: When you add a guard or scan test, build it as a helper that takes its input, then test it on an input it must reject and on a tree missing the expected case, not only on the real tree.
+  confidence: medium
+  seen_in:
+  - GH-1325
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-02T17:32:49.984+00:00'
+- slug: developer
+  category: standard-seams
+  lesson: Do not widen an enforcement artefact (a scan, allow-list or guard test) outside your declared seams. If you must touch one, narrow it to the exact cases and add a negative test proving it still rejects.
+  confidence: medium
+  seen_in:
+  - GH-1311
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-02T18:22:41.346+00:00'
+- slug: developer
+  category: spec-scope
+  lesson: When your change adds a pipeline step, per-process carry or cross-module contract, grep docs/architecture for its sibling steps and document the new one there in the same change.
+  confidence: medium
+  seen_in:
+  - GH-1296
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-02T21:12:17.091+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: When you add a guard test that scans code (AST, grep, lint rule), factor the predicate so it runs on a given source and prove it with a negative case it must reject, including variant call shapes.
+  confidence: medium
+  seen_in:
+  - GH-1340
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-03T00:24:39.962+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When you change the behavior of a flow, update the hand-written architecture doc page that describes that flow in the same change; generated docs alone do not count.
+  confidence: medium
+  seen_in:
+  - GH-1340
+  sources:
+  - finding
+  added_at: '2026-12-03T00:24:39.962+00:00'
+- slug: developer
+  category: spec-behaviour
+  lesson: Build test fixtures the way production code writes them, with the real unit and location names. A made-up unit lets a test pass while the real case is broken.
+  confidence: medium
+  seen_in:
+  - GH-961
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-03T04:04:32.609+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When a change alters a flow or adds or changes a port contract, update the matching docs/architecture pages in the same change and grep them for statements the change makes false.
+  confidence: medium
+  seen_in:
+  - GH-1344
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-03T04:19:16.072+00:00'
+- slug: developer
+  category: process-suite-red
+  lesson: When a test names a repo path, use a fictitious one, not a real file under an ignored area. Run the suite's read-coverage guard tests before you deliver, not only the seam tests.
+  confidence: medium
+  seen_in:
+  - GH-1361
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-03T06:34:09.823+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: Before you deliver, list each invariant and step the brief states, then grep or read the code to confirm none is violated, such as a check or read the brief says to do once but the code still repeats.
+  confidence: medium
+  seen_in:
+  - GH-1333
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-03T07:43:13.552+00:00'
+- slug: developer
+  category: spec-behaviour
+  lesson: When you add a batched read or call, issue it only for the cases whose result is consumed. Check the consumer's condition so no round pays for results it never uses.
+  confidence: medium
+  seen_in:
+  - GH-1333
+  sources:
+  - finding
+  added_at: '2026-12-03T07:43:13.552+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: 'Make every test able to fail: assert an outcome that differs between the branches under test, and check that the fake or store you swap is the one the code under test really receives.'
+  confidence: medium
+  seen_in:
+  - GH-1133
+  sources:
+  - finding
+  added_at: '2026-12-03T08:03:23.828+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When your change adds to or alters a port or contract, update every doc that lists its operations in the same change, and re-read those docs against the final diff before you deliver.
+  confidence: low
+  seen_in:
+  - GH-1133
+  sources:
+  - finding
+  added_at: '2026-12-03T08:03:23.828+00:00'
+- slug: developer_integrator
+  category: standard-other
+  lesson: Write any prose you add to docs in the language the repository's docs standard asks for (Spanish for architecture docs); check the language of each new line before you deliver.
+  confidence: low
+  seen_in:
+  - GH-1350
+  sources:
+  - finding
+  added_at: '2026-12-03T09:28:24.922+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: When you widen an acceptance check or allow-list in a test, add a negative case for each branch you widened that it must still reject, so a looser rule or a typo fails.
+  confidence: medium
+  seen_in:
+  - GH-1374
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-03T14:19:02.641+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: 'Before you deliver, check that each test you wrote can fail: snapshot mutable state deeply, not by shallow copy, and compare against the real limit the brief names, not a number you derived.'
+  confidence: medium
+  seen_in:
+  - GH-1335
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-03T16:58:42.641+00:00'
+- slug: developer
+  category: process-suite-red
+  lesson: When you add a port, protocol or module, run the declared product checks that police inventories and generated docs (conformance scope, docs generator) before you deliver, and fix them in the same change.
+  confidence: medium
+  seen_in:
+  - GH-1086
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-03T17:18:43.004+00:00'
+- slug: developer
+  category: standard-seams
+  lesson: Do not edit enforcement artefacts (test caps, budgets, generator limits) outside the declared seams without recording the edit, its reason and the passing tests under Decisions and assumptions.
+  confidence: medium
+  seen_in:
+  - GH-1086
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-03T17:18:43.004+00:00'
+- slug: developer
+  category: standard-seams
+  lesson: Never edit a guard or enforcement test outside your declared seams to make your code pass it. Change your code so the guard still rejects what it exists to reject, and report the conflict if you cannot.
+  confidence: medium
+  seen_in:
+  - GH-1376
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-03T20:33:40.763+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: When you add a guard or check that rejects things, add a test that feeds it sources it must reject, and one it must accept. Running it only on the current clean tree does not show it detects anything.
+  confidence: medium
+  seen_in:
+  - GH-1384
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-04T02:06:13.970+00:00'
+- slug: developer
+  category: spec-scope
+  lesson: When you change a flow's behavior, grep the architecture docs and glossary for the old behavior and update every doc that describes it in the same change; confirm with a diff of the docs folder.
+  confidence: medium
+  seen_in:
+  - GH-1396
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-04T07:29:33.896+00:00'
+- slug: developer
+  category: standard-seams
+  lesson: When a declared check forces an edit to an enforcement artefact outside your seams (generator wiring, guard, grouping table), add a test that hands it a case it must reject, and say in the delivery why.
+  confidence: medium
+  seen_in:
+  - GH-1395
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-04T20:18:46.349+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: For each test, check it fails if the behaviour under test is removed. Assert the positive outcome (what ran, what was refused, what was recorded), not only that nothing happened, since an absence passes on a no-op.
+  confidence: medium
+  seen_in:
+  - GH-1401
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-04T21:09:41.781+00:00'
+- slug: developer
+  category: spec-scope
+  lesson: Do every numbered step of the brief, including diagnosis or recording steps, and write its result in your section. Build test fixtures from the real data shape the brief names, not a generic scene.
+  confidence: medium
+  seen_in:
+  - GH-1404
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-04T22:59:47.287+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: Never relax an invariant the plan states by adding an exception. If you think it is unsatisfiable, record the invariant, a command with its output, and the shipped version, and add a test that pins the exception.
+  confidence: medium
+  seen_in:
+  - GH-1404
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-04T22:59:47.287+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: When a brief says to act at every place an error is caught, grep all catches reachable from the entry point and handle each one. Add a test per path, not only the one you happened to touch.
+  confidence: medium
+  seen_in:
+  - GH-1134
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-05T06:28:35.287+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When a change alters what a component does or how it is wired, grep docs/architecture for statements it makes false and update them in the same change, before you deliver.
+  confidence: medium
+  seen_in:
+  - GH-1134
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-05T06:28:35.287+00:00'
