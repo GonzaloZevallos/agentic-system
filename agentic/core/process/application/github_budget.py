@@ -1,5 +1,6 @@
 """`budget_for`: the GitHub account's budget, read through the shared store at most once a
-minute (GH-1071). Nothing calls it yet.
+minute (GH-1071). `fence` is the one reader of the budget that stops work: `deliver` and
+`split` call it before their first GitHub write (GH-1134).
 
 Nothing is caught here: the store and the account key already guarantee that nothing they
 raise gets past them. `read` must not raise either -- it returns `None` for anything it could
@@ -7,11 +8,11 @@ not read; whoever wires `gh api rate_limit` wraps the call so a failure becomes 
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from datetime import datetime
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 
-from ..domain.github_budget import UNKNOWN, Budget, budget_from, is_fresh
-from .ports import BudgetStore
+from ..domain.github_budget import UNKNOWN, Budget, Resource, Wait, budget_from, can_start, is_fresh
+from .ports import BudgetStore, Ports, TrackerRateLimited
 
 
 def budget_for(
@@ -40,3 +41,18 @@ def budget_for(
         return UNKNOWN
     store.put(key, claim, budget)
     return budget
+
+
+def fence(ports: Ports, needed: Mapping[Resource, int]) -> None:
+    """Stop before a first GitHub write the account cannot finish: with no budget port, or a
+    budget unknown, expired or enough, it returns; on a `Wait` it raises `TrackerRateLimited`
+    carrying the reset, which the caller ends in the `github_rate_limit` pause. The instant is
+    `ports.now()`, the only clock, read once."""
+    if ports.github_budget is None:
+        return
+    now = datetime.fromisoformat(ports.now()).astimezone(UTC)
+    verdict = can_start(ports.github_budget.current(), needed, now)
+    if isinstance(verdict, Wait):
+        raise TrackerRateLimited(
+            f"github budget short for {verdict.resource}", resets_at=verdict.resets_at
+        )
