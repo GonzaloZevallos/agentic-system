@@ -32,6 +32,7 @@ RATE_WAIT_ENV = "AGENTIC_RATE_WAIT"
 RATE_WAIT_CAP_S = 3600.0
 _BACKOFF_BASE_S = 60.0
 _BACKOFF_CAP_S = 900.0
+_BACKOFF_MAX_DOUBLINGS = 10  # 60 * 2**10 is far over the cap; no count may overflow the float
 
 
 @dataclass(frozen=True)
@@ -75,7 +76,7 @@ def _decide(
     instant_at = _stated_instant(stated)
     if instant_at is not None:
         return min(max(instant_at - now, 0.0) + offset, RATE_WAIT_CAP_S), False
-    backoff = min(_BACKOFF_BASE_S * 2**consecutive, _BACKOFF_CAP_S)
+    backoff = min(_BACKOFF_BASE_S * 2 ** min(consecutive, _BACKOFF_MAX_DOUBLINGS), _BACKOFF_CAP_S)
     return min(backoff, RATE_WAIT_CAP_S), True
 
 

@@ -232,31 +232,44 @@ def wait_lines(out: str) -> list[str]:
 # --- the spawn-env guard (invariant 3) ---------------------------------------------------
 
 
+class EnvLauncher(FakeLauncher):
+    """A `Launcher` whose every spawn records whether the wait variable is in `os.environ`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.saw_variable: list[bool] = []
+
+    def spawn(self, argv: list[str]) -> int:
+        self.saw_variable.append(RATE_WAIT_ENV in os.environ)
+        return super().spawn(argv)
+
+
 @pytest.mark.anyio
-async def test_the_wait_variable_is_popped_before_any_spawn_and_stays_out_of_the_environment(
+async def test_a_spawn_made_by_the_round_observes_no_wait_variable_in_the_environment(
     tmp_path, monkeypatch
 ):
     scenario = Scenario(tmp_path, monkeypatch, 1)
-    scenario.outcomes = [None]
+    launcher = EnvLauncher()
+    scenario.launcher = launcher
+
+    def spawning() -> list[str]:
+        launcher.spawn(["agentic", "run", "GH-1"])
+        return []
+
+    scenario.outcomes = [spawning]
     monkeypatch.setenv(RATE_WAIT_ENV, f"{EPOCH0 + 10}:0")
-    seen: list[bool] = []
-    original = scenario.run_once
-
-    def spying(*args, **kwargs):
-        seen.append(RATE_WAIT_ENV in os.environ)
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(cli.pollmod, "run_once", spying)
     scenario.clock.t = EPOCH0 + 20  # the carried wait is over: this turn runs a round
 
     await scenario.run()
 
-    assert seen == [False]
+    assert launcher.saw_variable == [False]
     assert RATE_WAIT_ENV not in os.environ
 
 
 @pytest.mark.anyio
-async def test_a_spawn_made_by_the_round_observes_no_wait_variable(tmp_path, monkeypatch):
+async def test_a_carried_wait_still_on_runs_no_round_and_no_spawn_and_leaves_no_variable(
+    tmp_path, monkeypatch
+):
     scenario = Scenario(tmp_path, monkeypatch, 1)
     monkeypatch.setenv(RATE_WAIT_ENV, f"{EPOCH0 + 3000}:0")  # still on: no round, no spawn
     await scenario.run()

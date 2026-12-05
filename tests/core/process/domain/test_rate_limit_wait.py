@@ -117,6 +117,10 @@ def test_the_backoff_doubles_and_is_capped_at_900(consecutive, seconds):
     assert rate_limit_wait(None, NOW, KEY, consecutive) == seconds
 
 
+def test_an_enormous_count_still_gives_the_backoff_cap():
+    assert rate_limit_wait(None, NOW, KEY, 10**6) == 900
+
+
 def test_a_secondary_limit_gives_60_then_120():
     secondary = RateLimitReading({"core": (4000, NOW + 9), "graphql": (5000, NOW + 9)})
     first = advance(None, True, secondary, NOW, KEY)
