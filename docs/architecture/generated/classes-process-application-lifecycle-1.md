@@ -24,7 +24,7 @@ Esta página muestra las clases públicas de los módulos del grupo `lifecycle` 
 ```mermaid
 classDiagram
     class archive__ArchiveResult["ArchiveResult"]
-    class budget_round__BudgetCarry["BudgetCarry"]
+    class budget_round__BudgetCarry["budget_round.BudgetCarry"]
     class budget_round__BudgetSink["BudgetSink"]
     class carve_out__CarveData["CarveData"]
     class carve_out__CarveRefused["CarveRefused"]
@@ -35,7 +35,7 @@ classDiagram
     class plan_carve_out__Judged["Judged"]
     class plan_carve_out__PlanSteps["PlanSteps"]
     class poll__Abandoned["Abandoned"]
-    class poll__CiRound["CiRound"]
+    class poll__BudgetCarry["poll.BudgetCarry"]
 ```
 
 ## Relaciones con otras páginas

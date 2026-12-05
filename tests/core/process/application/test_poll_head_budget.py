@@ -361,7 +361,7 @@ def test_a_member_of_a_product_with_an_account_limit_pause_is_paused_unless_busy
 
 
 def test_the_poller_passes_the_products_pauses_to_its_merge_round():
-    source = inspect.getsource(poll.run_once)
+    source = inspect.getsource(poll._round)
     call = source[source.index("merges = gather_merges(") :]
     assert "resumes," in call[: call.index(")\n")]
 

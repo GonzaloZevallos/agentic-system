@@ -137,6 +137,8 @@ READS = {
     ),
     "ExperimentFile": _names("read"),
     "Launcher": frozenset(),
+    # GH-1134: `stored` is a `load` of the store: no claim, no put, no `gh` call.
+    "GithubBudget": _names("stored"),
 }
 
 # Writes whose return annotation admits `None`: noted, and `None` comes back.
@@ -204,6 +206,7 @@ UNREACHED = {
         subtask_checkout task_checkout"""
     ),
     "Scratch": _names("ensure_kept open"),
+    "GithubBudget": _names("current"),  # claims the read in the store: a write
 }
 
 # Ports that are not ports: `Ports` carries the run's limits and its clock beside them. The
@@ -235,6 +238,7 @@ _LABELS = {
     "inbox": "Inbox",
     "scratch": "Scratch",
     "free_space": "FreeSpace",
+    "github_budget": "GithubBudget",
 }
 
 

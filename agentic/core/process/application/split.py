@@ -23,7 +23,11 @@ itself (`split_sweep.repoint_dependents`, GH-619), to `rules.last_part_numbers`,
 exist and before the checklist is posted, on every run, resumes included. A read or an edit that
 fails never stops the split: the `Split:` comment says the re-point did not finish and the sweep
 of part 2 finishes it. The checklist is only the plan's own items; a split in flight before
-GH-619 may still hold derived items in its saved checklist, and posts them on resume."""
+GH-619 may still hold derived items in its saved checklist, and posts them on resume.
+
+Rate limit (GH-1134): `fence` runs before the first GitHub write, charging `split_cost` for the
+parts not yet recorded, and a `TrackerRateLimited` at the fence or at any of the four tracker
+steps ends in the silent `github_rate_limit` pause (`_limited`), never in `_stopped`'s failure."""
 
 from __future__ import annotations
 
@@ -33,11 +37,13 @@ from typing import Any
 from agentic.shared.configuration import Configuration
 
 from ..domain import document, lead_time, plan_view, pull_request, rules
+from ..domain.github_budget import split_cost
 from ..domain.landing import IssueRef
 from ..domain.roles import PJM
 from ..domain.task import WAITING_ON_HUMAN, PartRecord, TaskState, apply
-from .ports import Ports
-from .run_role import finish
+from .github_budget import fence
+from .ports import Ports, TrackerRateLimited
+from .run_role import finish, rate_limit_paused
 from .split_sweep import ROUND_STOPPERS, RepointResult, repoint_dependents, repoint_targets
 from .tracker_only import post_tracker_checklist
 
@@ -73,7 +79,13 @@ async def split(state: TaskState, cfg: Configuration, ports: Ports) -> TaskState
         current = apply(current, stamped)
         carried.update(stamped)
     try:
+        fence(ports, split_cost(len(parts) - len(current.get("split_issues", {}))))
+    except TrackerRateLimited as limited:
+        return _limited(current, limited, ports)
+    try:
         open_bodies = list(ports.inbox.open_issues())
+    except TrackerRateLimited as limited:
+        return _limited(current, limited, ports)
     except (ValueError, OSError) as exc:
         return _stopped(current, "reading the open issues", exc, ports, _LEFT_PARTS)
     # A part that splits: the one terminal child's pull request closes this part's issue too.
@@ -93,6 +105,8 @@ async def split(state: TaskState, cfg: Configuration, ports: Ports) -> TaskState
             body = _body(current, number, part, len(parts), depth, closes)
             try:
                 url = ports.tracker.open_issue(part["title"], body, label=PART_LABEL)
+            except TrackerRateLimited as limited:
+                return _limited(current, limited, ports)
             except (ValueError, OSError) as exc:
                 return _stopped(current, f"opening part {number}", exc, ports, _LEFT_PARTS)
             open_bodies.append((url, body))
@@ -106,6 +120,8 @@ async def split(state: TaskState, cfg: Configuration, ports: Ports) -> TaskState
             record = post_tracker_checklist(
                 ports, task_id, items, current.get("tracker_checklist_posted")
             )
+        except TrackerRateLimited as limited:
+            return _limited(current, limited, ports)
         except (ValueError, OSError) as exc:
             return _stopped(current, "posting the tracker checklist", exc, ports, _LEFT_CHECKLIST)
         if record is not None:
@@ -131,6 +147,8 @@ async def split(state: TaskState, cfg: Configuration, ports: Ports) -> TaskState
             "This task is NOT relaunched: the parts replace it.\n\n"
             f"{unfinished}Task document: `{document.relative_path(task_id)}`",
         )
+    except TrackerRateLimited as limited:
+        return _limited(current, limited, ports)
     except (ValueError, OSError) as exc:
         return _stopped(current, "commenting the list of parts", exc, ports, _LEFT_COMMENT)
     ended = rules.finished("split", datetime.now(UTC).isoformat(timespec="seconds"))
@@ -178,6 +196,14 @@ def _unfinished(swept: RepointResult) -> str:
 _LEFT_PARTS = "the missing parts, the tracker checklist and the split comment are left"
 _LEFT_CHECKLIST = "the tracker checklist and the split comment are left"
 _LEFT_COMMENT = "the split comment is left"
+
+
+def _limited(state: TaskState, exc: TrackerRateLimited, ports: Ports) -> TaskState:
+    """A rate limit anywhere in the split is the silent `github_rate_limit` pause (GH-1134), the
+    one `deliver` takes, never a `failure` escalation: the poller retakes it at the reset and a
+    resume finishes what is missing. The only composition of that pause here."""
+    paused: TaskState = {"current_role": PJM.name, **rate_limit_paused(state, exc, at=ports.now())}
+    return finish(state, paused, ports)
 
 
 def _stopped(state: TaskState, step: str, exc: Exception, ports: Ports, left: str) -> TaskState:

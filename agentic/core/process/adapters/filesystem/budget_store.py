@@ -64,7 +64,7 @@ class FilesystemBudgetStore:
     def load(self, key: str) -> Budget | None:
         _check(key)
         try:
-            if not self._prepare():
+            if not self._prepare(create=False):
                 return None
             stored = self._read(key)
         except OSError:
@@ -146,11 +146,15 @@ class FilesystemBudgetStore:
         finally:
             os.close(fd)  # closing the descriptor drops the flock
 
-    def _prepare(self) -> bool:
-        """The directory exists, is ours and is 0700; `False` disables the call."""
+    def _prepare(self, *, create: bool = True) -> bool:
+        """The directory exists, is ours and is 0700; `False` disables the call. With
+        `create=False` (a read, which a dry round makes) a missing directory is not made and
+        the call is `False`."""
         try:
             info = os.lstat(self._dir)
         except FileNotFoundError:
+            if not create:
+                return False
             self._dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             info = os.lstat(self._dir)
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
