@@ -85,16 +85,12 @@ async def _develop_with(ports, tmp_path, runs):
     return await develop(state, Configuration(product_dir=tmp_path), ports)
 
 
-async def test_an_ancestor_g_of_the_previous_run_reaches_the_delivery_gate(tmp_path):
-    runner, ports = _gate_ports()
+async def test_an_ancestor_g_of_the_previous_run_reaches_the_delivery_gate_alone(tmp_path, seeded):
+    _, ports = _gate_ports()
     ports.workspace.ancestors.add(G_OLD)
     await _develop_with(ports, tmp_path, [_previous_run({"tests": G_OLD})])
-    gate = runner.calls[0]["presubmit"]
-    assert gate.advance_base is True
-    # The gate started from G_OLD, then moved to what it ran green on.
-    assert ("tests", G_OLD) in [
-        (name, sha) for _, sha, _ in [(None, G_OLD, None)] for name in ["tests"]
-    ]
+    # The gate is built first, then the `run_check` instance, which is never seeded.
+    assert seeded == [{"tests": G_OLD}, {}]
     assert ports.workspace.ancestor_checks[0][1:] == (G_OLD, "head1")
 
 
