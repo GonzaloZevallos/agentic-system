@@ -285,6 +285,12 @@ En el código es `rules.holds_launches` (qué `Deferred` la abre) y `rules.LandW
 _Avoid_: reserva, bloqueo, cola de aterrizaje
 _Campo_: sin término de arte
 
+**Espera por límite de GitHub**:
+Lo que hace el poller cuando una ronda toca el límite de GitHub: esperar dentro de su lazo, sin salir del proceso, en vez de golpear a GitHub otra vez. Una ronda es limitada si terminó en `TrackerRateLimited` o si el latch (`RateLimitWatch.take`) dice que una llamada tragada tocó el límite. El fin sale de la primera rama que aplica: un recurso `core` o `graphql` de la lectura con `remaining == 0` (su `reset` mayor, más el offset del producto), el `resets_at` declarado (más el mismo offset) o el retroceso `min(60 * 2**consecutive, 900)`; toda rama topa en 3600 s, y una lectura sin recurso en cero nunca es "sin límite". `consecutive` sube solo en el retroceso y vuelve a 0 con una ronda limpia; una marca durante la espera no la extiende ni lo sube. Mientras espera, cada vuelta corre `_reexec` y los dos latidos, sin `upstream()`, `run_once` ni paso del presupuesto. Sobrevive a un re-exec de stage0 en `AGENTIC_RATE_WAIT`, que `_poll` saca de `os.environ` al arrancar, antes de cualquier spawn.
+En el código es `domain/rate_limit_wait.py`: `RateWait`, `rate_limit_wait`, `advance`, `waiting`, `encode` y `decode`, y la constante `RATE_WAIT_ENV`.
+_Avoid_: pausa `github_rate_limit` (la pausa de una tarea, con su calendario de retomas), Espera de aterrizaje, salto de ronda
+_Campo_: sin término de arte
+
 **Espejo del tablero**:
 Lo que el poller mantiene en el GitHub Project para que el dueño vea en un solo lugar en qué está cada issue de ambos productos: una Tarjeta por issue, escrita desde hechos que el poller ya calculó. Es una salida: ninguna decisión del sistema lee el valor de un campo del Project, sólo sus ids de nodo. Lleva la memoria de lo enviado y solo envía lo que cambió, así que una vuelta ociosa no llama al Project. Sin `AGENTIC_BOARD_PROJECT` no existe. El sistema nunca escribe Bloque ni Hito y nunca borra un ítem (ADR-0073).
 En el código es `domain/board.py` y el puerto `Board`.

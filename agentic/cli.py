@@ -109,6 +109,7 @@ from .core.process.application.ports import (
     LockRecord,
     Ports,
     ProcessReaper,
+    RateLimitWatch,
     RunLock,
     RunRegistry,
     RunStopped,
@@ -157,7 +158,15 @@ from .core.process.domain.github_budget import Unmeasured
 from .core.process.domain.landing_order import Turn
 from .core.process.domain.playbook import Delta, Playbook
 from .core.process.domain.pull_memo import PullMemo
-from .core.process.domain.rate_limit import round_skip, skip_until
+from .core.process.domain.rate_limit_wait import (
+    RATE_WAIT_ENV,
+    RateLimitReading,
+    RateWait,
+    advance,
+    decode,
+    encode,
+    waiting,
+)
 from .core.process.domain.roles import LANDING_DIAGNOSER, ROLES
 from .core.process.domain.stage0_rotation import (
     REEXEC_MARKER,
@@ -864,10 +873,11 @@ def main() -> None:
             else None
         )
         # The bare call stays the shape of every verb that owns nothing to wait for.
+        watch: RateLimitWatch | None = None
         if args.command == "poll":
-            # GH-1157: one latch for the poller's tracker, inbox and board and its watch; the
-            # watch is not consumed yet.
-            ports, _watch = poll_wiring(cfg, NullStopFlag())
+            # GH-1157: one latch for the poller's tracker, inbox and board and its watch; `_poll`
+            # consumes it (GH-988).
+            ports, watch = poll_wiring(cfg, NullStopFlag())
         else:
             ports = (
                 default_ports(cfg)
@@ -1065,6 +1075,7 @@ def main() -> None:
                 budget_read=budget.read,
                 gh_calls=budget.gh_calls,
                 budget_telemetry=budget.sink,
+                watch=watch,
             )
         else:
             if args.issue_input is not None:
@@ -1803,6 +1814,8 @@ async def _poll(
     budget_read: Callable[[], object | None] | None = None,
     gh_calls: GhCallLog | None = None,
     budget_telemetry: Telemetry | None = None,
+    watch: RateLimitWatch | None = None,
+    now: Callable[[], float] = time.time,
 ) -> None:
     """`agentic poll --product-dir <dir> [--detach]` (GH-137): a long-lived process per
     product, one `poll.run_once` round every `interval_s` seconds, under the same
@@ -1843,9 +1856,17 @@ async def _poll(
     `budget_telemetry` (`NoTelemetry` when left out): `_poll_budget_wiring` builds them for `main`'s
     poll dispatch, the only caller that passes them.
 
-    A round that ends on `TrackerRateLimited` with a stated reset (GH-1214) makes the loop skip the
-    rounds until `rate_limit.skip_until` says: a skipped round only beats `start` and `end`, says
-    one line and sleeps `interval_s`, with no `gh` call, no round and no budget step."""
+    A limited round (GH-988) puts the loop in a wait (`rate_limit_wait.RateWait`): a round is
+    limited when it ended on `TrackerRateLimited` or `watch.take()` says a `gh` call met the
+    limit. While `waiting` a turn runs `_reexec` and beats `start` and `end` and sleeps
+    `interval_s`: no `upstream()`, no round, no budget step, so nothing launches, retakes,
+    resumes, merges or lands.
+    The wait survives a re-exec in `AGENTIC_RATE_WAIT`, which the very first statement pops from
+    `os.environ` (no spawn inherits it). `watch` is the latch and the reader of `gh api
+    rate_limit`; `None` has neither, and a raised `TrackerRateLimited` still waits. `now` is the
+    clock of the wait, in epoch seconds."""
+    # The wait a re-exec carried; popped before anything can spawn a child that would inherit it.
+    wait: RateWait | None = decode(os.environ.pop(RATE_WAIT_ENV, None), now())
     lock = run_lock if run_lock is not None else _lock_for(cfg)
     if detach:
         _detach(lock, pollmod.LOCK_KEY, child_argv or [], log_file or "", spawn)
@@ -1877,26 +1898,32 @@ async def _poll(
         heal_carry = pollmod.HealCarry()  # GH-1296: the git object heal, per process
         drawing_carry = DrawingCarry()  # GH-1400: the screens-due reads of each pair, per process
         release_carry = FormatReleaseCarry()  # GH-1020: what was said and spent, per process
-        rate_limited_until: datetime | None = None  # GH-1214: skip rounds until this instant
+        after_wait = False  # GH-988: a wait was served, its marks are still in the latch
+        key = product_name(ports)
         try:
             while True:
+                turn = now()
+                on_wait = wait if waiting(wait, turn) else None
                 if stage0 is not None:
-                    if not _reexec(cfg, stage0, lock, hold, execve, executable, interval_s, told):
+                    if not _reexec(
+                        cfg, stage0, lock, hold, execve, executable, interval_s, told, on_wait
+                    ):
                         return  # a live holder took the lock while this process was away
                 inherited = _reap_inherited(inherited, proc)
                 beat("start")
-                until = round_skip(datetime.now(UTC), rate_limited_until)
-                if until is not None:
-                    # GH-1214: no read, no round, no step: only the beats, one line, the sleep.
-                    print(
-                        "agentic: poll: round skipped: GitHub rate limit until "
-                        f"{until.isoformat()}",
-                        flush=True,
-                    )
+                if on_wait is not None:
+                    # GH-988: no read, no round, no step: only the beats and the sleep.
+                    after_wait = True
                     beat("end")
                     await sleep(interval_s)
                     continue
-                rate_limited_until = None
+                if after_wait:
+                    after_wait = False
+                    if watch is not None:
+                        watch.take()  # what was marked during the wait is not this round's
+                limited = False
+                clean = True
+                stated: datetime | None = None
                 try:
                     try:
                         # The round's one `upstream()` (GH-420): the warning and the eval set
@@ -1929,12 +1956,27 @@ async def _poll(
                             drawing_carry=drawing_carry,
                         ):
                             print(line, flush=True)
+                    except TrackerRateLimited as exc:  # GitHub's limit ended this round
+                        print(f"agentic: poll: round ended early: {exc}", flush=True)
+                        limited, stated = True, exc.resets_at
                     except TrackerCallFailed as exc:  # a stalled `gh` ends this round
                         print(f"agentic: poll: round ended early: {exc}", flush=True)
-                        if isinstance(exc, TrackerRateLimited):
-                            rate_limited_until = skip_until(
-                                exc.resets_at, product_name(ports), datetime.now(UTC)
+                        clean = False
+                    if watch is not None and watch.take():
+                        limited = True  # a swallowed call met the limit
+                    if limited:
+                        stamp = now()
+                        wait = advance(wait, True, _reading(watch), stamp, key, stated)
+                        if watch is not None:
+                            watch.take()  # the reading's own marks start no second wait
+                        if wait is not None:
+                            print(
+                                "agentic: poll: GitHub rate limit; waiting "
+                                f"{round(wait.until - stamp)} s until the reset",
+                                flush=True,
                             )
+                    elif clean:
+                        wait = advance(wait, False, None, now(), key)
                     beat("end")
                 finally:
                     if budget_step is not None:
@@ -1944,6 +1986,17 @@ async def _poll(
             beat("stop")  # a clean stop, inside the lock: before `_locked` releases it
             _bounded_flush("poll")  # the last round's span, never a hang
             raise
+
+
+def _reading(watch: RateLimitWatch | None) -> RateLimitReading | None:
+    """What `gh api rate_limit` says now (GH-988): `None` without a `watch`, when the read
+    failed or when it gave a document no reading can be made of (`ValueError`)."""
+    if watch is None:
+        return None
+    try:
+        return watch.reading()
+    except ValueError:
+        return None
 
 
 def _budget_step(
@@ -2106,12 +2159,13 @@ def _bounded_flush(
 
 
 def _reexec_plan(
-    cfg: Configuration, due: Path, interval_s: float
+    cfg: Configuration, due: Path, interval_s: float, wait: RateWait | None = None
 ) -> tuple[str, list[str], dict[str, str], str] | None:
     """Everything a re-exec into `due` needs, checked before any side effect: the executable
     (a file the process may execute), the argv and env from the pure builders over absolute
     paths of the Configuration, and the cwd to come back to. None, with `reexec_failed`
-    said, when any of it cannot be had."""
+    said, when any of it cannot be had. A wait in progress (GH-988)
+    travels as `AGENTIC_RATE_WAIT`; without one the variable is not in the new environment."""
     exe = due / ".venv" / "bin" / "agentic"
     wanted = {
         "AGENTIC_PRODUCT_DIR": cfg.product_dir,
@@ -2129,7 +2183,10 @@ def _reexec_plan(
             if name in REEXEC_PATH_VARS and path is not None
         }
         argv = reexec_argv(exe, resolved["AGENTIC_PRODUCT_DIR"], interval_s)
-        env = reexec_env(os.environ, resolved, Path(sys.executable).parent, due)
+        carried = {k: v for k, v in os.environ.items() if k != RATE_WAIT_ENV}
+        if wait is not None:
+            carried[RATE_WAIT_ENV] = encode(wait)
+        env = reexec_env(carried, resolved, Path(sys.executable).parent, due)
     except (OSError, ValueError, KeyError) as exc:
         _reexec_failed(exc)
         return None
@@ -2145,6 +2202,7 @@ def _reexec(
     argv0: str,
     interval_s: float,
     told: set[Path],
+    wait: RateWait | None = None,
 ) -> bool:
     """The re-exec check at the start of a round (GH-736): when `current` names a stage this
     process is not running from (or it was started through the `current` link), replace it
@@ -2175,7 +2233,7 @@ def _reexec(
             told.add(due)
             _reexec_failed(f"already running from {due}")
         return True
-    if (plan := _reexec_plan(cfg, due, interval_s)) is None:
+    if (plan := _reexec_plan(cfg, due, interval_s, wait)) is None:
         return True
     exe, argv, env, cwd = plan
     _flush_before_exec()

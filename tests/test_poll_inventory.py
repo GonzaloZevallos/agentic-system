@@ -110,12 +110,19 @@ INVENTORY: list[tuple[str, str, str]] = [
         "the budget line's step and its carry: losing them prints one `round points: unmeasured`",
     ),
     (
-        "_poll.rate_limited_until",
+        "_poll.wait",
         "harmless_loss",
-        "the instant a GitHub rate limit lets rounds run again: losing it costs one round that "
-        "meets the limit again and sets it anew",
+        "the poller's wait through a GitHub rate limit and its `consecutive`: a re-exec carries "
+        "the wait in `AGENTIC_RATE_WAIT`; losing it on process death costs one limited round",
     ),
-    ("_poll.until", "rebuilt_each_round", "the skip instant `round_skip` gives, per round"),
+    ("_poll.after_wait", "rebuilt_each_round", "whether a wait was served: set by each turn"),
+    ("_poll.key", "rebuilt_each_round", "the product name, read from the ports once"),
+    ("_poll.turn", "rebuilt_each_round", "the clock read at the top of one turn"),
+    ("_poll.on_wait", "rebuilt_each_round", "the wait in progress at this turn, if any"),
+    ("_poll.limited", "rebuilt_each_round", "whether this round met the GitHub rate limit"),
+    ("_poll.clean", "rebuilt_each_round", "whether this round ran to its end"),
+    ("_poll.stated", "rebuilt_each_round", "the reset this round's limit stated, if any"),
+    ("_poll.stamp", "rebuilt_each_round", "the clock read when this round's limit was decided"),
     ("_poll.upstream", "rebuilt_each_round", "read again by every round"),
     ("_poll.notice", "rebuilt_each_round", "the lines of one round, printed in it"),
     ("_poll.line", "rebuilt_each_round", "the loop variable over one round's lines"),
