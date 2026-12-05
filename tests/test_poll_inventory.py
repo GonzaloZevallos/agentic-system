@@ -95,6 +95,11 @@ INVENTORY: list[tuple[str, str, str]] = [
         "the screens-due reads per (head, master): losing it repeats a diff and a stack read",
     ),
     (
+        "_poll.budget_carry",
+        "harmless_loss",
+        "the last budget line printed: losing it prints the line once more, output only",
+    ),
+    (
         "_poll.heal_carry",
         "harmless_loss",
         "the git object heal's memory: losing it heals once more and repeats one stderr line",
@@ -151,6 +156,7 @@ INVENTORY: list[tuple[str, str, str]] = [
     ("run_once.footprint_carry", "harmless_loss", "the loop's memo, handed in by `_poll`"),
     ("run_once.heal_carry", "harmless_loss", "the loop's carry, handed in by `_poll`"),
     ("run_once.drawing_carry", "harmless_loss", "the loop's memo, handed in by `_poll`"),
+    ("run_once.budget_carry", "harmless_loss", "the loop's carry, handed in by `_poll`"),
     # the function-local caches of poll.py
     ("poll.read_version", "rebuilt_each_round", "functools.cache built inside one round"),
     ("poll.tray", "rebuilt_each_round", "functools.cache built inside one round"),

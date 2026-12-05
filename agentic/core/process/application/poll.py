@@ -59,6 +59,7 @@ from ..domain.adr_dated import Undated
 from ..domain.adr_numbers import Ambiguous, Renaming
 from ..domain.boot import boot_verdict
 from ..domain.conflict_memo import ConflictMemo
+from ..domain.github_budget import RESOURCES, is_fresh
 from ..domain.landing import IssueRef, LandingStep, LandingStepKind
 from ..domain.landing_order import Turn
 from ..domain.pull_memo import PullMemo
@@ -120,6 +121,7 @@ from .master_health import observe as observe_master_health
 from .ports import (
     CheckoutCorrupt,
     GitError,
+    GithubBudget,
     HeldListMayBeCut,
     IssueComment,
     LaunchAttempt,
@@ -4233,14 +4235,21 @@ def holds_unread_cause(exc: TrackerCallFailed | TrackerRefused) -> hold.HoldsUnr
     return "failed"
 
 
+def _read_held(ports: Ports) -> tuple[frozenset[int], str | None, bool]:
+    """`read_held_issues` and whether the read failed on the rate limit (GH-1134)."""
+    try:
+        return ports.tracker.held_issues(), None, False
+    except (TrackerCallFailed, TrackerRefused) as exc:
+        line = f"agentic: poll: holds unread ({holds_unread_cause(exc)})"
+        return frozenset(), line, isinstance(exc, TrackerRateLimited)
+
+
 def read_held_issues(ports: Ports) -> tuple[frozenset[int], str | None]:
     """The round's one read of the held issues (GH-839) and, when it failed, the line that says
     so. A failure never becomes an empty set: the caller starts nothing that round. Only
     `TrackerCallFailed` and `TrackerRefused` are absorbed; any other exception propagates."""
-    try:
-        return ports.tracker.held_issues(), None
-    except (TrackerCallFailed, TrackerRefused) as exc:
-        return frozenset(), f"agentic: poll: holds unread ({holds_unread_cause(exc)})"
+    held, line, _ = _read_held(ports)
+    return held, line
 
 
 _LIVE_ACTIONS: frozenset[rules.PollActionKind] = frozenset(
@@ -4670,6 +4679,39 @@ def _heal_checkout(ports: Ports, carry: HealCarry) -> None:
         print(f"agentic: poll: checkout objects unhealed ({cause})", file=sys.stderr, flush=True)
 
 
+@dataclass(frozen=True)
+class RoundResult:
+    """What `_round` returns (GH-1134): the round's lines and whether one of its GitHub reads
+    failed on the rate limit, so the budget line is read from the store and not from GitHub."""
+
+    lines: list[str]
+    limited: bool
+
+
+@dataclass
+class BudgetCarry:
+    """The poller loop's memory of the last budget line it printed (GH-1134), in process only: a
+    line prints only when its text differs, and a fresh carry prints on the first round."""
+
+    last: str | None = None
+
+
+def budget_line(budget: GithubBudget, now: datetime, *, stored: bool) -> str:
+    """`agentic: poll: github budget core=N graphql=N search=N`, with `unknown` for a resource
+    that is missing or whose budget is not fresh at `now`. `stored` reads what the store holds,
+    never GitHub. A failed read is `... unread (<ExceptionClass>)`, never the exception's text."""
+    try:
+        read = budget.stored() if stored else budget.current()
+    except Exception as failed:
+        return f"agentic: poll: github budget unread ({type(failed).__name__})"
+    fresh = is_fresh(read, now)
+    parts: list[str] = []
+    for name in RESOURCES:
+        entry = read.resources.get(name) if fresh else None
+        parts.append(f"{name}={'unknown' if entry is None else entry.remaining}")
+    return f"agentic: poll: github budget {' '.join(parts)}"
+
+
 def run_once(
     cfg: Configuration,
     ports: Ports,
@@ -4697,6 +4739,7 @@ def run_once(
     pull_memo: PullMemo | None = None,
     heal_carry: HealCarry | None = None,
     drawing_carry: DrawingCarry | None = None,
+    budget_carry: BudgetCarry | None = None,
 ) -> list[str]:
     """One round: gather, decide (`rules.poll_plan`), carry out. The slot count and the
     launch candidates are read under `registry.exclusive()` together (Tech Lead plan):
@@ -4756,7 +4799,78 @@ def run_once(
     `heal_carry` (GH-1296) is the poller's memory of the git object heal: with it, and
     never in a dry round, `heal_objects` runs at the end of the round (outside the exclusive
     section) when it is due, the first round of the process and the round after the failing of one
-    of the round's three remote reads (`round_failed`); it never escalates (`_heal_checkout`)."""
+    of the round's three remote reads (`round_failed`); it never escalates (`_heal_checkout`).
+    `budget_carry` (GH-1134) is the poller's memory of the last budget line: with it and
+    `ports.github_budget`, a round that returned normally ends with `agentic: poll: github budget
+    core=N graphql=N search=N` (`unknown` for a resource missing or stale; `unread (<Class>)` when
+    the read failed), read from `stored()` in a dry or rate-limited round and from `current()`
+    otherwise, and only when it differs from the last one. Output only, never a metric."""
+    result = _round(
+        cfg,
+        ports,
+        registry,
+        launcher,
+        now,
+        argv0,
+        register_timeout_s,
+        sleep,
+        lock=lock,
+        current_boot=current_boot,
+        eval_set=eval_set,
+        live_steps=live_steps,
+        system_version=system_version,
+        dry_run=dry_run,
+        sweep_carry=sweep_carry,
+        format_release_carry=format_release_carry,
+        terminal_memo=terminal_memo,
+        notify_carry=notify_carry,
+        thread_memo=thread_memo,
+        conflict_carry=conflict_carry,
+        master_red_carry=master_red_carry,
+        footprint_carry=footprint_carry,
+        pull_memo=pull_memo,
+        heal_carry=heal_carry,
+        drawing_carry=drawing_carry,
+    )
+    if ports.github_budget is None or budget_carry is None:
+        return result.lines
+    line = budget_line(ports.github_budget, now, stored=dry_run or result.limited)
+    if line == budget_carry.last:
+        return result.lines
+    budget_carry.last = line
+    return [*result.lines, line]
+
+
+def _round(
+    cfg: Configuration,
+    ports: Ports,
+    registry: RunRegistry,
+    launcher: Launcher,
+    now: datetime,
+    argv0: str,
+    register_timeout_s: float = REGISTER_WAIT_S,
+    sleep: Callable[[float], None] = time.sleep,
+    *,
+    lock: RunLock,
+    current_boot: str | None,
+    eval_set: frozenset[int] | None = frozenset(),
+    live_steps: frozenset[LandingStepKind] = landing_plan.LIVE_STEPS,
+    system_version: Callable[[], str | None] = lambda: None,
+    dry_run: bool = False,
+    sweep_carry: worktree_sweep.SweepCarry | None = None,
+    format_release_carry: FormatReleaseCarry | None = None,
+    terminal_memo: TerminalMemo | None = None,
+    notify_carry: notify.NotifyCarry | None = None,
+    thread_memo: ThreadMemo[IssueComment] | None = None,
+    conflict_carry: ConflictCarry | None = None,
+    master_red_carry: MasterRedCarry | None = None,
+    footprint_carry: footprint_round.FootprintCarry | None = None,
+    pull_memo: PullMemo | None = None,
+    heal_carry: HealCarry | None = None,
+    drawing_carry: DrawingCarry | None = None,
+) -> RoundResult:
+    """The body of `run_once`: one round, its lines and whether a GitHub read of it was cut by the
+    rate limit (`RoundResult.limited`)."""
     pulls = PullRound(pull_memo, ports) if pull_memo is not None else None
     if pull_memo is not None:
         pull_memos.advanced(pull_memo)
@@ -4817,8 +4931,9 @@ def run_once(
     # leave the round free to start anything; a read that failed starts nothing.
     held_issues: frozenset[int] = frozenset()
     holds_unread = False
+    limited = False  # GH-1134: a GitHub read of this round was cut by the rate limit
     if not held:
-        held_issues, unread_line = read_held_issues(ports)
+        held_issues, unread_line, limited = _read_held(ports)
         if unread_line is not None:
             holds_unread = True
             hold_lines.append(unread_line)
@@ -5362,10 +5477,10 @@ def run_once(
     lines = [*swept, *hold_lines, *human_lines, *merge_lines, *lines, *deferral_lines]
     blocked = rules.queue_blocked_line(blocker_reports)
     if lines:
-        return [*notes, *lines, *orphan_lines]
+        return RoundResult([*notes, *lines, *orphan_lines], limited)
     if orphan_lines:  # GH-403: never `nothing to do` beside an orphan; the blocked queue stays
-        return [*notes, *orphan_lines, *([blocked] if blocked else [])]
-    return [*notes, blocked or "agentic: poll: nothing to do this round"]
+        return RoundResult([*notes, *orphan_lines, *([blocked] if blocked else [])], limited)
+    return RoundResult([*notes, blocked or "agentic: poll: nothing to do this round"], limited)
 
 
 def _save_issue_cache(

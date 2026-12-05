@@ -1876,6 +1876,7 @@ async def _poll(
         pull_memo = PullMemo()  # GH-1322: delivered PR reads, validated per round, per process
         heal_carry = pollmod.HealCarry()  # GH-1296: the git object heal, per process
         drawing_carry = DrawingCarry()  # GH-1400: the screens-due reads of each pair, per process
+        budget_carry = pollmod.BudgetCarry()  # GH-1134: the last budget line printed, per process
         release_carry = FormatReleaseCarry()  # GH-1020: what was said and spent, per process
         rate_limited_until: datetime | None = None  # GH-1214: skip rounds until this instant
         try:
@@ -1927,6 +1928,7 @@ async def _poll(
                             pull_memo=pull_memo,
                             heal_carry=heal_carry,
                             drawing_carry=drawing_carry,
+                            budget_carry=budget_carry,
                         ):
                             print(line, flush=True)
                     except TrackerCallFailed as exc:  # a stalled `gh` ends this round
@@ -2254,6 +2256,7 @@ def _dry_round(cfg: Configuration, ports: Ports, registry: RunRegistry, lock: Ru
             eval_set=_round_eval_set(ro_ports, upstream),
             system_version=telemetry.fresh_system_version,
             dry_run=True,
+            budget_carry=pollmod.BudgetCarry(),
         ):
             print(line, flush=True)
     except TrackerCallFailed as exc:
