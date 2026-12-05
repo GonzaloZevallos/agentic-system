@@ -435,7 +435,15 @@ UNCOUNTED_CALLS: dict[tuple[str, str], str] = {
     ): "it has its own GithubAccess and runs as a separate process role",
 }
 GH_LAUNCHERS = ("run_gh", "stream_gh")
-GH_ADAPTERS = ("GhTracker", "GhInbox", "GhBoard", "GhCiLogs", "GhFormatFixReads", "GhRepoSlug")
+GH_ADAPTERS = (
+    "GhTracker",
+    "GhInbox",
+    "GhBoard",
+    "GhBoardSchema",
+    "GhCiLogs",
+    "GhFormatFixReads",
+    "GhRepoSlug",
+)
 
 
 def _python_files(root: Path) -> list[Path]:

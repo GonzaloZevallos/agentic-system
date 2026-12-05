@@ -13,6 +13,7 @@ Esta página muestra las clases públicas de los módulos del grupo `github` de 
 
 ```mermaid
 classDiagram
+    class github__gh_call_log__InProcessGhCallLog["InProcessGhCallLog"]
     class github__inbox__GhInbox["GhInbox"]
     class github__label_timeline__GhLabelTimeline["GhLabelTimeline"]
     class github__rate_limit_watch__GhRateLimitWatch["GhRateLimitWatch"]

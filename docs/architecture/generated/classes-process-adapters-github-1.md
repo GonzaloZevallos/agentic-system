@@ -17,9 +17,9 @@ classDiagram
     class github__account__AccountKeys["AccountKeys"]
     class github__activity__GhActivity["GhActivity"]
     class github__board__GhBoard["GhBoard"]
+    class github__board_schema__GhBoardSchema["GhBoardSchema"]
     class github__ci_logs__GhCiLogs["GhCiLogs"]
     class github__commit_ci__GhCommitCi["GhCommitCi"]
     class github__format_fix_reads__GhFormatFixReads["GhFormatFixReads"]
     class github__format_fix_reads__GhRepoSlug["GhRepoSlug"]
-    class github__gh_call_log__InProcessGhCallLog["InProcessGhCallLog"]
 ```
