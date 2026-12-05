@@ -3479,19 +3479,27 @@ def _ledger_documents(ports: Ports) -> list[tuple[int, Mapping[str, object]]]:
     return pairs
 
 
-def read_open_refs(ports: Ports) -> tuple[list[IssueRef], str | None]:
-    """The round's one read of every open issue, for the launch order (GH-836), and the line
-    that says when it failed: the closed name of the error (`ListMayBeCut`, `ValueError`,
-    `TrackerCallFailed`), never the text `gh` printed. A failed read gives no refs."""
+def _read_refs(ports: Ports) -> tuple[list[IssueRef], str | None, bool]:
+    """`read_open_refs` and whether the read failed on the rate limit (GH-1134)."""
     try:
-        return list(ports.inbox.open_issue_refs()), None
+        return list(ports.inbox.open_issue_refs()), None, False
     except ListMayBeCut:
         failure = "ListMayBeCut"
+    except TrackerRateLimited:
+        return [], "agentic: poll: dependents from queue only (TrackerCallFailed)", True
     except TrackerCallFailed:
         failure = "TrackerCallFailed"
     except ValueError:
         failure = "ValueError"
-    return [], f"agentic: poll: dependents from queue only ({failure})"
+    return [], f"agentic: poll: dependents from queue only ({failure})", False
+
+
+def read_open_refs(ports: Ports) -> tuple[list[IssueRef], str | None]:
+    """The round's one read of every open issue, for the launch order (GH-836), and the line
+    that says when it failed: the closed name of the error (`ListMayBeCut`, `ValueError`,
+    `TrackerCallFailed`), never the text `gh` printed. A failed read gives no refs."""
+    refs, note, _ = _read_refs(ports)
+    return refs, note
 
 
 def launch_edges(
@@ -4953,7 +4961,11 @@ def _round(
     # GH-836: the one read of every open issue, for the Orden de lanzamiento; a held round
     # starts nothing, so it has no order to rank and makes no call. Read before the resumes:
     # their `needs-human` safety net (GH-1019) asks the labels it carries, never a read per task.
-    open_refs, refs_note = ([], None) if starts_nothing else read_open_refs(ports)
+    open_refs: list[IssueRef] = []
+    refs_note: str | None = None
+    if not starts_nothing:
+        open_refs, refs_note, refs_limited = _read_refs(ports)
+        limited = limited or refs_limited
     open_view: OpenView | None = None
     if terminal_memo is not None and not starts_nothing and refs_note is None:
         open_numbers = frozenset(

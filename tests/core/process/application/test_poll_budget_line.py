@@ -185,3 +185,13 @@ def test_a_dry_round_with_no_store_creates_no_file_or_directory(tmp_path):
     lines = _go(tmp_path, memory_ports(github_budget=account), BudgetCarry(), dry_run=True)
     assert lines[-1] == _line("unknown", "unknown", "unknown")
     assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_a_round_whose_open_issue_read_hit_the_rate_limit_reads_stored_and_never_current(tmp_path):
+    spy = Spy(_budget(9, 9, 9), stored=_budget(0, 5, 6))
+    ports = memory_ports(github_budget=spy)
+    ports.inbox.refs_error = TrackerRateLimited("limited")
+    lines = _go(tmp_path, ports, BudgetCarry())
+    assert "agentic: poll: dependents from queue only (TrackerCallFailed)" in lines
+    assert lines[-1] == _line("0", "5", "6")
+    assert spy.current_calls == 0 and spy.stored_calls == 1
