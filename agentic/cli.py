@@ -653,8 +653,9 @@ def build_parser() -> CommandTree:
         ("board", "migrate"),
         board_sub,
         "migrate",
-        help="move the Project (AGENTIC_BOARD_PROJECT) to the five Etapa options and the Motivo "
-        "field; a dry run unless --apply; run by a person, never by the poller",
+        help="move the Project (AGENTIC_BOARD_PROJECT) to the five Etapa options and the renamed "
+        "blocking-reason text field; a dry run unless --apply; run by a person, never by "
+        "the poller",
     )
     board_migrate_parser.add_argument(
         "--apply", action="store_true", help="write the steps to the Project (default: print them)"
@@ -1230,7 +1231,7 @@ def _board_step_line(step: board_schema.Step) -> str:
 def _board_verdict_line(verdict: board_migrate.Verdict) -> str:
     match verdict:
         case board_migrate.NothingToDo():
-            return "nothing to do: the Project already has the five options and the Motivo field"
+            return "nothing to do: the Project already has the five options and the renamed field"
         case board_migrate.DryRun():
             return "dry run: nothing was written; rerun with --apply to send the steps"
         case board_migrate.Applied():

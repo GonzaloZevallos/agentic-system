@@ -1,5 +1,5 @@
-"""`board migrate` (GH-1166): move the GitHub Project to the five Etapa options and the `Motivo`
-text field. A person runs it; the poller and the roles never call it.
+"""`board migrate` (GH-1166): move the GitHub Project to the five Etapa options and the renamed
+blocking-reason text field. A person runs it; the poller and the roles never call it.
 
 `migrate(schema, apply)` reads the Project's fields once, computes the steps once and answers a
 closed verdict. Without `apply` nothing is written. `_send` is the one function that checks the

@@ -345,8 +345,9 @@ usage: agentic board [-h] {migrate} ...
 
 positional arguments:
   {migrate}
-    migrate   move the Project (AGENTIC_BOARD_PROJECT) to the five Etapa options and the Motivo
-              field; a dry run unless --apply; run by a person, never by the poller
+    migrate   move the Project (AGENTIC_BOARD_PROJECT) to the five Etapa options and the renamed
+              blocking-reason text field; a dry run unless --apply; run by a person, never by the
+              poller
 
 options:
   -h, --help  show this help message and exit

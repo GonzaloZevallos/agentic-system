@@ -269,3 +269,13 @@ def test_a_clean_project_has_nothing_to_do_and_no_write(apply: bool) -> None:
     schema = FakeSchema(nodes)
     assert isinstance(migrate(schema, apply=apply), NothingToDo)
     assert schema.applied == []
+
+
+def test_the_field_names_live_only_in_the_domain() -> None:
+    for source in (
+        inspect.getsource(board_migrate),
+        inspect.getsource(cli),
+        inspect.getsource(sys.modules[__name__]).split("def test_the_field_names")[0],
+    ):
+        assert MOTIVO_FIELD not in source
+        assert PREVIOUS_MOTIVO_FIELD not in source
