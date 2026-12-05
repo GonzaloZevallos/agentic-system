@@ -37,6 +37,7 @@ from dotenv import load_dotenv
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
+from pydantic import ValidationError
 
 from . import composition
 from .composition import GhWait, bind_task, default_ports, graph, poll_wiring
@@ -82,7 +83,14 @@ from .core.process.adapters.git.workspace import GitError
 from .core.process.adapters.langgraph.graph import ESCALATE, PIPELINE
 from .core.process.adapters.shell import EventStopFlag, NullStopFlag, inhibitor
 from .core.process.adapters.telemetry import NoTelemetry, Telemetry
-from .core.process.application import archive, close_issues, reflect_run, release, stacked_start
+from .core.process.application import (
+    archive,
+    board_migrate,
+    close_issues,
+    reflect_run,
+    release,
+    stacked_start,
+)
 from .core.process.application import perf as perfmod
 from .core.process.application import poll as pollmod
 from .core.process.application import resume as resuming
@@ -139,8 +147,8 @@ from .core.process.application.run_role import load_prompt
 from .core.process.application.stack_review import stack_review as run_stack_review
 from .core.process.application.stage0_rotate import rotate
 from .core.process.application.worktree_sweep import SweepCarry
-from .core.process.domain import document as task_document
 from .core.process.domain import (
+    board_schema,
     experiment,
     lead_time,
     legacy_names,
@@ -150,6 +158,7 @@ from .core.process.domain import (
     stack_signals,
     stacking,
 )
+from .core.process.domain import document as task_document
 from .core.process.domain import landing as landing_rules
 from .core.process.domain import stack_review as stack_review_texts
 from .core.process.domain.gh_calls import GhConsumer
@@ -638,6 +647,21 @@ def build_parser() -> CommandTree:
     stage0_smoke.add_argument(
         "--product-dir", required=True, help="root of the product repo (AGENTIC_PRODUCT_DIR)"
     )
+    board = add(("board",), sub, "board", help="the GitHub Project board (GH-1166)")
+    board_sub = board.add_subparsers(dest="board_command", required=True)
+    board_migrate_parser = add(
+        ("board", "migrate"),
+        board_sub,
+        "migrate",
+        help="move the Project (AGENTIC_BOARD_PROJECT) to the five Etapa options and the Motivo "
+        "field; a dry run unless --apply; run by a person, never by the poller",
+    )
+    board_migrate_parser.add_argument(
+        "--apply", action="store_true", help="write the steps to the Project (default: print them)"
+    )
+    board_migrate_parser.add_argument(
+        "--product-dir", help="root of the product repo (AGENTIC_PRODUCT_DIR)"
+    )
     scores = add(("scores",), sub, "scores", help="a task's numbers as Langfuse scores (GH-273)")
     scores_sub = scores.add_subparsers(dest="scores_command", required=True)
     scores_backfill = add(
@@ -795,6 +819,8 @@ def main() -> None:
 
     if args.command == "perf":
         sys.exit(_perf_main(args))
+    if args.command == "board":
+        sys.exit(_board_migrate(args))
     if args.command == "stage0":
         if args.stage0_command == "smoke":
             sys.exit(_stage0_smoke(args.product_dir))
@@ -1189,6 +1215,85 @@ def _arm_for_run(
 def _perf_usage_error(parser: argparse.ArgumentParser, message: str) -> NoReturn:
     parser.print_usage(sys.stderr)
     parser.exit(int(perfmod.PerfExit.REFUSED), f"agentic perf: error: {message}\n")
+
+
+_BOARD_PREFIX = "agentic: board migrate:"
+
+
+def _board_step_line(step: board_schema.Step) -> str:
+    if isinstance(step, board_schema.ReplaceOptions):
+        names = [option.name for option in step.options]
+        return f"step: replace the options of field {step.field_id} with {names}"
+    return f"step: rename field {step.field_id} to {step.name}"
+
+
+def _board_verdict_line(verdict: board_migrate.Verdict) -> str:
+    match verdict:
+        case board_migrate.NothingToDo():
+            return "nothing to do: the Project already has the five options and the Motivo field"
+        case board_migrate.DryRun():
+            return "dry run: nothing was written; rerun with --apply to send the steps"
+        case board_migrate.Applied():
+            return f"applied {len(verdict.steps)} step(s)"
+        case board_migrate.Refused():
+            return (
+                f"refused: {verdict.found}; fix it by hand in the Project UI, then rerun "
+                "agentic board migrate"
+            )
+        case board_migrate.Rejected():
+            return f"rejected: {verdict.reason}; {board_schema.pending_step_text(verdict.failed)}"
+        case board_migrate.SelfCheckFailed():
+            return f"self-check failed after the steps were sent; found: {verdict.found}"
+        case board_migrate.UnknownOutcome():
+            step = "the failed step" if verdict.in_flight is None else "the step in flight"
+            if verdict.changed is False:
+                return f"{verdict.error}: nothing changed on the Project from {step}"
+            if verdict.changed:
+                return (
+                    f"{verdict.error}: the Project changed, so rerun agentic board migrate "
+                    "without --apply"
+                )
+            return f"{verdict.error}: the outcome is unknown, so rerun the dry run"
+
+
+def _board_migrate(args: argparse.Namespace) -> int:
+    """`agentic board migrate [--apply]`: the only caller of `board_migrate.migrate`; it writes
+    only with `--apply`. Every line is English, prefixed, and the code is `exit_code`'s."""
+
+    def say(line: str, *, err: bool = False) -> None:
+        print(f"{_BOARD_PREFIX} {line}", file=sys.stderr if err else sys.stdout)
+
+    if args.product_dir:
+        os.environ[ENV_PREFIX + "PRODUCT_DIR"] = args.product_dir
+    try:
+        cfg = Configuration.from_sources({}, os.environ)
+    except (MissingProductDir, ValidationError) as exc:
+        say(
+            f"the configuration is unusable ({type(exc).__name__}); is AGENTIC_BOARD_PROJECT "
+            "<owner>/<number>?",
+            err=True,
+        )
+        return 1
+    if cfg.board_owner_and_number is None:
+        say("AGENTIC_BOARD_PROJECT is not set: it must be <owner>/<number>", err=True)
+        return 1
+    schema = composition.board_schema(cfg)
+    try:
+        verdict = board_migrate.migrate(schema, args.apply)
+    except Exception as exc:
+        say(f"could not read the Project's fields: {type(exc).__name__}", err=True)
+        return 1
+    if verdict.etapa is not None:
+        say(f"field {verdict.etapa.name} options: {[o.name for o in verdict.etapa.options]}")
+    if isinstance(verdict, board_migrate.DryRun | board_migrate.Applied):
+        for step in verdict.steps:
+            say(_board_step_line(step))
+    say(board_schema.uncounted_line())
+    code = board_migrate.exit_code(verdict)
+    say(_board_verdict_line(verdict), err=code != 0)
+    if board_migrate.restart_due(verdict):
+        say("restart the pollers: they cache the Project identity")
+    return code
 
 
 def _stage0_rotate(root: Path) -> int:

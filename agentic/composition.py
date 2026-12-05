@@ -82,6 +82,7 @@ from .core.process.adapters.github.board import (
     BOARD_WRITE_WAIT_MAX_S,
     GhBoard,
 )
+from .core.process.adapters.github.board_schema import GhBoardSchema
 from .core.process.adapters.github.ci_logs import GhCiLogs
 from .core.process.adapters.github.commit_ci import GhCommitCi
 from .core.process.adapters.github.format_fix_reads import GhFormatFixReads, GhRepoSlug
@@ -114,6 +115,7 @@ from .core.process.adapters.smtp.notifier import SmtpNotifier
 from .core.process.application.format_issue import FormatFiling
 from .core.process.application.master_health import MASTER_COVER_READ_S
 from .core.process.application.ports import (
+    BoardSchema,
     FailurePolicy,
     GhCallLog,
     Heartbeats,
@@ -362,6 +364,23 @@ def poll_wiring(
     )
     reader = GhTracker(cfg.product_dir, latch=latch, calls=calls, run=run)
     return ports, GhRateLimitWatch(latch, reader)
+
+
+def board_schema(cfg: Configuration, *, run: Run = bounded_run) -> BoardSchema:
+    """The Project's schema for `agentic board migrate` (GH-1166): the only place that builds
+    `GhBoardSchema`. It has the access and the runner of the board `_ports` builds, and
+    `poll_wiring` never holds it."""
+    project = cfg.board_owner_and_number
+    if project is None:
+        raise ValueError("AGENTIC_BOARD_PROJECT is not set")
+    budget = github_budget_for(cfg.github_budget_dir, cfg.product_dir)
+    return GhBoardSchema(
+        cfg.product_dir,
+        *project,
+        run=None if run is bounded_run else run,
+        access=write_access(cfg, None, NullStopFlag(), budget=budget),
+        calls=process_call_log(),
+    )
 
 
 class _ProductIssueCache:

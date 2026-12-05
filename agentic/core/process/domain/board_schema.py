@@ -82,6 +82,26 @@ class SchemaRefusal:
     found: str
 
 
+def uncounted_line() -> str:
+    """The fixed sentence `board migrate` prints: the cards on the dropped options are not
+    counted, because they have no successor."""
+    dropped = " or ".join(DROPPED_ETAPAS)
+    return f"the cards on {dropped} are not counted: those options have no successor"
+
+
+def pending_step_text(step: Step) -> str:
+    """The manual instruction for a step `board migrate` could not send."""
+    if isinstance(step, ReplaceOptions):
+        five = ", ".join(get_args(Etapa))
+        return (
+            f"replace the options of the {ETAPA_FIELD} field ({STATUS_FIELD} when there is no "
+            f"{ETAPA_FIELD}) with {five} in the Project UI, then rerun"
+        )
+    return (
+        f"rename the field {PREVIOUS_MOTIVO_FIELD} to {MOTIVO_FIELD} in the Project UI, then rerun"
+    )
+
+
 def _single_select(nodes: Sequence[FieldNode], name: str) -> FieldNode | None:
     return next((n for n in nodes if n.name == name and n.data_type == SINGLE_SELECT), None)
 

@@ -6,10 +6,10 @@ Generada por `scripts/docs/generate.py` recorriendo `agentic.cli.build_parser()`
 
 ```text
 usage: agentic [-h]
-               {run,resume,close,merge,land,restore,stop,eval,stack,stage0,scores,dashboards,poll,reflect,perf} ...
+               {run,resume,close,merge,land,restore,stop,eval,stack,stage0,board,scores,dashboards,poll,reflect,perf} ...
 
 positional arguments:
-  {run,resume,close,merge,land,restore,stop,eval,stack,stage0,scores,dashboards,poll,reflect,perf}
+  {run,resume,close,merge,land,restore,stop,eval,stack,stage0,board,scores,dashboards,poll,reflect,perf}
     run                 run one task through the feature path
     resume              resume the task of issue N where it paused
     close               record the human's verdict on a task's pull request and close it
@@ -26,6 +26,7 @@ positional arguments:
     eval                drive or score README.md 9's fixed five-task evaluation set
     stack               the product's own stack (ADR-0034)
     stage0              the stage0 checkouts the pollers run from (GH-622)
+    board               the GitHub Project board (GH-1166)
     scores              a task's numbers as Langfuse scores (GH-273)
     dashboards          the Langfuse dashboards as code (GH-274)
     poll                a long-lived process per product (GH-137): closes merged pull requests,
@@ -333,6 +334,32 @@ usage: agentic stage0 smoke [-h] --product-dir PRODUCT_DIR
 
 options:
   -h, --help            show this help message and exit
+  --product-dir PRODUCT_DIR
+                        root of the product repo (AGENTIC_PRODUCT_DIR)
+```
+
+## `agentic board`
+
+```text
+usage: agentic board [-h] {migrate} ...
+
+positional arguments:
+  {migrate}
+    migrate   move the Project (AGENTIC_BOARD_PROJECT) to the five Etapa options and the Motivo
+              field; a dry run unless --apply; run by a person, never by the poller
+
+options:
+  -h, --help  show this help message and exit
+```
+
+## `agentic board migrate`
+
+```text
+usage: agentic board migrate [-h] [--apply] [--product-dir PRODUCT_DIR]
+
+options:
+  -h, --help            show this help message and exit
+  --apply               write the steps to the Project (default: print them)
   --product-dir PRODUCT_DIR
                         root of the product repo (AGENTIC_PRODUCT_DIR)
 ```

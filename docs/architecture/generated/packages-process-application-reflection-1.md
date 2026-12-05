@@ -25,6 +25,7 @@ graph TD
     g_application__support["support (grupo)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
     g_pkg__domain["domain (paquete)"]
+    m_application__board_migrate["application.board_migrate"]
     m_application__board_sync["application.board_sync"]
     m_application__early_size["application.early_size"]
     m_application__issue_cache["application.issue_cache"]
@@ -33,6 +34,8 @@ graph TD
     m_application__owner_rules["application.owner_rules"]
     m_application__playbook_land["application.playbook_land"]
     m_application__reflect["application.reflect"]
+    m_application__board_migrate --> g_application__support
+    m_application__board_migrate --> g_pkg__domain
     m_application__board_sync --> g_application__lifecycle
     m_application__board_sync --> g_application__support
     m_application__board_sync --> g_pkg__domain
