@@ -23,6 +23,8 @@ Esta página muestra las clases públicas de los módulos del grupo `lifecycle` 
 
 ```mermaid
 classDiagram
+    class poll__StackUnreadable["StackUnreadable"]
+    class poll__ThreadReads["ThreadReads"]
     class restore__RestoreResult["RestoreResult"]
     class resume__Increment["Increment"]
     class resume__Resumption["Resumption"]
