@@ -286,6 +286,8 @@ DELIVER_COST: Mapping[Resource, int] = {"core": 30, "graphql": 30}
 
 def split_cost(parts_left: int) -> Mapping[Resource, int]:
     """What a split asks of the account: 10 plus 5 per part not yet created (a negative count
-    is 0), on core and on graphql, never on search. Declared, not measured."""
+    is 0), on core and on graphql, never on search. Declared, not measured. A part already
+    opened on GitHub but not yet recorded in `split_issues` is charged 5 more than it costs:
+    safe and accepted, since knowing better would take a GitHub read."""
     cost = 10 + 5 * max(parts_left, 0)
     return {"core": cost, "graphql": cost}

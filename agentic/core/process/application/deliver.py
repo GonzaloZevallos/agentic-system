@@ -24,6 +24,7 @@ from ..domain import (
     stacking,
     tracker_items,
 )
+from ..domain.github_budget import DELIVER_COST
 from ..domain.pull_request import (
     BoundedBody,
     bounded_body,
@@ -36,6 +37,7 @@ from ..domain.roles import DEVELOPER_INTEGRATOR, PJM, PM, TECH_LEAD
 from ..domain.task import WAITING_ON_HUMAN, TaskState, add_stack_restacks
 from . import api_break
 from .checkouts import SetupFailed, task_base, task_checkout_in_thread
+from .github_budget import fence
 from .ports import BranchPullRequest, GitError, Ports, TrackerCallFailed, TrackerRateLimited
 from .preflight import over_cap
 from .release import release_task
@@ -99,6 +101,13 @@ async def deliver(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
     # unasked, before anything is posted, saved or pushed (the checkout stays for the resume).
     if human := tracker_items.escalate_human(state, ports.now()):
         return _ended(state, human, ports)
+    # GH-1134: the first GitHub write is next; an account that cannot finish the delivery
+    # pauses here (`_undelivered` writes the `github_rate_limit` pause) instead of starting it.
+    try:
+        fence(ports, DELIVER_COST)
+    except TrackerRateLimited as limited:
+        paused = _undelivered("budget fence", limited, state, recorded, at=ports.now())
+        return _ended(state, paused, ports)
     # A plan with a tracker checklist tells the human before the pull request exists; the pull
     # request closes the issue all the same (GH-336, ADR-0062, addendum GH-344). None of this
     # runs without one.
