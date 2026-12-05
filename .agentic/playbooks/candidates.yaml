@@ -3244,3 +3244,23 @@ candidates:
   - finding
   - return
   added_at: '2026-12-04T22:59:47.287+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: When a brief says to act at every place an error is caught, grep all catches reachable from the entry point and handle each one. Add a test per path, not only the one you happened to touch.
+  confidence: medium
+  seen_in:
+  - GH-1134
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-05T06:28:35.287+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When a change alters what a component does or how it is wired, grep docs/architecture for statements it makes false and update them in the same change, before you deliver.
+  confidence: medium
+  seen_in:
+  - GH-1134
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-05T06:28:35.287+00:00'

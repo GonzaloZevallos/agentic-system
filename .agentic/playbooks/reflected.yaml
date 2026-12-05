@@ -2211,3 +2211,5 @@ tasks:
       item_id: developer-2
       tasks:
       - GH-997
+  GH-1134@review:
+    cost_usd: 0.0421
