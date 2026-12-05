@@ -313,3 +313,46 @@ da solo el después, que es lo que cada sitio hace ahora.
 - El latch del poller queda marcado sin lector: `poll_wiring` construye el vigilante pero
   ningún código llama a `RateLimitWatch.take` todavía. La marca dura lo que el proceso hasta
   la parte que lo consuma.
+
+## Adenda (GH-988): el poller espera dentro de su lazo
+
+El poller consume el vigilante de la adenda GH-1157 y espera a que GitHub levante el límite
+sin salir del proceso. Reemplaza el salto de rondas de GH-1214 (su local, sus dos funciones puras
+de `rate_limit.py` y su línea de salto): queda un solo
+mecanismo en `_poll`.
+
+- **El poller espera dentro de su lazo.** Una ronda es limitada si terminó en
+  `TrackerRateLimited` o si `watch.take()` dice, después de ella, que una llamada tragada
+  tocó el límite. Entonces `rate_limit_wait.advance` fija una `RateWait(until, consecutive)`.
+  El fin sale de la primera rama que aplica: un recurso `core` o `graphql` de la lectura con
+  `remaining == 0` (su `reset` mayor), el `resets_at` que dijo la excepción, o el retroceso
+  `min(60 * 2**consecutive, 900)`; las dos primeras suman `rate_limit.reset_offset`, y todas
+  topan en 3600 s. Una lectura sin ningún recurso en cero nunca es "sin límite". `consecutive`
+  sube solo en el retroceso y vuelve a 0 con la primera ronda limpia. Una línea por espera:
+  `agentic: poll: GitHub rate limit; waiting <S> s until the reset`.
+- **Los latidos y el re-exec siguen.** Mientras espera, cada vuelta corre `_reexec`, escribe
+  `start` y `end` y duerme `interval_s`; no corre `upstream()`, ni `run_once`, ni el paso del
+  presupuesto, así que no lanza, retoma, reanuda, mergea ni aterriza. La primera ronda corre
+  en la primera vuelta en o después de `until`. El latch se descarta al empezar la espera y
+  antes de la primera ronda posterior: una marca durante la espera no la extiende ni sube
+  `consecutive`.
+- **La espera sobrevive a un re-exec de stage0.** `_reexec_plan` pasa la espera en curso a
+  `reexec_env` como `AGENTIC_RATE_WAIT` (`rate_limit_wait.encode`), y lo primero que hace
+  `_poll`, antes de `--detach`, del lock y de cualquier spawn, es sacar la variable de
+  `os.environ` y decodificarla (`decode` nunca falla: vacío, ilegible, no finito, negativo o
+  con `until` pasado o mayor que ahora + 3600 es "sin espera"), de modo que ningún hijo la
+  hereda. La variable no está en `REEXEC_PATH_VARS`.
+- **Una espera perdida cuesta una ronda.** Si el proceso muere, la espera se pierde con él: la
+  ronda siguiente toca el límite otra vez y la rehace.
+
+### Cambios observables intencionales
+
+1. Un límite sin lectura en cero y sin reset declarado ahora espera 60 a 900 s (retroceso);
+   antes el salto no se activaba y cada ronda volvía a golpear a GitHub.
+2. La línea de salto, que salía en cada vuelta saltada, se reemplaza por una línea por
+   espera.
+3. El tope de la espera del lazo es 3600 s en vez de `RATE_LIMIT_WAIT_MAX` (12 h), que queda
+   para las pausas de tareas.
+
+El latch ya tiene lector: el riesgo "el latch queda marcado sin lector" de la adenda GH-1157
+deja de valer.

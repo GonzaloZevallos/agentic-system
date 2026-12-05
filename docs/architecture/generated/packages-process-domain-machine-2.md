@@ -40,4 +40,5 @@ graph TD
     m_domain__poller_units --> g_domain__machine__3
     m_domain__rate_limit --> g_domain__state
     m_domain__rate_limit --> m_domain__instant
+    m_domain__rate_limit_wait --> m_domain__rate_limit
 ```

@@ -100,16 +100,19 @@ frenar el lazo hasta unos 5 s, igual que las demás llamadas `gh` de la ronda.
 Límite de GraphQL de GitHub (GH-1214): `gh issue list` imprime `GraphQL: API rate limit already
 exceeded`, y `agentic/core/process/adapters/github/run.py:_retryable_kind` lo clasifica como
 `rate_limited` junto al mensaje REST, con la tupla `GH_RATE_LIMIT_MARKERS` (minúsculas). La política
-de reintento espera el reset y, pasado su tope, levanta `TrackerRateLimited(resets_at=...)`. Si una
-ronda de `_poll` termina en esa excepción, el lazo fija su local `rate_limited_until` con
-`agentic/core/process/domain/rate_limit.py:skip_until` (el `governing_reset` del producto, con tope
-`RATE_LIMIT_WAIT_MAX` desde ahora; `None` sin `resets_at`). Mientras
-`rate_limit.py:round_skip` devuelva ese instante (`ahora < until <= ahora + RATE_LIMIT_WAIT_MAX`), la
-ronda solo escribe los latidos `start` y `end`, imprime `agentic: poll: round skipped: GitHub rate
-limit until <ISO>` y duerme `interval_s`: no llama a `gh`, ni a `upstream()`, ni a `run_once`, ni al
-paso del presupuesto. `_reexec` y `_reap_inherited` sí corren antes del chequeo. Una ronda saltada
-nunca escribe ni extiende `rate_limited_until`; cuando `round_skip` da `None` el local se limpia y la
-ronda corre como siempre. El local vive solo en memoria (fila en `tests/test_poll_inventory.py`).
+de reintento espera el reset y, pasado su tope, levanta `TrackerRateLimited(resets_at=...)`.
+
+Espera por límite de GitHub (GH-988): una ronda de `_poll` es limitada si termina en esa excepción o
+si `RateLimitWatch.take()` dice, después de ella, que una llamada tragada tocó el límite. El lazo
+fija entonces su local `wait` con `agentic/core/process/domain/rate_limit_wait.py:advance`: el fin
+sale de un recurso `core` o `graphql` de `gh api rate_limit` en cero, si no del `resets_at`
+declarado (ambos más `rate_limit.reset_offset`), si no del retroceso `min(60 * 2**consecutive, 900)`;
+tope 3600 s. Mientras `waiting(wait, ahora)`, cada vuelta solo corre `_reexec` y escribe los latidos
+`start` y `end`, y duerme `interval_s`: no llama a `gh`, ni a `upstream()`, ni a `run_once`, ni al
+paso del presupuesto, y el lazo imprime una sola línea al empezar la espera. La espera viaja en
+`AGENTIC_RATE_WAIT` a través de un re-exec de stage0 (`encode`/`decode`; `_poll` la saca de
+`os.environ` antes de cualquier spawn). El local vive solo en memoria (fila en
+`tests/test_poll_inventory.py`): perderlo cuesta una ronda limitada.
 
 Al final de cada ronda, `poll.run_once` corre el barrido de worktrees (GH-824): borra los
 checkouts bajo `.agentic/worktrees` de las tareas cuyo issue está CLOSED, nunca las ramas. Corre

@@ -48,10 +48,10 @@ classDiagram
     class notify_message__WindowedSection["WindowedSection"]
     class output_repair__RepairContext["RepairContext"]
     class rate_limit_wait__RateLimitReading["RateLimitReading"]
+    class rate_limit_wait__RateWait["RateWait"]
     class reaping__ParsedMark["ParsedMark"]
     class reaping__ReapScope["ReapScope"]
     class reaping__ReapedProcess["ReapedProcess"]
-    class refusal__OutputRefusal["OutputRefusal"]
     notify_message__DigestView --> notify_message__WindowedSection
 ```
 
