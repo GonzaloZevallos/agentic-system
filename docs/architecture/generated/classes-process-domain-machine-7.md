@@ -38,6 +38,7 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
+    class stall__ChildActivity["ChildActivity"]
     class stall__Stall["Stall"]
     class stall__StallSnapshot["StallSnapshot"]
     class stall__Verdict["Verdict"]
