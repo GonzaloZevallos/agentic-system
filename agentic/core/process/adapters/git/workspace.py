@@ -331,6 +331,9 @@ class GitWorkspace:
     def full_head(self, path: Path) -> str:
         return self._git("rev-parse", "HEAD", cwd=path)
 
+    def full_sha(self, path: Path, rev: str) -> str:
+        return self._git("rev-parse", "--verify", f"{rev}^{{commit}}", cwd=path)
+
     def tree(self, path: Path) -> str:
         return self._git("rev-parse", "HEAD^{tree}", cwd=path)
 

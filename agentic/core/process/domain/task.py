@@ -18,7 +18,8 @@ several nodes over a copy of the state and has to hand the parent what it added.
 from __future__ import annotations
 
 import operator
-from collections.abc import Mapping, Sequence
+import re
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import (
     Annotated,
@@ -1438,6 +1439,44 @@ def capped_timeouts(timeouts: Sequence[TimeoutFact]) -> list[TimeoutFact]:
     return list(timeouts[:ROLE_TIMEOUTS_MAX])
 
 
+GREEN_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def recorded_green_heads(heads: Mapping[str, str], declared: Iterable[str]) -> dict[str, str]:
+    """What of `heads` (check name -> commit) a `RoleRun` keeps: only the names in `declared` and
+    only a full lowercase 40-hex sha, never a short one. Pure; a fact the system wrote, not a
+    verdict."""
+    names = frozenset(declared)
+    return {name: sha for name, sha in heads.items() if name in names and GREEN_SHA.fullmatch(sha)}
+
+
+def green_heads_for(state: TaskState, unit: str) -> dict[str, str]:
+    """The `green_heads` the next Developer (or integrator) run of `unit` starts from: those of
+    the run with the highest `version` among the delivered runs (the ones in `runs`; a failure is
+    never there) of that role in that unit's section past its `session_floor`, the floor
+    `restart_patch` writes at a clean restart. `version` is monotonic per section, so its order
+    stands for the request's "latest by `ended_at`" without reading the `NotRequired` instant, and
+    the floor is the request's "after the last clean restart". Empty when no run qualifies or the
+    chosen one has no field (a document older than it). Only `green_heads_for` reads the field."""
+    # `roles` imports this module, so the import cannot sit at the top.
+    from .roles import DEVELOPER, DEVELOPER_INTEGRATOR, developer_section
+
+    section = developer_section(unit)
+    floor = state.get("session_floor", {}).get(section, 0)
+    slugs = {DEVELOPER.slug, DEVELOPER_INTEGRATOR.slug}
+    best: RoleRun | None = None
+    for run in state.get("runs", []):
+        if run.get("section", run["role"]) != section:
+            continue
+        if run.get("slug", DEVELOPER.slug if run["role"] == DEVELOPER.name else None) not in slugs:
+            continue
+        if run.get("version", 0) <= floor:
+            continue
+        if best is None or run.get("version", 0) >= best.get("version", 0):
+            best = run
+    return dict(best.get("green_heads", {})) if best is not None else {}
+
+
 class RoleRun(TypedDict):
     """One successful run of a role. `section` is what it wrote (a role may write
     several: one per subtask, one per interview); `version` numbers the deliveries of
@@ -1486,6 +1525,11 @@ class RoleRun(TypedDict):
     # (ADR-0041), and on a run that never ran a gate.
     forms: NotRequired[list[GateForm]]
     forms_dropped: NotRequired[int]
+    # The delivery gate's last green head per declared check, as a full 40-hex sha (the gate's
+    # own `green_heads`, resolved by `Workspace.full_sha`): written by the system at the end of a
+    # Developer or integrator run, never a verdict, and the only reader is `green_heads_for`,
+    # which seeds the next run of the same unit. Absent on a run recorded before this field.
+    green_heads: NotRequired[dict[str, str]]
     # Calls to the model in this run: one per `AssistantMessage` the runner saw before
     # the delivery (`ClaudeSdkRunner.run_once`'s own count). Absent on a run recorded
     # before this field existed.

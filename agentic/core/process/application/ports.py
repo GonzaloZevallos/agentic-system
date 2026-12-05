@@ -1299,6 +1299,11 @@ class Workspace(Protocol):
         """The full object id of HEAD in `path`; read-only. `head` keeps its short form."""
         ...
 
+    def full_sha(self, path: Path, rev: str) -> str:
+        """The full 40-hex object id of the commit `rev` names in `path` (a short head, a ref);
+        read-only. Raises `GitError` when `rev` does not resolve to a commit."""
+        ...
+
     def tree(self, path: Path) -> str:
         """The id of `HEAD^{tree}` in the checkout at `path` (ADR-0065): what the code is,
         whichever commits led to it. Read-only; the key of a reusable result."""

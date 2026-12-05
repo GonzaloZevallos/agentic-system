@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import hashlib
 import threading
 from collections import Counter
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
@@ -1192,6 +1193,8 @@ class MemoryWorkspace:
         # not be confused with ("ante la duda, no lanza" needs a rejected-input test
         # for this, not only for the known-false case `ancestors` already covers).
         self.ancestor_errors: set[str] = set()
+        # Revs `full_sha` cannot resolve.
+        self.unresolvable: set[str] = set()
         # GH-681: a `ref` here makes `is_ancestor` raise `GitError` for that ref alone, whatever
         # the sha (`ancestor_errors` keys on the sha, so it cannot tell two heads apart).
         self.ancestor_ref_errors: set[str] = set()
@@ -1327,6 +1330,13 @@ class MemoryWorkspace:
             return "base"
         self._looks[path] = self._looks.get(path, 0) + 1
         return f"head{self._looks[path]}"
+
+    def full_sha(self, path: Path, rev: str) -> str:
+        """A distinct, deterministic 40-hex sha per `rev`, so a test compares values; a rev in
+        `unresolvable` raises `GitError` like a rev git cannot resolve."""
+        if rev in self.unresolvable:
+            raise GitError(f"git rev-parse --verify {rev} failed: scripted")
+        return hashlib.sha1(rev.encode()).hexdigest()
 
     def full_head(self, path: Path) -> str:
         """A look like `head`: on a moved path each call to either verb advances the same

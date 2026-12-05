@@ -13,6 +13,9 @@ failure, retried once like any other: the backstop."""
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+
 import anyio
 
 from agentic.shared.configuration import Configuration
@@ -26,10 +29,42 @@ from ..domain.task import INTEGRATION, TaskState
 from . import archive, ci_excerpt, ci_flakes, docs_settlement, promotion
 from .checkouts import SetupFailed, subtask_checkout_in_thread, task_base
 from .coverage_guard import InvariantCoverageGuard, checkout_view
-from .ports import Ports
+from .ports import GitError, Ports
 from .presubmit import CheckoutPresubmit, declared_checks, fast_tier, readiness_of, reuse_of
 from .run_check import RunCheck, resolved_walls
 from .run_role import finish, run_role, with_context
+
+
+def seed_greens(
+    ports: Ports, path: Path, before: str, candidates: Mapping[str, str], declared: Iterable[str]
+) -> dict[str, str]:
+    """The previous run's green heads this run may start from: a name this run declares whose G
+    sits on the head it started at (`is_ancestor`, local: `merge_base` would fetch). A `False`
+    or a `GitError` drops that entry; it never raises, so a bad record costs a full run."""
+    names = frozenset(declared)
+    seeds: dict[str, str] = {}
+    for name, sha in candidates.items():
+        if name not in names:
+            continue
+        try:
+            if ports.workspace.is_ancestor(path, sha, before):
+                seeds[name] = sha
+        except GitError:
+            continue
+    return seeds
+
+
+def _full_greens(ports: Ports, path: Path, heads: Mapping[str, str]) -> dict[str, str]:
+    """The gate's `green_heads` with each distinct (short) head resolved to its full sha, once;
+    a `GitError` drops the entries of that head. Never called with an empty map."""
+    resolved: dict[str, str | None] = {}
+    for sha in heads.values():
+        if sha not in resolved:
+            try:
+                resolved[sha] = ports.workspace.full_sha(path, sha)
+            except GitError:
+                resolved[sha] = None
+    return {name: full for name, sha in heads.items() if (full := resolved[sha]) is not None}
 
 
 async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskState:
@@ -117,6 +152,11 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
         ci_excerpt.developer_excerpt, state, ports, subtask_id, before
     )
     checks = declared_checks(state, ports)
+    # What the previous run of this unit left green (`RoleRun.green_heads`), kept only for the
+    # checks declared now and the heads this one started on top of.
+    seeds = seed_greens(
+        ports, checkout.path, before, task.green_heads_for(state, subtask_id), checks
+    )
     # The delivery gate runs the fast tier of a product that declares one (GH-358), the same
     # narrowing `presubmit.delivery_checks` makes over the checks already read here; all of
     # them otherwise. The prompt keeps listing every declared check: the product's.
@@ -158,6 +198,7 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
         # The delivery gate alone moves its affected base to the last green head (GH-1125):
         # the integrator shares this function and the `run_check` instance below never does.
         advance_base=True,
+        green_heads=seeds,
     )
     # The `run_check` tool (ADR-0065): every declared check, not only the fast tier, over a
     # presubmit of its own that shares the gate's checkout, witness, budget and `Reuse`, so
@@ -370,6 +411,12 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
         # The checks that timed out with no failing test on the head this gate checked
         # (GH-1075): the review turns them into observation rows.
         patch["runs"] = [*patch["runs"][:-1], {**patch["runs"][-1], "timeouts": timeouts}]
+    if delivery_presubmit.green_heads and patch.get("runs"):
+        # The gate's last green head per check, as full shas (GH-1126): only what a later run of
+        # this unit may start from, never a verdict. The `unmergeable` path below keeps `runs`.
+        full = _full_greens(ports, checkout.path, delivery_presubmit.green_heads)
+        if greens := task.recorded_green_heads(full, checks):
+            patch["runs"] = [*patch["runs"][:-1], {**patch["runs"][-1], "green_heads": greens}]
     if flakes := delivery_presubmit.flakes():
         # ADR-0066: the checks that went red and then passed on the gate's one rerun. A
         # persisted key, merged by `add_flakes` at the fan-in so a re-delivery of the same head
