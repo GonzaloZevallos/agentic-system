@@ -1,6 +1,6 @@
 started_at: '2026-10-25T11:49:24.156+00:00'
-summaries: 46
-summarised: 463
+summaries: 47
+summarised: 473
 tasks:
   GH-344@review:
     cost_usd: 0.0846
@@ -2199,3 +2199,5 @@ tasks:
       - GH-1398
   GH-1200@review:
     cost_usd: 0.0391
+  GH-1126@review:
+    cost_usd: 0.0
