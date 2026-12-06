@@ -3264,3 +3264,13 @@ candidates:
   - finding
   - return
   added_at: '2026-12-05T06:28:35.287+00:00'
+- slug: developer
+  category: plan-invariant
+  lesson: Before you deliver, check each plan invariant against your diff, with a grep for any name or value it restricts. Include help text, messages and generated docs, not only code logic.
+  confidence: medium
+  seen_in:
+  - GH-1199
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-06T15:48:23.695+00:00'
