@@ -6425,6 +6425,8 @@ COMMAND_PATHS = [
     ("stage0",),
     ("stage0", "rotate"),
     ("stage0", "smoke"),
+    ("board",),
+    ("board", "migrate"),
     ("scores",),
     ("scores", "backfill"),
     ("dashboards",),

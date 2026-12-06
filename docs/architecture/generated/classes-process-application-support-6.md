@@ -10,7 +10,8 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
   - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
-  - [application: reflection](classes-process-application-reflection.md)
+  - [application: reflection (parte 1)](classes-process-application-reflection-1.md)
+  - [application: reflection (parte 2)](classes-process-application-reflection-2.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
   - [application: support (parte 10)](classes-process-application-support-10.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
@@ -50,7 +51,7 @@ classDiagram
   - `presubmit.CheckoutPresubmit` agrega a `ports.Ports`
 - [application: landing](classes-process-application-landing.md)
   - `landing_plan.LandingContext` se asocia con `ports.Ports`
-- [application: reflection](classes-process-application-reflection.md)
+- [application: reflection (parte 1)](classes-process-application-reflection-1.md)
   - `issue_reads.ServedRound` se asocia con `ports.Ports`
 - [application: support (parte 1)](classes-process-application-support-1.md)
   - `ports.Ports` se asocia con `limits.RunLimits`

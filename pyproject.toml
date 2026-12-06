@@ -123,6 +123,7 @@ files = [
     "agentic/core/process/application/design_question.py",
     "agentic/core/process/application/design_direction.py",
     "agentic/core/process/application/board_sync.py",
+    "agentic/core/process/application/board_migrate.py",
     "agentic/core/process/application/landing.py",
     "agentic/core/process/application/landing_plan.py",
     "agentic/core/process/application/conflict_lane_round.py",
