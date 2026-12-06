@@ -153,3 +153,17 @@ def test_only_the_composition_builds_the_schema_and_poll_wiring_holds_none() -> 
     assert "BoardSchema" not in wiring
     assert inspect.getsource(composition).count("GhBoardSchema(") == 1
     assert "GhBoardSchema" not in inspect.getsource(cli)
+
+
+def test_a_successful_apply_exits_zero_and_asks_for_the_restart(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], gh: FakeGh
+) -> None:
+    schema = FakeSchema()
+    use_schema(monkeypatch, schema)
+
+    assert run("--apply") == 0
+
+    out = capsys.readouterr().out
+    assert len(schema.applied) == 2
+    assert "restart the pollers: they cache the Project identity" in out
+    assert all(line.startswith(PREFIX) for line in out.splitlines())
