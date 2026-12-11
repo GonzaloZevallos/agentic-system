@@ -2216,3 +2216,13 @@ tasks:
   GH-1199@review:
     cost_usd: 0.0531
     decisions: 1
+  GH-1417@review:
+    cost_usd: 0.041
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1417
