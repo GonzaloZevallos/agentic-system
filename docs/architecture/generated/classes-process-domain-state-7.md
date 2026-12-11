@@ -52,14 +52,13 @@ classDiagram
     class task__FullChecksRecord["FullChecksRecord"]
     class task__GateRecord["GateRecord"]
     class task__HeadYield["HeadYield"]
-    class task__InterviewStats["InterviewStats"]
+    class task__HungEntry["HungEntry"]
 ```
 
 ## Relaciones con otras páginas
 
 - [domain: state (parte 10)](classes-process-domain-state-10.md)
   - `task.TaskState` se asocia con `task.FullChecksRecord`
-  - `task.TaskState` se asocia con `task.InterviewStats`
 - [domain: state (parte 5)](classes-process-domain-state-5.md)
   - `task.FullChecksJob` hereda de `task.CiLogRecord`
 - [domain: state (parte 6)](classes-process-domain-state-6.md)
