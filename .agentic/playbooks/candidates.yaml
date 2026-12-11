@@ -3274,3 +3274,13 @@ candidates:
   - finding
   - return
   added_at: '2026-12-06T15:48:23.695+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When you add or change a port method or other public surface, find the architecture docs that describe that component and update them in the same change, before you deliver.
+  confidence: medium
+  seen_in:
+  - GH-1420
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-11T06:50:41.108+00:00'

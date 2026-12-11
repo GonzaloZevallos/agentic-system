@@ -2226,3 +2226,5 @@ tasks:
       item_id: developer-2
       tasks:
       - GH-1417
+  GH-1420@review:
+    cost_usd: 0.0476
