@@ -23,6 +23,7 @@ graph TD
     g_application__support["support (grupo)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
     g_pkg__domain["domain (paquete)"]
+    m_application__base_workflows["application.base_workflows"]
     m_application__classify["application.classify"]
     m_application__copy["application.copy"]
     m_application__define["application.define"]
@@ -31,6 +32,8 @@ graph TD
     m_application__design_gate["application.design_gate"]
     m_application__design_question["application.design_question"]
     m_application__diagnose["application.diagnose"]
+    m_application__base_workflows --> g_application__support
+    m_application__base_workflows --> g_pkg__domain
     m_application__classify --> g_application__support
     m_application__classify --> g_pkg__agentic__shared
     m_application__classify --> g_pkg__domain

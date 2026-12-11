@@ -34,6 +34,7 @@ graph TD
     m_application__drawing_probe --> g_application__support
     m_application__drawing_probe --> g_pkg__domain
     m_application__full_checks --> g_application__checks__1
+    m_application__full_checks --> g_application__definition
     m_application__full_checks --> g_application__support
     m_application__full_checks --> g_pkg__agentic__shared
     m_application__full_checks --> g_pkg__domain
