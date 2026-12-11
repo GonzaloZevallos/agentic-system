@@ -1,6 +1,6 @@
 started_at: '2026-10-25T11:49:24.156+00:00'
-summaries: 27
-summarised: 272
+summaries: 47
+summarised: 473
 tasks:
   GH-344@review:
     cost_usd: 0.0846
@@ -1293,3 +1293,946 @@ tasks:
       tasks:
       - GH-860
     decisions: 1
+  GH-863@review:
+    cost_usd: 0.0636
+    decisions: 1
+  GH-876@review:
+    cost_usd: 0.0226
+  GH-765@review:
+    cost_usd: 0.0518
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-765
+    decisions: 1
+  GH-862@review:
+    cost_usd: 0.0514
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-862
+    decisions: 1
+  GH-819@review:
+    cost_usd: 0.1189
+    applied:
+    - op: bump
+      slug: developer
+      category: standard-other
+      lesson: ''
+      item_id: developer-1
+      tasks:
+      - GH-819
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-819
+    decisions: 3
+  GH-894@review:
+    cost_usd: 0.0381
+  GH-646@review:
+    cost_usd: 0.0383
+  GH-895@review:
+    cost_usd: 0.0382
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-895
+  GH-897@review:
+    cost_usd: 0.0395
+  GH-898@review:
+    cost_usd: 0.0481
+  GH-893@review:
+    cost_usd: 0.0827
+  GH-868@review:
+    cost_usd: 0.0615
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-868
+    decisions: 1
+  GH-647@review:
+    cost_usd: 0.067
+  GH-914@review:
+    cost_usd: 0.0433
+  GH-899@review:
+    cost_usd: 0.0737
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-899
+  GH-839@decision:
+    cost_usd: 0.0243
+    decisions: 1
+  GH-917@review:
+    cost_usd: 0.0388
+  GH-648@review:
+    cost_usd: 0.0237
+  GH-874@decision:
+    cost_usd: 0.0258
+    decisions: 1
+  GH-856@review:
+    cost_usd: 0.0373
+  GH-942@review:
+    cost_usd: 0.0239
+  GH-908@review:
+    cost_usd: 0.0468
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-908
+  GH-960@review:
+    cost_usd: 0.0
+  GH-964@review:
+    cost_usd: 0.0469
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-964
+  GH-962@review:
+    cost_usd: 0.0379
+  GH-864@review:
+    cost_usd: 0.03
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-864
+  GH-887@review:
+    cost_usd: 0.0367
+  GH-980@review:
+    cost_usd: 0.0284
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-980
+  GH-943@review:
+    cost_usd: 0.0755
+    decisions: 1
+  GH-944@review:
+    cost_usd: 0.0448
+  GH-983@review:
+    cost_usd: 0.0491
+  GH-998@review:
+    cost_usd: 0.0252
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-998
+  GH-975@review:
+    cost_usd: 0.0383
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-975
+  GH-1002@review:
+    cost_usd: 0.041
+    applied:
+    - op: bump
+      slug: developer
+      category: standard-typing-silenced
+      lesson: ''
+      item_id: developer-3
+      tasks:
+      - GH-1002
+  GH-1014@review:
+    cost_usd: 0.0397
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1014
+  GH-1026@review:
+    cost_usd: 0.0382
+  GH-1017@review:
+    cost_usd: 0.0469
+  GH-1001@review:
+    cost_usd: 0.0
+  GH-1031@review:
+    cost_usd: 0.0
+    failed: 'Reflector failed 1 times: You''ve hit your session limit · resets 6:50pm (America/Argentina/Buenos_Aires) (terminal reason: api_error, HTTP 429, exit code 1)'
+    decisions: 1
+    attempts: 3
+  GH-1029@review:
+    cost_usd: 0.0604
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1029
+    decisions: 1
+  GH-1022@review:
+    cost_usd: 0.0
+  GH-1008@review:
+    cost_usd: 0.0461
+  GH-1015@review:
+    cost_usd: 0.0393
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1015
+  GH-935@review:
+    cost_usd: 0.0662
+    decisions: 1
+  GH-1009@review:
+    cost_usd: 0.0339
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1009
+  GH-1016@review:
+    cost_usd: 0.0396
+  GH-1030@review:
+    cost_usd: 0.0685
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1030
+    decisions: 1
+  GH-1032@review:
+    cost_usd: 0.0673
+    decisions: 1
+  GH-1039@review:
+    cost_usd: 0.0387
+  GH-915@review:
+    cost_usd: 0.0255
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-915
+  GH-916@review:
+    cost_usd: 0.0413
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-916
+  GH-1038@review:
+    cost_usd: 0.0609
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1038
+  GH-878@review:
+    cost_usd: 0.0417
+  GH-1047@review:
+    cost_usd: 0.0483
+    decisions: 1
+  GH-1033@review:
+    cost_usd: 0.0455
+  GH-1048@review:
+    cost_usd: 0.0876
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1048
+    decisions: 1
+  GH-1053@review:
+    cost_usd: 0.0469
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1053
+  GH-1067@review:
+    cost_usd: 0.0453
+  GH-1060@review:
+    cost_usd: 0.0657
+    decisions: 2
+  GH-1061@review:
+    cost_usd: 0.0379
+  GH-1054@review:
+    cost_usd: 0.0638
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1054
+    - op: bump
+      slug: developer
+      category: standard-other
+      lesson: ''
+      item_id: developer-1
+      tasks:
+      - GH-1054
+    decisions: 1
+  GH-1092@review:
+    cost_usd: 0.0422
+  GH-1090@review:
+    cost_usd: 0.0345
+  GH-1076@review:
+    cost_usd: 0.0809
+    decisions: 1
+  GH-1093@review:
+    cost_usd: 0.0411
+    decisions: 1
+  GH-1097@review:
+    cost_usd: 0.0265
+  GH-1091@review:
+    cost_usd: 0.0494
+  GH-1106@review:
+    cost_usd: 0.0476
+  GH-1077@review:
+    cost_usd: 0.0508
+  GH-1098@review:
+    cost_usd: 0.0454
+  GH-1112@review:
+    cost_usd: 0.0466
+    decisions: 1
+  GH-1099@review:
+    cost_usd: 0.0267
+  GH-1104@review:
+    cost_usd: 0.0
+    failed: 'Reflector failed 1 times: You''ve hit your session limit · resets 6am (America/Argentina/Buenos_Aires) (terminal reason: api_error, HTTP 429, exit code 1)'
+    attempts: 3
+  GH-1107@review:
+    cost_usd: 0.0504
+  GH-1142@review:
+    cost_usd: 0.0415
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1142
+  GH-1108@review:
+    cost_usd: 0.0372
+  GH-1144@review:
+    cost_usd: 0.0
+  GH-1089@review:
+    cost_usd: 0.0612
+  GH-1114@review:
+    cost_usd: 0.0282
+  GH-1063@review:
+    cost_usd: 0.0354
+    decisions: 1
+  GH-1129@review:
+    cost_usd: 0.0569
+  GH-1066@review:
+    cost_usd: 0.0395
+  GH-1152@review:
+    cost_usd: 0.0436
+  GH-1070@review:
+    cost_usd: 0.0334
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1070
+  GH-1123@review:
+    cost_usd: 0.0
+  GH-1113@review:
+    cost_usd: 0.0412
+  GH-1081@review:
+    cost_usd: 0.0516
+  GH-1158@review:
+    cost_usd: 0.0413
+  GH-1161@review:
+    cost_usd: 0.0418
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1161
+  GH-1168@review:
+    cost_usd: 0.0
+  GH-1171@review:
+    cost_usd: 0.0385
+  GH-1159@review:
+    cost_usd: 0.0362
+  GH-1151@review:
+    cost_usd: 0.047
+  GH-1183@review:
+    cost_usd: 0.0541
+  GH-1170@review:
+    cost_usd: 0.0
+  GH-1172@review:
+    cost_usd: 0.0416
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1172
+  GH-1169@review:
+    cost_usd: 0.026
+  GH-1162@review:
+    cost_usd: 0.0499
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1162
+  GH-1184@review:
+    cost_usd: 0.0255
+  GH-1163@review:
+    cost_usd: 0.0528
+  GH-992@review:
+    cost_usd: 0.0246
+  GH-1165@review:
+    cost_usd: 0.0484
+  GH-1164@review:
+    cost_usd: 0.0491
+  GH-1027@review:
+    cost_usd: 0.056
+  GH-1062@review:
+    cost_usd: 0.0482
+  GH-927@review:
+    cost_usd: 0.0678
+    decisions: 1
+  GH-1057@review:
+    cost_usd: 0.0422
+    applied:
+    - op: bump
+      slug: developer
+      category: standard-typing-silenced
+      lesson: ''
+      item_id: developer-3
+      tasks:
+      - GH-1057
+  GH-1058@review:
+    cost_usd: 0.0443
+  GH-1204@review:
+    cost_usd: 0.0674
+    applied:
+    - op: bump
+      slug: developer
+      category: standard-typing-silenced
+      lesson: ''
+      item_id: developer-3
+      tasks:
+      - GH-1204
+  GH-1073@review:
+    cost_usd: 0.0
+  GH-1205@review:
+    cost_usd: 0.0494
+    decisions: 1
+  GH-1209@review:
+    cost_usd: 0.043
+  GH-996@review:
+    cost_usd: 0.0442
+    decisions: 1
+  GH-1215@review:
+    cost_usd: 0.0
+  GH-1217@review:
+    cost_usd: 0.039
+  GH-1219@review:
+    cost_usd: 0.0251
+  GH-1216@review:
+    cost_usd: 0.0424
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1216
+  GH-1218@review:
+    cost_usd: 0.025
+  GH-1214@review:
+    cost_usd: 0.0484
+  GH-1198@review:
+    cost_usd: 0.0669
+    decisions: 1
+  GH-1206@review:
+    cost_usd: 0.0
+  GH-1157@review:
+    cost_usd: 0.0603
+  GH-1237@review:
+    cost_usd: 0.0259
+  GH-1235@review:
+    cost_usd: 0.0
+  GH-1238@review:
+    cost_usd: 0.04
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1238
+  GH-1240@review:
+    cost_usd: 0.0
+    failed: 'Reflector failed 1 times: You''ve hit your weekly limit · resets Nov 30, 11am (America/Argentina/Buenos_Aires) (terminal reason: api_error, HTTP 429, exit code 1)'
+    attempts: 3
+  GH-1249@review:
+    cost_usd: 0.0
+    failed: 'Reflector failed 1 times: You''ve hit your weekly limit · resets 11am (America/Argentina/Buenos_Aires) (terminal reason: api_error, HTTP 429, exit code 1)'
+    attempts: 3
+  GH-1226@review:
+    cost_usd: 0.0519
+  GH-1236@review:
+    cost_usd: 0.0503
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1236
+  GH-1276@review:
+    cost_usd: 0.0
+  GH-1247@review:
+    cost_usd: 0.0386
+  GH-1262@review:
+    cost_usd: 0.0561
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1262
+  GH-1248@review:
+    cost_usd: 0.056
+  GH-1263@review:
+    cost_usd: 0.0404
+    decisions: 1
+  GH-1241@review:
+    cost_usd: 0.0308
+  GH-1254@review:
+    cost_usd: 0.0589
+  GH-1252@review:
+    cost_usd: 0.0
+  GH-1278@review:
+    cost_usd: 0.0409
+  GH-1277@review:
+    cost_usd: 0.0489
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1277
+  GH-1251@review:
+    cost_usd: 0.05
+  GH-1250@review:
+    cost_usd: 0.0259
+  GH-1290@review:
+    cost_usd: 0.0305
+    decisions: 1
+  GH-1299@review:
+    cost_usd: 0.0305
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1299
+    decisions: 1
+  GH-1301@review:
+    cost_usd: 0.0482
+  GH-1292@review:
+    cost_usd: 0.0247
+  GH-1300@review:
+    cost_usd: 0.0341
+  GH-1220@review:
+    cost_usd: 0.0432
+  GH-1298@review:
+    cost_usd: 0.0248
+  GH-1302@review:
+    cost_usd: 0.0478
+    decisions: 1
+  GH-1279@review:
+    cost_usd: 0.0
+    failed: 'Reflector failed 1 times: You''ve hit your session limit · resets 5:40am (America/Argentina/Buenos_Aires) (terminal reason: api_error, HTTP 429, exit code 1)'
+    decisions: 1
+    attempts: 3
+  GH-1310@review:
+    cost_usd: 0.0588
+  GH-1313@review:
+    cost_usd: 0.0344
+  GH-1291@review:
+    cost_usd: 0.0456
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1291
+  GH-1326@review:
+    cost_usd: 0.0265
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1326
+  GH-1320@review:
+    cost_usd: 0.0306
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1320
+  GH-1253@review:
+    cost_usd: 0.0464
+  GH-1130@review:
+    cost_usd: 0.0468
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1130
+  GH-1242@review:
+    cost_usd: 0.034
+  GH-1325@review:
+    cost_usd: 0.037
+  GH-1311@review:
+    cost_usd: 0.0428
+    decisions: 1
+  GH-1096@review:
+    cost_usd: 0.0724
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1096
+    decisions: 1
+  GH-1319@review:
+    cost_usd: 0.0
+  GH-1296@review:
+    cost_usd: 0.0374
+  GH-1243@review:
+    cost_usd: 0.0785
+    decisions: 1
+  GH-1339@review:
+    cost_usd: 0.0
+  GH-1334@review:
+    cost_usd: 0.0312
+    decisions: 1
+  GH-1332@review:
+    cost_usd: 0.0554
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1332
+    decisions: 1
+  GH-1340@review:
+    cost_usd: 0.0473
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1340
+    decisions: 1
+  GH-961@review:
+    cost_usd: 0.0668
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-961
+    decisions: 1
+  GH-1343@review:
+    cost_usd: 0.0256
+  GH-1344@review:
+    cost_usd: 0.0487
+  GH-1349@review:
+    cost_usd: 0.0458
+    applied:
+    - op: merge
+      slug: developer
+      category: standard-typing-silenced
+      lesson: ''
+      item_id: developer-3
+      tasks:
+      - GH-1349
+  GH-1361@review:
+    cost_usd: 0.0349
+  GH-1333@review:
+    cost_usd: 0.0615
+  GH-1133@review:
+    cost_usd: 0.0367
+  GH-1362@review:
+    cost_usd: 0.0248
+  GH-1350@review:
+    cost_usd: 0.0447
+  GH-1363@review:
+    cost_usd: 0.0256
+  GH-1367@review:
+    cost_usd: 0.0
+    failed: 'Reflector failed 1 times: You''ve hit your session limit · resets 7:30am (America/Argentina/Buenos_Aires) (terminal reason: api_error, HTTP 429, exit code 1)'
+    attempts: 3
+  GH-1348@review:
+    cost_usd: 0.0394
+  GH-1374@review:
+    cost_usd: 0.0538
+    decisions: 1
+  GH-1335@review:
+    cost_usd: 0.0673
+    decisions: 1
+  GH-1086@review:
+    cost_usd: 0.0559
+    decisions: 4
+  GH-1377@review:
+    cost_usd: 0.0255
+  GH-1376@review:
+    cost_usd: 0.0623
+  GH-1375@review:
+    cost_usd: 0.0254
+  GH-1382@review:
+    cost_usd: 0.0
+  GH-1385@review:
+    cost_usd: 0.0458
+    decisions: 1
+  GH-1388@review:
+    cost_usd: 0.04
+  GH-1384@review:
+    cost_usd: 0.0404
+  GH-1386@review:
+    cost_usd: 0.0542
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1386
+    - op: bump
+      slug: developer
+      category: standard-typing-silenced
+      lesson: ''
+      item_id: developer-3
+      tasks:
+      - GH-1386
+  GH-1387@review:
+    cost_usd: 0.0719
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1387
+  GH-1396@review:
+    cost_usd: 0.0518
+  GH-1400@review:
+    cost_usd: 0.0413
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1400
+  GH-1395@review:
+    cost_usd: 0.0513
+  GH-1401@review:
+    cost_usd: 0.0411
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1401
+  GH-1397@review:
+    cost_usd: 0.0377
+    applied:
+    - op: bump
+      slug: developer
+      category: standard-typing-silenced
+      lesson: ''
+      item_id: developer-3
+      tasks:
+      - GH-1397
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1397
+  GH-1404@review:
+    cost_usd: 0.0801
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1404
+    decisions: 1
+  GH-1398@review:
+    cost_usd: 0.0273
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1398
+  GH-1200@review:
+    cost_usd: 0.0391
+  GH-1126@review:
+    cost_usd: 0.0
+  GH-997@review:
+    cost_usd: 0.0398
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-997
+  GH-1134@review:
+    cost_usd: 0.0421
+  GH-1199@review:
+    cost_usd: 0.0531
+    decisions: 1
+  GH-1417@review:
+    cost_usd: 0.041
+    applied:
+    - op: bump
+      slug: developer
+      category: spec-missing-test
+      lesson: ''
+      item_id: developer-2
+      tasks:
+      - GH-1417
+  GH-1420@review:
+    cost_usd: 0.0476
+  GH-1421@review:
+    cost_usd: 0.0
+  GH-1423@review:
+    cost_usd: 0.0
+    failed: 'Reflector failed 1 times: You''ve hit your session limit · resets 7:50am (America/Argentina/Buenos_Aires) (terminal reason: api_error, HTTP 429, exit code 1)'
+    attempts: 3
+  GH-1424@review:
+    cost_usd: 0.047
