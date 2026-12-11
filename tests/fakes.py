@@ -2846,6 +2846,21 @@ class FakeCiLogs:
         self.asked: list[tuple[str, str]] = []
         self.blocks: list[tuple[str, list[str]]] | CiUnreadable | None = None
         self.flake_asked: list[tuple[str, str, tuple[str, ...]]] = []
+        # GH-1420: `job_log_tail` answers per link; a link absent from `tails` is `unreadable`.
+        self.tails: dict[str, JobLog] = {}
+        self.tail_raises: dict[str, Exception] = {}
+        self.tail_asked: list[tuple[str, str]] = []
+        # What each tail read costs, in the seconds an injected clock moves by (no sleep).
+        self.tail_cost: Callable[[], None] = lambda: None
+
+    def job_log_tail(self, job: str, link: str) -> JobLog:
+        """GH-1420: records `(job, link)`, spends `tail_cost`, then raises `tail_raises[link]`
+        or answers `tails[link]` (default an `unreadable` log)."""
+        self.tail_asked.append((job, link))
+        self.tail_cost()
+        if link in self.tail_raises:
+            raise self.tail_raises[link]
+        return self.tails.get(link, JobLog(job, link, "", 0, "unreadable", 0))
 
     def failed_job_logs(self, reference: str, head: str) -> list[JobLog]:
         self.asked.append((reference, head))
