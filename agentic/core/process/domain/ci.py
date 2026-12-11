@@ -1409,6 +1409,15 @@ JOB_LINK_STORED = re.compile(
     r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/[0-9]+/job/[0-9]+"
     r"(?:\?pr=[0-9]+)?$"
 )
+
+
+def job_ids(link: str) -> tuple[str, str] | None:
+    """`(run, job)` of an Actions job link, `None` for any other link (a commit status of
+    another service, a run link with no job). The one user of `JOB_LINK`."""
+    found = JOB_LINK.search(link)
+    return None if found is None else (found.group(1), found.group(2))
+
+
 RECORD_JOB_MAX_CHARS = 120
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
@@ -1632,6 +1641,21 @@ def _fit_to_travel(item: str) -> bool:
         and not any(bad in item for bad in ID_FORBIDDEN)
         and not any(ord(c) < 32 or ord(c) == 127 for c in item)
     )
+
+
+def last_reported_test(text: str) -> str | None:
+    """The key of the last test a log reports, in the list reporter's own form: the highest
+    line among the `✓`/`✘` list lines and the numbered Playwright headers. `None` when the log
+    reports none or when the key cannot travel (`_fit_to_travel`): never truncated. Pure."""
+    last: str | None = None
+    for text_line in _clean_lines(text):
+        found = _LIST_LINE.match(text_line)
+        if found is not None:
+            key = _PLAYWRIGHT_RETRY.sub("", _LIST_TIMING.sub("", found.group("key"), count=1))
+            last = key.rstrip()
+        elif (header := _playwright_id(text_line)) is not None:
+            last = header
+    return last if last is not None and _fit_to_travel(last) else None
 
 
 def scan_headers(text: str) -> HeaderScan:

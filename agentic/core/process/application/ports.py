@@ -3148,6 +3148,14 @@ class CiLogs(Protocol):
         lines are evidence from the head under test: `parse_flake_blocks` reads them."""
         ...
 
+    def job_log_tail(self, job: str, link: str) -> JobLog:
+        """The last bytes of the whole log of the one job `link` names (a hung job, which
+        printed no failed step). Never raises: a log that was not read says why in `cause`,
+        one of the existing values. No `same_commit` guard: the link comes from the record of
+        the judged head, so `other_head` is never answered. A truncated read starts at a whole
+        line and counts what it dropped in `truncated_bytes`. The text is for one prompt."""
+        ...
+
 
 class ExperimentFile(Protocol):
     """A product's experiment declaration as its owner wrote it (GH-470,

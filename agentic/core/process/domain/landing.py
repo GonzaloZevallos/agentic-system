@@ -3140,6 +3140,8 @@ def flake_issue_for(issues: Sequence[IssueRef], check: str) -> IssueRef | None:
 # What a red job's log is reduced to for a diagnosis (GH-449): at most this many jobs, this
 # many bytes per job and in all. Declared, not measured; the excerpt is one prompt's input.
 CI_LOG_JOBS = 4
+# One job's wait on a log read; a landing waits at most `CI_LOG_JOBS` times it.
+CI_LOG_TIMEOUT_S = 30.0
 CI_LOG_PER_JOB_BYTES = 16 * 1024
 CI_LOG_TOTAL_BYTES = 48 * 1024
 _CI_LOG_CONTEXT = 2
@@ -3166,6 +3168,23 @@ def _ci_log_text(text: str) -> str:
     """`text` with anything that reads as the wrapper's own tag defused, so a log cannot
     close `<CiLog>` and speak outside it."""
     return _CI_LOG_WRAPPER.sub(lambda hit: f"<\\{hit.group(1)}{hit.group(2)}", text)
+
+
+def hung_job_name(name: str) -> str:
+    """A job name as the hung block shows it: control characters and newlines each become `_`
+    and it is cut to `ci.FLAKE_ID_MAX_CHARS`. The line a caller builds starts with it."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f]", "_", name)[: ci.FLAKE_ID_MAX_CHARS]
+
+
+def hung_job_block(lines: Sequence[tuple[str, str]]) -> str:
+    """One `<CiLog job="...">` block per `(job name, line)`, joined by a newline: the one place
+    that escapes and wraps what the Developer reads of a hung job. The name goes through
+    `hung_job_name` and `_ci_log_attribute`; the line through `_ci_log_text`, which defuses a
+    tag of the wrapper. Empty input is empty."""
+    return "\n".join(
+        f'<CiLog job="{_ci_log_attribute(hung_job_name(name))}">{_ci_log_text(line)}</CiLog>'
+        for name, line in lines
+    )
 
 
 def _ci_log_rows(text: str) -> list[tuple[str, str, int]]:

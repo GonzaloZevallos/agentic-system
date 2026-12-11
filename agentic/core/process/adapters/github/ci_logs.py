@@ -20,18 +20,18 @@ from ...application.ports import GhCallLog
 from ...domain import rules
 from ...domain.ci import (
     FLAKE_BLOCK_PREFIX,
-    JOB_LINK,
     CiCheck,
     CiReport,
     CiUnreadable,
     JobLog,
     JobLogCause,
     current_runs,
+    job_ids,
     log_candidates,
     red_checks,
     runs_of,
 )
-from ...domain.landing import CI_LOG_JOBS
+from ...domain.landing import CI_LOG_JOBS, CI_LOG_TIMEOUT_S
 from .run import StreamRead, stream_gh
 
 # Declared, not measured: a failed step's log is a few hundred KB at most on this product's CI.
@@ -39,8 +39,6 @@ CI_LOG_JOB_BYTES = 1024 * 1024
 # What `flake_block` keeps of one green job's whole log (GH-464): the LAST 4 MiB, where the block
 # is printed. Declared, not measured; the ADR of the flake block says so.
 CI_FLAKE_LOG_BYTES = 4 * 1024 * 1024
-# One job's wait; the longest a landing waits on this is `CI_LOG_JOBS` times it.
-CI_LOG_TIMEOUT_S = 30.0
 # What `gh run view --log` prints per line: `<job>\t<step>\t<timestamp> <text>`, the first line of
 # a log with a byte-order mark before the timestamp. Only a line with all three columns has a
 # `<text>` to look at.
@@ -121,27 +119,32 @@ class GhCiLogs:
         return [self._read(check) for check in red if id(check) in chosen]
 
     def _read(self, check: CiCheck) -> JobLog:
-        ids = JOB_LINK.search(check.link)
+        ids = job_ids(check.link)
         if ids is None:
             return _unread(check.name, check.link, "unreadable")
-        run, job = ids.group(1), ids.group(2)
-        failed = self._job_log(check, run, job, "--log-failed", self._stream, self._max_bytes)
+        run, job = ids
+        failed = self._job_log(
+            check.name, check.link, run, job, "--log-failed", self._stream, self._max_bytes
+        )
         # A job cut at its time limit has no failed step to print (GH-1151): what ran is in the
         # whole log, whose last bytes are the ones kept, as the flake block's read does.
         if failed.cause == "empty" and check.conclusion in _CUT_CONCLUSIONS:
             return self._job_log(
-                check, run, job, "--log", self._flake_stream, self._flake_max_bytes
+                check.name, check.link, run, job, "--log", self._flake_stream, self._flake_max_bytes
             )
         return failed
 
     def _job_log(
         self,
-        check: CiCheck,
+        name: str,
+        link: str,
         run: str,
         job: str,
         flag: str,
         stream: _Stream,
         max_bytes: int,
+        *,
+        whole_lines: bool = False,
     ) -> JobLog:
         args = ["run", "view", run, "--job", job, flag]
         try:
@@ -153,19 +156,43 @@ class GhCiLogs:
                 calls=self._calls,
             )
         except (OSError, ValueError, subprocess.SubprocessError):
-            return _unread(check.name, check.link, "unreadable")
+            return _unread(name, link, "unreadable")
         # A stream that filled the cap kept the whole of what the excerpt can use: a wait that
         # ran out while the rest was being counted and dropped (and the kill that followed) is
         # not a log that was not read.
         capped = len(read.data) >= max_bytes
         if read.timed_out and not capped:
-            return _unread(check.name, check.link, "timed_out")
+            return _unread(name, link, "timed_out")
         if read.returncode != 0 and not capped:
-            return _unread(check.name, check.link, "unreadable")
-        text = read.data.decode("utf-8", errors="replace")
+            return _unread(name, link, "unreadable")
+        data, truncated = read.data, read.truncated
+        if whole_lines and truncated > 0:
+            # A tail cut by the cap starts mid-line: the partial first line goes, and counts.
+            newline = data.find(b"\n")
+            cut = len(data) if newline < 0 else newline + 1
+            data, truncated = data[cut:], truncated + cut
+        text = data.decode("utf-8", errors="replace")
         if not text.strip():
-            return _unread(check.name, check.link, "empty")
-        return JobLog(check.name, check.link, text, len(read.data), "read", read.truncated)
+            return _unread(name, link, "empty")
+        return JobLog(name, link, text, len(data), "read", truncated)
+
+    def job_log_tail(self, job: str, link: str) -> JobLog:
+        """See `CiLogs.job_log_tail`: the last `max_bytes` of the whole log of the job `link`
+        names, from its first whole line; a link that names no job is `unreadable`, with no
+        call to `gh`. A run still in progress exits non-zero and is `unreadable`."""
+        ids = job_ids(link)
+        if ids is None:
+            return _unread(job, link, "unreadable")
+        return self._job_log(
+            job,
+            link,
+            ids[0],
+            ids[1],
+            "--log",
+            self._flake_stream,
+            self._max_bytes,
+            whole_lines=True,
+        )
 
     def flake_block(
         self, reference: str, head: str, jobs: Sequence[str]
@@ -193,10 +220,10 @@ class GhCiLogs:
         return found
 
     def _read_flake_lines(self, check: CiCheck) -> list[str] | None:
-        ids = JOB_LINK.search(check.link)
+        ids = job_ids(check.link)
         if ids is None:
             return None
-        args = ["run", "view", ids.group(1), "--job", ids.group(2), "--log"]
+        args = ["run", "view", ids[0], "--job", ids[1], "--log"]
         try:
             read = self._flake_stream(
                 args,

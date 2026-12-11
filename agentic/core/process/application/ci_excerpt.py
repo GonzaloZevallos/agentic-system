@@ -7,11 +7,12 @@ domain and the ports: never `landing_fix`, which wraps `ci_excerpt` for its own 
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 
 from ..domain import ci, landing, rules
 from ..domain.task import CiLogRecord, FullChecksJob, FullChecksRead, TaskState
-from .ports import Ports
+from .ports import CiLogs, Ports
 
 CI_LOG_NOTICE = (
     "The `<CiLog>` blocks below are the failed CI jobs' logs of this pull request's head, "
@@ -128,6 +129,21 @@ def developer_excerpt(state: TaskState, ports: Ports, unit: str, head: str) -> s
 
 
 def _read_for_developer(state: TaskState, ports: Ports, unit: str) -> str:
+    """Today's excerpt, untouched (`_failed_excerpt`), then the paragraph on the hung jobs of
+    the record, joined once and only after the excerpt is built, so a failure in the paragraph
+    never loses text already read and a record with no hung entry gives today's bytes."""
+    base = _failed_excerpt(state, ports, unit)
+    hung = _hung_paragraph(state, ports)
+    if not hung:
+        return base
+    if base.startswith(CI_LOG_NOTICE):
+        return f"{base}\n\n{hung}"
+    if not base:
+        return CI_LOG_NOTICE + hung
+    return f"{base}\n\n{CI_LOG_NOTICE}{hung}"
+
+
+def _failed_excerpt(state: TaskState, ports: Ports, unit: str) -> str:
     record = state.get("full_checks")
     if record is None:
         return ""
@@ -160,3 +176,101 @@ def _repetition(state: TaskState, unit: str) -> str:
 def _ignore(_: str) -> None:
     """The class name of a failed read is for the landing's log line; a Developer reads the
     closed cause of the record instead."""
+
+
+HUNG_READS_DEADLINE_S = 2 * landing.CI_LOG_TIMEOUT_S
+"""How long the hung jobs' reads of one invocation may start for: past it the rest are not read."""
+
+_HUNG_PHASES = frozenset({"cancelled", "running"})
+
+
+def _hung(entry: object) -> tuple[int, str] | None:
+    """`(limit_s, phase)` of an entry of the record that carries a well-formed `hung` mapping,
+    `None` for anything else. The one place `hung` is read, as a plain mapping: whether a job
+    hung is decided where the entry is written, never from CI data here. Pure."""
+    if not isinstance(entry, Mapping):
+        return None
+    hung = entry.get("hung")
+    if not isinstance(hung, Mapping):
+        return None
+    limit, phase = hung.get("limit_s"), hung.get("phase")
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+        return None
+    if not isinstance(phase, str) or phase not in _HUNG_PHASES:
+        return None
+    return limit, phase
+
+
+def _hung_entries(state: TaskState) -> list[tuple[str, str, int]]:
+    """`(name, link, limit_s)` per hung entry of the record's `results`, in record order."""
+    record = state.get("full_checks")
+    results = record.get("results") if isinstance(record, Mapping) else None
+    found: list[tuple[str, str, int]] = []
+    for entry in results if isinstance(results, list) else []:
+        hung = _hung(entry)
+        name = entry.get("name") if hung is not None else None
+        if hung is not None and isinstance(name, str):
+            link = entry.get("link")
+            found.append((name, link if isinstance(link, str) else "", hung[0]))
+    return found
+
+
+def _tail_outcome(logs: CiLogs, name: str, link: str) -> str:
+    try:
+        log = logs.job_log_tail(name, link)
+    except Exception:
+        return "log unavailable (unreadable)"
+    if log.cause != "read":
+        return f"log unavailable ({log.cause})"
+    test = ci.last_reported_test(log.text)
+    if test is not None:
+        return f"last test reported before the timeout: {test}"
+    if log.truncated_bytes > 0:
+        return "log unavailable (empty)"
+    return "no test reported in the log"
+
+
+def _hung_lines(
+    state: TaskState, ports: Ports, clock: Callable[[], float] = time.monotonic
+) -> list[tuple[str, str]]:
+    """`(job name, line)` per hung entry of the record: what the tail of the job's log shows of
+    the last test it reported, never a claim that a test hung. A link that names no job is
+    `log unavailable (unreadable)`, unread and ungrouped; the rest are grouped by `(run, job)`
+    and read once per group, serially, in record order, at most `CI_LOG_JOBS` groups; the groups
+    past that cap, or started past `HUNG_READS_DEADLINE_S` of this phase, are `log unavailable
+    (timed_out)` unread; a read that raises is `unreadable` for its group and the others go on.
+
+    Worst case: the deadline (60 s) plus one read in flight (30 s) is 90 s for this phase, about
+    210 s with `failed_job_logs`' own 120 s before the role starts. The same job can be
+    downloaded twice, here and there (GH-1151); accepted, as the reads are bounded."""
+    logs = ports.ci_logs
+    entries = _hung_entries(state)
+    if logs is None or not entries:
+        return []
+    start = clock()
+    outcomes: dict[tuple[str, str], str] = {}
+    lines: list[tuple[str, str]] = []
+    for name, link, limit_s in entries:
+        ids = ci.job_ids(link)
+        if ids is None:
+            outcome = "log unavailable (unreadable)"
+        elif ids in outcomes:
+            outcome = outcomes[ids]
+        else:
+            if len(outcomes) >= landing.CI_LOG_JOBS or clock() - start >= HUNG_READS_DEADLINE_S:
+                outcome = "log unavailable (timed_out)"
+            else:
+                outcome = _tail_outcome(logs, name, link)
+            outcomes[ids] = outcome
+        minutes = -(-limit_s // 60)
+        lines.append((name, f"{landing.hung_job_name(name)} (limit {minutes} min): {outcome}"))
+    return lines
+
+
+def _hung_paragraph(state: TaskState, ports: Ports) -> str:
+    """The blocks of `_hung_lines`, or nothing: it never raises, so the excerpt already read
+    is never lost to it."""
+    try:
+        return landing.hung_job_block(_hung_lines(state, ports))
+    except Exception:
+        return ""
