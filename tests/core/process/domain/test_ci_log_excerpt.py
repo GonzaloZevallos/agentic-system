@@ -173,6 +173,7 @@ GOLDEN = {
     "case:empty_input": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934c",
     "check_docs_stale.log": "8d91e4fcc44b04232d2db22c588f24ff5b74a587b3eedfc1",
     "check_test_failure.log": "3356222f65d3e8e22ef524d380fde91cf3f0de7c870d9869",
+    "e2e_shard_cancelled.log": "36aa220770bf2adf8a9df8d74489c12bbab8463375c4eb50",
     "flake_block_green.log": "29f6842aee283dce1975b9d938d262aba06106630d4679fe",
     "flake_block_outside_prefix.log": "1dfc076fb9d3d404113b7ab7f96e89ad668d8358b05b285c",
     "flake_block_over_cap_head.log": "3c393dd5b7abc2e2ae72d1d78c3c987091a97593942eb63d",
