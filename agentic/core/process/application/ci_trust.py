@@ -30,11 +30,13 @@ class TrustRead:
     """One reading of a head's trust: the revision its diff starts from, the diff (`None` when
     git could not give it, which `rules.ci_untrusted` fails closed on), the `ci_dispatch` an
     untrusted head would be judged by, the merge-base error text when `read_range` could not read
-    the range, and which `TrustFallback` the read ended on."""
+    the range, and which `TrustFallback` the read ended on. `dispatch_revision` is the revision
+    `dispatch` was read at: the master for a ranged read, the task base for the task base's own."""
 
     range_base: str
     paths: tuple[str, ...] | None
     dispatch: CiDispatch | None
+    dispatch_revision: str
     merge_base_error: str | None = None
     fallback: TrustFallback = "none"
 
@@ -71,8 +73,8 @@ def read_range(ports: Ports, head: str, master: str) -> TrustRead:
         range_base = ports.workspace.merge_base(head, master)
         paths: tuple[str, ...] | None = ports.workspace.changed_paths(range_base, head)
     except GitError as exc:
-        return TrustRead(range_base, None, dispatch_at(ports, master), str(exc))
-    return TrustRead(range_base, paths, dispatch_at(ports, master))
+        return TrustRead(range_base, None, dispatch_at(ports, master), master, str(exc))
+    return TrustRead(range_base, paths, dispatch_at(ports, master), master)
 
 
 def _task_base_read(ports: Ports, head: str, task_base: str) -> TrustRead:
@@ -80,7 +82,7 @@ def _task_base_read(ports: Ports, head: str, task_base: str) -> TrustRead:
         paths: tuple[str, ...] | None = ports.workspace.changed_paths(task_base, head)
     except GitError:
         paths = None
-    return TrustRead(task_base, paths, dispatch_at(ports, task_base))
+    return TrustRead(task_base, paths, dispatch_at(ports, task_base), task_base)
 
 
 def read(

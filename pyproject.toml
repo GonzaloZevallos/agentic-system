@@ -148,6 +148,7 @@ files = [
     "agentic/core/process/application/early_size.py",
     "agentic/core/process/application/carve_out.py",
     "agentic/core/process/application/plan_carve_out.py",
+    "agentic/core/process/application/base_workflows.py",
     "agentic/core/process/application/split_sweep.py",
     "agentic/core/process/application/stage0_rotate.py",
     "agentic/core/process/application/stage0_prune.py",

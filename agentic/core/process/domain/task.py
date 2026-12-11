@@ -2331,6 +2331,14 @@ CiCause = Literal[
 ]
 
 
+class HungEntry(TypedDict):
+    """A CI job that hung: `limit_s`, the seconds the job was allowed, and `phase`, whether the
+    run was already `cancelled` or still `running` when the hang was recorded."""
+
+    limit_s: int
+    phase: Literal["cancelled", "running"]
+
+
 class FullCheckEntry(TypedDict):
     """One check of a `full_checks` run: its name and whether it passed. Unlike
     `merge_checks`, no `tail`: command output goes only into the `Full checks` section."""
@@ -2353,6 +2361,9 @@ class FullCheckEntry(TypedDict):
     # stays `passed: false`, is no failure and no pass, and the merge asks CI for the verdict.
     # Absent on every other check and on every record written before it.
     deferred: NotRequired[bool]
+    # The hang a CI job ended on (GH-1418, written by its part 2): absent on every check and on
+    # every record written before it.
+    hung: NotRequired[HungEntry]
 
 
 class CloseDocs(TypedDict):
