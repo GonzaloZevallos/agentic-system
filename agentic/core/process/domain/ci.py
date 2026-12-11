@@ -196,13 +196,15 @@ class CiVerdict:
     that has a red run to those runs (declared order, report order inside): what a finding or
     record that names a check by its identity uses (GH-535), `red_names` its names. Derived from
     `failing`, so it is left out of equality and its `()` default keeps every constructor that
-    predates it."""
+    predates it. `hung` (GH-1416) holds the hung checks (`hung`) that made a declared name red,
+    each already in `failing`; derived too, so out of equality."""
 
     state: Literal["green", "red", "pending"]
     failing: tuple[CiCheck, ...]
     missing: tuple[str, ...]
     cancelled: tuple[CiCheck, ...] = ()
     red: tuple[tuple[str, tuple[CiCheck, ...]], ...] = field(default=(), compare=False)
+    hung: tuple[CiCheck, ...] = field(default=(), compare=False)
 
     @property
     def red_names(self) -> tuple[str, ...]:
@@ -354,15 +356,139 @@ def current_runs(report: CiReport) -> tuple[CiCheck, ...]:
     return tuple(check for check in report.checks if id(check) in kept)
 
 
-def cancelled_run(report: CiReport, check: CiCheck) -> bool:
+# GitHub cancels a job at its `timeout-minutes` to the second; a minute of slack covers rounding.
+HUNG_SLACK_S = 60
+# A fail-fast cancel lands seconds after the red that caused it, while a hang lasts minutes.
+SIBLING_CANCEL_S = 120
+# Above any clock skew between this machine and GitHub, so a job still running is not read early.
+HUNG_MARGIN_S = 300
+
+
+def limit_of(name: str, limits: Mapping[str, int | None]) -> int | None:
+    """The `timeout-minutes` limit, in seconds, of the check run called `name` (GH-1416): the
+    only limit lookup. An exact key wins, even when its value is `None` (no fallback then);
+    otherwise the single key `matches` finds for a matrix expansion; two or more matches, or
+    none, give `None`: an ambiguous limit is an unknown one."""
+    if name in limits:
+        return limits[name]
+    found = [limit for key, limit in limits.items() if matches(key, name)]
+    return found[0] if len(found) == 1 else None
+
+
+def hung(
+    check: CiCheck, limit_s: int | None, now: datetime | None, siblings: Iterable[CiCheck]
+) -> bool:
+    """Whether `check` is a hung job (GH-1416): the only decision of what counts as hung; nothing
+    else recomputes it. `limit_s` is its `timeout-minutes` in seconds, counted from the start of
+    the job. True in one of two cases:
+
+    - (a) it is `CANCELLED`, it ran for at least `limit_s - HUNG_SLACK_S` (GitHub cancelled it at
+      its limit) and no other red check of the same run (`run_id_of_link`) in `siblings` completed
+      in `[completed_at - SIBLING_CANCEL_S, completed_at)`: that would be a fail-fast cancel. Ties
+      at the same instant do not exclude each other;
+    - (b) it is `IN_PROGRESS` and `now - started_at >= limit_s + HUNG_MARGIN_S`.
+
+    False for an unknown or non-positive limit, an instant that cannot be read, and, in case (b),
+    a `now` that is missing or naive: nothing is guessed."""
+    if limit_s is None or limit_s <= 0:
+        return False
+    started = parse_instant(check.started_at)
+    if started is None:
+        return False
+    if check.conclusion == "CANCELLED":
+        completed = parse_instant(check.completed_at)
+        if completed is None or (completed - started).total_seconds() < limit_s - HUNG_SLACK_S:
+            return False
+        run_id = run_id_of_link(check.link)
+        if run_id is None:
+            return True
+        window = completed - timedelta(seconds=SIBLING_CANCEL_S)
+        return not any(
+            other is not check
+            and _is_red(other)
+            and run_id_of_link(other.link) == run_id
+            and (done := parse_instant(other.completed_at)) is not None
+            and window <= done < completed
+            for other in siblings
+        )
+    if check.status == "IN_PROGRESS":
+        if now is None or now.tzinfo is None:
+            return False
+        return (now - started).total_seconds() >= limit_s + HUNG_MARGIN_S
+    return False
+
+
+def _hung_checks(
+    current: Sequence[CiCheck], limits: Mapping[str, int | None] | None, now: datetime | None
+) -> tuple[CiCheck, ...]:
+    """The checks of `current` that `hung` holds for: the one place it is asked over a report."""
+    if not limits:
+        return ()
+    return tuple(
+        check for check in current if hung(check, limit_of(check.name, limits), now, current)
+    )
+
+
+def _tied_names(claimed: Mapping[str, tuple[CiCheck, ...]], check: CiCheck) -> tuple[str, ...]:
+    """The declared names a hung `check` that none of them claims can make red (GH-1416): those
+    that claim, in the same readable run, a check that is not green. A name whose claimed checks
+    in that run are all green is never reddened by it."""
+    run_id = run_id_of_link(check.link)
+    if run_id is None:
+        return ()
+    return tuple(
+        name
+        for name, runs in claimed.items()
+        if any(run_id_of_link(run.link) == run_id and run.conclusion not in _GREEN for run in runs)
+    )
+
+
+def hung_deadline_ahead(
+    report: CiReport,
+    limits: Mapping[str, int | None],
+    now: datetime | None,
+    declared: Iterable[str],
+) -> bool:
+    """Whether a check that `declared` makes count can still become hung (GH-1416, case (b)): a
+    current `IN_PROGRESS` check, one a declared name claims or one tied to a declared name (see
+    `ci_state`), with a readable `started_at` and a known limit (`limit_of`), whose
+    `started_at + limit + HUNG_MARGIN_S` is after `now`. False for a `now` that is missing or
+    naive. Part 2 must not let `timeout_s` cut the wait short while this is True: the hang is
+    only decided once that deadline passes. `declared` is a fourth argument the brief's
+    three-argument form could not do without: only it says which checks count."""
+    if now is None or now.tzinfo is None:
+        return False
+    current = current_runs(report)
+    claimed = runs_of(current, declared)
+    claimed_ids = {id(check) for runs in claimed.values() for check in runs}
+    for check in current:
+        if check.status != "IN_PROGRESS":
+            continue
+        if id(check) not in claimed_ids and not _tied_names(claimed, check):
+            continue
+        limit = limit_of(check.name, limits)
+        started = parse_instant(check.started_at)
+        if limit is None or limit <= 0 or started is None:
+            continue
+        if started + timedelta(seconds=limit + HUNG_MARGIN_S) > now:
+            return True
+    return False
+
+
+def cancelled_run(report: CiReport, check: CiCheck, hung_checks: Iterable[CiCheck] = ()) -> bool:
     """Whether `check`, a red one, belongs to a workflow run that was cancelled and so says
     nothing about the code (GH-539): its run id (`run_id_of_link`) is in `report.cancelled_runs`.
     A check that is green or pending, or whose run id cannot be read, is never discarded. That a
-    newer run supersedes an older one is `current_runs`'s, not this function's (GH-606)."""
+    newer run supersedes an older one is `current_runs`'s, not this function's (GH-606).
+    Given the `hung_checks` of the report (GH-1416), a red check stops being discarded when one
+    of them has a readable run id that is the same one: that run was not cancelled for weather,
+    one of its jobs hung."""
     if not _is_red(check):
         return False
     run_id = run_id_of_link(check.link)
-    return run_id is not None and run_id in report.cancelled_runs
+    if run_id is None or run_id not in report.cancelled_runs:
+        return False
+    return not any(run_id_of_link(found.link) == run_id for found in hung_checks)
 
 
 def rerun_restarted(read: CiReport | CiUnreadable, run_id: str) -> bool:
@@ -377,19 +503,43 @@ NameState = Literal["green", "red", "pending", "cancelled"]
 @dataclass(frozen=True)
 class _Judged:
     """What the CI says about one declared name: its `state`, the current `runs` it claims, the
-    `red` ones that count and the `dropped` ones `cancelled_run` discards."""
+    `red` ones that count, the `dropped` ones `cancelled_run` discards and the `hung` ones among
+    `red` (GH-1416)."""
 
     state: NameState
     runs: tuple[CiCheck, ...]
     red: tuple[CiCheck, ...]
     dropped: tuple[CiCheck, ...]
+    hung: tuple[CiCheck, ...] = ()
 
 
-def _judge(report: CiReport, name: str, runs: tuple[CiCheck, ...]) -> _Judged:
+def _judge(
+    report: CiReport,
+    name: str,
+    runs: tuple[CiCheck, ...],
+    hung_checks: tuple[CiCheck, ...] = (),
+    tied: tuple[CiCheck, ...] = (),
+    current: tuple[CiCheck, ...] = (),
+) -> _Judged:
+    """`hung_checks` are all the hung checks of the report, `tied` those that are not claimed by
+    any declared name but redden this one (see `_tied_names`), `current` the report's current
+    runs, whose order the red runs keep."""
     if not runs:
         return _Judged("pending", runs, (), ())
-    dropped = tuple(check for check in runs if cancelled_run(report, check))
-    red = tuple(check for check in runs if _is_red(check) and check not in dropped)
+    hung_ids = {id(check) for check in hung_checks}
+    dropped = tuple(
+        check
+        for check in runs
+        if id(check) not in hung_ids and cancelled_run(report, check, hung_checks)
+    )
+    red = tuple(
+        check
+        for check in runs
+        if id(check) in hung_ids or (_is_red(check) and check not in dropped)
+    )
+    if tied:
+        wanted = {id(check) for check in (*red, *tied)}
+        red = tuple(check for check in current if id(check) in wanted)
     state: NameState
     if red:
         state = "red"
@@ -399,15 +549,37 @@ def _judge(report: CiReport, name: str, runs: tuple[CiCheck, ...]) -> _Judged:
         state = "cancelled"
     else:
         state = "green"
-    return _Judged(state, runs, red, dropped)
+    return _Judged(
+        state, runs, red, dropped, tuple(check for check in red if id(check) in hung_ids)
+    )
 
 
-def _judged(report: CiReport, declared: Iterable[str]) -> dict[str, _Judged]:
+def _judged(
+    report: CiReport,
+    declared: Iterable[str],
+    limits: Mapping[str, int | None] | None = None,
+    now: datetime | None = None,
+) -> dict[str, _Judged]:
     """The one joint pass: every declared name resolved against `current_runs` at once by
-    `runs_of`, never one name at a time, then judged."""
+    `runs_of`, never one name at a time, then judged. With `limits` (GH-1416) the hung checks are
+    found once, by `hung`, and handed to every name: the ones a name claims make it red, and one
+    that no name claims (undeclared) makes red the names it is tied to (`_tied_names`); an
+    undeclared one tied to none changes nothing."""
+    current = current_runs(report)
+    claimed = runs_of(current, declared)
+    hung_checks = _hung_checks(current, limits, now)
+    claimed_ids = {id(check) for runs in claimed.values() for check in runs}
+    unclaimed = tuple(check for check in hung_checks if id(check) not in claimed_ids)
     return {
-        name: _judge(report, name, runs)
-        for name, runs in runs_of(current_runs(report), declared).items()
+        name: _judge(
+            report,
+            name,
+            runs,
+            hung_checks,
+            tuple(check for check in unclaimed if name in _tied_names(claimed, check)),
+            current,
+        )
+        for name, runs in claimed.items()
     }
 
 
@@ -417,33 +589,57 @@ def name_states(report: CiReport, declared: Iterable[str]) -> dict[str, NameStat
     discard; `pending` for a name with no run, a pending run, or one resolved only through
     expansion while `runs_completed` is not `True`; `cancelled` for a name whose only red runs
     were discarded and that has no green one; `green` otherwise. `SKIPPED` is red, as in
-    `ci_state`."""
+    `ci_state`. Limit-blind in this part (GH-1416): a hung check is not looked for; part 2 must
+    thread `limits` and `now` through it."""
     return {name: found.state for name, found in _judged(report, declared).items()}
 
 
-def ci_state(report: CiReport, declared: tuple[str, ...]) -> CiVerdict:
+def ci_state(
+    report: CiReport,
+    declared: tuple[str, ...],
+    *,
+    limits: Mapping[str, int | None] | None = None,
+    now: datetime | None = None,
+) -> CiVerdict:
     """The verdict of `report` over the `declared` check names, resolved by `runs_of` over
     `current_runs` (a run a newer one of the same full name replaced never counts, GH-606): a name
     claims its exact runs, or, with none, its matrix expansions `<name> (<values>)`; a check
-    nobody declared is ignored. Every current run of a declared name counts: any red makes the
-    name red, else any pending makes it pending, else it is green. A name resolved only through
+    nobody declared is ignored, but for the hung one tied to a declared name (GH-1416). Every
+    current run of a declared name counts: any red makes the name red, else any pending makes it
+    pending, else it is green. A name resolved only through
     expansion is pending, never green, while `report.runs_completed` is not `True` (a red expansion
     still makes it red). Red is every conclusion that is not green and not pending, an unknown
     one included, so a value GitHub adds later is never read as green. A declared name with no
     run is pending and listed in `missing`. The aggregate is red if any name is red, else
     pending if any is, else green. `CiVerdict.red` holds each red name's red runs. A red run that
     `cancelled_run` discards is not red: a name left with nothing else is pending and its
-    discarded runs are in `cancelled` (GH-539)."""
+    discarded runs are in `cancelled` (GH-539).
+
+    `limits` (check-run name -> `timeout-minutes` in seconds, `job_limits`) and `now` (GH-1416)
+    let `hung` speak: a current check of a declared name that is hung is red, `cancelled_run` or
+    pending notwithstanding, and listed in `CiVerdict.hung`. An undeclared hung check whose
+    readable run id is the one of a check some declared name claims is tied: it makes red every
+    declared name that claims, in that run, a check that is not green, and only those; a name
+    whose claimed checks in that run are all green never is. An undeclared hung check tied to no
+    name changes nothing. A hung check is never in `cancelled`, and a red check of the same
+    cancelled run stops being discarded. Without `limits`, or with `{}`, the verdict is the one
+    without them. `name_states`, `pending_names`, `red_checks`, `log_candidates`, `ci_findings`,
+    `_first_red` and `red_names_on_base` stay limit-blind in this part: part 2 must thread
+    `limits` and `now` through them."""
     failing: list[CiCheck] = []
     red_by_name: list[tuple[str, tuple[CiCheck, ...]]] = []
     missing: list[str] = []
     cancelled: list[CiCheck] = []
-    judged = _judged(report, declared)
+    hung_found: list[CiCheck] = []
+    seen: set[int] = set()
+    judged = _judged(report, declared, limits, now)
     for name, found in judged.items():
         if not found.runs:
             missing.append(name)
         elif found.state == "red":
-            failing.extend(found.red)
+            failing.extend(check for check in found.red if id(check) not in seen)
+            seen.update(id(check) for check in found.red)
+            hung_found.extend(check for check in found.hung if check not in hung_found)
             red_by_name.append((name, found.red))
         elif found.state == "cancelled":
             cancelled.extend(found.dropped)
@@ -454,7 +650,14 @@ def ci_state(report: CiReport, declared: tuple[str, ...]) -> CiVerdict:
         state = "pending"
     else:
         state = "green"
-    return CiVerdict(state, tuple(failing), tuple(missing), tuple(cancelled), tuple(red_by_name))
+    return CiVerdict(
+        state,
+        tuple(failing),
+        tuple(missing),
+        tuple(cancelled),
+        tuple(red_by_name),
+        tuple(hung_found),
+    )
 
 
 CoveringState = Literal["covered", "red", "pending", "uncovered"]
@@ -484,7 +687,8 @@ def covering_state(read: CiReport | CiUnreadable | None, job: str, head: str) ->
 def red_checks(report: CiReport) -> tuple[CiCheck, ...]:
     """Every run of `report` that is red whatever its name, in report order: decided and not
     green, with the reading of red `ci_state` has: a run `current_runs` replaced (GH-606) or
-    `cancelled_run` discards (GH-539) left out. What a log is fetched for (GH-449)."""
+    `cancelled_run` discards (GH-539) left out. What a log is fetched for (GH-449). Limit-blind in
+    this part (GH-1416): part 2 must thread `limits` and `now` through it."""
     return tuple(
         check
         for check in current_runs(report)
@@ -495,7 +699,8 @@ def red_checks(report: CiReport) -> tuple[CiCheck, ...]:
 def log_candidates(report: CiReport, declared: tuple[str, ...]) -> tuple[CiCheck, ...]:
     """The runs a log is worth fetching for: `red_checks(report)` with the runs whose name is
     exactly a declared `ci:` name after all the others (the aggregate says less than the
-    shards it waits on), report order inside each group."""
+    shards it waits on), report order inside each group. Limit-blind in this part (GH-1416), as
+    `red_checks`: part 2 must thread `limits` and `now` through it."""
     red = red_checks(report)
     return (*(c for c in red if c.name not in declared), *(c for c in red if c.name in declared))
 
@@ -503,7 +708,9 @@ def log_candidates(report: CiReport, declared: tuple[str, ...]) -> tuple[CiCheck
 def pending_names(report: CiReport, declared: tuple[str, ...]) -> tuple[str, ...]:
     """The declared names that have a run and are still waiting on it (a name the report
     never mentions is in `CiVerdict.missing`, not here), in declared order. A name resolved only
-    through matrix expansion on a report whose `runs_completed` is not `True` is waiting too."""
+    through matrix expansion on a report whose `runs_completed` is not `True` is waiting too. A hung
+    in-progress job is still listed: it is limit-blind in this part (GH-1416), and part 2 must
+    thread `limits` and `now` through it."""
     return tuple(
         name
         for name, runs in runs_of(current_runs(report), declared).items()
@@ -575,7 +782,8 @@ def red_names_on_base(
     one comparison of its kind, over `red_on_base`. With a `head` report only the names that
     also fail there are kept (GH-371's question); without one, the names red on the base alone.
     `()` for a base that was not read or could not be: it proves nothing, red or green (see
-    `base_green`)."""
+    `base_green`). Limit-blind in this part (GH-1416): part 2 must thread `limits` and `now`
+    through it."""
     if not isinstance(base, CiReport):
         return ()
     return red_on_base(head or base, base, names)
@@ -643,7 +851,8 @@ class FullTierVerdict:
     red runs of the declared jobs in declared order, `pending` the declared names with no
     decided run, `cause` is set only for `unreachable`. `red` is `CiVerdict.red` on the verdicts
     that carry `failing` (`red`, `not_started`, `checkout_failed`) and `()` on every other one
-    (GH-535); like there, derived and out of equality. `cancelled` is the state of a head whose
+    (GH-535); like there, derived and out of equality, and so is `hung` (GH-1416), the hung
+    checks behind a `red` that `ci.hung` decided. `cancelled` is the state of a head whose
     every declared name is decided or left only by cancelled runs, with the runs
     completed (GH-539): never red, and `cancelled` holds those runs' checks (also carried by the
     verdicts that still wait or time out on a cancellation)."""
@@ -655,6 +864,7 @@ class FullTierVerdict:
     unknown: tuple[str, ...] = ()
     cancelled: tuple[CiCheck, ...] = ()
     red: tuple[tuple[str, tuple[CiCheck, ...]], ...] = field(default=(), compare=False)
+    hung: tuple[CiCheck, ...] = field(default=(), compare=False)
 
     @property
     def red_names(self) -> tuple[str, ...]:
@@ -670,7 +880,9 @@ def _failed(
 ) -> FullTierVerdict:
     """The one builder of a verdict that carries `failing`: the declared-name mapping comes
     from `verdict`, nobody recomputes it from the runs (GH-535)."""
-    return FullTierVerdict(state, verdict.failing, pending, cause, (), (), verdict.red)
+    return FullTierVerdict(
+        state, verdict.failing, pending, cause, (), (), verdict.red, verdict.hung
+    )
 
 
 def push_got_no_run(verdict: FullTierVerdict) -> bool:
@@ -699,6 +911,8 @@ def full_tier_verdict(
     maturing: frozenset[str] = frozenset(),
     watched: frozenset[str] = frozenset(),
     ceiling_elapsed_s: float | None = None,
+    limits: Mapping[str, int | None] | None = None,
+    now: datetime | None = None,
 ) -> FullTierVerdict:
     """The verdict of one read of the CI over the declared job `names`, `elapsed_s` into
     a wait bounded by `timeout_s`. A report of another commit than `head` counts as no run
@@ -720,7 +934,9 @@ def full_tier_verdict(
     A ghost still maturing (GH-601) extends that bound: at `timeout_s`, when `maturing` is not
     empty, every id of `read.running_runs` is in `watched` (the ghost map's ids) and the node's
     own age (`ceiling_elapsed_s`, `elapsed_s` when not given) is under `2 * timeout_s`, the
-    verdict stays `waiting`. Any other input gives exactly the result without these arguments."""
+    verdict stays `waiting`. Any other input gives exactly the result without these arguments.
+    With `limits` and `now` (GH-1416, `ci_state`) a hung check is `red` (`verdict.hung`), before
+    `_NOT_STARTED` and every other branch: it is never `not_started`."""
     at_bound = elapsed_s >= timeout_s
     if isinstance(read, CiUnreadable):
         if at_bound:
@@ -730,11 +946,13 @@ def full_tier_verdict(
         if elapsed_s >= grace_s or at_bound:
             return FullTierVerdict("unreachable", (), (), "no_run")
         return FullTierVerdict("waiting", (), tuple(dict.fromkeys(names)), None)
-    verdict = ci_state(read, names)
+    verdict = ci_state(read, names, limits=limits, now=now)
     waiting_on = set(verdict.missing) | set(pending_names(read, names))
     pending = tuple(name for name in dict.fromkeys(names) if name in waiting_on)
     cancelled = verdict.cancelled
     if verdict.failing:
+        if verdict.hung:
+            return _failed("red", verdict, pending, None)
         if all(check.conclusion in _NOT_STARTED for check in verdict.failing):
             return _failed("unreachable", verdict, pending, "not_started")
         return _failed("red", verdict, pending, None)
@@ -1004,6 +1222,9 @@ def dispatch_verdict(
     timeout_s: float,
     ghosts: frozenset[str] = frozenset(),
     maturing: frozenset[str] = frozenset(),
+    *,
+    limits: Mapping[str, int | None] | None = None,
+    now: datetime | None = None,
 ) -> FullTierVerdict:
     """The verdict of the dispatched runs listed for the base's workflow, over the declared job
     `names`, `elapsed_s` into the wait (GH-462). A run counts only when its event is
@@ -1022,7 +1243,11 @@ def dispatch_verdict(
     only and only while it is not completed. A chosen run in `ghosts` at `timeout_s` is
     `unreachable/ghost_run` (a ghost wins over maturing; under the bound it is `waiting`); one in
     `maturing` is `waiting` until `2 * timeout_s` and `timed_out` from then. Any other id, a
-    completed run and the empty defaults give the result above."""
+    completed run and the empty defaults give the result above.
+
+    With `limits` and `now` (GH-1416, `ci_state`) a hung job is `red` (`verdict.hung`) as soon as
+    `pending` is known: before a run that is not completed waits, times out or is a ghost, and
+    before `jobs_missing`, `not_started` and `checkout_failed`."""
     declared = tuple(dict.fromkeys(names))
     run = chosen_run(runs, head)
     if run is None:
@@ -1030,9 +1255,11 @@ def dispatch_verdict(
             return FullTierVerdict("unreachable", (), (), "no_run")
         return FullTierVerdict("waiting", (), declared, None)
     report = CiReport(head, None, None, None, run.jobs, run.status == "completed")
-    verdict = ci_state(report, declared)
+    verdict = ci_state(report, declared, limits=limits, now=now)
     waiting_on = set(verdict.missing) | set(pending_names(report, declared))
     pending = tuple(name for name in declared if name in waiting_on)
+    if verdict.hung:
+        return _failed("red", verdict, pending, None)
     if run.status != "completed":
         run_key = str(run.run_id)
         if run_key in ghosts and elapsed_s >= timeout_s:
@@ -1070,6 +1297,8 @@ def _red_runs(report: CiReport, name: str) -> tuple[CiCheck, ...]:
 
 
 def _first_red(report: CiReport, name: str) -> CiCheck | None:
+    """The first red run of `name` that `cancelled_run` does not discard. Limit-blind in this part
+    (GH-1416): part 2 must thread `limits` and `now` through it."""
     red = tuple(check for check in _red_runs(report, name) if not cancelled_run(report, check))
     return red[0] if red else None
 
@@ -1101,7 +1330,8 @@ def ci_findings(
     observation with both links. A check whose run link a finding already quotes in its
     evidence adds nothing. The finding names the declared check (`CI: pytest`), never an
     expansion: one per declared name, its evidence the first red run's link, and for a matrix
-    id the claim says how many of its expansions are red (GH-535)."""
+    id the claim says how many of its expansions are red (GH-535). Limit-blind in this part
+    (GH-1416): part 2 must thread `limits` and `now` through it."""
     on_master = master if isinstance(master, CiReport) else None
     extended = list(findings)
     claimed = runs_of(current_runs(head), declared)

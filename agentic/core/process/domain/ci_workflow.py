@@ -90,6 +90,50 @@ def check_run_names(texts: Mapping[str, str]) -> WorkflowNames | None:
     return WorkflowNames(frozenset(carriable), wrong, undecidable)
 
 
+def _limit_seconds(body: Mapping[str, Any]) -> int | None:
+    """A job's own `timeout-minutes` in seconds: only a positive int or float (a bool is
+    neither) counts; an expression, a string, zero, a negative or no key is `None`."""
+    value = body.get("timeout-minutes")
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        return None
+    return round(value * 60)
+
+
+def job_limits(texts: Mapping[str, str], touched: frozenset[str]) -> Mapping[str, int | None]:
+    """The job-level `timeout-minutes` of each check-run name of `texts` (path -> YAML text), in
+    seconds (GH-1416): the literal `name:`, else the job id, as `check_run_names` names them.
+    `None` for a name whose limit cannot be told: an expression, a string, a non-positive or
+    absent value, a timeout set only on a step, one name declared in two workflows with different
+    limits, and every job of a file in `touched` (it wins over another workflow declaring the
+    same name). A `uses:` job and a name holding `${{` are left out; YAML that does not parse, or
+    a file with no `jobs` mapping, makes the whole result empty. GitHub's 360-minute default is
+    never assumed.
+
+    Callers pass the workflows of the task base, as for `check_run_names`; `touched` is required
+    and part 2 must derive it from the head's diff, never from the plan's text."""
+    limits: dict[str, int | None] = {}
+    for path, text in texts.items():
+        try:
+            data = yaml.safe_load(text)
+        except yaml.YAMLError:
+            return {}
+        found = data.get("jobs") if isinstance(data, dict) else None
+        if not isinstance(found, dict) or not found:
+            return {}
+        for job_id, body in found.items():
+            job: Mapping[str, Any] = body if isinstance(body, dict) else {}
+            label = job.get("name")
+            literal = None if label is None else str(label)
+            if "uses" in job or (literal is not None and "${{" in literal):
+                continue
+            name = literal or str(job_id)
+            limit = None if path in touched else _limit_seconds(job)
+            if name in limits and limits[name] != limit:
+                limit = None
+            limits[name] = limit
+    return limits
+
+
 def refusals(
     required: Iterable[str],
     workflow: WorkflowNames | None,
