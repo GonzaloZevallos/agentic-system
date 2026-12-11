@@ -544,3 +544,21 @@ Un job que se canceló en su `timeout-minutes`, o que sigue `IN_PROGRESS` pasado
 - **Enrutamiento.** Un check colgado de un nombre declarado pone el nombre rojo (`CiVerdict.hung`, `FullTierVerdict.hung`, fuera de la igualdad), nunca pasa por `cancelled_run`, `_NOT_STARTED`, `checkout_failed` ni `jobs_missing`, y gana al límite de espera. Un rojo de la misma corrida cancelada deja de descartarse. No hay estado, `CiCause`, span, etiqueta ni métrica nuevos.
 - **Excepción a «lo no declarado se ignora».** Un check colgado que ningún nombre declarado reclama está atado si su run id es legible e igual al de un check que un nombre reclama; pone rojos sólo los nombres que reclaman en esa corrida al menos un check que no es verde. Un nombre cuyos checks de esa corrida son todos verdes nunca se pone rojo por él; uno atado a ningún nombre no cambia nada.
 - **Lectores ciegos al límite.** Con los valores por defecto (`limits=None`) todo da lo de antes. Siguen así a propósito en esta parte `name_states`, `pending_names`, `red_checks`, `log_candidates`, `ci_findings`, `_first_red` y `red_names_on_base`; la parte 2 debe pasarles `limits` y `now`, y no dejar que `timeout_s` corte la espera mientras `ci.hung_deadline_ahead` sea verdadera.
+
+## Adenda GH-1416 (2026-12-11): lo que lee el Developer de un job colgado
+
+La regla es la de la adenda GH-1416 anterior: el límite `timeout-minutes` del job se lee de la base, y un job es colgado con una holgura de `HUNG_SLACK_S` = 60 s, un hueco de `SIBLING_CANCEL_S` = 120 s con un hermano rojo y un margen de `HUNG_MARGIN_S` = 300 s. Esta adenda no la cambia; agrega lo que se le muestra al Developer.
+
+- **Un rojo, nunca clima.** Un job colgado es rojo. Nunca es una corrida cancelada, una corrida fantasma ni un job sin veredicto.
+- **La lectura del log.** El Developer lee una línea por job, detrás del aviso de dato no confiable, con la forma `<job> (limit <N> min): ` seguida de una de tres:
+  - `last test reported before the timeout: <id>`: el último test que el log reportó antes del tiempo límite. No dice que ese test se colgó.
+  - `no test reported in the log`: solo cuando el log se leyó entero.
+  - `log unavailable (<cause>)`: `<cause>` es un valor de `JobLogCause` (`read`, `unreadable`, `empty`, `other_head`, `timed_out`). `empty` vale también para una cola truncada sin línea de test, y `timed_out` es cuando se agota el plazo de lectura de 60 s (`HUNG_READS_DEADLINE_S`; peor caso 90 s).
+- **Sin efecto en la decisión.** La lectura nunca cambia un veredicto, una devolución ni un escalado.
+- **Nombres en el código.** `ci.hung`, `ci_workflow.job_limits`, `CiVerdict.hung` y `FullCheckEntry.hung` (partes 1 y 2 de GH-1416), y `CiLogs.job_log_tail`, `ci.last_reported_test`, `landing.hung_job_block` y `HUNG_READS_DEADLINE_S`.
+- **Límites conocidos.**
+  - Un límite desconocido o dado por una expresión queda en `run_unfinished`.
+  - Una cancelación humana cerca del límite puede nombrarse colgada.
+  - El margen de 300 s supone un desfase de reloj menor a cinco minutos.
+  - El mismo log se descarga dos veces.
+  - La línea hoy se verifica contra un fixture sintético.
