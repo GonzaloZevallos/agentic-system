@@ -25,7 +25,7 @@ class Ranges(MemoryWorkspace):
         self.range_paths = range_paths
         self.merge_bases[(HEAD, MASTER)] = RANGE_BASE
 
-    def changed_paths(self, base, head):
+    def changed_paths(self, base: str, head: str) -> tuple[str, ...]:
         return self.range_paths if base == RANGE_BASE else self.base_paths
 
 

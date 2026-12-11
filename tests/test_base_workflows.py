@@ -26,7 +26,7 @@ class Workspace(MemoryWorkspace):
 
 
 class UnreadableShow(Workspace):
-    def show(self, ref, relative):
+    def show(self, ref: str, relative: str) -> str | None:
         raise OSError("disk gone")
 
 
