@@ -2,6 +2,8 @@
 texts come in, a verdict on `ci_required` names comes out. A matrix job's id names all its
 expansions (GH-535, `ci.matches`); only the id of a job with another literal `name:` is refused."""
 
+import pytest
+
 from agentic.core.process.domain import ci_workflow
 
 CI = """
@@ -94,3 +96,91 @@ def test_several_workflows_are_read_together_and_each_job_keeps_its_file():
     assert found is not None
     assert "web" in found.carriable and "checks" in found.carriable
     assert found.wrong_ids["lint"].file == ".github/workflows/ci.yml"
+
+
+# GH-1416: `job_limits`, the job-level `timeout-minutes` of each check-run name, in seconds.
+PATH = ".github/workflows/ci.yml"
+OTHER = ".github/workflows/other.yml"
+
+
+def _workflow(*jobs: str) -> str:
+    return "name: W\non: [push]\njobs:\n" + "\n".join(jobs) + "\n"
+
+
+def _job(job_id: str, *lines: str) -> str:
+    body = "\n".join(f"    {line}" for line in ("runs-on: ubuntu-latest", *lines))
+    return f"  {job_id}:\n{body}"
+
+
+def _limits(text: str, path: str = PATH, touched: frozenset[str] = frozenset()):
+    return ci_workflow.job_limits({path: text}, touched)
+
+
+def test_a_job_level_timeout_is_read_in_seconds_under_the_name_or_the_id():
+    text = _workflow(
+        _job("unit", "timeout-minutes: 30"),
+        _job("lint", "name: Lint", "timeout-minutes: 5"),
+    )
+    assert _limits(text) == {"unit": 1800, "Lint": 300}
+
+
+def test_a_float_is_rounded_to_whole_seconds():
+    assert _limits(_workflow(_job("unit", "timeout-minutes: 1.5"))) == {"unit": 90}
+
+
+@pytest.mark.parametrize(
+    "value", ["${{ inputs.minutes }}", "true", '"30"', "0", "-5", "null"], ids=str
+)
+def test_a_value_that_is_not_a_positive_number_is_unknown(value):
+    assert _limits(_workflow(_job("unit", f"timeout-minutes: {value}"))) == {"unit": None}
+
+
+def test_an_absent_timeout_or_one_set_only_on_a_step_is_unknown():
+    text = _workflow(
+        _job("plain"),
+        _job("stepped", "steps:", "  - run: make", "    timeout-minutes: 10"),
+    )
+    assert _limits(text) == {"plain": None, "stepped": None}
+
+
+def test_yaml_that_does_not_parse_or_has_no_jobs_gives_nothing():
+    assert _limits("jobs: [unclosed") == {}
+    assert _limits("name: W\non: [push]\n") == {}
+    broken = {PATH: _workflow(_job("unit", "timeout-minutes: 3")), OTHER: "jobs: [unclosed"}
+    assert ci_workflow.job_limits(broken, frozenset()) == {}
+
+
+def test_one_name_in_two_workflows_keeps_equal_limits_and_loses_different_ones():
+    same = {
+        PATH: _workflow(_job("unit", "timeout-minutes: 3")),
+        OTHER: _workflow(_job("unit", "timeout-minutes: 3")),
+    }
+    assert ci_workflow.job_limits(same, frozenset()) == {"unit": 180}
+    different = {
+        PATH: _workflow(_job("unit", "timeout-minutes: 3")),
+        OTHER: _workflow(_job("unit", "timeout-minutes: 4")),
+    }
+    assert ci_workflow.job_limits(different, frozenset()) == {"unit": None}
+    third = {**different, "c": _workflow(_job("unit", "timeout-minutes: 3"))}
+    assert ci_workflow.job_limits(third, frozenset()) == {"unit": None}
+
+
+def test_every_job_of_a_touched_file_is_unknown_even_if_another_file_declares_it():
+    texts = {
+        PATH: _workflow(_job("unit", "timeout-minutes: 3"), _job("lint", "timeout-minutes: 4")),
+        OTHER: _workflow(_job("unit", "timeout-minutes: 3")),
+    }
+    assert ci_workflow.job_limits(texts, frozenset({PATH})) == {"unit": None, "lint": None}
+    assert ci_workflow.job_limits(texts, frozenset({".github/workflows/x.yml"})) == {
+        "unit": 180,
+        "lint": 240,
+    }
+
+
+def test_a_reusable_workflow_job_and_an_expression_name_are_left_out():
+    text = _workflow(
+        _job("reuse", "uses: ./.github/workflows/x.yml", "timeout-minutes: 3"),
+        _job("matrixed", "name: 'tests ${{ matrix.os }}'", "timeout-minutes: 3"),
+        _job("unit", "timeout-minutes: 3"),
+    )
+    assert _limits(text) == {"unit": 180}
