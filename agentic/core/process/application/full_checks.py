@@ -75,11 +75,12 @@ from ..domain.task import (
     FullCheckEntry,
     FullChecksRead,
     FullChecksRecord,
+    HungEntry,
     TaskState,
     TimeoutFact,
     apply,
 )
-from . import ci_excerpt, ci_flakes, ci_push, ci_trust
+from . import base_workflows, ci_excerpt, ci_flakes, ci_push, ci_trust
 from .checkouts import Checkout, task_base
 from .ci_push import Pushed, PushFailed
 from .ports import GitError, Ports
@@ -196,6 +197,40 @@ class _Ghosts:
 
     def maturing(self, now_s: float) -> frozenset[str]:
         return self.current.maturing(now_s, self.bound_s)
+
+
+class _Limits:
+    """The `timeout-minutes` of the workflow jobs (GH-1418), read from git lazily and at most once
+    per mapping per node: the pushed ref's (`trust.range_base` minus the paths the head touches)
+    and the dispatched run's (`trust.dispatch_revision`). Built by the CI branch only, so the
+    local tier and `full_checks_mode` never read them."""
+
+    def __init__(self, ports: Ports, trust: ci_trust.TrustRead) -> None:
+        self._ports = ports
+        self._trust = trust
+        self._pushed: Mapping[str, int | None] | None = None
+        self._dispatched: Mapping[str, int | None] | None = None
+
+    async def pushed(self) -> Mapping[str, int | None]:
+        if self._pushed is None:
+            ports, trust = self._ports, self._trust
+            self._pushed = await anyio.to_thread.run_sync(
+                base_workflows.job_limits_at,
+                ports,
+                trust.range_base,
+                frozenset(trust.paths or ()),
+            )
+        return self._pushed
+
+    async def dispatched(self) -> Mapping[str, int | None]:
+        if self._dispatched is None:
+            self._dispatched = await anyio.to_thread.run_sync(
+                base_workflows.job_limits_at,
+                self._ports,
+                self._trust.dispatch_revision,
+                frozenset(),
+            )
+        return self._dispatched
 
 
 @dataclass(frozen=True)
@@ -609,6 +644,7 @@ async def _ci_full_checks(
     head, trust = await anyio.to_thread.run_sync(lambda: _head_trust(ports, task, base))
     gate_names = rules.ci_gate_names(names, state.get("ci_required") or []).names
     ghosts = _Ghosts(clock(), cfg.check_timeout_s)
+    limits = _Limits(ports, trust)
     recorded_ghost = state.get("ci_ghost_dispatch")
     if recorded_ghost is not None and rules.same_commit(recorded_ghost["head"], head):
         # GH-601: a fresh run was already dispatched for this very head and the task was retaken.
@@ -634,6 +670,8 @@ async def _ci_full_checks(
             clock,
             push_sleep,
             ghosts,
+            limits,
+            now,
             cause="ghost",
             since=_since_of(recorded_ghost["dispatched_at"]) if in_force else None,
         )
@@ -653,6 +691,8 @@ async def _ci_full_checks(
             clock,
             push_sleep,
             ghosts,
+            limits,
+            now,
         )
     ref = rules.ci_ref(state["id"])
     speculative = False
@@ -685,6 +725,7 @@ async def _ci_full_checks(
             now,
             running,
             ghosts,
+            limits,
         )
         speculative = decided is not None
         if decided is None:
@@ -700,7 +741,17 @@ async def _ci_full_checks(
                 )
             pushed_at = ports.now()
             verdict, read, again = await _wait_ci(
-                ports, ref, head, gate_names, cfg, sleep, clock, running=running, ghosts=ghosts
+                ports,
+                ref,
+                head,
+                gate_names,
+                cfg,
+                sleep,
+                clock,
+                now,
+                ghosts,
+                limits,
+                running=running,
             )
             waited += again
         else:
@@ -712,7 +763,7 @@ async def _ci_full_checks(
             return _publish_failed(exc, 0.0)
         pushed_at = ports.now()
         verdict, read, waited = await _wait_ci(
-            ports, ref, head, gate_names, cfg, sleep, clock, running=running, ghosts=ghosts
+            ports, ref, head, gate_names, cfg, sleep, clock, now, ghosts, limits, running=running
         )
         if verdict.state == "unreachable" and verdict.cause == "no_run":
             # Once per call: a CI that never started on the first push is told that it may have
@@ -729,7 +780,17 @@ async def _ci_full_checks(
                 )
             pushed_at = ports.now()
             verdict, read, again = await _wait_ci(
-                ports, ref, head, gate_names, cfg, sleep, clock, running=running, ghosts=ghosts
+                ports,
+                ref,
+                head,
+                gate_names,
+                cfg,
+                sleep,
+                clock,
+                now,
+                ghosts,
+                limits,
+                running=running,
             )
             waited += again
     verdict, read, waited, rerun = await _rescued(
@@ -747,6 +808,7 @@ async def _ci_full_checks(
         now,
         running,
         ghosts,
+        limits,
     )
     not_tried: _NotTried | None = None
     if verdict.state == "unreachable":
@@ -772,6 +834,8 @@ async def _ci_full_checks(
                 clock,
                 push_sleep,
                 ghosts,
+                limits,
+                now,
             )
         not_tried = fallback if isinstance(fallback, _NotTried) else None
         reported = ci.reported_names(read) if isinstance(read, CiReport) else ()
@@ -804,6 +868,8 @@ async def _ci_full_checks(
                 clock,
                 push_sleep,
                 ghosts,
+                limits,
+                now,
                 cause="ghost",
                 pushed_ghosts=sorted(read.running_runs),
             )
@@ -836,7 +902,16 @@ async def _ci_full_checks(
                 _read_and_repeat, state, ports, ref, head, read, names
             )
             patch = _ci_red(
-                state, cfg, head, gate_names, verdict, read, waited, at=ports.now(), repeat=repeat
+                state,
+                cfg,
+                head,
+                gate_names,
+                verdict,
+                read,
+                waited,
+                at=ports.now(),
+                limits=await limits.pushed() if verdict.hung else {},
+                repeat=repeat,
             )
             if entry is not None and entry["version"] == patch["full_checks"]["version"]:
                 patch["full_checks_reads"] = [entry]
@@ -884,6 +959,7 @@ async def _rescued(
     now: Now,
     running: _Restart,
     ghosts: _Ghosts,
+    limits: _Limits,
 ) -> tuple[FullTierVerdict, CiReport | CiUnreadable, float, CiCancelRerun | None]:
     """The rescue of a `cancelled` verdict (GH-539), which is never red: the run is rerun once per
     head (`ci_cancel_rerun`, written to the document at once) and the wait goes on. A `cancelled`
@@ -912,7 +988,7 @@ async def _rescued(
             break
         await sleep(ci.CI_POLL_S)
         verdict, read, again = await _wait_ci(
-            ports, ref, head, names, cfg, sleep, clock, running=running, ghosts=ghosts
+            ports, ref, head, names, cfg, sleep, clock, now, ghosts, limits, running=running
         )
         waited += again
     return verdict, read, waited, rerun
@@ -956,6 +1032,8 @@ async def _dispatched_after_no_run(
     clock: Clock,
     push_sleep: PushSleep,
     ghosts: _Ghosts,
+    limits: _Limits,
+    now: Now,
     *,
     cause: Literal["no_run", "ghost"] = "no_run",
     pushed_ghosts: Sequence[str] = (),
@@ -979,6 +1057,8 @@ async def _dispatched_after_no_run(
         clock,
         push_sleep,
         ghosts,
+        limits,
+        now,
         node_started_at=node_started_at,
         waited=waited,
         pushed_ghosts=pushed_ghosts,
@@ -1003,8 +1083,9 @@ async def _speculated_wait(
     sleep: Sleep,
     clock: Clock,
     now: Now,
-    running: _Restart | None = None,
-    ghosts: _Ghosts | None = None,
+    running: _Restart,
+    ghosts: _Ghosts,
+    limits: _Limits,
 ) -> tuple[FullTierVerdict | None, CiReport | CiUnreadable, float]:
     """The wait on the run a review pushed for `head` (GH-465), from one read of the ref. The
     verdict is `None` when that run cannot be counted on and the caller publishes again: the
@@ -1018,11 +1099,10 @@ async def _speculated_wait(
         and any(ci.runs_of(ci.current_runs(first), names).values())
     )
     if speculation.event_lost(pushed_at, now(), cfg.ci_start_grace_s, has_run):
-        if ghosts is not None:
-            ghosts.watch(first, clock())
+        ghosts.watch(first, clock())
         return None, first, 0.0
     verdict, read, waited = await _wait_ci(
-        ports, ref, head, names, cfg, sleep, clock, first, running, ghosts
+        ports, ref, head, names, cfg, sleep, clock, now, ghosts, limits, first, running
     )
     if verdict.state == "unreachable" and verdict.cause in ("no_run", "not_started"):
         return None, read, waited
@@ -1037,9 +1117,11 @@ async def _wait_ci(
     cfg: Configuration,
     sleep: Sleep,
     clock: Clock,
+    now: Now,
+    ghosts: _Ghosts,
+    limits: _Limits,
     first: CiReport | CiUnreadable | None = None,
     running: _Restart | None = None,
-    ghosts: _Ghosts | None = None,
 ) -> tuple[FullTierVerdict, CiReport | CiUnreadable, float]:
     """Read the CI of `ref` every `CI_POLL_S` until a verdict that is not `waiting`, counted
     from the first read: bounded by `cfg.ci_start_grace_s` while no run exists on `head` and by
@@ -1048,7 +1130,9 @@ async def _wait_ci(
     showed the rerun's run outside `COMPLETED` (GH-539), for the rescue of a cancelled run.
     `ghosts` is the node's watch (GH-601): every read is observed on the node's clock, and a ghost
     still maturing extends the bound up to twice the timeout of the whole node (`full_tier_verdict`
-    with `maturing`). The read is `watched_branch_ci`: `branch_ci` plus the queued empty runs."""
+    with `maturing`). A job that can still become hung (`_wait_bound`) extends it the same way,
+    under the same cap. `now` is the node's datetime clock, the one a job's `started_at` is judged
+    by. The read is `watched_branch_ci`: `branch_ci` plus the queued empty runs."""
     started = clock()
     previous: CiReport | CiUnreadable | None = None
     while True:
@@ -1062,14 +1146,9 @@ async def _wait_ci(
         waited = at_s - started
         if running is not None:
             running.watch(read)
-        extension: dict[str, Any] = {}
-        if ghosts is not None:
-            ghosts.watch(read, at_s)
-            extension = {
-                "maturing": ghosts.maturing(at_s),
-                "watched": ghosts.known(),
-                "ceiling_elapsed_s": ghosts.elapsed(at_s),
-            }
+        ghosts.watch(read, at_s)
+        at_now = now()
+        found = await limits.pushed() if isinstance(read, CiReport) else {}
         verdict = ci.full_tier_verdict(
             read,
             head,
@@ -1078,12 +1157,42 @@ async def _wait_ci(
             cfg.check_timeout_s,
             cfg.ci_start_grace_s,
             _same_complete_read(previous, read, head),
-            **extension,
+            maturing=ghosts.maturing(at_s),
+            watched=ghosts.known(),
+            ceiling_elapsed_s=ghosts.elapsed(at_s),
+            limits=found,
+            now=at_now,
         )
+        verdict = _wait_bound(verdict, read, names, found, at_now, ghosts, at_s, cfg)
         if verdict.state != "waiting":
             return verdict, read, waited
         previous = read
         await sleep(ci.CI_POLL_S)
+
+
+def _wait_bound(
+    verdict: FullTierVerdict,
+    read: CiReport | CiUnreadable,
+    names: tuple[str, ...],
+    limits: Mapping[str, int | None],
+    now: datetime,
+    ghosts: _Ghosts,
+    at_s: float,
+    cfg: Configuration,
+) -> FullTierVerdict:
+    """The bound of the wait once a job can still become hung (GH-1418): a `timed_out` verdict
+    stays `waiting` while `ci.hung_deadline_ahead` holds and the node is under twice the check
+    timeout, the cap the ghost extension of `full_tier_verdict` has too. The two extensions
+    are never summed: each is held by that one cap, so the bound is the larger of them. Any other
+    verdict is returned as it is."""
+    if (
+        verdict.state == "timed_out"
+        and isinstance(read, CiReport)
+        and ci.hung_deadline_ahead(read, limits, now, names)
+        and ghosts.elapsed(at_s) < 2 * cfg.check_timeout_s
+    ):
+        return replace(verdict, state="waiting")
+    return verdict
 
 
 def _same_complete_read(
@@ -1115,6 +1224,8 @@ async def _dispatched_full_checks(
     clock: Clock,
     push_sleep: PushSleep,
     ghosts: _Ghosts,
+    limits: _Limits,
+    now: Now,
     *,
     node_started_at: str | None = None,
     waited: float = 0.0,
@@ -1168,7 +1279,17 @@ async def _dispatched_full_checks(
                 }
                 ports.documents.save(apply(state, {"ci_ghost_dispatch": held}))
         verdict, runs, took = await _wait_dispatched(
-            ports, dispatch.workflow, listed_since, head, names, cfg, sleep, clock, ghosts
+            ports,
+            dispatch.workflow,
+            listed_since,
+            head,
+            names,
+            cfg,
+            sleep,
+            clock,
+            ghosts,
+            limits,
+            now,
         )
         waited += took
         if verdict.state == "unreachable" and verdict.cause == "ghost_run":
@@ -1219,7 +1340,17 @@ async def _dispatched_full_checks(
         case "green":
             patch = _ci_green(state, head, names, read, waited)
         case "red" | "timed_out":
-            patch = _ci_red(state, cfg, head, names, verdict, read, waited, at=ports.now())
+            patch = _ci_red(
+                state,
+                cfg,
+                head,
+                names,
+                verdict,
+                read,
+                waited,
+                at=ports.now(),
+                limits=await limits.dispatched() if verdict.hung else {},
+            )
         case "cancelled":
             # A dispatched run is judged from one run, so this is not reached today; it still is
             # never read as red (GH-539).
@@ -1352,6 +1483,8 @@ async def _wait_dispatched(
     sleep: Sleep,
     clock: Clock,
     ghosts: _Ghosts,
+    limits: _Limits,
+    now: Now,
 ) -> tuple[FullTierVerdict, tuple[DispatchedRun, ...] | CiUnreadable, float]:
     """`_wait_ci` for a dispatched run: the listing is read every `CI_POLL_S` until a verdict
     that is not `waiting`, bounded by the grace period while no run of `head` is listed and by
@@ -1382,6 +1515,8 @@ async def _wait_dispatched(
                 cfg.check_timeout_s,
                 ghosts.ghosts(at_s),
                 ghosts.maturing(at_s),
+                limits=await limits.dispatched(),
+                now=now(),
             )
         if verdict.state != "waiting":
             return verdict, read, waited
@@ -1485,6 +1620,7 @@ def _ci_red(
     waited: float,
     *,
     at: str,
+    limits: Mapping[str, int | None],
     repeat: str = "",
 ) -> dict[str, Any]:
     """A red job, or a bound that ran out. A job still pending beside a red one is not a
@@ -1500,10 +1636,12 @@ def _ci_red(
             results.append({"name": name, "passed": True})
         elif timed_out:
             results.append({"name": name, "passed": False})
+    hung_lines = [_record_hung(results, check, limits) for check in verdict.hung]
     record = _ci_record(state, head, False, waited, results)
     record["failed_step"] = next(iter(red), "timeout")
     lines = [f"Failed on CI for `{head}`."]
     lines += [_red_line(check) for check in verdict.failing]
+    lines += hung_lines
     if timed_out:
         lines.append(
             f"Not finished within {cfg.check_timeout_s:g}s: still pending "
@@ -1522,6 +1660,39 @@ def _ci_red(
     )
     patch["sections"] = _section(state, record["version"], "\n\n".join(lines))
     return patch
+
+
+def _record_hung(
+    results: list[FullCheckEntry], check: CiCheck, limits: Mapping[str, int | None]
+) -> str:
+    """A hung job (GH-1418) on the record and in the section: its entry carries the name as
+    reported (the rows that return it match on it), its link and `hung`, added even when no
+    declared name is that job's; a red entry already there for the name takes `hung` instead of a
+    second row. The line says only the limit and whether the job was cancelled or still running,
+    never log text."""
+    limit_s = ci.limit_of(check.name, limits)
+    assert isinstance(limit_s, int), f"`{check.name}` is hung with no known limit"
+    if check.conclusion == "CANCELLED":
+        hung: HungEntry = {"limit_s": limit_s, "phase": "cancelled"}
+        said = "hit its `timeout-minutes`"
+    elif check.status == "IN_PROGRESS":
+        hung = {"limit_s": limit_s, "phase": "running"}
+        said = "is still running past its `timeout-minutes`"
+    else:
+        raise AssertionError(f"`{check.name}` is hung but neither cancelled nor running")
+    entry = next((e for e in results if e["name"] == check.name and not e["passed"]), None)
+    if entry is None:
+        results.append({"name": check.name, "passed": False, "link": check.link, "hung": hung})
+    else:
+        entry["hung"] = hung
+    return f"`{_one_line(check.name)}` {said} ({limit_s // 60} min)"
+
+
+def _one_line(text: str) -> str:
+    """`text` on one line that cannot close a code span or a comment of the section: control
+    characters and newlines are spaces, backticks go, and `<!--` and `-->` are replaced."""
+    flat = "".join(" " if char.isspace() or not char.isprintable() else char for char in text)
+    return flat.replace("`", "").replace("<!--", "<! --").replace("-->", "-- >")
 
 
 def _red_line(check: CiCheck) -> str:
