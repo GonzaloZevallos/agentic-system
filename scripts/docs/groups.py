@@ -71,6 +71,7 @@ CLUSTERS: Mapping[str, str] = {
     "application.adr_collision": "checks",
     "application.api_break": "checks",
     "application.archive": "lifecycle",
+    "application.base_workflows": "lifecycle",
     "application.board_migrate": "reflection",
     "application.board_sync": "reflection",
     "application.budget_round": "lifecycle",

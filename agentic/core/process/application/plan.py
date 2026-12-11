@@ -60,11 +60,11 @@ from ..domain.task import (
     TaskState,
     apply,
 )
-from . import plan_carve_out, promotion
+from . import base_workflows, plan_carve_out, promotion
 from .checkouts import SetupFailed, task_base, task_checkout_in_thread
 from .interview import interview
 from .plan_carve_out import carved
-from .ports import GitError, Ports
+from .ports import Ports
 from .reflect_run import closed_documents
 from .run_role import Check, Output, finish, run_role, soft_failure
 
@@ -403,7 +403,7 @@ def estimate_check(
         _spent(state),
         fit_waived=bool(state.get("fit_waived")),
         part_of=part_of,
-        workflow=ci_workflow.check_run_names(_workflow_texts(ports, base)),
+        workflow=ci_workflow.check_run_names(base_workflows.workflow_texts(ports, base)),
         stack_ci=_stack_ci(ports, base),
         plan_shape=cfg.plan_shape,
         # The integration unit is the system's, not the model's: a plan never lists it.
@@ -501,21 +501,6 @@ def _covered(state: TaskState, patch: TaskState, floored: _Floored | None) -> Ta
     after += state.get("landing_cost_carried", 0.0)
     estimate = patch["estimate"]
     return {**patch, "estimate": {**estimate, "cost_usd": max(estimate["cost_usd"], after)}}
-
-
-def _workflow_texts(ports: Ports, base: str) -> dict[str, str]:
-    """The workflows of the task base, path to text: read-only, and empty when the base has
-    none or git cannot say -- the plan check then proves nothing and refuses nothing."""
-    try:
-        names = ports.workspace.tree_names(base, ci_workflow.WORKFLOWS_DIR)
-        texts = {
-            path: ports.workspace.show(base, path)
-            for path in (f"{ci_workflow.WORKFLOWS_DIR}/{n}" for n in names)
-            if path.endswith((".yml", ".yaml"))
-        }
-    except (GitError, OSError):
-        return {}
-    return {path: text for path, text in texts.items() if text is not None}
 
 
 def _stack_ci(ports: Ports, base: str) -> tuple[str, ...]:

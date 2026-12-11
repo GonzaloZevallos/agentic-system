@@ -38,6 +38,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__ReviewScopeRecord["ReviewScopeRecord"]
     class task__RoleRun["RoleRun"]
     class task__SettledRow["SettledRow"]
     class task__ShadowRecord["ShadowRecord"]
@@ -52,7 +53,6 @@ classDiagram
     class task__TaskState["TaskState"]
     class task__TrackerActionDone["TrackerActionDone"]
     class task__TrackerFailure["TrackerFailure"]
-    class task__TrackerFailureRecord["TrackerFailureRecord"]
     task__TaskState --|> task__TaskInput
 ```
 
@@ -69,8 +69,8 @@ classDiagram
   - `task.TaskState` se asocia con `task.EvaluationRef`
 - [domain: state (parte 7)](classes-process-domain-state-7.md)
   - `task.TaskState` se asocia con `task.FullChecksRecord`
-  - `task.TaskState` se asocia con `task.InterviewStats`
 - [domain: state (parte 8)](classes-process-domain-state-8.md)
+  - `task.TaskState` se asocia con `task.InterviewStats`
   - `task.TaskState` se asocia con `task.ObjectsPause`
 - [domain: state (parte 9)](classes-process-domain-state-9.md)
   - `task.TaskState` se asocia con `task.PlanRoute`
