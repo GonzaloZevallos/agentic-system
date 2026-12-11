@@ -34,6 +34,12 @@ GOLDENS: dict[str, tuple[str, int, list[dict[str, object]]]] = {
         7411,
         [{"job": "check", "bytes": 12008, "cause": _READ}],
     ),
+    # GH-1420: synthetic, pinned only because the fixtures directory is globbed whole.
+    "e2e_shard_cancelled.log": (
+        "a677238c0d157605cd015cf4e0d133a63594c5c1fb5151e19633be565921b62a",
+        805,
+        [{"job": "check", "bytes": 1128, "cause": _READ}],
+    ),
     "e2e_shard_red.log": (
         "5ca5b1c20fd62f6ebf4139cea6fd5fb1d73a0b88ae5332b47a88f6c431366acd",
         15094,

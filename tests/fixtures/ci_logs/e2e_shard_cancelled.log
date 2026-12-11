@@ -1,0 +1,9 @@
+# Synthetic log: hand-written to mimic `gh run view --log` of a cancelled Playwright shard with the list reporter. Not a real run.
+e2e (2/6)	Run e2e shard 2/6	2026-12-01T10:00:00.0000000Z Running 40 tests using 4 workers
+e2e (2/6)	Run e2e shard 2/6	2026-12-01T10:00:01.0000000Z   ✘  1 [chromium] › e2e/checkout.spec.ts:10:5 › checkout › saves the form (5.0s)
+e2e (2/6)	Run e2e shard 2/6	2026-12-01T10:00:02.0000000Z   ✓  2 [chromium] › e2e/login.spec.ts:8:5 › login › signs in (1.2s)
+e2e (2/6)	Run e2e shard 2/6	2026-12-01T10:00:03.0000000Z   ✓  3 [chromium] › e2e/login.spec.ts:20:5 › login › signs out (900ms)
+e2e (2/6)	Run e2e shard 2/6	2026-12-01T10:00:04.0000000Z   ✓  4 [chromium] › e2e/sales.spec.ts:12:5 › sales › lists the sales (2.4s)
+e2e (2/6)	Run e2e shard 2/6	2026-12-01T10:00:05.0000000Z   ✓  5 [chromium] › e2e/sales.spec.ts:30:5 › sales › filters by month (all) (3.1s)
+e2e (2/6)	Run e2e shard 2/6	2026-12-01T10:45:00.0000000Z ##[error]The operation was canceled.
+e2e (2/6)	Run e2e shard 2/6	2026-12-01T10:45:01.0000000Z Cancelling runner: the job exceeded its time limit.
