@@ -2230,3 +2230,6 @@ tasks:
     cost_usd: 0.0476
   GH-1421@review:
     cost_usd: 0.0
+  GH-1423@review:
+    cost_usd: 0.0
+    attempts: 1
