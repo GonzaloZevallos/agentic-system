@@ -2228,3 +2228,5 @@ tasks:
       - GH-1417
   GH-1420@review:
     cost_usd: 0.0476
+  GH-1421@review:
+    cost_usd: 0.0
