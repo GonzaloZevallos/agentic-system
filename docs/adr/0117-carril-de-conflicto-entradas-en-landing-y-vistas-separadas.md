@@ -129,3 +129,10 @@ Hasta entonces el dominio está listo y nada lo ejerce desde el poller.
 - **Una lista `landing` aparte para el carril**: duplicaría la lectura del documento y sus cortes de
   restauración; se prefirió una marca en la misma lista y dos vistas.
 - **Definir la marca en `landing`**: cerraría un ciclo de importación.
+
+## Adenda (GH-1430): la reanudación del carril
+
+- `rules.resume_target` lee el carril a través de `rules.reopened_under_pr` (`landing_pass_live` o `lane_open`): la pasada de la Cabeza no ve las entradas del carril, así que el hijo `resume --issue N --from-document` del carril moría con `has nothing left to run (developing)`.
+- El turno `conflict_lane` de `land` continúa la entrada de carril abierta con una unidad reabierta: relanza la reanudación con `landing_sync.spawn_and_mark`, sin recalcular el paso ni escribir otra entrada, y no devuelve `lane_no_sync`. El `upstream` registrado de la entrada no se reescribe; lo que master ganó después lo trae el siguiente `sync_master`.
+- El aviso `Retakes spent: ` de la forma `lane` nombra `agentic resume --issue N --from-document` (`retakes.resume_flag`). El `status` del documento y el rechazo de `_resume` sin `--from-document` no cambian.
+
