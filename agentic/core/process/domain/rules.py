@@ -4231,6 +4231,14 @@ def landing_pass_live(state: TaskState) -> bool:
     return landing_pass(state) in ("reopened", "unfinished")
 
 
+def reopened_under_pr(state: TaskState) -> bool:
+    """Whether a pull-request task has its stage reopened under it (GH-1430): the head's landing
+    pass is live (`landing_pass_live`) or the conflict lane's entry is open (`lane_open`). The
+    one place the two are joined: the lane's entries are not in the head's pass (ADR-0117), so a
+    reader that asked only `landing_pass_live` took a lane's reopened unit for a finished task."""
+    return landing_pass_live(state) or lane_open(state)
+
+
 def approved_head(state: TaskState) -> str | None:
     """The head the task may publish (GH-373): the one its last review approved, or the
     close-time capability commit made right on top of it (`head_reviewed`). On a tiered
@@ -4333,7 +4341,8 @@ def stranded_tracker_only(document: Mapping[str, Any]) -> bool:
 
 def resume_target(state: TaskState) -> str | None:
     """Where a resumed task goes next, from the same facts the routing reads. A pull
-    request ends the road unless the landing reopened the stage under it, or a stopped run
+    request ends the road unless the head or the conflict lane reopened the stage under it
+    (`reopened_under_pr`), or a stopped run
     still owes it the approved head (`publish_owed`, GH-373): that goes to `deliver`. A
     re-plan owed (`plan_due`, GH-798) goes to `plan`, whatever the status says. An owner decision
     routed (`owner_decision_route`, GH-873) goes back to PM (`define`, never `definition_entry`,
@@ -4344,7 +4353,7 @@ def resume_target(state: TaskState) -> str | None:
     if state.get("pull_request"):
         if _publication_owed(state):
             return "deliver"
-        if not landing_pass_live(state):
+        if not reopened_under_pr(state):
             return None
     if state.get("owner_decision_route") == "pm":
         return "define"
