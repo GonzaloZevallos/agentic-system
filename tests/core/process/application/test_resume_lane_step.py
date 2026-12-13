@@ -30,7 +30,11 @@ def _head(step):
 
 
 def _lane(step):
-    return conflict_lane.conflict_lane_entry(_head(step))
+    # Closed: an open lane entry is a stage reopened under the pull request (GH-1430) and resumes.
+    return {
+        **conflict_lane.conflict_lane_entry(_head(step)),
+        "closed_at": "2026-12-03T01:00:00+00:00",
+    }
 
 
 def test_the_message_names_the_step_of_the_head_entry():

@@ -6319,3 +6319,20 @@ def test_objects_escalated_is_false_without_a_readable_pause(state):
     from datetime import UTC, datetime
 
     assert not rules.objects_escalated(state, datetime(2026, 11, 30, 12, 0, tzinfo=UTC))
+
+
+def test_reopened_under_pr_is_the_heads_pass_or_the_lanes_open_entry():
+    """GH-1430: the one place `landing_pass_live` and `lane_open` are joined."""
+    lane = {"step": "sync_master", "head": "a" * 40, "at": "t", "conflict_lane": True}
+    base = {
+        "id": "GH-1",
+        "title": "t",
+        "description": "d",
+        "pull_request": "https://github.com/o/r/pull/1",
+        "subtasks": {"integration": {"id": "integration", "status": "returned"}},
+    }
+    assert rules.reopened_under_pr({**base, "landing": [lane]})
+    approved = {"integration": {"id": "integration", "status": "approved"}}
+    assert not rules.reopened_under_pr(
+        {**base, "subtasks": approved, "landing": [{**lane, "closed_at": "x"}]}
+    )

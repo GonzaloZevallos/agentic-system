@@ -345,6 +345,41 @@ def test_a_lane_entry_written_after_the_verbs_read_survives_the_stamp(tmp_path, 
     assert (sessions.total, sessions.on_sha) == (1, 1)
 
 
+def _reopen(ports, status):
+    """Every unit of task 5 at `status`: a reopened pass for `returned`, none for `approved`."""
+    doc = _document(ports)
+    ports.documents.save(
+        {**doc, "subtasks": {k: {**v, "status": status} for k, v in doc["subtasks"].items()}}
+    )
+
+
+def test_a_lane_turn_on_an_open_lane_entry_with_a_reopened_unit_relaunches_its_resume(tmp_path):
+    """GH-1430: the lane's retake continues the entry through `spawn_and_mark`, never answers
+    `lane_no_sync`, never writes a new entry and never rewrites the recorded upstream."""
+    lane = _lane_entry(upstream=MASTER)
+    ports = _sync_world(tmp_path, _head_entry(resolved_at="t"), lane)
+    _reopen(ports, "returned")
+    before = _landing(ports)
+
+    result = _land(ports, tmp_path, turn="conflict_lane")
+
+    assert (result.kind, result.reason) == ("dispatched", None)
+    after = _landing(ports)
+    assert len(after) == len(before)
+    assert after[-1]["resume_spawns"] == 1 and after[-1]["upstream"] == MASTER
+    assert conflict_lane.is_conflict_lane(after[-1]) and after[0] == before[0]
+
+
+def test_a_lane_turn_with_nothing_reopened_still_answers_lane_no_sync(tmp_path):
+    ports, _ = _behind(tmp_path, landing=[_lane_entry(upstream=MASTER)])  # every unit approved
+    before = _document(ports)
+
+    result = _land(ports, tmp_path, turn="conflict_lane")
+
+    assert (result.kind, result.reason) == ("skipped", "lane_no_sync")
+    assert _document(ports) == before  # no mark, no entry
+
+
 # ---- the seams ---------------------------------------------------------------------------
 
 

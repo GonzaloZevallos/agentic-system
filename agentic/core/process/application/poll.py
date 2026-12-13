@@ -3928,7 +3928,7 @@ def spent_comment(notice: RetakesSpent) -> str:
         if notice.pid is not None
         else ""
     )
-    document = " --from-document" if notice.shape == "orphan" else ""
+    document = retake_rules.resume_flag(notice.shape)
     return (
         f"{retake_rules.RETAKES_SPENT}{_SHAPE_TEXT[notice.shape]}{lock}; "
         f"{notice.used} of {retake_rules.RETAKE_MAX} retakes, {_span(notice)}; "
@@ -3961,7 +3961,7 @@ def _announce_spent(ports: Ports, cfg: Configuration, notice: RetakesSpent) -> l
             f"agentic: poll: #{number} -> retakes-spent comment failed, retried next round"
         )
         return lines
-    document = " --from-document" if notice.shape == "orphan" else ""
+    document = retake_rules.resume_flag(notice.shape)
     lines.append(
         f"agentic: poll: #{number} retake budget spent ({_SHAPE_TEXT[notice.shape]}; "
         f"{notice.used} of {retake_rules.RETAKE_MAX}), left to the human: "

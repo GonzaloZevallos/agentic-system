@@ -201,12 +201,9 @@ def _land(
     # GH-1347: the one comparison on the turn. A lane turn never recovers the head's reopened
     # pass, never releases an escalation and takes only a `sync_master`: those are the head's.
     lane = turn == "conflict_lane"
-    recovered = (
-        None
-        if lane
-        else _recover(
-            task_id, raw, str(reference), ports, log, clock, resume, run_kind, await_resume
-        )
+    recover = _continue_lane if lane else _recover
+    recovered = recover(
+        task_id, raw, str(reference), ports, log, clock, resume, run_kind, await_resume
     )
     if recovered is not None:
         return recovered
@@ -629,6 +626,67 @@ class _Recovery:
     await_resume: Callable[[str], bool] | None = None
 
 
+def _respawn(
+    task_id: str,
+    raw: TaskState,
+    reference: str,
+    ports: Ports,
+    log: Callable[[str], None],
+    clock: Callable[[], str],
+    resume: Callable[[int], int | None] | None,
+    run_kind: RunKind,
+    await_resume: Callable[[str], bool] | None,
+    *,
+    lane: bool = False,
+) -> LandResult:
+    """Relaunches the resume of an entry already written (`landing_sync.spawn_and_mark` counts
+    the spawn on the last `landing` entry): the head's reopened pass (`_recover`) or, with
+    `lane`, the conflict lane's open entry (`_continue_lane`). Never writes an entry."""
+    if not landing_rules.run_kind_admits(run_kind, None, None):
+        return _refused(task_id, raw, run_kind, "recovery", None, log)
+    try:
+        pull_request = ports.tracker.pull_request(reference)
+    except (ValueError, OSError) as exc:
+        return LandResult("stopped", f"tracker_error: {exc}")
+    if pull_request is None or pull_request.state != "OPEN":
+        return LandResult("skipped", "pr_abandoned")
+    written = rules.live_lane_landing(raw) if lane else landing_plan.live_entries(raw)
+    last = written[-1] if written else {}
+    pid = landing_sync.spawn_and_mark(_Recovery(task_id, ports, resume, log, await_resume), clock)
+    if pid is not None:
+        spawned = last.get("resume_spawns", 0)
+        k = (spawned if isinstance(spawned, int) else 0) + 1
+        # The lane's spawns are bounded by the retake budget, not by the head's cap.
+        bound = "" if lane else f" of {landing_rules.LANDING_RESUME_SPAWNS_MAX}"
+        log(
+            f"agentic: land: {task_id}: reopened pass not running, resume -> pid {pid} ({k}{bound})"
+        )
+    step = next((kind for kind in landing_plan.LIVE_STEPS if kind == last.get("step")), None)
+    return LandResult("dispatched", step=step)
+
+
+def _continue_lane(
+    task_id: str,
+    raw: TaskState,
+    reference: str,
+    ports: Ports,
+    log: Callable[[str], None],
+    clock: Callable[[], str],
+    resume: Callable[[int], int | None] | None,
+    run_kind: RunKind,
+    await_resume: Callable[[str], bool] | None,
+) -> LandResult | None:
+    """The lane turn on an open lane entry whose units are reopened (GH-1430): the entry is
+    continued as recorded, its resume relaunched, never recomputed as a step and never rewritten
+    (its `upstream` stays). `None` when the lane has nothing reopened and the ordinary path
+    goes on (which answers `lane_no_sync` for a step that is not a sync)."""
+    if not (rules.conflict_lane_live(raw) and rules.lane_open(raw)) or rules.all_approved(raw):
+        return None
+    return _respawn(
+        task_id, raw, reference, ports, log, clock, resume, run_kind, await_resume, lane=True
+    )
+
+
 def _recover(
     task_id: str,
     raw: TaskState,
@@ -651,26 +709,7 @@ def _recover(
     except ValueError:
         now = None
     if now is not None and now.tzinfo is not None and landing_rules.resume_owed(raw, now):
-        if not landing_rules.run_kind_admits(run_kind, None, None):
-            return _refused(task_id, raw, run_kind, "recovery", None, log)
-        try:
-            pull_request = ports.tracker.pull_request(reference)
-        except (ValueError, OSError) as exc:
-            return LandResult("stopped", f"tracker_error: {exc}")
-        if pull_request is None or pull_request.state != "OPEN":
-            return LandResult("skipped", "pr_abandoned")
-        pid = landing_sync.spawn_and_mark(
-            _Recovery(task_id, ports, resume, log, await_resume), clock
-        )
-        if pid is not None:
-            spawned = last.get("resume_spawns", 0)
-            k = (spawned if isinstance(spawned, int) else 0) + 1
-            log(
-                f"agentic: land: {task_id}: reopened pass not running, resume -> pid {pid} "
-                f"({k} of {landing_rules.LANDING_RESUME_SPAWNS_MAX})"
-            )
-        step = next((kind for kind in landing_plan.LIVE_STEPS if kind == last.get("step")), None)
-        return LandResult("dispatched", step=step)
+        return _respawn(task_id, raw, reference, ports, log, clock, resume, run_kind, await_resume)
     spent = last.get("resume_spawns", 0)
     if (
         landing_rules.landing_pass_live(raw)
