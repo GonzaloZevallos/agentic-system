@@ -371,15 +371,13 @@ def test_a_lane_turn_on_an_open_lane_entry_with_a_reopened_unit_relaunches_its_r
 
 
 def test_a_lane_turn_with_nothing_reopened_still_answers_lane_no_sync(tmp_path):
-    lane = _lane_entry(upstream=MASTER)
-    ports = _sync_world(tmp_path, _head_entry(resolved_at="t"), lane)
-    _reopen(ports, "approved")
-    ports.workspace.upstream_merges.clear()
+    ports, _ = _behind(tmp_path, landing=[_lane_entry(upstream=MASTER)])  # every unit approved
+    before = _document(ports)
 
     result = _land(ports, tmp_path, turn="conflict_lane")
 
-    assert result.kind != "dispatched" or result.step == "sync_master"
-    assert "resume_spawns" not in _landing(ports)[-1]  # nothing was relaunched through the mark
+    assert (result.kind, result.reason) == ("skipped", "lane_no_sync")
+    assert _document(ports) == before  # no mark, no entry
 
 
 # ---- the seams ---------------------------------------------------------------------------

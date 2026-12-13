@@ -656,9 +656,10 @@ def _respawn(
     if pid is not None:
         spawned = last.get("resume_spawns", 0)
         k = (spawned if isinstance(spawned, int) else 0) + 1
+        # The lane's spawns are bounded by the retake budget, not by the head's cap.
+        bound = "" if lane else f" of {landing_rules.LANDING_RESUME_SPAWNS_MAX}"
         log(
-            f"agentic: land: {task_id}: reopened pass not running, resume -> pid {pid} "
-            f"({k} of {landing_rules.LANDING_RESUME_SPAWNS_MAX})"
+            f"agentic: land: {task_id}: reopened pass not running, resume -> pid {pid} ({k}{bound})"
         )
     step = next((kind for kind in landing_plan.LIVE_STEPS if kind == last.get("step")), None)
     return LandResult("dispatched", step=step)
