@@ -49,6 +49,13 @@ STALE_AFTER = timedelta(hours=24)
 RetakeShape = Literal["reboot", "crash", "orphan", "same_boot", "stale", "lane"]
 
 
+def resume_flag(shape: RetakeShape) -> str:
+    """The flag after `agentic resume --issue N` in a message to the owner (GH-1430), with its
+    leading space: ` --from-document` for an `orphan` and a `lane` task, whose checkpoint ended
+    with the run that delivered; empty for the rest. The one place it is chosen."""
+    return " --from-document" if shape in ("orphan", "lane") else ""
+
+
 @dataclass(frozen=True)
 class Budget:
     """The retakes a task already used: how many, and when the first and the last one were

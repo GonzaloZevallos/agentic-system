@@ -622,3 +622,40 @@ def test_a_lane_retake_not_yet_due_on_the_calendar_is_left_for_a_later_round(tmp
 
     assert _lands_of_5(launcher) == []
     assert _comments(ports, SPENT_PREFIX) == []
+
+
+def test_the_spent_lane_comment_and_the_poll_line_name_the_command_that_resumes_it():
+    notice = poll.RetakesSpent(
+        5,
+        "lane",
+        3,
+        datetime(2026, 12, 3, 11, tzinfo=UTC),
+        datetime(2026, 12, 3, 13, tzinfo=UTC),
+    )
+
+    assert "`agentic resume --issue 5 --from-document`" in poll.spent_comment(notice)
+    ports = _gh1029_head_scene()
+    (line,) = [
+        line
+        for line in poll._announce_spent(ports, Configuration(product_dir="/tmp/p"), notice)
+        if "retake budget spent" in line
+    ]
+    assert line.endswith("agentic resume --issue 5 --from-document")
+
+
+def test_a_human_resumed_comment_starts_the_lane_budget_over(tmp_path):
+    ports = _gh1029_head_scene()
+    ports.tracker.timestamped["GH-5"] = [
+        *(
+            IssueComment(f"{LANE_PREFIX}conflict lane resume", f"2026-12-03T0{hour}:00:00Z")
+            for hour in (1, 2, 3)
+        ),
+        IssueComment(f"{SPENT_PREFIX}stalled", "2026-12-03T04:00:00Z"),
+        IssueComment("Resumed: go on", "2026-12-03T05:00:00Z"),
+    ]
+    launcher = FakeLauncher()
+
+    _round(ports, tmp_path, launcher)
+
+    assert len(_lands_of_5(launcher)) == 1  # 0 of 3 used: the lane retakes again
+    assert _comments(ports, SPENT_PREFIX) == []

@@ -122,3 +122,18 @@ def test_the_spent_notice_counts_only_after_the_reset_boundary():
     assert not retakes.notice_posted([notice, "Resumed: by a human"], SYSTEM, HUMAN_RESUMED)
     assert retakes.notice_posted([notice, retakes.RESUMED_BY_POLLER + "r"], SYSTEM, HUMAN_RESUMED)
     assert not retakes.notice_posted([], SYSTEM, HUMAN_RESUMED)
+
+
+@pytest.mark.parametrize(
+    ("shape", "flag"),
+    [
+        ("orphan", " --from-document"),
+        ("lane", " --from-document"),
+        ("reboot", ""),
+        ("crash", ""),
+        ("same_boot", ""),
+        ("stale", ""),
+    ],
+)
+def test_the_resume_flag_is_chosen_by_the_shape(shape, flag):
+    assert retakes.resume_flag(shape) == flag
