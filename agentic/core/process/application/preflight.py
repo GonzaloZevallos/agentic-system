@@ -29,6 +29,8 @@ PLACEHOLDERS = {
     "invariants": "- none",
     # Empty off the reviewed unit and for a plan that requires no paths (GH-538).
     "required_paths": "",
+    # Measured from the reviewed unit's diff by `review.py` alone; the gate renders it empty.
+    "design_sizes": "",
     "proposed_invariants": "- none",
     "cost_history": "- none",
     "plan_draft": "a draft plan",
