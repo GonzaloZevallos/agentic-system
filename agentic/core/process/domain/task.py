@@ -100,12 +100,15 @@ ReturnedBy = Literal["review", "final_validation", "qa_performance", "full_check
 # violation of a documented standard, `spec-*` a gap against the brief or the
 # definition, `process-*` a delivery that is not one, `plan-calibration` a threshold or
 # parameter set wrong, `plan-invariant` a rule the plan set for every subtask that this
-# one breaks, `integration-crosscut` a problem that spans subtasks.
+# one breaks, `integration-crosscut` a problem that spans subtasks; `standard-design` is a
+# design-rule violation (cohesion, dispatch, port size, ambient read, a live ADR) of which
+# only a measured one blocks.
 FindingCategory = Literal[
     "standard-architecture",
     "standard-typing-silenced",
     "standard-seams",
     "standard-other",
+    "standard-design",
     "spec-behaviour",
     "spec-missing-test",
     "spec-scope",

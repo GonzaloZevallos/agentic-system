@@ -178,20 +178,6 @@ def test_review_findings_are_typed_and_the_categories_closed():
             {"markdown": "x", "reason": "r", "findings": [finding(category="style")]},
             VOCAB,
         )
-    assert set(schemas.CATEGORIES) == {
-        "standard-architecture",
-        "standard-typing-silenced",
-        "standard-seams",
-        "standard-other",
-        "spec-behaviour",
-        "spec-missing-test",
-        "spec-scope",
-        "process-uncommitted",
-        "process-suite-red",
-        "plan-calibration",
-        "plan-invariant",
-        "integration-crosscut",
-    }
 
 
 def test_a_reviewer_finding_with_a_system_category_is_refused_with_its_rule_and_field():

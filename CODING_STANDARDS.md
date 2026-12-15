@@ -18,7 +18,13 @@ in.
 
 ## 3. SOLID
 
-No mechanics beyond the practice itself.
+- A module has one reason to change.
+- A variant is added through a table of handlers or a new adapter, not a new branch.
+- A port is sized per consumer: no consumer depends on a method it does not call.
+- The clock and the environment are read only through ports.
+
+The system measures the size caps and the clock and environment reads with its
+`design_size` and `ambient_reads` modules; the numbers live there, not here.
 
 ## 4. Patterns name problems
 

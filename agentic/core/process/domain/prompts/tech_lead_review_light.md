@@ -125,12 +125,18 @@ Record each finding with:
   it needs a change to the plan or to another subtask's branch. Only a `subtask`
   finding can block: the system lowers a `blocking` finding of the plan to `important`.
 - `category`, the same closed list the ordinary review uses: `standard-architecture`,
-  `standard-typing-silenced`, `standard-seams`, `standard-other`, `spec-behaviour`,
-  `spec-missing-test`, `spec-scope`, `process-uncommitted`, `process-suite-red`,
+  `standard-typing-silenced`, `standard-seams`, `standard-other`, `standard-design`,
+  `spec-behaviour`, `spec-missing-test`, `spec-scope`, `process-uncommitted`, `process-suite-red`,
   `plan-calibration`, `plan-invariant`, `integration-crosscut`. The category
   `process-check-timeout` (a check that ran out of time with no failing test) is not on
   your list: only the system writes it, as an observation of scope `plan`. Never raise it
   again, never turn it into `process-suite-red`, and never treat it as a return.
+  - `standard-design`: a design rule of the standards broken: cohesion, dispatch (a new
+    branch where a table of handlers or an adapter belongs), port size, a clock or
+    environment read outside a port, or contradicting a live ADR. It is `blocking` only
+    when it cites a crossing or a new read from the system's `Design sizes` block that is
+    not marked as already at the reviewed head; everything else under it is at most
+    `important`. The claim names the sub-kind.
 
 A `## CI` section lists the declared CI checks on this head; a red one is recorded by the system with its run link: do not write a finding for it.
 

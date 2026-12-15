@@ -229,6 +229,12 @@ Record each finding with:
   - `standard-seams`: tests written at a seam the plan did not declare, or a declared
     seam bypassed.
   - `standard-other`: any other hard violation of a documented standard; cite it.
+  - `standard-design`: a design rule of the standards broken: cohesion, dispatch (a new
+    branch where a table of handlers or an adapter belongs), port size, a clock or
+    environment read outside a port, or contradicting a live ADR. It is `blocking` only
+    when it cites a crossing or a new read from the system's `Design sizes` block that is
+    not marked as already at the reviewed head; everything else under it is at most
+    `important`. The claim names the sub-kind.
   - `spec-behaviour`: behaviour different from the brief or the PRD, e.g. a
     total that counts a subscription twice.
   - `spec-missing-test`: a declared seam or acceptance criterion with no test.
