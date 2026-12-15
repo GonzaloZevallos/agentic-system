@@ -6,7 +6,8 @@ Esta página muestra las clases públicas de los módulos del grupo `lifecycle` 
   - [application: checks (parte 1)](classes-process-application-checks-1.md)
   - [application: checks (parte 2)](classes-process-application-checks-2.md)
   - [application: definition](classes-process-application-definition.md)
-  - [application: landing](classes-process-application-landing.md)
+  - [application: landing (parte 1)](classes-process-application-landing-1.md)
+  - [application: landing (parte 2)](classes-process-application-landing-2.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
   - [application: reflection (parte 1)](classes-process-application-reflection-1.md)
@@ -24,8 +25,6 @@ Esta página muestra las clases públicas de los módulos del grupo `lifecycle` 
 
 ```mermaid
 classDiagram
-    class poll__StackUnreadable["StackUnreadable"]
-    class poll__ThreadReads["ThreadReads"]
     class restore__RestoreResult["RestoreResult"]
     class resume__Increment["Increment"]
     class resume__Resumption["Resumption"]
