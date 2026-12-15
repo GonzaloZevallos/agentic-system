@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -21,6 +22,7 @@ from agentic.core.process.application.ports import (
     Upstream,
     UpstreamMerge,
 )
+from agentic.core.process.domain import landing as landing_rules
 from agentic.core.process.domain import rules
 from agentic.core.process.domain.docs import Docs
 from agentic.core.process.domain.landing import LandingStep
@@ -442,7 +444,7 @@ def test_a_failed_regeneration_closes_its_entry_without_resolving_it(
     assert spawned == [] and world.workspace.pushes == []
 
 
-def test_a_regeneration_whose_scope_is_not_carried_resolves_and_reopens_without_a_spawn(
+def test_a_regeneration_whose_scope_is_not_carried_reopens_the_unit_and_owes_the_resume(
     tmp_path: Path,
 ) -> None:
     world, context, spawned = _step_world(tmp_path)
@@ -451,12 +453,14 @@ def test_a_regeneration_whose_scope_is_not_carried_resolves_and_reopens_without_
 
     document = world.document()
     [entry] = document["landing"]
-    assert entry["resolved_at"] and entry["step"] == "regenerate_master"
+    assert entry["step"] == "regenerate_master" and "resolved_at" not in entry
+    assert entry["regeneration_settled"] == world.workspace.regeneration
     assert document["subtasks"]["only"]["status"] == "delivered"
     assert document["subtasks"]["only"]["reviewed_head"] == HEAD  # nothing was carried
     assert spawned == []  # no resume is spawned by the step
     assert all(e["step"] != "re_review" for e in document["landing"])
     assert world.rows()[0]["cause"] == "regenerated"
+    assert landing_rules.resume_owed(document, datetime.fromisoformat("2026-11-29T00:00:00+00:00"))
 
 
 def test_a_missing_upstream_runs_nothing(tmp_path: Path) -> None:

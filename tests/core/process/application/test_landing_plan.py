@@ -10,7 +10,7 @@ import pytest
 
 from agentic.core.process.application import landing_plan
 from agentic.core.process.application.ports import IssueComment, IssueState
-from agentic.core.process.domain import adr_numbers, ci, landing, rules
+from agentic.core.process.domain import adr_numbers, ci, landing, landing_order, rules
 from agentic.core.process.domain.docs import Docs
 from agentic.core.process.domain.task import apply
 from agentic.shared.configuration import Configuration
@@ -964,3 +964,67 @@ def test_regenerable_for_is_true_only_for_a_docs_only_record_of_this_upstream(
     raw = {"id": "GH-9", **({"merge_conflict": record} if record else {})}
 
     assert landing_plan.regenerable_for(ports, raw, SimpleNamespace(pr_head=HEAD), _UP) is expected
+
+
+def _conflict_facts() -> rules.MergeFacts:
+    return rules.MergeFacts(
+        open_escalation=False,
+        task_id="GH-9",
+        status="ready_for_review",
+        reviewed_unit_approved=True,
+        reviewed_head=HEAD,
+        open_blocking=0,
+        open_important=0,
+        pr_state="OPEN",
+        pr_head=HEAD,
+        in_eval_set=False,
+        touched_paths=None,
+        attempts=0,
+        checks_head=None,
+        checks_master=None,
+        checks_passed=None,
+        current_master=_UP,
+        conflicts=True,
+    )
+
+
+def _regenerated(head: str = HEAD, **more) -> dict:
+    entry = {"head": head, "step": "regenerate_master", "refusal": "merge_conflict"}
+    return {**entry, "upstream": _UP, "at": "2026-12-01T00:00:00+00:00", **more}
+
+
+@pytest.mark.parametrize(
+    ("regenerable", "entries", "kind"),
+    [
+        (True, [], "regenerate_master"),
+        (False, [], "sync_master"),  # a non-docs conflict still gives the sync
+        (True, [_regenerated(closed_at="t")], "sync_master"),  # failed on this head
+        (True, [_regenerated("d" * 40, resolved_at="t")], "sync_master"),  # the sha's quota
+    ],
+    ids=["regenerable", "non-docs", "failed on head", "quota spent"],
+)
+def test_a_confirmed_conflict_gives_regenerate_master_only_when_regenerable_and_unspent(
+    regenerable, entries, kind
+):
+    raw = {"id": "GH-9", "title": "", "description": "", "landing": entries}
+
+    step = landing_plan.step_for(
+        raw, "merge_conflict", _conflict_facts(), turn="head", regenerable=regenerable
+    )
+
+    assert step.kind == kind
+
+
+@pytest.mark.parametrize(
+    ("entry", "unproductive"),
+    [(_regenerated(closed_at="t"), 1), (_regenerated(resolved_at="t"), 0)],
+    ids=["closed unresolved", "resolved"],
+)
+def test_a_regeneration_spends_no_budget_but_a_failed_one_is_an_unproductive_step(
+    entry, unproductive
+):
+    spent = landing_plan.spent({"landing": [entry]}, HEAD, None, _UP)
+    since = datetime.fromisoformat("2026-11-30T00:00:00+00:00")
+
+    assert (spent.passes, spent.syncs, spent.unsynced_for_upstream) == (0, 0, 0)
+    assert landing_order.unproductive_steps([entry], HEAD, since) == unproductive

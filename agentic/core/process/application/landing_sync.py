@@ -598,10 +598,12 @@ def settle_regeneration(context: SettleContext, state: TaskState, head: str) -> 
     write (GH-1273). `head` is the pushed head (the regeneration commit, or the merge commit when
     generating changed nothing). The document is read again (`regenerate` wrote its row on it);
     the open entry says the head the regeneration started from and the upstream it merged. The
-    scope is `_sync_carries`' and the patch `_carries`': a scope that is not carried (or that the
-    verifier's remit refuses) resolves the entry and reopens the unit as `delivered`, in the same
-    write. It never records a `re_review` and never spawns a resume: the next turn's refusal is
-    the table's. The shared tail of the fresh path and of `land`'s recovery of a cut one."""
+    scope is `_sync_carries`' and the patch `_carries`': a carried one resolves the entry in the
+    same write; a scope that is not carried (or that the verifier's remit refuses) reopens the
+    unit as `delivered` and leaves the entry open, marked `regeneration_settled`, so the
+    landing pass is `reopened` and the poller's `_recover` relaunches the unit. It never records
+    a `re_review` and never spawns a resume itself. The shared tail of the fresh path and of
+    `land`'s recovery of a cut one."""
     ports = context.ports
     current = _state_of(ports, context.task_id) or state
     unit = _unit(current)
@@ -639,11 +641,11 @@ def settle_regeneration(context: SettleContext, state: TaskState, head: str) -> 
             ports=ports,
             master=mastered,
         )
-    resolved = landing.resolve_open(
-        written, _now(), current.get("cost_usd", 0.0), lane=context.lane
-    )
-    noted = result.noting(resolved, context.lane) if result is not None else resolved
     if result is not None and result.carried:
+        resolved = landing.resolve_open(
+            written, _now(), current.get("cost_usd", 0.0), lane=context.lane
+        )
+        noted = result.noting(resolved, context.lane)
         settled: TaskState = {
             **current,
             "subtasks": result.subtasks,
@@ -652,7 +654,12 @@ def settle_regeneration(context: SettleContext, state: TaskState, head: str) -> 
         }
         said = f"verdict carried to {head}"
     else:
+        # Not carried: the unit reopens as `delivered` and the entry stays open, so the landing
+        # pass is `reopened` and `resume_owed` is true: the poller's `_recover` relaunches the
+        # unit once under `land_model`. The mark keeps `land` from settling it again.
         reason = f"Master ({mastered}) was regenerated onto the branch; review the result as it is."
+        marked = landing.with_regeneration_settled(written, head, lane=context.lane)
+        noted = result.noting(marked, context.lane) if result is not None else marked
         settled = {**reopen(current, [unit], reason, CROSSCUT, "delivered"), "landing": noted}
         said = f"{head} reopened as delivered" + (result.note() if result else "")
     ports.documents.save(settled)

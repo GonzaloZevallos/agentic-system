@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime
+from types import SimpleNamespace
+from typing import cast
 
 import anyio
 import pytest
@@ -19,6 +21,7 @@ from agentic.core.measurement.domain import metrics
 from agentic.core.process.adapters.filesystem import FilesystemTaskDocuments
 from agentic.core.process.application import landing, landing_sync, merge, registration
 from agentic.core.process.application.deliver import deliver
+from agentic.core.process.application.landing_plan import LandingContext
 from agentic.core.process.application.ports import (
     GitError,
     RunRegistration,
@@ -32,7 +35,8 @@ from agentic.core.process.domain.check_results import check_key
 from agentic.core.process.domain.ci import CiVerdict
 from agentic.core.process.domain.design import Capture, Design
 from agentic.core.process.domain.docs import Docs, conflict_line
-from agentic.core.process.domain.rules import Commit
+from agentic.core.process.domain.landing import LandingStep
+from agentic.core.process.domain.rules import Commit, MergeFacts
 from agentic.core.process.domain.task import TaskState
 from tests.core.process.application.spec_fixtures import (
     SPEC,
@@ -1289,6 +1293,114 @@ def test_an_empty_covering_record_still_lets_a_dated_rename_carry(tmp_path):
     assert [scope["scope"] for scope in document["review_scopes"]] == ["carried"]
 
 
+def _unsettled_world(tmp_path, **document):
+    """`_regenerating_product_docs` with a `regenerate_master` entry open on `HEAD` for `MASTER` and
+    its `mechanical` row naming `NEW`, the pushed regeneration, as the pull request's head."""
+    opened = {
+        "head": HEAD,
+        "step": "regenerate_master",
+        "refusal": "merge_conflict",
+        "upstream": MASTER,
+        "at": "2026-10-13T00:00:00+00:00",
+    }
+    row = {"at": "t", "upstream": MASTER, "mode": "mechanical", "cause": "regenerated"}
+    ports, world = _regenerating_product_docs(
+        tmp_path, landing=[opened], reintegrations=[{**row, "regeneration": NEW}], **document
+    )
+    ports.tracker.head_oid = NEW
+    return ports, world
+
+
+CARRIED = {"type": "platform_enhancement"}
+SETTLED_AT = "2026-10-14T00:00:00+00:00"
+OWED = datetime.fromisoformat(SETTLED_AT)
+
+
+def _settling(ports, world, tmp_path) -> LandingContext:
+    return LandingContext(
+        "GH-5",
+        _cfg(tmp_path),
+        ports,
+        LandingStep("regenerate_master", "merge_conflict"),
+        HEAD,
+        Upstream("origin/master", MASTER, None),
+        cast(MergeFacts, SimpleNamespace(pr_head=HEAD)),
+        world.lines.append,
+        resume=world.resume,
+    )
+
+
+def _recovering(ports, world, tmp_path) -> landing.LandResult:
+    return landing.land(
+        "GH-5",
+        _cfg(tmp_path),
+        ports,
+        world.locks,
+        Upstream("origin/master", MASTER, None),
+        frozenset(),
+        world.lines.append,
+        clock=lambda: SETTLED_AT,
+        live=LIVE | {"regenerate_master"},
+        resume=world.resume,
+        turn="head",
+    )
+
+
+def test_settle_regeneration_carries_the_verdict_and_resolves_in_one_write(tmp_path):
+    ports, world = _unsettled_world(tmp_path, **CARRIED)
+    saved = len(ports.documents.saved)
+
+    landing_sync.settle_regeneration(_settling(ports, world, tmp_path), _document(ports), NEW)
+
+    assert len(ports.documents.saved) == saved + 1  # subtasks, scopes and landing: one save
+    [entry] = _document(ports)["landing"]
+    assert entry["resolved_at"] and "regeneration_settled" not in entry
+    assert _unit(ports)["status"] == "approved" and _unit(ports)["reviewed_head"] == NEW
+    [scope] = _document(ports)["review_scopes"]
+    assert (scope["scope"], scope["cause"]) == ("carried", "regenerated")
+    assert world.resumed == [] and not landing_rules.resume_owed(_document(ports), OWED)
+
+
+def test_settle_regeneration_reopens_an_uncarried_scope_for_the_resume_it_owes(tmp_path):
+    ports, world = _unsettled_world(tmp_path, **UI_FEATURE)  # the capability dir: not carried
+    context = _settling(ports, world, tmp_path)
+    saved = len(ports.documents.saved)
+
+    landing_sync.settle_regeneration(context, _document(ports), NEW)
+
+    assert len(ports.documents.saved) == saved + 1
+    document = _document(ports)
+    [entry] = document["landing"]  # no `re_review`, and the entry stays open and marked
+    assert (entry["step"], entry["regeneration_settled"]) == ("regenerate_master", NEW)
+    assert "resolved_at" not in entry and "closed_at" not in entry
+    assert _unit(ports)["status"] == "delivered" and _unit(ports)["reviewed_head"] == HEAD
+    assert not document.get("review_scopes")
+    assert world.resumed == []  # the step spawns nothing ...
+    assert landing_rules.resume_owed(document, OWED) is True  # ... the poller's _recover will
+    landing_sync.spawn_and_mark(context, clock=lambda: SETTLED_AT)
+    assert world.resumed == [5]
+    assert not landing_rules.resume_owed(_document(ports), OWED)  # within the grace
+
+
+@pytest.mark.parametrize("document", [CARRIED, UI_FEATURE], ids=["carried", "not carried"])
+def test_the_fresh_path_and_the_recovery_of_a_cut_one_save_the_same_patch(tmp_path, document):
+    fresh, fresh_world = _unsettled_world(tmp_path / "a", **document)
+    cut, cut_world = _unsettled_world(tmp_path / "b", **document)
+
+    landing_sync.settle_regeneration(_settling(fresh, fresh_world, tmp_path), _document(fresh), NEW)
+    result = _recovering(cut, cut_world, tmp_path)
+
+    assert (result.kind, result.step) == ("dispatched", "regenerate_master")
+
+    def patch(ports):
+        state = _document(ports)
+        entries = [{k: v for k, v in e.items() if k != "resolved_at"} for e in state["landing"]]
+        return state["subtasks"], state.get("review_scopes"), entries, state["status"]
+
+    assert patch(fresh) == patch(cut)
+    assert cut_world.resumed == []  # recovery spawned nothing in the settling turn
+
+
 def test_unsettled_regeneration_settles_before_recover(tmp_path):
     """GH-1273: an open `regenerate_master` whose regeneration is the head is settled before the
     recovery would spawn the resume a delivered unit owes; nothing else runs that turn."""
@@ -1334,8 +1446,26 @@ def test_unsettled_regeneration_settles_before_recover(tmp_path):
     assert (result.kind, result.step) == ("dispatched", "regenerate_master")
     assert world.resumed == []  # recovery did not run: no spawn in the settling turn
     [entry] = _document(ports)["landing"]
-    assert entry["resolved_at"]
+    assert entry["regeneration_settled"] == HEAD and "resolved_at" not in entry
     assert _unit(ports)["status"] == "delivered" and _unit(ports)["reviewed_head"] == "e" * 40
-    assert not landing_rules.resume_owed(
+    assert landing_rules.resume_owed(
         _document(ports), datetime.fromisoformat("2026-10-14T00:00:00+00:00")
-    )  # the entry is closed
+    )  # the entry stays open: the next turn's recovery relaunches the unit
+
+    again = landing.land(
+        "GH-5",
+        _cfg(tmp_path),
+        ports,
+        world.locks,
+        Upstream("origin/master", MASTER, None),
+        frozenset(),
+        world.lines.append,
+        clock=lambda: "2026-10-14T00:00:00+00:00",
+        live=LIVE | {"regenerate_master"},
+        resume=world.resume,
+        turn="head",
+    )
+
+    assert world.resumed == [5]  # the recovery's respawn, not a second settling
+    assert again.kind == "dispatched"
+    assert _document(ports)["landing"][0]["resume_spawns"] == 1
