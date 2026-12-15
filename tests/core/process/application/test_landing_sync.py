@@ -10,6 +10,7 @@ final merge) on the in-memory ports: a round decides, spawns `agentic land` and
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime
 
 import anyio
 import pytest
@@ -1286,3 +1287,55 @@ def test_an_empty_covering_record_still_lets_a_dated_rename_carry(tmp_path):
     assert document["adr_renumbered"][-1]["carried"] is True
     assert "carry_refused" not in document["adr_renumbered"][-1]
     assert [scope["scope"] for scope in document["review_scopes"]] == ["carried"]
+
+
+def test_unsettled_regeneration_settles_before_recover(tmp_path):
+    """GH-1273: an open `regenerate_master` whose regeneration is the head is settled before the
+    recovery would spawn the resume a delivered unit owes; nothing else runs that turn."""
+    opened = {
+        "head": "e" * 40,
+        "step": "regenerate_master",
+        "refusal": "merge_conflict",
+        "upstream": MASTER,
+        "at": "2026-10-13T00:00:00+00:00",
+    }
+    row = {"at": "t", "upstream": MASTER, "mode": "mechanical", "cause": "regenerated"}
+    ports = _ports(
+        5,
+        checks=False,
+        landing=[opened],
+        reintegrations=[{**row, "regeneration": HEAD}],
+    )
+    document = _document(ports)
+    unit = {**document["subtasks"]["only"], "status": "delivered", "reviewed_head": "e" * 40}
+    ports.documents.save({**document, "subtasks": {"only": unit}})
+    world = _World(ports, tmp_path)
+    assert (
+        landing_rules.resume_owed(
+            _document(ports), datetime.fromisoformat("2026-10-14T00:00:00+00:00")
+        )
+        is True
+    )
+
+    result = landing.land(
+        "GH-5",
+        _cfg(tmp_path),
+        ports,
+        world.locks,
+        Upstream("origin/master", MASTER, None),
+        frozenset(),
+        world.lines.append,
+        clock=lambda: "2026-10-14T00:00:00+00:00",
+        live=LIVE | {"regenerate_master"},
+        resume=world.resume,
+        turn="head",
+    )
+
+    assert (result.kind, result.step) == ("dispatched", "regenerate_master")
+    assert world.resumed == []  # recovery did not run: no spawn in the settling turn
+    [entry] = _document(ports)["landing"]
+    assert entry["resolved_at"]
+    assert _unit(ports)["status"] == "delivered" and _unit(ports)["reviewed_head"] == "e" * 40
+    assert not landing_rules.resume_owed(
+        _document(ports), datetime.fromisoformat("2026-10-14T00:00:00+00:00")
+    )  # the entry is closed

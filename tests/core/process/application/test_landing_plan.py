@@ -2,13 +2,16 @@
 `landing` list. A `sync_master` that answered a conflict is a model pass; every other one is
 a clean sync. Pure: a document in, the counts out."""
 
+from dataclasses import replace
 from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 
 from agentic.core.process.application import landing_plan
 from agentic.core.process.application.ports import IssueComment, IssueState
 from agentic.core.process.domain import adr_numbers, ci, landing, rules
+from agentic.core.process.domain.docs import Docs
 from agentic.core.process.domain.task import apply
 from agentic.shared.configuration import Configuration
 from tests.core.process.application import gh374_shape as gh374
@@ -19,7 +22,7 @@ from tests.core.process.application.spec_fixtures import (
     SpecAt,
     spy_intact_at,
 )
-from tests.fakes import MemoryTracker, memory_ports
+from tests.fakes import MemoryStack, MemoryTracker, memory_ports
 
 HEAD = "a" * 40
 
@@ -929,3 +932,35 @@ def test_a_spec_changed_only_on_master_restarts_instead_of_slicing(tmp_path):
     inputs = landing_plan.slice_inputs(raw, cfg, ports, TRAMO_MASTER, "5" * 40)
 
     assert landing.slice_or_restart(inputs) == "no_clean_slice"
+
+
+# ---- regenerable_for (GH-1273) ------------------------------------------------------------
+
+_UP = "b" * 40
+_GEN = Docs("make docs", ("docs/gen/**",))
+
+
+def _recorded(*paths: str, master: str = _UP) -> dict:
+    return {"head": HEAD, "master": master, "at": "2026-12-01T00:00:00+00:00", "paths": list(paths)}
+
+
+@pytest.mark.parametrize(
+    ("docs", "record", "expected"),
+    [
+        (_GEN, _recorded("docs/gen/a.md"), True),
+        (replace(_GEN, mode="validate"), _recorded("docs/gen/a.md"), False),
+        (None, _recorded("docs/gen/a.md"), False),
+        (_GEN, _recorded("docs/gen/a.md", master="c" * 40), False),
+        (_GEN, _recorded("docs/gen/a.md", "app/code.py"), False),
+        (_GEN, {k: v for k, v in _recorded("x").items() if k != "paths"}, False),
+        (_GEN, None, False),
+    ],
+    ids=["commit", "validate", "absent", "other upstream", "mixed paths", "no paths", "no record"],
+)
+def test_regenerable_for_is_true_only_for_a_docs_only_record_of_this_upstream(
+    docs, record, expected
+):
+    ports = memory_ports(stack=MemoryStack(docs=docs))
+    raw = {"id": "GH-9", **({"merge_conflict": record} if record else {})}
+
+    assert landing_plan.regenerable_for(ports, raw, SimpleNamespace(pr_head=HEAD), _UP) is expected

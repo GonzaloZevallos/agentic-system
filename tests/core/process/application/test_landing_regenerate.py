@@ -7,20 +7,25 @@ from __future__ import annotations
 import dataclasses
 import re
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
-from agentic.core.process.application import landing_regenerate
+from agentic.core.process.application import landing_plan, landing_regenerate
 from agentic.core.process.application.landing_regenerate import RegenerateOutcome, regenerate
 from agentic.core.process.application.ports import (
     CommandResult,
     GitError,
     UnstageablePath,
+    Upstream,
     UpstreamMerge,
 )
 from agentic.core.process.domain import rules
 from agentic.core.process.domain.docs import Docs
+from agentic.core.process.domain.landing import LandingStep
 from agentic.core.process.domain.merge_probe import MergeProbe
+from agentic.core.process.domain.rules import MergeFacts
 from tests.core.process.application.test_poll import _cfg
 from tests.fakes import MemoryCommands, MemoryDocuments, MemoryStack, MemoryWorkspace, memory_ports
 
@@ -381,3 +386,84 @@ def test_a_checkout_that_is_not_the_one_asked_about_gets_no_merge_and_ends_at_he
     assert workspace.upstream_merge_calls == []
     assert world.commands.ran == []
     assert world.rows()[0]["cause"] == "unknown"
+
+
+# ---- regenerate_master (GH-1273) ----------------------------------------------------------
+
+
+def _step_world(tmp_path: Path) -> tuple[World, landing_plan.LandingContext, list[int]]:
+    world = World(tmp_path)
+    unit = {"id": "only", "status": "approved", "reviewed_head": HEAD}
+    entry = {"head": HEAD, "step": "regenerate_master", "refusal": "merge_conflict"}
+    world.state = {
+        **world.state,
+        "subtasks": {"only": unit},
+        "pull_request": "https://x/pull/5",
+        "landing": [{**entry, "upstream": UPSTREAM, "at": AT}],
+    }
+    world.ports.documents.save(world.state)
+    spawned: list[int] = []
+
+    def resume(number: int) -> int:
+        spawned.append(number)
+        return 1
+
+    context = landing_plan.LandingContext(
+        "GH-5",
+        world.cfg,
+        world.ports,
+        LandingStep("regenerate_master", "merge_conflict"),
+        HEAD,
+        Upstream("origin/master", UPSTREAM, None),
+        cast(MergeFacts, SimpleNamespace(pr_head=HEAD)),
+        lambda line: None,
+        resume=resume,
+    )
+    return world, context, spawned
+
+
+@pytest.mark.parametrize("failure", ["generate_failed", "mixed"])
+def test_a_failed_regeneration_closes_its_entry_without_resolving_it(
+    tmp_path: Path, failure: str
+) -> None:
+    world, context, spawned = _step_world(tmp_path)
+    if failure == "generate_failed":
+        world.commands.queues["make docs"] = [CommandResult(2, "boom")]
+    else:
+        world.workspace.probe = MergeProbe(True, (DOC, "app/code.py"))
+
+    landing_regenerate.regenerate_master(context)
+
+    [entry] = world.document()["landing"]
+    assert entry["closed_at"] and "resolved_at" not in entry and "lacks" not in entry
+    assert [row["cause"] for row in world.rows()] == [
+        "generate_failed" if failure == "generate_failed" else "foreign_conflict"
+    ]
+    assert spawned == [] and world.workspace.pushes == []
+
+
+def test_a_regeneration_whose_scope_is_not_carried_resolves_and_reopens_without_a_spawn(
+    tmp_path: Path,
+) -> None:
+    world, context, spawned = _step_world(tmp_path)
+
+    landing_regenerate.regenerate_master(context)
+
+    document = world.document()
+    [entry] = document["landing"]
+    assert entry["resolved_at"] and entry["step"] == "regenerate_master"
+    assert document["subtasks"]["only"]["status"] == "delivered"
+    assert document["subtasks"]["only"]["reviewed_head"] == HEAD  # nothing was carried
+    assert spawned == []  # no resume is spawned by the step
+    assert all(e["step"] != "re_review" for e in document["landing"])
+    assert world.rows()[0]["cause"] == "regenerated"
+
+
+def test_a_missing_upstream_runs_nothing(tmp_path: Path) -> None:
+    world, context, _ = _step_world(tmp_path)
+
+    landing_regenerate.regenerate_master(
+        dataclasses.replace(context, upstream=Upstream("origin/master", None, None))
+    )
+
+    assert world.workspace.conflict_probes == [] and world.rows() == []
