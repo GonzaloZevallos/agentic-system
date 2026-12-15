@@ -118,6 +118,7 @@ from .format_release import FormatReleaseCarry, release_fixed_holds
 from .issue_reads import ServedRound, serve_round
 from .master_health import MasterRedCarry
 from .master_health import observe as observe_master_health
+from .merge_trust_gate import ledger_documents
 from .ports import (
     CheckoutCorrupt,
     GitError,
@@ -3482,16 +3483,6 @@ def _labels_of(refs: Sequence[IssueRef]) -> dict[int, tuple[str, ...] | None]:
     return {n: ref.labels for ref in refs if (n := footprint.issue_number(ref.url)) is not None}
 
 
-def _ledger_documents(ports: Ports) -> list[tuple[int, Mapping[str, object]]]:
-    """The `(issue, frontmatter)` pairs `merge_trust.ledger_entries` reads."""
-    pairs: list[tuple[int, Mapping[str, object]]] = []
-    for task_id in ports.documents.ids():
-        number = ports.inbox.issue_of(task_id)
-        if number is not None:
-            pairs.append((number, ports.documents.load(task_id) or {}))
-    return pairs
-
-
 def _read_refs(ports: Ports) -> tuple[list[IssueRef], str | None, bool]:
     """`read_open_refs` and whether the read failed on the rate limit (GH-1134)."""
     try:
@@ -5078,7 +5069,7 @@ def _round(
             carry=master_red_carry,
             dry_run=dry_run,
             held=bool(held),
-            documents=lambda: _ledger_documents(ports),
+            documents=lambda: ledger_documents(ports.documents, ports.inbox),
         )
     with registry.exclusive():
         running = registry.live()
