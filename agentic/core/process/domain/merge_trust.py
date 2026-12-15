@@ -677,8 +677,9 @@ def merge_record(
 
 def unclosed_trust(frontmatter: Mapping[str, object]) -> Literal["held", "read"] | None:
     """Whether a document relied on trust yet never recorded its merge commit: `held` when it
-    says it was auto-merged, `read` when only its auto-merge head can tell (the caller reads
-    the pull request), None when it is closed or not a trust merge."""
+    says it was auto-merged, `read` otherwise, with or without an auto-merge head, because a
+    withdrawn or unreadable merge may still have landed (the caller reads the pull request),
+    None when it is closed or not a trust merge."""
     record = parse_trust_record(frontmatter.get("merge_trust"))
     if record is None or not record.relied:
         return None
@@ -688,10 +689,7 @@ def unclosed_trust(frontmatter: Mapping[str, object]) -> Literal["held", "read"]
     merged_at = frontmatter.get("auto_merged_at")
     if isinstance(merged_at, str) and merged_at != "":
         return "held"
-    head = frontmatter.get("auto_merge_head")
-    if isinstance(head, str) and head != "":
-        return "read"
-    return None
+    return "read"
 
 
 def relied_on_line(record: TrustRecord) -> str | None:

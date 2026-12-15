@@ -28,6 +28,7 @@ from ..domain import (
     merge_ci,
     merge_conflict,
     merge_hold,
+    merge_trust,
     presubmit,
     rules,
 )
@@ -53,6 +54,8 @@ from .deliver import READY
 from .delivered import files_patch, size_patch
 from .drawing_probe import screens_due_since
 from .escalate import ESCALATED
+from .merge_trust_cover import TrustCover
+from .merge_trust_gate import TrustDecision
 from .poll import (
     AUTO_MERGED,
     LANDING,
@@ -294,6 +297,13 @@ def merge_task(
     gains: dict[str, tuple[str, ...] | None] = {}
     # GH-876: the stacking reads of this one call, shared by its re-decisions (invariant 1).
     stack_memo = StackMemo()
+    # GH-1245: the landing-trust cover of this one call (never shared): its decisions, the one
+    # that covered a pass, and what ran, so the record says whether the merge skipped the checks.
+    cover = TrustCover(
+        ports, raw, number, head, master, touched, gains, lambda: _instant(clock()), log
+    )
+    ran_checks = False
+    ran_fresh = False
 
     def decide(document: TaskState) -> rules.MergeFacts:
         base_facts = replace(
@@ -372,22 +382,39 @@ def merge_task(
         if head is not None and rules.declares_ci(facts):
             assert range_base is not None  # a fetched head has its merge base
             facts = _with_ci_gain(
-                ports, facts, document, head, master, base, range_base, touched, globs, gains
+                ports, facts, document, head, master, base, range_base, touched, globs, gains, cover
             )
         elif head is not None and rules.gain_probe_wanted(facts):
-            covered = _masters_covered(ports, document, head, master, base, touched, globs, gains)
+            covered = _masters_covered(
+                ports, document, head, master, base, touched, globs, gains, cover
+            )
             facts = replace(facts, masters_covered=covered)
         return facts
 
-    facts = decide(raw)
+    def decide_guarded(document: TaskState) -> rules.MergeFacts:
+        # GH-1245: a trust flip is worth nothing without a record to write beside the merge, so
+        # the record is built at once; one that cannot be built drops the cover and the checks
+        # run as they do without the key.
+        facts = decide(document)
+        if cover.flipped:
+            try:
+                cover.record(ran_checks, ran_fresh)
+            except ValueError:
+                log(f"agentic: merge: {task_id}: trust record unbuildable, trust dropped")
+                cover.disable()
+                facts = decide(document)
+        return facts
+
+    facts = decide_guarded(raw)
     decision = rules.auto_merge_decision(facts)
     if decision.kind == "wait":
         return MergeResult("stopped", "ci_wait")
     if decision.kind == "run_checks":
         assert head is not None  # a decision never asks for checks without a head
         run_checks(task_id, raw, head, master, base, cfg, ports, facts.attempts + 1, log)
+        ran_checks = True
         raw = ports.documents.load(task_id) or raw
-        facts = decide(raw)
+        facts = decide_guarded(raw)
         decision = rules.auto_merge_decision(facts)
     cause: CiCause | None = None
     if decision.kind == "ci_run":
@@ -402,8 +429,9 @@ def merge_task(
         if step.report is not None:
             fresh_runs.append(step.report)
             report = step.report
+        ran_fresh = True
         raw = ports.documents.load(task_id) or raw
-        facts = decide(raw)
+        facts = decide_guarded(raw)
         decision = rules.auto_merge_decision(facts)
         if decision.kind == "ci_run" and step.report is None:
             # GH-552: a pair this very look ended `no_verdict` was read a moment ago; its one
@@ -463,7 +491,16 @@ def merge_task(
         # A `ci:` product never merged on a local check (GH-463): a recorded GitHub pass or a
         # fresh run decided it, and only the fresh run has a report of its own to link.
         relied = _ci_links(report, facts.ci_required) if fresh_runs else []
-    inert_from = _inert_from(raw, master) if facts.masters_covered is True else None
+    inert_from = (
+        _inert_from(raw, master) if facts.masters_covered is True and not cover.flipped else None
+    )
+    try:
+        record = cover.record(ran_checks, ran_fresh)
+    except ValueError:
+        record = None
+    trusted = record is not None and record.mode == "trust"
+    if trusted:
+        relied = None
     return _merge(
         task_id,
         number,
@@ -474,12 +511,13 @@ def merge_task(
         clock,
         log,
         relied,
-        bool(names),
+        bool(names) and not trusted,
         pull_request,
         inert_from,
         label_timeline,
         sleep,
         bodies,
+        record,
     )
 
 
@@ -551,10 +589,13 @@ def _with_ci_gain(
     touched: tuple[str, ...] | None,
     globs: list[tuple[str, ...]],
     gains: dict[str, tuple[str, ...] | None],
+    cover: TrustCover,
 ) -> rules.MergeFacts:
     """`ci_covered` and `ci_run_inert` (GH-463, #353 for a `ci:` product): what master gained
     since the master of the recorded GitHub pass and of the head's latest fresh pair, read at
-    most once per call and only when the answer would change the decision."""
+    most once per call and only when the answer would change the decision. A trust decision
+    (GH-1245) for such a master makes its gain count as inert, and only that: the record's head,
+    outcome and required names are still the ones `masters_covered_ci` and `run_stands` judge."""
     pair = merge_ci.latest(facts.merge_ci, head)
     wanted = rules.gain_probe_wanted(facts)
     behind = pair is not None and not rules.same_commit(pair["master"], master)
@@ -596,7 +637,37 @@ def _with_ci_gain(
         if wanted
         else None
     )
+    if inert is not True or covered is not True:
+        trusted = {m: d for m in older if (d := cover.consult(m)) is not None and d.mode == "trust"}
+        if pair is not None and behind and inert is not True and pair["master"] in trusted:
+            inert = True
+            cover.note_flip(trusted[pair["master"]])
+        if wanted and covered is not True and trusted:
+            assumed = _trusted_gains(trusted)
+            if merge_ci.masters_covered_ci(
+                document.get("full_checks"),
+                pair,
+                pr_head=head,
+                current_master=master,
+                merge_base=base_of,
+                required=facts.ci_required,
+                gains=assumed,
+                globs=[_TRUSTED_PATH],
+                setup_commands=[],
+                task_touched=(),
+            ):
+                covered = True
+                cover.note_flip(next(iter(trusted.values())))
     return replace(facts, ci_covered=covered, ci_run_inert=inert)
+
+
+# What a trusted master's gain stands for in `merge_ci.masters_covered_ci`: one path the glob
+# below matches and nothing marks as never inert, so only the trust decision answers for the gain.
+_TRUSTED_PATH = "trusted.md"
+
+
+def _trusted_gains(trusted: Mapping[str, TrustDecision]) -> dict[str, tuple[str, ...] | None]:
+    return {master: (_TRUSTED_PATH,) for master in trusted}
 
 
 @dataclass(frozen=True)
@@ -1030,6 +1101,7 @@ def _masters_covered(
     touched: tuple[str, ...] | None,
     globs: list[tuple[str, ...]],
     gains: dict[str, tuple[str, ...] | None],
+    cover: TrustCover,
 ) -> bool | None:
     """`MergeFacts.masters_covered` (GH-353) for the recorded rows against `master`: None
     when every row ran on it (or there is no row), so the decision compares the record's
@@ -1052,9 +1124,21 @@ def _masters_covered(
         for row_master in behind:
             if row_master not in gains:
                 gains[row_master] = _gain(ports, row_master, master)
-    return master_gain.masters_covered(
+    covered = master_gain.masters_covered(
         master, masters, gains, globs[0], list(ports.stack.setup(base).values()), touched
     )
+    if covered is True:
+        return True
+    # GH-1245: a row master the inert rules did not cover is covered when the trust gate says
+    # `trust` for every one of them; a product without `merge_disjoint` is never consulted.
+    decisions: list[TrustDecision] = []
+    for row_master in behind:
+        decision = cover.consult(row_master)
+        if decision is None or decision.mode != "trust":
+            return covered
+        decisions.append(decision)
+    cover.note_flip(decisions[0])
+    return True
 
 
 def _gain(ports: Ports, row_master: str, master: str) -> tuple[str, ...] | None:
@@ -1294,8 +1378,11 @@ def _merge(
     label_timeline: LabelTimeline | None = None,
     sleep: Callable[[float], None] = time.sleep,
     bodies: Sequence[str] = (),
+    record: merge_trust.TrustRecord | None = None,
 ) -> MergeResult:
-    """`relied` is the CI links a merge on the CI rested on (None: it rested on the local
+    """`record` is the trust record of this call (GH-1245), written with the intent; a `trust`
+    one means the merge skipped the checks and the comment says what it relied on.
+    `relied` is the CI links a merge on the CI rested on (None: it rested on the local
     checks); `ci_declared` says the product declares its CI, which is the only case that
     records how the merge was decided (`auto_merge_via`). `inert_from` is the older row
     masters the recorded pass rested on through an inert gain (GH-353), if any."""
@@ -1341,6 +1428,8 @@ def _merge(
         intent["auto_merge_guarded"] = guarded
     if inert_from:
         intent["auto_merge_inert_from"] = inert_from
+    if record is not None:
+        intent["merge_trust"] = merge_trust.trust_mapping(record)
     ports.documents.record_closure(task_id, intent)
     try:
         method = ports.tracker.merge(reference, head)
@@ -1348,7 +1437,7 @@ def _merge(
         # The turn of `gh pr merge` was refused or stopped (GH-1083): `gh` never launched, so
         # nothing merged, and unlike a lost response it is no `gh_unreadable`. The intent is
         # withdrawn and nothing is counted, commented or refused; the next round decides again.
-        ports.documents.record_closure(task_id, {"auto_merge_head": ""})
+        _withdraw(task_id, ports)
         log(
             f"agentic: merge: {task_id}: the write turn was refused ({exc}): "
             "nothing merged, next round retries"
@@ -1358,7 +1447,7 @@ def _merge(
         # Only the `repo view` read can reach here (GH-290): nothing was sent to merge, so
         # the intent is withdrawn and nothing is counted or commented; the next round decides
         # again. A lost `pr merge` response is `MergeCallFailed("gh_unreadable")` below.
-        ports.documents.record_closure(task_id, {"auto_merge_head": ""})
+        _withdraw(task_id, ports)
         log(
             f"agentic: merge: {task_id}: gh could not reach GitHub ({exc}): "
             "nothing merged, next round retries"
@@ -1411,10 +1500,22 @@ def _merge(
         text += "\n\nCI relied on:\n" + "\n".join(
             f"- {row['name']}: {row['link']}" for row in relied
         )
+    if record is not None and (trust_line := merge_trust.relied_on_line(record)) is not None:
+        text += "\n\n" + trust_line
     if accepted := _accepted_without_a_fix(ports.documents.load(task_id) or {}):
         text += "\n\nAccepted without a fix:\n" + accepted
     _note(task_id, text, ports)
     return _merged(task_id, MergeResult("merged", method=method), ports, log, clock, sleep)
+
+
+def _withdraw(task_id: str, ports: Ports) -> None:
+    """Nothing merged: the intent's head is cleared and, in the same patch, the trust record
+    this call wrote (GH-1245), so a withdrawn merge is never read as one that relied on trust.
+    A document with no record gets no `merge_trust` key."""
+    patch: dict[str, object] = {"auto_merge_head": ""}
+    if (ports.documents.load(task_id) or {}).get("merge_trust") is not None:
+        patch["merge_trust"] = None
+    ports.documents.record_closure(task_id, patch)
 
 
 def _merged(
@@ -1528,7 +1629,12 @@ def _after_failure(
         )
         return MergeResult("stopped", "ambiguous")
     if current is not None and current.state == "OPEN":
-        ports.documents.record_closure(task_id, {"auto_merge_head": ""})
+        if failure == "gh_unreadable":
+            # The response was lost: the merge may still have landed, so the trust record stays
+            # for the unclosed-trust hold to read (GH-1245).
+            ports.documents.record_closure(task_id, {"auto_merge_head": ""})
+        else:
+            _withdraw(task_id, ports)
         decision = rules.auto_merge_decision(
             replace(facts, merge_failures=count, merge_failure=failure)
         )
