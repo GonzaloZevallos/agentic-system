@@ -157,8 +157,8 @@ def _design_sizes(
     `checkout.base`, so an incremental review sees the whole branch's growth, with what the
     reviewed head already showed marked."""
     workspace = ports.workspace
-    head = head or workspace.full_head(checkout.path)
     try:
+        head = head or workspace.full_head(checkout.path)
         touched = workspace.touched_paths(checkout.base, head)
     except GitError:
         return design_size.unavailable()

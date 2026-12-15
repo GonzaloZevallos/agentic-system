@@ -6,6 +6,7 @@ with `returns` on the third blocking verdict. The pair counter is the existing o
 import pytest
 
 from agentic.core.process.application import review as review_module
+from agentic.core.process.application.ports import Checkout, GitError
 from agentic.core.process.application.review import review
 from agentic.core.process.domain import ambient_reads as ar
 from agentic.core.process.domain import design_size as ds
@@ -160,6 +161,16 @@ async def test_a_review_whose_touched_files_cannot_be_listed_claims_nothing(monk
     await review(two_delivered(), cfg(), memory_ports(ScriptedRunner(), workspace=workspace))
     [call] = calls
     assert call["design_sizes"] == ds.unavailable()
+
+
+def test_a_head_that_cannot_be_read_claims_nothing_instead_of_aborting():
+    class NoHead(MemoryWorkspace):
+        def full_head(self, path):
+            raise GitError("rev-parse failed")
+
+    ports = memory_ports(ScriptedRunner(), workspace=NoHead())
+    checkout = Checkout(branch="b", path=MemoryWorkspace.ROOT, base=BASE_REF)
+    assert review_module._design_sizes(ports, checkout, None, None) == ds.unavailable()
 
 
 async def test_the_integration_review_under_single_leaves_the_developer_section_out(monkeypatch):
