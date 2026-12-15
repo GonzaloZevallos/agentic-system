@@ -3284,3 +3284,12 @@ candidates:
   - finding
   - return
   added_at: '2026-12-11T06:50:41.108+00:00'
+- slug: developer
+  category: standard-other
+  lesson: When you add or change a persisted key or data-model field, update the docs/architecture page that already documents that structure in the same change, with file and symbol references.
+  confidence: medium
+  seen_in:
+  - GH-1273
+  sources:
+  - finding
+  added_at: '2026-12-15T05:23:40.503+00:00'
