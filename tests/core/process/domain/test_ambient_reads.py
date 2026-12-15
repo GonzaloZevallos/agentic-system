@@ -6,8 +6,8 @@ import pytest
 from agentic.core.process.domain import ambient_reads as ar
 from agentic.core.process.domain.design_size import REVIEWED_MARK, Texts
 
-DOMAIN = "agentic/core/process/domain/rules.py"
-OTHER = "agentic/core/process/application/review.py"
+DOMAIN = "agentic/core/process/domain/sample_mod.py"
+OTHER = "agentic/core/process/application/sample_app.py"
 BASE = "import os\n\nVALUE = 1\n"
 
 
@@ -38,11 +38,11 @@ def test_a_read_moved_between_two_touched_files_yields_nothing():
 
 
 def test_an_adapters_path_never_counts():
-    path = "agentic/core/process/adapters/git/workspace.py"
+    path = "agentic/core/process/adapters/git/sample_port.py"
     assert symbols(Texts(path, BASE, BASE + "X = os.getenv('A')\n", None)) == []
-    assert not ar.counts("agentic/core/process/composition.py")
-    assert not ar.counts("tests/core/process/domain/test_rules.py")
-    assert not ar.counts("agentic/shared/configuration.py")
+    assert not ar.counts("agentic/core/process/domain/composition.py")
+    assert not ar.counts("tests/core/process/domain/test_sample.py")
+    assert not ar.counts("agentic/shared/sample.py")
     assert ar.counts(DOMAIN) and ar.counts(OTHER)
 
 

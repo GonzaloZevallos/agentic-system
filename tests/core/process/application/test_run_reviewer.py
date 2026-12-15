@@ -106,7 +106,7 @@ BASE_REF = "base1"
 async def test_the_design_sizes_placeholder_is_filled_from_the_workspace(monkeypatch):
     calls = spy(monkeypatch)
     workspace = MemoryWorkspace()
-    path = "agentic/core/process/domain/rules.py"
+    path = "agentic/core/process/domain/sample_mod.py"
     workspace.touched = (path, "tests/test_rules.py", "README.md", "agentic/shared/new_mod.py")
     workspace.files[(BASE_REF, path)] = big(ds.MODULE_LINES_MAX)
     head = workspace.full_head(MemoryWorkspace.ROOT)
@@ -126,7 +126,7 @@ async def test_the_design_sizes_placeholder_is_filled_from_the_workspace(monkeyp
 async def test_what_the_reviewed_head_already_showed_is_marked_in_the_block(monkeypatch):
     calls = spy(monkeypatch)
     workspace = MemoryWorkspace()
-    path = "agentic/core/process/domain/rules.py"
+    path = "agentic/core/process/domain/sample_mod.py"
     workspace.touched = (path,)
     head = workspace.full_head(MemoryWorkspace.ROOT)
     workspace.files[(BASE_REF, path)] = big(ds.MODULE_LINES_MAX)
