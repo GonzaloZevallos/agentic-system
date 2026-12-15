@@ -42,6 +42,8 @@ checks:
 # them gave no red that the serial run did not give (ADR-0044, "Evidencia para este repo").
 # Read at a task's base, like every key here: it governs from the task after the merge.
 parallel_checks: true
+# `merge_disjoint` (GH-1245, ADR-0045 addendum GH-1241): the merge verb may skip the checks for a delta disjoint from master's gain while master health is fresh and green; read at the upstream tip and at the PR head.
+merge_disjoint: true
 # `stacking` (GH-858): the stacked start is on for this repo only; apostrophe leaves the key
 # absent and stays off. It is read at the fetched upstream tip, in the launch judgement and
 # nowhere else (ADR-0104), so it governs from the first round after this change merges.

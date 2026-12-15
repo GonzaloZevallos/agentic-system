@@ -494,10 +494,35 @@ def test_a_failed_pull_request_read_is_unread(failure: Exception | None) -> None
     _unread(setup)
 
 
-def test_an_empty_auto_merge_head_is_ignored() -> None:
-    setup = _Setup(documents={"t": _trust_doc(None, auto_merge_head="", pull_request=URL)})
+def test_a_kept_record_with_no_auto_merge_head_is_read_and_an_open_pull_request_releases() -> None:
+    setup = _Setup(
+        documents={"t": _trust_doc(None, auto_merge_head="", pull_request=URL)},
+        pulls={URL: _pull("OPEN")},
+    )
     assert _decision(setup).mode == "trust"
+    assert setup.tracker.reads == [URL]
+
+
+def test_a_kept_record_with_an_empty_pull_request_holds() -> None:
+    setup = _Setup(documents={"t": _trust_doc(None, auto_merge_head="", pull_request="")})
+    assert _decision(setup).opened == (False, "unread")
     assert setup.tracker.reads == []
+
+
+def test_a_kept_record_whose_pull_request_read_raises_holds() -> None:
+    setup = _Setup(
+        documents={"t": _trust_doc(None, auto_merge_head="", pull_request=URL)},
+        pulls={URL: TrackerCallFailed("boom")},
+    )
+    assert _decision(setup).opened == (False, "unread")
+
+
+def test_a_kept_record_whose_pull_request_was_closed_without_a_merge_releases() -> None:
+    setup = _Setup(
+        documents={"t": _trust_doc(None, auto_merge_head="", pull_request=URL)},
+        pulls={URL: _pull("CLOSED")},
+    )
+    assert _decision(setup).mode == "trust"
 
 
 def test_the_own_document_is_skipped_while_another_of_the_same_shape_holds() -> None:
