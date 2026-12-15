@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
 
+import pytest
+
 from agentic.core.process.application import merge_trust_gate
 from agentic.core.process.application.merge_trust_gate import ledger_documents
 from agentic.core.process.application.ports import Inbox, TaskDocuments
@@ -67,17 +69,51 @@ def test_the_exact_sequence_of_reads() -> None:
     assert calls == ["ids", "issue_of:a", "load:a", "issue_of:b", "issue_of:c", "load:c"]
 
 
-def test_the_module_never_imports_poll() -> None:
-    tree = ast.parse(Path(merge_trust_gate.__file__).read_text())
+_ALLOWED_IMPORTS = ("__future__", "collections", "..domain", ".ports")
+
+
+def _forbidden_imports(source: str) -> list[str]:
+    """The imports of `source` outside the domain, the ports and the stdlib (and so `poll`)."""
     imported: list[str] = []
-    for node in ast.walk(tree):
+    for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.ImportFrom):
-            imported.append("." * node.level + (node.module or ""))
+            base = "." * node.level + (node.module or "")
+            imported += [base + alias.name if node.module is None else base for alias in node.names]
         elif isinstance(node, ast.Import):
             imported += [alias.name for alias in node.names]
-    assert imported, "the module imports something"
-    assert not [name for name in imported if name.split(".")[-1] == "poll"]
-    assert all(
-        name == "__future__" or name.startswith((".ports", "..domain", "collections"))
+    return [
+        name
         for name in imported
-    )
+        if name.split(".")[-1] == "poll" or not name.startswith(_ALLOWED_IMPORTS)
+    ]
+
+
+def test_the_module_never_imports_poll() -> None:
+    source = Path(merge_trust_gate.__file__).read_text()
+    assert "import" in source
+    assert _forbidden_imports(source) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "from .poll import x",
+        "from . import poll",
+        "import agentic.core.process.application.poll",
+        "from ..adapters import y",
+    ],
+)
+def test_the_import_guard_rejects_a_forbidden_import(line: str) -> None:
+    assert _forbidden_imports(line) != []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "from __future__ import annotations",
+        "from ..domain import rules",
+        "from .ports import Inbox",
+    ],
+)
+def test_the_import_guard_accepts_the_allowed_layers(line: str) -> None:
+    assert _forbidden_imports(line) == []
