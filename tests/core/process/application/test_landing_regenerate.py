@@ -13,7 +13,7 @@ from typing import cast
 
 import pytest
 
-from agentic.core.process.application import landing_plan, landing_regenerate
+from agentic.core.process.application import landing, landing_plan, landing_regenerate
 from agentic.core.process.application.landing_regenerate import RegenerateOutcome, regenerate
 from agentic.core.process.application.ports import (
     CommandResult,
@@ -28,6 +28,7 @@ from agentic.core.process.domain.docs import Docs
 from agentic.core.process.domain.landing import LandingStep
 from agentic.core.process.domain.merge_probe import MergeProbe
 from agentic.core.process.domain.rules import MergeFacts
+from tests.core.process.application.test_landing_plan import _conflict_facts
 from tests.core.process.application.test_poll import _cfg
 from tests.fakes import MemoryCommands, MemoryDocuments, MemoryStack, MemoryWorkspace, memory_ports
 
@@ -424,24 +425,72 @@ def _step_world(tmp_path: Path) -> tuple[World, landing_plan.LandingContext, lis
     return world, context, spawned
 
 
-@pytest.mark.parametrize("failure", ["generate_failed", "mixed"])
-def test_a_failed_regeneration_closes_its_entry_without_resolving_it(
+_CAUSES = {
+    "generate_failed": "generate_failed",
+    "checks_red": "checks_red",
+    "mixed": "foreign_conflict",
+    "unknown": "unknown",
+}
+
+
+@pytest.mark.parametrize("failure", list(_CAUSES))
+def test_a_failed_regeneration_closes_its_one_entry_and_the_next_step_is_the_sync(
     tmp_path: Path, failure: str
 ) -> None:
     world, context, spawned = _step_world(tmp_path)
     if failure == "generate_failed":
         world.commands.queues["make docs"] = [CommandResult(2, "boom")]
-    else:
+    elif failure == "checks_red":
+        red = CommandResult(1, "red")
+        world.commands.queues["pytest"] = [red, red]
+    elif failure == "mixed":
         world.workspace.probe = MergeProbe(True, (DOC, "app/code.py"))
+    else:
+        world.workspace.checkout_at = "e" * 40
+
+    landing_regenerate.regenerate_master(context)
+
+    document = world.document()
+    [entry] = document["landing"]
+    assert entry["closed_at"] and "resolved_at" not in entry and "lacks" not in entry
+    assert [row["cause"] for row in world.rows()] == [_CAUSES[failure]]
+    assert spawned == [] and world.workspace.pushes == []
+    step = landing_plan.step_for(
+        {"title": "", "description": "", **document},
+        "merge_conflict",
+        _conflict_facts(),
+        turn="head",
+        regenerable=True,
+    )
+    assert step.kind == "sync_master"  # a failed regeneration falls through, once
+
+
+def test_the_master_tip_moving_after_the_step_was_chosen_changes_nothing_it_runs(
+    tmp_path: Path,
+) -> None:
+    world, context, _ = _step_world(tmp_path)
+    world.ports.workspace.upstream_answer = Upstream("origin/master", "f" * 40, None)
 
     landing_regenerate.regenerate_master(context)
 
     [entry] = world.document()["landing"]
-    assert entry["closed_at"] and "resolved_at" not in entry and "lacks" not in entry
-    assert [row["cause"] for row in world.rows()] == [
-        "generate_failed" if failure == "generate_failed" else "foreign_conflict"
-    ]
-    assert spawned == [] and world.workspace.pushes == []
+    assert entry["upstream"] == UPSTREAM and entry["head"] == HEAD
+    assert [row["upstream"] for row in world.rows()] == [UPSTREAM]
+    assert world.workspace.conflict_probes == [(HEAD, UPSTREAM)]
+
+
+def test_dispatch_runs_the_executor_for_regenerate_master_and_logs_no_idle_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, context, _ = _step_world(tmp_path)
+    lines: list[str] = []
+    ran: list[str] = []
+    monkeypatch.setattr(landing_regenerate, "regenerate_master", lambda c: ran.append(c.task_id))
+
+    landing._dispatch(dataclasses.replace(context, log=lines.append))
+
+    assert ran == ["GH-5"]
+    assert not any("nothing to do" in line for line in lines)
 
 
 def test_a_regeneration_whose_scope_is_not_carried_reopens_the_unit_and_owes_the_resume(

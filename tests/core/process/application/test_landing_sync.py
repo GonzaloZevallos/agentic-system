@@ -1375,6 +1375,7 @@ def test_settle_regeneration_reopens_an_uncarried_scope_for_the_resume_it_owes(t
     assert "resolved_at" not in entry and "closed_at" not in entry
     assert _unit(ports)["status"] == "delivered" and _unit(ports)["reviewed_head"] == HEAD
     assert not document.get("review_scopes")
+    assert landing_rules.entry_of(entry)["regeneration_settled"] == NEW  # a rewrite keeps it
     assert world.resumed == []  # the step spawns nothing ...
     assert landing_rules.resume_owed(document, OWED) is True  # ... the poller's _recover will
     landing_sync.spawn_and_mark(context, clock=lambda: SETTLED_AT)

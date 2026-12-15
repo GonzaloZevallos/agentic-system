@@ -1000,8 +1000,10 @@ def _regenerated(head: str = HEAD, **more) -> dict:
         (False, [], "sync_master"),  # a non-docs conflict still gives the sync
         (True, [_regenerated(closed_at="t")], "sync_master"),  # failed on this head
         (True, [_regenerated("d" * 40, resolved_at="t")], "sync_master"),  # the sha's quota
+        (True, [_regenerated()], "sync_master"),  # one already open for this sha
+        (True, [_regenerated(resolved_at="t")], "sync_master"),  # one already resolved
     ],
-    ids=["regenerable", "non-docs", "failed on head", "quota spent"],
+    ids=["regenerable", "non-docs", "failed on head", "quota spent", "open", "resolved"],
 )
 def test_a_confirmed_conflict_gives_regenerate_master_only_when_regenerable_and_unspent(
     regenerable, entries, kind

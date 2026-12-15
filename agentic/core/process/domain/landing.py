@@ -1810,6 +1810,7 @@ def entry_of(raw: Mapping[str, object]) -> LandingEntry:
         "api_break_decided",
         "rejected",
         "stack_since",  # GH-885: the key `already_dispatched` reads must survive a rewrite
+        "regeneration_settled",  # GH-1273: `regeneration_unsettled` reads it; a rewrite keeps it
     ):
         if isinstance(text := raw.get(key), str):
             out[key] = text
