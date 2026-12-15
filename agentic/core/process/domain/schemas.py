@@ -1195,6 +1195,7 @@ ReviewerCategory = Literal[
     "standard-typing-silenced",
     "standard-seams",
     "standard-other",
+    "standard-design",
     "spec-behaviour",
     "spec-missing-test",
     "spec-scope",

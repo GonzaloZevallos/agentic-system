@@ -38,6 +38,7 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
 
 ```mermaid
 classDiagram
+    class ambient_reads__Read["Read"]
     class check_runs__Match["Match"]
     class check_schedule__CheckPriority["CheckPriority"]
     class check_schedule__Decision["Decision"]

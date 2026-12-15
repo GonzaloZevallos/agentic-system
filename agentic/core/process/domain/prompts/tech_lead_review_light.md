@@ -26,6 +26,10 @@ The plan's invariants, which every subtask must honour:
 
 When the block above is not empty and a human decision in `## Human` moves or drops one of those required paths, fill `revised_required_paths` (the new list, never longer), `revision_decision` (the latest decision number no revision cites) and `revision_reason` (one line quoting that decision). Otherwise leave them empty and 0; never use them to add a path.
 
+The system measured the touched modules and functions and the new clock and environment reads; the block below is what it found. Cite these figures and do not measure yourself. An entry marked as already at the reviewed head is not raised again.
+
+{{design_sizes}}
+
 <Task>
 From the commit `{{base}}` to the head of the branch, read the diff yourself with
 `git diff`, `git log` and `git show`, and verify it against the subtask's own brief and
@@ -125,10 +129,17 @@ Record each finding with:
   it needs a change to the plan or to another subtask's branch. Only a `subtask`
   finding can block: the system lowers a `blocking` finding of the plan to `important`.
 - `category`, the same closed list the ordinary review uses: `standard-architecture`,
-  `standard-typing-silenced`, `standard-seams`, `standard-other`, `spec-behaviour`,
-  `spec-missing-test`, `spec-scope`, `process-uncommitted`, `process-suite-red`,
-  `plan-calibration`, `plan-invariant`, `integration-crosscut`. The category
-  `process-check-timeout` (a check that ran out of time with no failing test) is not on
+  `standard-typing-silenced`, `standard-seams`, `standard-other`, `standard-design`,
+  `spec-behaviour`, `spec-missing-test`, `spec-scope`, `process-uncommitted`, `process-suite-red`,
+  `plan-calibration`, `plan-invariant`, `integration-crosscut`.
+  - `standard-design`: a design rule of the standards broken: cohesion, dispatch (a new
+    branch where a table of handlers or an adapter belongs), port size, a clock or
+    environment read outside a port, or contradicting a live ADR. It is `blocking` only
+    when it cites a crossing or a new read from the system's `Design sizes` block that is
+    not marked as already at the reviewed head; everything else under it is at most
+    `important`, so this arm does not report it. The claim names the sub-kind.
+
+  The category `process-check-timeout` (a check that ran out of time with no failing test) is not on
   your list: only the system writes it, as an observation of scope `plan`. Never raise it
   again, never turn it into `process-suite-red`, and never treat it as a return.
 

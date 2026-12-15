@@ -21,6 +21,10 @@ The plan's invariants, which every subtask must honour:
 
 When the block above is not empty and a human decision in `## Human` moves or drops one of those required paths, fill `revised_required_paths` (the new list, never longer), `revision_decision` (the latest decision number no revision cites) and `revision_reason` (one line quoting that decision). Otherwise leave them empty and 0; never use them to add a path.
 
+The system measured the touched modules and functions and the new clock and environment reads; the block below is what it found. Cite these figures and do not measure yourself. An entry marked as already at the reviewed head is not raised again.
+
+{{design_sizes}}
+
 <Task>
 Review with the `code-review` skill, from the commit `{{base}}` to the head of the
 branch, along its two axes: Standards (the engineering standards and
@@ -229,6 +233,12 @@ Record each finding with:
   - `standard-seams`: tests written at a seam the plan did not declare, or a declared
     seam bypassed.
   - `standard-other`: any other hard violation of a documented standard; cite it.
+  - `standard-design`: a design rule of the standards broken: cohesion, dispatch (a new
+    branch where a table of handlers or an adapter belongs), port size, a clock or
+    environment read outside a port, or contradicting a live ADR. It is `blocking` only
+    when it cites a crossing or a new read from the system's `Design sizes` block that is
+    not marked as already at the reviewed head; everything else under it is at most
+    `important`. The claim names the sub-kind.
   - `spec-behaviour`: behaviour different from the brief or the PRD, e.g. a
     total that counts a subscription twice.
   - `spec-missing-test`: a declared seam or acceptance criterion with no test.
