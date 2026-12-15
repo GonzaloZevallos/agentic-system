@@ -131,6 +131,7 @@ CLUSTERS: Mapping[str, str] = {
     "application.limits": "support",
     "application.master_health": "checks",
     "application.merge": "landing",
+    "application.merge_trust_gate": "landing",
     "application.notify": "lifecycle",
     "application.owner_rules": "reflection",
     "application.perf": "checks",
