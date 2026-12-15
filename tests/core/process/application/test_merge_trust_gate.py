@@ -35,6 +35,7 @@ from agentic.core.process.domain.merge_trust import (
     trust_mapping,
 )
 from agentic.core.process.domain.task import PullRequest, TaskState
+from agentic.core.process.domain.tracker_refs import pull_request_number
 
 
 class _Documents:
@@ -225,6 +226,7 @@ class _Tracker:
         self.reads: list[str] = []
 
     def pull_request(self, reference: str) -> PullRequest | None:
+        pull_request_number(reference)
         self.reads.append(reference)
         value = self._pulls.get(reference)
         if isinstance(value, Exception):
