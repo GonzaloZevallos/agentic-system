@@ -31,6 +31,7 @@ graph TD
     m_application__landing_adr["application.landing_adr"]
     m_application__landing_fix["application.landing_fix"]
     m_application__landing_flakes["application.landing_flakes"]
+    m_application__landing_lane["application.landing_lane"]
     m_application__close_issues --> g_application__support
     m_application__close_issues --> g_pkg__domain
     m_application__closed --> g_application__support
@@ -58,4 +59,7 @@ graph TD
     m_application__landing_flakes --> g_application__support
     m_application__landing_flakes --> g_pkg__agentic__shared
     m_application__landing_flakes --> g_pkg__domain
+    m_application__landing_lane --> g_application__landing__2
+    m_application__landing_lane --> g_application__support
+    m_application__landing_lane --> g_pkg__domain
 ```
