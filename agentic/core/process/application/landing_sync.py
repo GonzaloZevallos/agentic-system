@@ -118,6 +118,16 @@ def _state(context: LandingContext) -> TaskState | None:
     return resuming.state_from(raw) if raw is not None else None
 
 
+class HeadContext(Protocol):
+    """What reading a scope needs of a landing: its ports and the head it started from."""
+
+    @property
+    def ports(self) -> Ports: ...
+
+    @property
+    def head(self) -> str: ...
+
+
 class ResumeContext(Protocol):
     """The part of a `LandingContext` that spawning a resume reads: `land`'s recovery branch
     has no step to hand, only the task, its ports and the spawner."""
@@ -547,7 +557,7 @@ def _carries(
 
 
 def _sync_carries(
-    context: LandingContext,
+    context: HeadContext,
     state: TaskState,
     unit: str,
     reviewed: str | None,
@@ -561,6 +571,98 @@ def _sync_carries(
     if not reviewed or not rules.head_reviewed(reviewed, state.get("close_docs"), context.head):
         return None
     return review_scope.scope_of(state, unit, merged.head, path, context.ports)
+
+
+class SettleContext(ResumeContext, Protocol):
+    """What `settle_regeneration` reads: `LandingContext` satisfies it, and so does the
+    recovery `land` builds before it has assessed the merge."""
+
+    @property
+    def cfg(self) -> Configuration: ...
+
+    @property
+    def head(self) -> str: ...
+
+    @property
+    def lane(self) -> bool: ...
+
+
+@dataclass(frozen=True)
+class _Origin:
+    ports: Ports
+    head: str
+
+
+def settle_regeneration(context: SettleContext, state: TaskState, head: str) -> None:
+    """Carry the Tech Lead's verdict over a pushed regeneration and resolve its entry, in one
+    write (GH-1273). `head` is the pushed head (the regeneration commit, or the merge commit when
+    generating changed nothing). The document is read again (`regenerate` wrote its row on it);
+    the open entry says the head the regeneration started from and the upstream it merged. The
+    scope is `_sync_carries`' and the patch `_carries`': a scope that is not carried (or that the
+    verifier's remit refuses) resolves the entry and reopens the unit as `delivered`, in the same
+    write. It never records a `re_review` and never spawns a resume: the next turn's refusal is
+    the table's. The shared tail of the fresh path and of `land`'s recovery of a cut one."""
+    ports = context.ports
+    current = _state_of(ports, context.task_id) or state
+    unit = _unit(current)
+    written = all_entries(current)
+    entry = next(
+        (e for e in reversed(written) if conflict_lane.is_conflict_lane(e) == context.lane), None
+    )
+    if unit is None or entry is None:
+        context.log(f"agentic: land: {context.task_id}: regeneration: nothing to settle")
+        return
+    origin, master = entry.get("head"), entry.get("upstream")
+    reviewed = current["subtasks"][unit].get("reviewed_head")
+    source = _Origin(ports, origin if isinstance(origin, str) else context.head)
+    mastered = master if isinstance(master, str) else None
+    result: Carried | None = None
+    try:
+        checkout = task_checkout(current, context.cfg, ports)
+        scope = _sync_carries(
+            source, current, unit, reviewed, UpstreamMerge(True, (), head), checkout.path
+        )
+    except (SetupFailed, GitError):
+        scope = None
+    if (
+        scope is not None
+        and scope[0].scope == "carried"
+        and landing.verifier_carry_ok(scope[0], rules.carry_remit(current))
+    ):
+        result = _carries(
+            current,
+            unit,
+            scope[1],
+            head,
+            holds=True,
+            cause=scope[0].cause,
+            ports=ports,
+            master=mastered,
+        )
+    resolved = landing.resolve_open(
+        written, _now(), current.get("cost_usd", 0.0), lane=context.lane
+    )
+    noted = result.noting(resolved, context.lane) if result is not None else resolved
+    if result is not None and result.carried:
+        settled: TaskState = {
+            **current,
+            "subtasks": result.subtasks,
+            "review_scopes": result.scopes,
+            "landing": noted,
+        }
+        said = f"verdict carried to {head}"
+    else:
+        reason = f"Master ({mastered}) was regenerated onto the branch; review the result as it is."
+        settled = {**reopen(current, [unit], reason, CROSSCUT, "delivered"), "landing": noted}
+        said = f"{head} reopened as delivered" + (result.note() if result else "")
+    ports.documents.save(settled)
+    record_landing(context, noted)
+    context.log(f"agentic: land: {context.task_id}: master regenerated, {said}")
+
+
+def _state_of(ports: Ports, task_id: str) -> TaskState | None:
+    raw = ports.documents.load(task_id)
+    return resuming.state_from(raw) if raw is not None else None
 
 
 def _message(moves: Sequence[tuple[str, str]]) -> str:

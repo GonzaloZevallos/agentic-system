@@ -601,10 +601,15 @@ def _landing_step(
     ):
         # GH-610: a body fix left open (the pull request may be closed) is taken again.
         return landing_rules.LandingStep("fix_pr_body", refusal)
+    regenerable = turn != "conflict_lane" and landing_plan.regenerable_for(
+        ports, raw, facts, facts.current_master
+    )
     non_code = landing_plan.non_code_state(ports, raw, refusal, facts)
     waiting = cfg is not None and landing_plan.release_asked(
         raw,
-        landing_plan.step_for(raw, refusal, facts, turn=turn, non_code=non_code).kind,
+        landing_plan.step_for(
+            raw, refusal, facts, turn=turn, non_code=non_code, regenerable=regenerable
+        ).kind,
         refusal=refusal,
         facts=facts,
     )
@@ -617,7 +622,15 @@ def _landing_step(
     )
     if outcome is None or not outcome.released or cfg is None or facts.pr_head is None:
         return landing_plan.pending(
-            raw, refusal, facts, live, now, False, turn=turn, non_code=non_code
+            raw,
+            refusal,
+            facts,
+            live,
+            now,
+            False,
+            turn=turn,
+            non_code=non_code,
+            regenerable=regenerable,
         )
     at = now.isoformat()
     ancestry = (

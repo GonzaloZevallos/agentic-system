@@ -23,7 +23,15 @@ from ..domain.landing import LandingStepKind
 from ..domain.landing_order import Turn
 from ..domain.rules import RunKind
 from ..domain.task import UPSTREAM_KEY, ReleasePatch, TaskState, apply
-from . import landing_adr, landing_body, landing_fix, landing_plan, landing_slice, landing_sync
+from . import (
+    landing_adr,
+    landing_body,
+    landing_fix,
+    landing_plan,
+    landing_regenerate,
+    landing_slice,
+    landing_sync,
+)
 from .checkouts import SetupFailed, objects_failure, task_checkout
 from .escalate import NEEDS_HUMAN
 from .landing_plan import LandingContext
@@ -202,6 +210,9 @@ def _land(
     # pass, never releases an escalation and takes only a `sync_master`: those are the head's.
     lane = turn == "conflict_lane"
     recover = _continue_lane if lane else _recover
+    settled = _settle_unsettled(task_id, cfg, raw, str(reference), ports, upstream, log, lane)
+    if settled is not None:
+        return settled
     recovered = recover(
         task_id, raw, str(reference), ports, log, clock, resume, run_kind, await_resume
     )
@@ -256,6 +267,7 @@ def _land(
             landing_plan.head_ancestry(ports, cfg, head, master),
             turn=turn,
             non_code=landing_plan.non_code_state(ports, raw, decision.reason, facts),
+            regenerable=not lane and landing_plan.regenerable_for(ports, raw, facts, master),
         )
     if lane and step.kind != "sync_master":
         log(f"agentic: land: {task_id}: {head} {step.kind}: no conflict to sync, lane has no turn")
@@ -384,7 +396,7 @@ def _land(
         "refusal": step.refusal,
         "at": clock(),
     }
-    if step.kind in ("sync_master", "diagnose") and upstream.sha is not None:
+    if step.kind in ("sync_master", "diagnose", "regenerate_master") and upstream.sha is not None:
         # A sync: what it is for, `deliver` resolves it only if the head holds this sha. A
         # diagnosis: the master it is made against, which its `sync` verdict is served for.
         entry[UPSTREAM_KEY] = upstream.sha
@@ -761,8 +773,9 @@ def _dispatch(context: LandingContext) -> None:
             landing_fix.escalate_adr(context)
         case "apply_adr_decision":
             landing_adr.apply_adr_decision(context)
-        case "wait" | "none" | "regenerate_master":
-            # `regenerate_master` is not in `LIVE_STEPS` until its dispatcher lands (GH-1249).
+        case "regenerate_master":
+            landing_regenerate.regenerate_master(context)
+        case "wait" | "none":
             context.log(f"agentic: land: {context.task_id}: {context.head} {kind}: nothing to do")
         case "fix_pr_body":
             landing_body.fix_pr_body(context)
@@ -770,3 +783,51 @@ def _dispatch(context: LandingContext) -> None:
             landing_body.escalate_api_break(context)
         case _:
             assert_never(kind)
+
+
+@dataclass(frozen=True)
+class _Unsettled:
+    """What `landing_sync.settle_regeneration` reads when `land` finishes a regeneration cut after
+    its push: the turn has assessed nothing yet, so there is no step or facts to hand."""
+
+    task_id: str
+    cfg: Configuration
+    ports: Ports
+    head: str
+    upstream: Upstream
+    log: Callable[[str], None]
+    lane: bool
+    resume: Callable[[int], int | None] | None = None
+    await_resume: Callable[[str], bool] | None = None
+
+
+def _settle_unsettled(
+    task_id: str,
+    cfg: Configuration,
+    raw: TaskState,
+    reference: str,
+    ports: Ports,
+    upstream: Upstream,
+    log: Callable[[str], None],
+    lane: bool,
+) -> LandResult | None:
+    """GH-1273: a `regenerate_master` cut after its push (`landing_rules.regeneration_unsettled`)
+    is carried and resolved in one write before anything else runs on the turn: no recovery, no
+    table, no spawn. `None` when there is nothing unsettled."""
+    written = rules.live_lane_landing(raw) if lane else landing_plan.live_entries(raw)
+    if not written or written[-1].get("step") != "regenerate_master":
+        return None
+    try:
+        pull_request = ports.tracker.pull_request(reference)
+    except (ValueError, OSError):
+        return None
+    if pull_request is None or pull_request.state != "OPEN" or pull_request.head_oid is None:
+        return None
+    head = pull_request.head_oid
+    if not landing_rules.regeneration_unsettled(
+        written, raw.get("reintegrations", []), head, lane=lane
+    ):
+        return None
+    context = _Unsettled(task_id, cfg, ports, head, upstream, log, lane)
+    landing_sync.settle_regeneration(context, raw, head)
+    return LandResult("dispatched", step="regenerate_master")
