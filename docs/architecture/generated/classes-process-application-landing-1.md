@@ -1,4 +1,4 @@
-Esta página muestra las clases públicas de los módulos del grupo `landing` de `agentic.core.process.application` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo.
+Esta página muestra las clases públicas de los módulos del grupo `landing` de `agentic.core.process.application` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 1 de 2, con las clases en orden alfabético por módulo y clase.
 
 - Padre: [Clases de application](classes-process-application.md)
 - Hermanas:
@@ -6,6 +6,7 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
   - [application: checks (parte 1)](classes-process-application-checks-1.md)
   - [application: checks (parte 2)](classes-process-application-checks-2.md)
   - [application: definition](classes-process-application-definition.md)
+  - [application: landing (parte 2)](classes-process-application-landing-2.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
   - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
@@ -32,12 +33,6 @@ classDiagram
     class landing_lane__LaneHead["LaneHead"]
     class landing_plan__LandingContext["LandingContext"]
     class landing_plan__Release["Release"]
-    class landing_plan__RoleRun["RoleRun"]
-    class landing_sync__Carried["Carried"]
-    class landing_sync__Merges["Merges"]
-    class landing_sync__ResumeContext["ResumeContext"]
-    class merge__MergeResult["MergeResult"]
-    class tracker_items__SystemRun["SystemRun"]
 ```
 
 ## Relaciones con otras páginas

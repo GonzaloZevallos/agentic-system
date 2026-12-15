@@ -6,7 +6,8 @@ Esta página muestra las clases públicas de los módulos del grupo `lifecycle` 
   - [application: checks (parte 1)](classes-process-application-checks-1.md)
   - [application: checks (parte 2)](classes-process-application-checks-2.md)
   - [application: definition](classes-process-application-definition.md)
-  - [application: landing](classes-process-application-landing.md)
+  - [application: landing (parte 1)](classes-process-application-landing-1.md)
+  - [application: landing (parte 2)](classes-process-application-landing-2.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
   - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - [application: reflection (parte 1)](classes-process-application-reflection-1.md)
@@ -33,13 +34,8 @@ classDiagram
     class dry_run__DryRunRefused["DryRunRefused"]
     class dry_run__ReadOnly["ReadOnly"]
     class notify__NotifyCarry["NotifyCarry"]
-    class plan_carve_out__Judged["Judged"]
-    class plan_carve_out__PlanSteps["PlanSteps"]
     class poll__Abandoned["Abandoned"]
     class poll__BudgetCarry["poll.BudgetCarry"]
+    class poll__CiRound["CiRound"]
+    class poll__ConflictLanes["ConflictLanes"]
 ```
-
-## Relaciones con otras páginas
-
-- [application: support (parte 10)](classes-process-application-support-10.md)
-  - `plan_carve_out.Judged` se asocia con `run_role.Output`

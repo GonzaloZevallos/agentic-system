@@ -6,22 +6,33 @@ from __future__ import annotations
 
 import dataclasses
 import re
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
-from agentic.core.process.application import landing_regenerate
+from agentic.core.process.application import landing, landing_plan, landing_regenerate
 from agentic.core.process.application.landing_regenerate import RegenerateOutcome, regenerate
+from agentic.core.process.application.poll import Abandoned, assess_merge
 from agentic.core.process.application.ports import (
     CommandResult,
     GitError,
     UnstageablePath,
+    Upstream,
     UpstreamMerge,
 )
+from agentic.core.process.application.stack_facts import StackMemo
+from agentic.core.process.domain import landing as landing_rules
 from agentic.core.process.domain import rules
 from agentic.core.process.domain.docs import Docs
+from agentic.core.process.domain.landing import LandingStep
 from agentic.core.process.domain.merge_probe import MergeProbe
+from agentic.core.process.domain.rules import Commit, MergeFacts
+from tests.core.process.application.test_landing_plan import _conflict_facts
 from tests.core.process.application.test_poll import _cfg
+from tests.core.process.application.test_poll_merge import _HeldLocks, _pr
 from tests.fakes import MemoryCommands, MemoryDocuments, MemoryStack, MemoryWorkspace, memory_ports
 
 HEAD = "a" * 40
@@ -381,3 +392,201 @@ def test_a_checkout_that_is_not_the_one_asked_about_gets_no_merge_and_ends_at_he
     assert workspace.upstream_merge_calls == []
     assert world.commands.ran == []
     assert world.rows()[0]["cause"] == "unknown"
+
+
+# ---- regenerate_master (GH-1273) ----------------------------------------------------------
+
+
+def _step_world(tmp_path: Path) -> tuple[World, landing_plan.LandingContext, list[int]]:
+    world = World(tmp_path)
+    unit = {"id": "only", "status": "approved", "reviewed_head": HEAD}
+    entry = {"head": HEAD, "step": "regenerate_master", "refusal": "merge_conflict"}
+    world.state = {
+        **world.state,
+        "subtasks": {"only": unit},
+        "pull_request": "https://x/pull/5",
+        "landing": [{**entry, "upstream": UPSTREAM, "at": AT}],
+    }
+    world.ports.documents.save(world.state)
+    spawned: list[int] = []
+
+    def resume(number: int) -> int:
+        spawned.append(number)
+        return 1
+
+    context = landing_plan.LandingContext(
+        "GH-5",
+        world.cfg,
+        world.ports,
+        LandingStep("regenerate_master", "merge_conflict"),
+        HEAD,
+        Upstream("origin/master", UPSTREAM, None),
+        cast(MergeFacts, SimpleNamespace(pr_head=HEAD)),
+        lambda line: None,
+        resume=resume,
+    )
+    return world, context, spawned
+
+
+_CAUSES = {
+    "generate_failed": "generate_failed",
+    "checks_red": "checks_red",
+    "mixed": "foreign_conflict",
+    "unknown": "unknown",
+}
+
+
+@pytest.mark.parametrize("failure", list(_CAUSES))
+def test_a_failed_regeneration_closes_its_one_entry_and_the_next_step_is_the_sync(
+    tmp_path: Path, failure: str
+) -> None:
+    world, context, spawned = _step_world(tmp_path)
+    if failure == "generate_failed":
+        world.commands.queues["make docs"] = [CommandResult(2, "boom")]
+    elif failure == "checks_red":
+        red = CommandResult(1, "red")
+        world.commands.queues["pytest"] = [red, red]
+    elif failure == "mixed":
+        world.workspace.probe = MergeProbe(True, (DOC, "app/code.py"))
+    else:
+        world.workspace.checkout_at = "e" * 40
+
+    landing_regenerate.regenerate_master(context)
+
+    document = world.document()
+    [entry] = document["landing"]
+    assert entry["closed_at"] and "resolved_at" not in entry and "lacks" not in entry
+    assert [row["cause"] for row in world.rows()] == [_CAUSES[failure]]
+    assert spawned == [] and world.workspace.pushes == []
+    step = landing_plan.step_for(
+        {"title": "", "description": "", **document},
+        "merge_conflict",
+        _conflict_facts(),
+        turn="head",
+        regenerable=True,
+    )
+    assert step.kind == "sync_master"  # a failed regeneration falls through, once
+
+
+def test_the_master_tip_moving_after_the_step_was_chosen_changes_nothing_it_runs(
+    tmp_path: Path,
+) -> None:
+    world, context, _ = _step_world(tmp_path)
+    world.ports.workspace.upstream_answer = Upstream("origin/master", "f" * 40, None)
+
+    landing_regenerate.regenerate_master(context)
+
+    [entry] = world.document()["landing"]
+    assert entry["upstream"] == UPSTREAM and entry["head"] == HEAD
+    assert [row["upstream"] for row in world.rows()] == [UPSTREAM]
+    assert world.workspace.conflict_probes == [(HEAD, UPSTREAM)]
+
+
+def test_dispatch_runs_the_executor_for_regenerate_master_and_logs_no_idle_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, context, _ = _step_world(tmp_path)
+    lines: list[str] = []
+    ran: list[str] = []
+    monkeypatch.setattr(landing_regenerate, "regenerate_master", lambda c: ran.append(c.task_id))
+
+    landing._dispatch(dataclasses.replace(context, log=lines.append))
+
+    assert ran == ["GH-5"]
+    assert not any("nothing to do" in line for line in lines)
+
+
+def test_a_regeneration_whose_scope_is_not_carried_reopens_the_unit_and_owes_the_resume(
+    tmp_path: Path,
+) -> None:
+    world, context, spawned = _step_world(tmp_path)
+
+    landing_regenerate.regenerate_master(context)
+
+    document = world.document()
+    [entry] = document["landing"]
+    assert entry["step"] == "regenerate_master" and "resolved_at" not in entry
+    assert entry["regeneration_settled"] == world.workspace.regeneration
+    assert document["subtasks"]["only"]["status"] == "delivered"
+    assert document["subtasks"]["only"]["reviewed_head"] == HEAD  # nothing was carried
+    assert spawned == []  # no resume is spawned by the step
+    assert all(e["step"] != "re_review" for e in document["landing"])
+    assert world.rows()[0]["cause"] == "regenerated"
+    assert landing_rules.resume_owed(document, datetime.fromisoformat("2026-11-29T00:00:00+00:00"))
+
+
+def test_a_missing_upstream_runs_nothing(tmp_path: Path) -> None:
+    world, context, _ = _step_world(tmp_path)
+
+    landing_regenerate.regenerate_master(
+        dataclasses.replace(context, upstream=Upstream("origin/master", None, None))
+    )
+
+    assert world.workspace.conflict_probes == [] and world.rows() == []
+
+
+def test_a_fresh_docs_only_conflict_is_regenerated_through_land_and_the_verdict_carries(
+    tmp_path: Path,
+) -> None:
+    world = World(tmp_path)
+    ports, workspace = world.ports, world.workspace
+    url = "https://github.com/o/r/pull/5"
+    ports.tracker.prs[url] = _pr()
+    workspace.upstream_answer = Upstream("origin/master", UPSTREAM, None)
+    workspace.conflict_answers[(HEAD, UPSTREAM)] = True
+    workspace.regeneration = regeneration = "9" * 40  # a full hex id, as the merge rules read it
+    # What the regeneration pushes: the merge of master concluded with the docs regenerated.
+    workspace.first_parent_line = (Commit(regeneration, (HEAD, UPSTREAM)),)
+    workspace.ancestors = {HEAD, UPSTREAM}
+    workspace.ancestors_by_ref = {UPSTREAM: {UPSTREAM}}
+    workspace.ancestries[("e" * 40, "e" * 40)] = "same"
+    workspace.merge_bases = {(regeneration, UPSTREAM): "e" * 40, (UPSTREAM, UPSTREAM): "e" * 40}
+    workspace.merge_resolutions = {regeneration: f"diff --git a/{DOC} b/{DOC}\n+| row |"}
+    record = {"head": HEAD, "master": UPSTREAM, "at": AT, "paths": [DOC]}
+    ports.documents.save(
+        {
+            "id": "GH-5",
+            "status": "ready_for_review",
+            "pull_request": url,
+            "subtasks": {"only": {"id": "only", "status": "approved", "reviewed_head": HEAD}},
+            "merge_conflict": record,
+        }
+    )
+    resumed: list[int] = []
+
+    def resume(number: int) -> int:
+        resumed.append(number)
+        return 1
+
+    result = landing.land(
+        "GH-5",
+        world.cfg,
+        ports,
+        _HeldLocks(),
+        Upstream("origin/master", UPSTREAM, None),
+        frozenset(),
+        lambda line: None,
+        clock=lambda: AT,
+        live=frozenset({"regenerate_master"}),
+        resume=resume,
+        turn="head",
+    )
+
+    assert (result.kind, result.step) == ("dispatched", "regenerate_master")
+    document = world.document()
+    [entry] = document["landing"]
+    assert entry["step"] == "regenerate_master" and entry["resolved_at"]  # one entry, settled
+    assert resumed == [] and not document.get("runs")  # no role and no resume ran
+    assert world.rows()[0]["cause"] == "regenerated"
+    unit = document["subtasks"]["only"]
+    assert unit["status"] == "approved" and unit["reviewed_head"] == regeneration
+    [scope] = document["review_scopes"]
+    assert (scope["scope"], scope["cause"]) == ("carried", "regenerated")
+    assert all(e["step"] != "re_review" for e in document["landing"])
+    assert landing_plan.spent(document, regeneration, None, UPSTREAM).passes == 0
+    ports.tracker.head_oid = regeneration  # the push moved the pull request's head
+    again = assess_merge(
+        ports, "GH-5", document, 5, frozenset(), UPSTREAM, cfg=world.cfg, memo=StackMemo()
+    )
+    assert not isinstance(again, Abandoned)
+    assert again.decision.reason != "head_not_reviewed"

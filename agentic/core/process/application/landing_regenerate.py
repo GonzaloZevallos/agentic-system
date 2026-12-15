@@ -35,7 +35,7 @@ from ..domain.task import INTEGRATION, ReintegrationCause, TaskState, add_reinte
 from . import landing_sync
 from . import resume as resuming
 from .checkouts import SetupFailed, task_base
-from .landing_plan import all_entries
+from .landing_plan import LandingContext, all_entries
 from .ports import GitError, Ports
 from .presubmit import CheckoutPresubmit, fast_tier, readiness_of, reuse_of
 
@@ -210,3 +210,37 @@ def _record(
     ports.documents.save(
         {**current, "reintegrations": add_reintegrations(current.get("reintegrations", []), [row])}
     )
+
+
+def regenerate_master(context: LandingContext) -> None:
+    """The `regenerate_master` step (GH-1273): `regenerate` over the exact `(head, upstream)` the
+    context holds, read once and used for the call and the entry `land` wrote for it. No model
+    runs and nothing is spawned. A `regenerated` outcome is settled by
+    `landing_sync.settle_regeneration`; any other closes the entry with `landing.close_failed`
+    (its cause stays in the row `regenerate` wrote). A pushed head this step cannot read is left
+    to the next turn: `land` settles an entry cut after the push before anything else."""
+    head, upstream = context.head, context.upstream.sha
+    ports, task = context.ports, context.task_id
+    raw = ports.documents.load(task)
+    state = resuming.state_from(raw) if raw is not None else None
+    if state is None or upstream is None or rules.reviewed_unit(state) is None:
+        context.log(f"agentic: land: {task}: regenerate_master: nothing to regenerate")
+        return
+    outcome = regenerate(ports, context.cfg, state, head, upstream)
+    if outcome == "regenerated":
+        try:
+            path = landing_sync.landing_checkout(state, context.cfg, ports).path
+            pushed = ports.workspace.full_head(path)
+        except (SetupFailed, GitError) as failed:
+            context.log(f"agentic: land: {task}: regenerate_master: {type(failed).__name__}")
+            return
+        landing_sync.settle_regeneration(context, state, pushed)
+        return
+    fresh = ports.documents.load(task)
+    current = resuming.state_from(fresh) if fresh is not None else state
+    closed = landing.close_failed(
+        all_entries(current), _now(), current.get("cost_usd", 0.0), lane=context.lane
+    )
+    ports.documents.save({**current, "landing": closed})
+    landing_sync.record_landing(context, closed)
+    context.log(f"agentic: land: {task}: {head} regenerate_master: {outcome}, closed")

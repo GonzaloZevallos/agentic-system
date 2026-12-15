@@ -15,13 +15,24 @@ from typing import Literal, Protocol
 
 from agentic.shared.configuration import Configuration
 
-from ..domain import ci, landing, plan_settlement, pull_request, rules, spec_delivery, stacking
+from ..domain import (
+    ci,
+    landing,
+    merge_conflict,
+    plan_settlement,
+    pull_request,
+    rules,
+    spec_delivery,
+    stacking,
+)
 from ..domain.adr_dated import Undated
 from ..domain.adr_numbers import Ambiguous
 from ..domain.conflict_lane import is_conflict_lane
 from ..domain.landing import LandingStep, LandingStepKind
 from ..domain.landing_order import Turn
+from ..domain.merge_probe import MergeProbe
 from ..domain.presubmit import ApiBreakLine
+from ..domain.regenerate import regenerable
 from ..domain.roles import Role
 from ..domain.task import (
     INTEGRATION,
@@ -58,12 +69,13 @@ LIVE_STEPS: frozenset[LandingStepKind] = frozenset(
         "apply_adr_decision",
         "fix_pr_body",
         "escalate_api_break",
+        "regenerate_master",
     }
 )
 """Every step has its executor: `landing_sync`'s (`sync_master`, `re_review`, `renumber`),
 `landing_fix`'s (`fix`, `fix_important`, `rerun`, `file_followups_and_land`, `diagnose`,
 `settle`, `escalate_ledger`, `escalate_adr`), `landing_adr`'s (`apply_adr_decision`, GH-544) and
-`landing_slice`'s (`land_slice`, GH-297). A
+`landing_slice`'s (`land_slice`, GH-297); `landing_regenerate`'s is `regenerate_master` (GH-1273). A
 step outside the set is neither recorded nor spawned, so a refusal whose step is inert logs
 as it always did."""
 
@@ -320,8 +332,10 @@ def step_for(
     *,
     turn: Turn,
     non_code: landing.NonCodeState | None = None,
+    regenerable: bool = False,
 ) -> LandingStep:
     """The one question every caller asks: `landing_step` over the document's spent budgets.
+    `regenerable` (GH-1273, `regenerable_for`) is passed to the table as it is.
     `slicing` is what `landing_step` decides a slice from at the exhaustion (`slice_inputs`,
     read lazily), `None` as before GH-297. `ancestry` (GH-442) is read only for a document whose
     CI release is waiting for its step."""
@@ -352,7 +366,28 @@ def step_for(
         and landing.adr_decision_due(live_entries(raw), head, numeric, all_entries(raw)),
         adr_auto_due=head is not None and landing.adr_auto_due(head, numeric, all_entries(raw)),
         non_code=non_code,
+        regenerable=regenerable,
     )
+
+
+def regenerable_for(
+    ports: Ports, raw: TaskState, facts: rules.MergeFacts, upstream: str | None
+) -> bool:
+    """Whether the conflict of this head with `upstream` is one the product's docs regenerate
+    (GH-1273): the task-base `docs` block exists in mode `commit`, the conflict record applies to
+    this exact pair, is read as a conflict through `rules.merge_conflicts_from` and names its
+    paths, and `domain.regenerate.regenerable` says every one is the docs'. Any doubt is `False`:
+    the table then gives the `sync_master` it always gave."""
+    head = facts.pr_head
+    record = raw.get("merge_conflict")
+    docs = ports.stack.docs(task_base(raw, ports))
+    if head is None or upstream is None or docs is None or docs.mode != "commit":
+        return False
+    recorded = merge_conflict.applies(record, head, upstream)
+    if not rules.merge_conflicts_from(None, head, upstream, None, recorded=recorded):
+        return False
+    paths = merge_conflict.paths_of(record)
+    return paths is not None and regenerable(MergeProbe(True, paths), docs) == "all_regenerable"
 
 
 def non_code_state(
@@ -910,11 +945,20 @@ def pending(
     *,
     turn: Turn,
     non_code: landing.NonCodeState | None = None,
+    regenerable: bool = False,
 ) -> LandingStep | None:
     """The step worth a `land` child: built (`live`) and not yet dispatched on this head.
     `released` (GH-328) says a human's answer released the escalated diagnose: the gate that
     would skip it for the escalation is not asked."""
-    step = step_for(raw, refusal, facts, ancestry=ancestry, turn=turn, non_code=non_code)
+    step = step_for(
+        raw,
+        refusal,
+        facts,
+        ancestry=ancestry,
+        turn=turn,
+        non_code=non_code,
+        regenerable=regenerable,
+    )
     if not takes_action(step.kind, live) or facts.pr_head is None:
         return None
     gate = diagnose_gate(raw, step.kind, now)

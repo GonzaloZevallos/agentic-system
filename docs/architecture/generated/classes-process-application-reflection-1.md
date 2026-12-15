@@ -6,7 +6,8 @@ Esta página muestra las clases públicas de los módulos del grupo `reflection`
   - [application: checks (parte 1)](classes-process-application-checks-1.md)
   - [application: checks (parte 2)](classes-process-application-checks-2.md)
   - [application: definition](classes-process-application-definition.md)
-  - [application: landing](classes-process-application-landing.md)
+  - [application: landing (parte 1)](classes-process-application-landing-1.md)
+  - [application: landing (parte 2)](classes-process-application-landing-2.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
   - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
@@ -33,6 +34,7 @@ classDiagram
     class board_migrate__UnknownOutcome["UnknownOutcome"]
     class issue_reads__CachedIssueStates["CachedIssueStates"]
     class issue_reads__ServedRound["ServedRound"]
+    class plan_carve_out__Judged["Judged"]
     issue_reads__ServedRound --> issue_reads__CachedIssueStates
 ```
 
@@ -40,5 +42,7 @@ classDiagram
 
 - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - `issue_reads.ServedRound` se asocia con `round_reads.RoundReads`
+- [application: support (parte 10)](classes-process-application-support-10.md)
+  - `plan_carve_out.Judged` se asocia con `run_role.Output`
 - [application: support (parte 6)](classes-process-application-support-6.md)
   - `issue_reads.ServedRound` se asocia con `ports.Ports`

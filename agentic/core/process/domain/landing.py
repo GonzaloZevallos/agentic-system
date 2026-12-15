@@ -1810,6 +1810,7 @@ def entry_of(raw: Mapping[str, object]) -> LandingEntry:
         "api_break_decided",
         "rejected",
         "stack_since",  # GH-885: the key `already_dispatched` reads must survive a rewrite
+        "regeneration_settled",  # GH-1273: `regeneration_unsettled` reads it; a rewrite keeps it
     ):
         if isinstance(text := raw.get(key), str):
             out[key] = text
@@ -2753,6 +2754,20 @@ def with_carry_refused(
     return out
 
 
+def with_regeneration_settled(
+    entries: Sequence[Mapping[str, object]], head: str, *, lane: bool = False
+) -> list[LandingEntry]:
+    """`entries` with the last one of the kind `lane` carrying `regeneration_settled` (GH-1273):
+    the pushed head whose regeneration was settled without carrying the verdict, the entry left
+    open for the resume the reopened unit owes. `regeneration_unsettled` reads an entry with it
+    as settled, so `land` does not settle it again."""
+    out = [entry_of(entry) for entry in entries]
+    index = _last_index(out, lane)
+    if index is not None:
+        out[index]["regeneration_settled"] = head
+    return out
+
+
 def with_cost_base(
     entries: Sequence[Mapping[str, object]],
     head: str,
@@ -2857,7 +2872,11 @@ def regeneration_unsettled(
     if index is None:
         return False
     last = entries[index]
-    if last.get("step") != "regenerate_master" or entry_closed(last):
+    if (
+        last.get("step") != "regenerate_master"
+        or entry_closed(last)
+        or last.get("regeneration_settled")
+    ):
         return False
     return any(
         isinstance(row, Mapping)

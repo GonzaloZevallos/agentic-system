@@ -2,13 +2,16 @@
 `landing` list. A `sync_master` that answered a conflict is a model pass; every other one is
 a clean sync. Pure: a document in, the counts out."""
 
+from dataclasses import replace
 from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 
 from agentic.core.process.application import landing_plan
 from agentic.core.process.application.ports import IssueComment, IssueState
-from agentic.core.process.domain import adr_numbers, ci, landing, rules
+from agentic.core.process.domain import adr_numbers, ci, landing, landing_order, rules
+from agentic.core.process.domain.docs import Docs
 from agentic.core.process.domain.task import apply
 from agentic.shared.configuration import Configuration
 from tests.core.process.application import gh374_shape as gh374
@@ -19,7 +22,7 @@ from tests.core.process.application.spec_fixtures import (
     SpecAt,
     spy_intact_at,
 )
-from tests.fakes import MemoryTracker, memory_ports
+from tests.fakes import MemoryStack, MemoryTracker, memory_ports
 
 HEAD = "a" * 40
 
@@ -929,3 +932,101 @@ def test_a_spec_changed_only_on_master_restarts_instead_of_slicing(tmp_path):
     inputs = landing_plan.slice_inputs(raw, cfg, ports, TRAMO_MASTER, "5" * 40)
 
     assert landing.slice_or_restart(inputs) == "no_clean_slice"
+
+
+# ---- regenerable_for (GH-1273) ------------------------------------------------------------
+
+_UP = "b" * 40
+_GEN = Docs("make docs", ("docs/gen/**",))
+
+
+def _recorded(*paths: str, master: str = _UP) -> dict:
+    return {"head": HEAD, "master": master, "at": "2026-12-01T00:00:00+00:00", "paths": list(paths)}
+
+
+@pytest.mark.parametrize(
+    ("docs", "record", "expected"),
+    [
+        (_GEN, _recorded("docs/gen/a.md"), True),
+        (replace(_GEN, mode="validate"), _recorded("docs/gen/a.md"), False),
+        (None, _recorded("docs/gen/a.md"), False),
+        (_GEN, _recorded("docs/gen/a.md", master="c" * 40), False),
+        (_GEN, _recorded("docs/gen/a.md", "app/code.py"), False),
+        (_GEN, {k: v for k, v in _recorded("x").items() if k != "paths"}, False),
+        (_GEN, None, False),
+    ],
+    ids=["commit", "validate", "absent", "other upstream", "mixed paths", "no paths", "no record"],
+)
+def test_regenerable_for_is_true_only_for_a_docs_only_record_of_this_upstream(
+    docs, record, expected
+):
+    ports = memory_ports(stack=MemoryStack(docs=docs))
+    raw = {"id": "GH-9", **({"merge_conflict": record} if record else {})}
+
+    assert landing_plan.regenerable_for(ports, raw, SimpleNamespace(pr_head=HEAD), _UP) is expected
+
+
+def _conflict_facts() -> rules.MergeFacts:
+    return rules.MergeFacts(
+        open_escalation=False,
+        task_id="GH-9",
+        status="ready_for_review",
+        reviewed_unit_approved=True,
+        reviewed_head=HEAD,
+        open_blocking=0,
+        open_important=0,
+        pr_state="OPEN",
+        pr_head=HEAD,
+        in_eval_set=False,
+        touched_paths=None,
+        attempts=0,
+        checks_head=None,
+        checks_master=None,
+        checks_passed=None,
+        current_master=_UP,
+        conflicts=True,
+    )
+
+
+def _regenerated(head: str = HEAD, **more) -> dict:
+    entry = {"head": head, "step": "regenerate_master", "refusal": "merge_conflict"}
+    return {**entry, "upstream": _UP, "at": "2026-12-01T00:00:00+00:00", **more}
+
+
+@pytest.mark.parametrize(
+    ("regenerable", "entries", "kind"),
+    [
+        (True, [], "regenerate_master"),
+        (False, [], "sync_master"),  # a non-docs conflict still gives the sync
+        (True, [_regenerated(closed_at="t")], "sync_master"),  # failed on this head
+        (True, [_regenerated("d" * 40, resolved_at="t")], "sync_master"),  # the sha's quota
+        (True, [_regenerated()], "sync_master"),  # one already open for this sha
+        (True, [_regenerated(resolved_at="t")], "sync_master"),  # one already resolved
+    ],
+    ids=["regenerable", "non-docs", "failed on head", "quota spent", "open", "resolved"],
+)
+def test_a_confirmed_conflict_gives_regenerate_master_only_when_regenerable_and_unspent(
+    regenerable, entries, kind
+):
+    raw = {"id": "GH-9", "title": "", "description": "", "landing": entries}
+
+    step = landing_plan.step_for(
+        raw, "merge_conflict", _conflict_facts(), turn="head", regenerable=regenerable
+    )
+
+    assert step.kind == kind
+
+
+@pytest.mark.parametrize(
+    ("entry", "unproductive"),
+    [(_regenerated(closed_at="t"), 1), (_regenerated(resolved_at="t"), 0)],
+    ids=["closed unresolved", "resolved"],
+)
+def test_a_regeneration_spends_no_budget_but_a_failed_one_is_an_unproductive_step(
+    entry, unproductive
+):
+    spent = landing_plan.spent({"landing": [entry]}, HEAD, None, _UP)
+    since = datetime.fromisoformat("2026-11-30T00:00:00+00:00")
+
+    assert (spent.passes, spent.syncs, spent.unsynced_for_upstream) == (0, 0, 0)
+    assert landing_order.unproductive_steps([entry], HEAD, since) == unproductive

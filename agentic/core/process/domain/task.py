@@ -2085,6 +2085,10 @@ class LandingEntry(TypedDict, total=False):
     # Resume children actually spawned for this entry, and when the last one was.
     resume_spawns: int
     resume_spawned_at: str
+    # GH-1273, `regenerate_master` entries: the pushed head whose regeneration was settled with
+    # its scope not carried, the entry left open for the resume the reopened unit owes
+    # (`landing.regeneration_unsettled` does not read an entry that has it as cut).
+    regeneration_settled: NotRequired[str]
     # True on the `fix_important` entry the pass writes before the pull request exists
     # (GH-354): no reader that assumes a pull request treats such an entry as one
     # (`rules.before_pr`). Absent everywhere else.
