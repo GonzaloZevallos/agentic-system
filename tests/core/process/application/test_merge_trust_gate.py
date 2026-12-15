@@ -494,9 +494,7 @@ def test_a_failed_pull_request_read_is_unread(failure: Exception | None) -> None
     _unread(setup)
 
 
-def test_a_kept_record_with_an_empty_auto_merge_head_is_read_and_an_open_pull_request_releases() -> (
-    None
-):
+def test_a_kept_record_with_no_auto_merge_head_is_read_and_an_open_pull_request_releases() -> None:
     setup = _Setup(
         documents={"t": _trust_doc(None, auto_merge_head="", pull_request=URL)},
         pulls={URL: _pull("OPEN")},
