@@ -13,6 +13,7 @@ from agentic.core.process.application import merge, merge_trust_cover
 from agentic.core.process.application.ports import TrackerTurnRefused, Upstream
 from agentic.core.process.domain.merge_trust import MasterHealth, parse_trust_record
 from agentic.core.process.domain.task import PullRequest
+from agentic.core.process.domain.tracker_refs import pull_request_number
 from agentic.shared.configuration import Configuration
 from tests.fakes import MemoryCommands, MemoryStack, MemoryTracker, memory_ports
 
@@ -195,6 +196,7 @@ def test_a_refused_turn_clears_the_record_and_a_retry_on_the_same_master_records
     world = World()
 
     def refuse(reference, head, **_):
+        pull_request_number(reference)
         raise TrackerTurnRefused("no")
 
     monkeypatch.setattr(world.ports.tracker, "merge", refuse)
