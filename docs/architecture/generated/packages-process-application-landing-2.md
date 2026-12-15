@@ -57,6 +57,7 @@ graph TD
     m_application__merge --> g_pkg__domain
     m_application__merge --> m_application__landing_plan
     m_application__merge_trust_gate --> g_application__support
+    m_application__merge_trust_gate --> g_pkg__domain
     m_application__tracker_items --> g_application__support
     m_application__tracker_items --> g_pkg__domain
 ```
