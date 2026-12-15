@@ -3293,3 +3293,13 @@ candidates:
   sources:
   - finding
   added_at: '2026-12-15T05:23:40.503+00:00'
+- slug: developer
+  category: spec-missing-test
+  lesson: When you add a guard, architecture check or other enforcement test, also add a test that feeds it a violating input and asserts it rejects it. Make the check take source text so it can be fed one.
+  confidence: medium
+  seen_in:
+  - GH-1442
+  sources:
+  - finding
+  - return
+  added_at: '2026-12-15T17:18:30.607+00:00'
