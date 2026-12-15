@@ -38,7 +38,17 @@ import anyio
 
 from agentic.shared.configuration import Configuration, ReviewMode, experiment_snapshot
 
-from ..domain import ci, docs, landing, presubmit, restart, rules, speculation
+from ..domain import (
+    ambient_reads,
+    ci,
+    design_size,
+    docs,
+    landing,
+    presubmit,
+    restart,
+    rules,
+    speculation,
+)
 from ..domain.roles import QA_PERFORMANCE, TECH_LEAD, pair_for, reviewer_for
 from ..domain.task import (
     INTEGRATION,
@@ -75,6 +85,7 @@ async def run_reviewer(
     ci_names: tuple[str, ...],
     from_base: str | None = None,
     resolution: bool = False,
+    head: str | None = None,
 ) -> tuple[Output | None, TaskState]:
     """One reviewer run over `checkout` (GH-473): the role for `mode`, its sections, the
     product's checks and affected forms read at `base`, the plan's invariants, the docs
@@ -84,7 +95,8 @@ async def run_reviewer(
 
     `from_base` replaces the commit the reviewer diffs from (a resolution-only pass starts at
     the accepted tip); `resolution` means `state` already holds `RESOLUTION_SECTION`
-    (`review` wrote it), which is added. The shadow passes neither: its call is unchanged.
+    (`review` wrote it), which is added. `head` is the commit under review when the caller
+    already read it (no second look); the shadow passes none of the three: its call is unchanged.
 
     `with_developer` puts the Developer's own section in front of the reviewer; the
     integration's `single` review leaves it out. A non-empty `ci_names` means `state` already
@@ -126,10 +138,46 @@ async def run_reviewer(
             if subtask_id == rules.reviewed_unit_name(state)
             else ""
         ),
+        design_sizes=_design_sizes(ports, checkout, head, subtask.get("reviewed_head")),
         checks=presubmit.describe_checks(checks, affected=plan),
         docs_review=docs.review_text(ports.stack.docs(base)),
         landing_gate=rules.landing_gate_text(ci_names),
     )
+
+
+DESIGN_FILES_MAX = 40
+
+
+def _design_sizes(
+    ports: Ports, checkout: Checkout, head: str | None, reviewed_head: str | None
+) -> str:
+    """The `design_sizes` block (GH-1438): the touched `.py` files outside `tests/` (at most
+    `DESIGN_FILES_MAX`, the rest named as not read) read at the task's base, the head and the
+    reviewed head, measured by the two domain modules and joined. Always measured against
+    `checkout.base`, so an incremental review sees the whole branch's growth, with what the
+    reviewed head already showed marked."""
+    workspace = ports.workspace
+    head = head or workspace.full_head(checkout.path)
+    try:
+        touched = workspace.touched_paths(checkout.base, head)
+    except GitError:
+        return design_size.unavailable()
+    python = [
+        path
+        for path in dict.fromkeys(touched)
+        if path.endswith(".py") and "tests" not in path.split("/")[:-1]
+    ]
+    files = [
+        design_size.Texts(
+            path,
+            workspace.show(checkout.base, path),
+            workspace.show(head, path),
+            workspace.show(reviewed_head, path) if reviewed_head else None,
+        )
+        for path in python[:DESIGN_FILES_MAX]
+    ]
+    block = design_size.block(files, skipped=python[DESIGN_FILES_MAX:])
+    return f"{block}\n\n{ambient_reads.section(files)}"
 
 
 async def review(
@@ -226,6 +274,7 @@ async def review(
             ci_names=names if evidence is not None else (),
             from_base=from_base,
             resolution=resolving,
+            head=head,
         )
 
     reviewed_run = reviewed

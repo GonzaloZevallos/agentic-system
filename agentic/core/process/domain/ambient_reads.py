@@ -98,7 +98,7 @@ def reads_in(text: str) -> list[Read] | None:
         elif isinstance(node, ast.Attribute | ast.Name) and isinstance(node.ctx, ast.Load):
             symbol = ENVIRON if _dotted(node, names) == ENVIRON else None
         else:
-            symbol = None
+            continue
         if symbol:
             found.append(Read("", node.lineno, symbol))
     return sorted(found, key=lambda read: (read.line, read.symbol))

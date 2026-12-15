@@ -26,6 +26,10 @@ The plan's invariants, which every subtask must honour:
 
 When the block above is not empty and a human decision in `## Human` moves or drops one of those required paths, fill `revised_required_paths` (the new list, never longer), `revision_decision` (the latest decision number no revision cites) and `revision_reason` (one line quoting that decision). Otherwise leave them empty and 0; never use them to add a path.
 
+The system measured the touched modules and functions and the new clock and environment reads; the block below is what it found. Cite these figures and do not measure yourself. An entry marked as already at the reviewed head is not raised again.
+
+{{design_sizes}}
+
 <Task>
 From the commit `{{base}}` to the head of the branch, read the diff yourself with
 `git diff`, `git log` and `git show`, and verify it against the subtask's own brief and

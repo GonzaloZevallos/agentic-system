@@ -1172,3 +1172,17 @@ def test_the_parts_step_says_parts_run_together_with_reasons_and_overlap_risk(sl
     assert "must hold if the part lands alone" in flat
     assert "chained" not in flat and "until the last slice" not in flat
     assert "EARLIER" not in flat
+
+
+@pytest.mark.parametrize("slug", ["tech_lead_review", "tech_lead_review_light"])
+def test_both_review_prompts_carry_the_design_sizes_placeholder_and_render_it_empty(slug, tmp_path):
+    """Only `review.py` fills `{{design_sizes}}`; the gate renders it empty, so no
+    placeholder is left and the measured block is the one place the figures come from."""
+    role = next(r for r in ROLES if r.slug == slug)
+    raw, _ = memory_ports().prompts.raw(role)
+    assert raw.count("{{design_sizes}}") == 1
+    assert PLACEHOLDERS["design_sizes"] == ""
+    rendered = load_prompt(
+        role, Configuration(product_dir=tmp_path), memory_ports(), {}, **PLACEHOLDERS
+    )
+    assert "{{" not in rendered.text
