@@ -224,6 +224,24 @@ sequenceDiagram
    `agentic/core/process/application/landing_fix.py`,
    `agentic/core/process/application/landing_slice.py` y
    `agentic/core/process/application/landing_adr.py` (`apply_adr_decision`).
+   **`regenerate_master` (GH-1273)** resuelve sin modelo un conflicto con master que los docs
+   generados del producto pueden regenerar. `landing_plan.regenerable_for`
+   (`agentic/core/process/application/landing_plan.py`) lo habilita solo con docs en modo `commit`
+   y un registro del conflicto de ese upstream cuyos paths son todos de los docs; `_dispatch` lo
+   manda a `landing_regenerate.regenerate_master`
+   (`agentic/core/process/application/landing_regenerate.py`), que lee `head` y `upstream` una
+   vez y corre `regenerate` sin modelo ni spawn. Con `regenerated`,
+   `landing_sync.settle_regeneration` (`agentic/core/process/application/landing_sync.py`)
+   acarrea el veredicto en una sola escritura (subtasks, `review_scopes` y `landing`) y resuelve
+   la entrada. Si el alcance no se acarrea, reabre la unidad como `delivered` y deja la entrada
+   abierta, marcada con `LandingEntry.regeneration_settled` (el sha empujado,
+   `agentic/core/process/domain/task.py`): el pase queda `reopened`, `resume_owed` es
+   verdadero y el `_recover` del poller relanza la unidad una vez, sin `re_review` ni spawn del
+   paso. Si falla, `landing.close_failed` cierra la entrada sin resolverla y el paso siguiente
+   es el `sync_master`. Un corte entre el push y el cierre lo completa `land` antes de
+   `_recover` (`landing_rules.regeneration_unsettled` en
+   `agentic/core/process/domain/landing.py`); esa función no vuelve a asentar una entrada con
+   `regeneration_settled`, y `entry_of` conserva la clave en cada reescritura.
    **`apply_adr_decision` (GH-544)** corre al Developer dentro del hijo de `land`
    (`agentic/core/process/application/run_role.py:run_role`, no una reanudación), en el checkout
    de la tarea y dentro de `merges_cleared`. Primero recalcula la colisión contra el sha del

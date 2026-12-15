@@ -15,6 +15,7 @@ import pytest
 
 from agentic.core.process.application import landing, landing_plan, landing_regenerate
 from agentic.core.process.application.landing_regenerate import RegenerateOutcome, regenerate
+from agentic.core.process.application.poll import Abandoned, assess_merge
 from agentic.core.process.application.ports import (
     CommandResult,
     GitError,
@@ -22,14 +23,16 @@ from agentic.core.process.application.ports import (
     Upstream,
     UpstreamMerge,
 )
+from agentic.core.process.application.stack_facts import StackMemo
 from agentic.core.process.domain import landing as landing_rules
 from agentic.core.process.domain import rules
 from agentic.core.process.domain.docs import Docs
 from agentic.core.process.domain.landing import LandingStep
 from agentic.core.process.domain.merge_probe import MergeProbe
-from agentic.core.process.domain.rules import MergeFacts
+from agentic.core.process.domain.rules import Commit, MergeFacts
 from tests.core.process.application.test_landing_plan import _conflict_facts
 from tests.core.process.application.test_poll import _cfg
+from tests.core.process.application.test_poll_merge import _HeldLocks, _pr
 from tests.fakes import MemoryCommands, MemoryDocuments, MemoryStack, MemoryWorkspace, memory_ports
 
 HEAD = "a" * 40
@@ -520,3 +523,70 @@ def test_a_missing_upstream_runs_nothing(tmp_path: Path) -> None:
     )
 
     assert world.workspace.conflict_probes == [] and world.rows() == []
+
+
+def test_a_fresh_docs_only_conflict_is_regenerated_through_land_and_the_verdict_carries(
+    tmp_path: Path,
+) -> None:
+    world = World(tmp_path)
+    ports, workspace = world.ports, world.workspace
+    url = "https://github.com/o/r/pull/5"
+    ports.tracker.prs[url] = _pr()
+    workspace.upstream_answer = Upstream("origin/master", UPSTREAM, None)
+    workspace.conflict_answers[(HEAD, UPSTREAM)] = True
+    workspace.regeneration = regeneration = "9" * 40  # a full hex id, as the merge rules read it
+    # What the regeneration pushes: the merge of master concluded with the docs regenerated.
+    workspace.first_parent_line = (Commit(regeneration, (HEAD, UPSTREAM)),)
+    workspace.ancestors = {HEAD, UPSTREAM}
+    workspace.ancestors_by_ref = {UPSTREAM: {UPSTREAM}}
+    workspace.ancestries[("e" * 40, "e" * 40)] = "same"
+    workspace.merge_bases = {(regeneration, UPSTREAM): "e" * 40, (UPSTREAM, UPSTREAM): "e" * 40}
+    workspace.merge_resolutions = {regeneration: f"diff --git a/{DOC} b/{DOC}\n+| row |"}
+    record = {"head": HEAD, "master": UPSTREAM, "at": AT, "paths": [DOC]}
+    ports.documents.save(
+        {
+            "id": "GH-5",
+            "status": "ready_for_review",
+            "pull_request": url,
+            "subtasks": {"only": {"id": "only", "status": "approved", "reviewed_head": HEAD}},
+            "merge_conflict": record,
+        }
+    )
+    resumed: list[int] = []
+
+    def resume(number: int) -> int:
+        resumed.append(number)
+        return 1
+
+    result = landing.land(
+        "GH-5",
+        world.cfg,
+        ports,
+        _HeldLocks(),
+        Upstream("origin/master", UPSTREAM, None),
+        frozenset(),
+        lambda line: None,
+        clock=lambda: AT,
+        live=frozenset({"regenerate_master"}),
+        resume=resume,
+        turn="head",
+    )
+
+    assert (result.kind, result.step) == ("dispatched", "regenerate_master")
+    document = world.document()
+    [entry] = document["landing"]
+    assert entry["step"] == "regenerate_master" and entry["resolved_at"]  # one entry, settled
+    assert resumed == [] and not document.get("runs")  # no role and no resume ran
+    assert world.rows()[0]["cause"] == "regenerated"
+    unit = document["subtasks"]["only"]
+    assert unit["status"] == "approved" and unit["reviewed_head"] == regeneration
+    [scope] = document["review_scopes"]
+    assert (scope["scope"], scope["cause"]) == ("carried", "regenerated")
+    assert all(e["step"] != "re_review" for e in document["landing"])
+    assert landing_plan.spent(document, regeneration, None, UPSTREAM).passes == 0
+    ports.tracker.head_oid = regeneration  # the push moved the pull request's head
+    again = assess_merge(
+        ports, "GH-5", document, 5, frozenset(), UPSTREAM, cfg=world.cfg, memo=StackMemo()
+    )
+    assert not isinstance(again, Abandoned)
+    assert again.decision.reason != "head_not_reviewed"
