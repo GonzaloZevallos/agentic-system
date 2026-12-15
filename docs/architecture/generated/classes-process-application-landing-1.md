@@ -33,6 +33,7 @@ classDiagram
     class landing_lane__LaneHead["LaneHead"]
     class landing_plan__LandingContext["LandingContext"]
     class landing_plan__Release["Release"]
+    class landing_plan__RoleRun["RoleRun"]
 ```
 
 ## Relaciones con otras páginas

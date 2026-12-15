@@ -22,6 +22,7 @@ from agentic.core.process.domain.merge_trust import (
     DeltaCause,
     DeltaMode,
     DeltaVerdict,
+    TrustCause,
     delta_verdict,
 )
 from agentic.core.process.domain.presubmit import FAILED_IDS_MAX, FAILED_IDS_TAIL_BYTES, RerunForm
@@ -1018,3 +1019,134 @@ def test_cover_in_force_lasts_master_red_cover_seconds() -> None:
     assert (
         merge_trust.cover_in_force(at, at - timedelta(seconds=1)) is False
     )  # a clock that went back
+
+
+# --- merge_record, effective_mode, unclosed_trust ---------------------------------------------
+
+_TRUST_V = delta_verdict(
+    pr_paths=["src/a.py"],
+    gain_paths=["src/b.py"],
+    green_master="g",
+    current_master="c",
+    is_ancestor=True,
+    stacked=False,
+    declared=True,
+    fallback_globs=[],
+    docs_paths=[],
+    setup_commands=[],
+)
+_OPEN: tuple[bool, TrustCause] = (True, "open")
+
+
+def _record(**overrides: Any) -> merge_trust.TrustRecord:
+    arguments: dict[str, Any] = {
+        "verdict": _TRUST_V,
+        "opened": _OPEN,
+        "skipped": True,
+        "green_master": GREEN,
+        "master": MASTER,
+        "head": HEAD,
+        "at": NOW,
+    }
+    arguments.update(overrides)
+    return merge_trust.merge_record(**arguments)
+
+
+def test_merge_record_skipped_trust_gives_mode_trust() -> None:
+    record = _record()
+    assert (record.mode, record.verdict, record.cause) == ("trust", "trust", "disjoint")
+    assert (record.open, record.open_cause) == (True, "open")
+    assert (record.green_master, record.master, record.head, record.at) == (
+        GREEN,
+        MASTER,
+        HEAD,
+        NOW,
+    )
+    assert record.relied is True
+
+
+def test_merge_record_not_skipped_is_full_and_copies_verdict_and_cause() -> None:
+    overlap = _verdict(gain_paths=["src/a.py"])
+    record = _record(verdict=overlap, opened=(False, "stale"), skipped=False)
+    assert (record.mode, record.verdict, record.cause) == ("full", "affected", "overlap")
+    assert (record.open, record.open_cause) == (False, "stale")
+    assert _record(skipped=False).mode == "full"
+
+
+def test_merge_record_without_opened_has_open_false_and_no_cause() -> None:
+    record = _record(opened=None, skipped=False)
+    assert (record.open, record.open_cause) == (False, None)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"verdict": _verdict(gain_paths=["src/a.py"])},
+        {"opened": (False, "stale")},
+        {"opened": None},
+    ],
+)
+def test_merge_record_skipped_without_a_trust_verdict_and_open_raises(
+    overrides: dict[str, Any],
+) -> None:
+    with pytest.raises(ValueError):
+        _record(**overrides)
+
+
+@pytest.mark.parametrize("field", ["green_master", "master", "head"])
+@pytest.mark.parametrize("bad", ["", "a" * 39, "A" * 40, "g" * 40, "a" * 41])
+def test_merge_record_rejects_a_bad_sha(field: str, bad: str) -> None:
+    with pytest.raises(ValueError):
+        _record(skipped=False, **{field: bad})
+
+
+def test_merge_record_goes_through_the_only_writer_and_reader() -> None:
+    record = _record()
+    assert merge_trust.parse_trust_record(merge_trust.trust_mapping(record)) == record
+
+
+@pytest.mark.parametrize(
+    ("cause_overrides", "opened", "expected"),
+    [
+        ({}, _OPEN, "trust"),
+        ({}, (False, "stale"), "full"),
+        ({}, (False, "red"), "full"),
+        ({}, None, "full"),
+        ({"gain_paths": ["src/a.py"]}, _OPEN, "full"),
+        ({"stacked": True}, _OPEN, "full"),
+    ],
+)
+def test_effective_mode_truth_table(
+    cause_overrides: dict[str, Any], opened: tuple[bool, TrustCause] | None, expected: str
+) -> None:
+    assert merge_trust.effective_mode(_verdict(**cause_overrides), opened) == expected
+
+
+def _doc(**overrides: object) -> dict[str, object]:
+    doc: dict[str, object] = {
+        "merge_trust": _record_raw(),
+        "auto_merged_at": "2026-11-28T12:00:00+00:00",
+        "auto_merge_head": HEAD,
+    }
+    doc.update(overrides)
+    return doc
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({}, "held"),
+        ({"auto_merged_at": None}, "read"),
+        ({"auto_merged_at": ""}, "read"),
+        ({"auto_merged_at": None, "auto_merge_head": ""}, None),
+        ({"auto_merged_at": None, "auto_merge_head": None}, None),
+        ({"merge_commit": HEAD}, None),
+        ({"merge_commit": ""}, "held"),
+        ({"merge_commit": 7}, "held"),
+        ({"merge_trust": _record_raw(mode="full", verdict="full", cause="stacked")}, None),
+        ({"merge_trust": {"mode": "trust"}}, None),
+        ({"merge_trust": None}, None),
+    ],
+)
+def test_unclosed_trust(overrides: dict[str, object], expected: str | None) -> None:
+    assert merge_trust.unclosed_trust(_doc(**overrides)) == expected

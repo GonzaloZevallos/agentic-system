@@ -639,6 +639,61 @@ def _pull_number(value: object) -> int | None:
         return None
 
 
+def effective_mode(verdict: DeltaVerdict, opened: tuple[bool, TrustCause] | None) -> DeltaMode:
+    """The one place the effective trust mode is computed: `trust` only when the rule permits it
+    and `trust_open` said open; anything else, including no opening read, is `full`."""
+    return "trust" if verdict.mode == "trust" and opened == (True, "open") else "full"
+
+
+def merge_record(
+    verdict: DeltaVerdict,
+    opened: tuple[bool, TrustCause] | None,
+    skipped: bool,
+    green_master: str,
+    master: str,
+    head: str,
+    at: datetime,
+) -> TrustRecord:
+    """The one constructor of a trust record; storage stays with `trust_mapping`. `mode` is
+    `trust` iff the merge skipped CI. Skipping needs the effective mode to be `trust`; a record
+    with a short or uppercase sha is refused: ValueError."""
+    if skipped and effective_mode(verdict, opened) != "trust":
+        raise ValueError("a merge may skip CI only when the verdict and the opening both trust")
+    if not (_sha_ok(green_master) and _sha_ok(master) and _sha_ok(head)):
+        raise ValueError("a trust record needs 40-hex shas")
+    open_ok, open_cause = opened if opened is not None else (False, None)
+    return TrustRecord(
+        "trust" if skipped else "full",
+        verdict.mode,
+        verdict.cause,
+        open_ok,
+        open_cause,
+        green_master,
+        master,
+        head,
+        at,
+    )
+
+
+def unclosed_trust(frontmatter: Mapping[str, object]) -> Literal["held", "read"] | None:
+    """Whether a document relied on trust yet never recorded its merge commit: `held` when it
+    says it was auto-merged, `read` when only its auto-merge head can tell (the caller reads
+    the pull request), None when it is closed or not a trust merge."""
+    record = parse_trust_record(frontmatter.get("merge_trust"))
+    if record is None or not record.relied:
+        return None
+    commit = frontmatter.get("merge_commit")
+    if isinstance(commit, str) and commit != "":
+        return None
+    merged_at = frontmatter.get("auto_merged_at")
+    if isinstance(merged_at, str) and merged_at != "":
+        return "held"
+    head = frontmatter.get("auto_merge_head")
+    if isinstance(head, str) and head != "":
+        return "read"
+    return None
+
+
 def relied_on_line(record: TrustRecord) -> str | None:
     """The merge comment's "CI relied on" line, built only from the record: None unless it
     relied on trust and its three shas are valid. One fixed phrase around three shas."""
