@@ -38,6 +38,9 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
 
 ```mermaid
 classDiagram
+    class internal_paths__Veto["Veto"]
+    class internal_paths__Visible["Visible"]
+    class merge_ci__PairCounts["PairCounts"]
     class performance__Limit["Limit"]
     class performance__Measurement["Measurement"]
     class performance__MetricResult["MetricResult"]
@@ -50,7 +53,5 @@ classDiagram
     class presubmit__CheckResult["CheckResult"]
     class presubmit__CiCover["CiCover"]
     class presubmit__CiDispatch["CiDispatch"]
-    class presubmit__GateForm["GateForm"]
-    class presubmit__PlannedForm["PlannedForm"]
     performance__MetricResult --> performance__Limit
 ```
