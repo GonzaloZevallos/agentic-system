@@ -423,6 +423,8 @@ EXCLUSION_ORDER: tuple[LeadTimeClass, ...] = (
     "missing",
 )
 OTHER_KIND = "other"
+UNRECORDED = "unrecorded"
+"""The bucket of a document that no per-path figure counts under any path."""
 
 
 def path_recorded(document: Mapping[str, Any]) -> bool:
@@ -431,6 +433,16 @@ def path_recorded(document: Mapping[str, Any]) -> bool:
     per-path figure: a document from before the router ran the full path even when it says
     `light`, so it is `unrecorded`. Nothing compares commits or reads `system_version`."""
     return bool(document.get("initial_path")) and document.get("path_routed") is True
+
+
+def path_bucket(document: Mapping[str, Any]) -> str:
+    """The path every per-path figure counts the document under: its `initial_path` when
+    `path_recorded` holds and the value is a member of `task_path.Path`, else `UNRECORDED`.
+    A stored value outside the closed set never becomes a label or a score name."""
+    initial = document.get("initial_path")
+    if path_recorded(document) and initial in get_args(task_path.Path):
+        return str(initial)
+    return UNRECORDED
 
 
 def _ended(document: Mapping[str, Any]) -> bool:
@@ -467,8 +479,8 @@ def lead_time_seconds(document: Mapping[str, Any]) -> float | None:
 
 def lead_time_class(document: Mapping[str, Any]) -> LeadTimeClass:
     """Why a task's lead time is, or is not, in the medians. A document without the key, or
-    one `path_recorded` does not hold for, is `unrecorded`; a malformed value is `missing`."""
-    if "lead_time" not in document or not path_recorded(document):
+    with no `path_bucket`, is `unrecorded`; a malformed value is `missing`."""
+    if "lead_time" not in document or path_bucket(document) == UNRECORDED:
         return "unrecorded"
     return _lead_class(document["lead_time"])[0]
 
@@ -476,8 +488,9 @@ def lead_time_class(document: Mapping[str, Any]) -> LeadTimeClass:
 @dataclass(frozen=True)
 class PathFacts:
     """What the report reads off one task, carried on `scorecard.TaskFigures`: whether it ended,
-    the bucket (`initial_path` when recorded), its lead time class and seconds, and its promotion
-    kind (`None` for none)."""
+    the bucket (`path_bucket`, `None` when unrecorded), its lead time class and seconds, its
+    promotion kind (`None` for none), its `cost_usd` and `cycle_seconds` (`None` when unknown)
+    and whether `cycle_class` is `excluded`."""
 
     ended: bool = False
     initial_path: str | None = None
@@ -485,10 +498,14 @@ class PathFacts:
     lead_s: float | None = None
     promotion_kind: str | None = None
     spec_delivery: bool = False
+    cost_usd: float | None = None
+    cycle_s: float | None = None
+    cycle_excluded: bool = False
 
 
 def path_facts(document: Mapping[str, Any]) -> PathFacts:
-    recorded = path_recorded(document)
+    bucket = path_bucket(document)
+    recorded = bucket != UNRECORDED
     promotion = document.get("promotion")
     kind: str | None = None
     if recorded and promotion:
@@ -496,12 +513,21 @@ def path_facts(document: Mapping[str, Any]) -> PathFacts:
         kind = found if found in get_args(task_path.PromotionKind) else OTHER_KIND
     return PathFacts(
         ended=_ended(document),
-        initial_path=str(document["initial_path"]) if recorded else None,
+        initial_path=bucket if recorded else None,
         lead_class=lead_time_class(document),
         lead_s=lead_time_seconds(document) if recorded else None,
         promotion_kind=kind,
         spec_delivery=document.get("spec_delivery") is True,
+        cost_usd=_cost(document.get("cost_usd")),
+        cycle_s=cycle_seconds(document),
+        cycle_excluded=cycle_class(document) == "excluded",
     )
+
+
+def _cost(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
 
 
 @dataclass(frozen=True)
@@ -515,16 +541,53 @@ class PathLeadTime:
 
 
 @dataclass(frozen=True)
+class PathRatio:
+    """`n` of `m` tasks."""
+
+    n: int
+    m: int
+
+    @property
+    def value(self) -> float | None:
+        """`n / m`, `None` when there is no task to take it over, never 0."""
+        return self.n / self.m if self.m else None
+
+
+@dataclass(frozen=True)
+class PathMedian:
+    """The median over the `n` tasks with a known value, of the `m` that may have one;
+    `median` is `None` when `n` is 0."""
+
+    median: float | None
+    n: int
+    m: int
+
+
+def _median(values: Sequence[float | None]) -> PathMedian:
+    known = [v for v in values if v is not None]
+    return PathMedian(median(known) if known else None, len(known), len(values))
+
+
+@dataclass(frozen=True)
 class PathReport:
     """The informative block of `eval compare`: lead time per `initial_path`, the excluded
     counts by reason (global, in `EXCLUSION_ORDER`) and the promotions by kind among the
     recorded tasks. `spec_deliveries` is (n, m): the ended tasks whose document carries the
-    `spec_delivery` mark, of all ended tasks; a floor, as older documents lack the key."""
+    `spec_delivery` mark, of all ended tasks; a floor, as older documents lack the key.
+
+    The other four have a row for every member of `task_path.Path`. `shares` is over every ended
+    task and adds an `unrecorded` row. `cycle_s` and `cost_usd` are medians over the bucket's
+    ended tasks whose `cycle_class` is not `excluded`. `promotion_rates` is over all the
+    bucket's ended tasks."""
 
     paths: Mapping[str, PathLeadTime]
     exclusions: tuple[tuple[LeadTimeClass, int], ...]
     promotions: Mapping[str, int]
     spec_deliveries: tuple[int, int]
+    shares: Mapping[str, PathRatio]
+    cycle_s: Mapping[str, PathMedian]
+    cost_usd: Mapping[str, PathMedian]
+    promotion_rates: Mapping[str, PathRatio]
 
 
 def path_report(facts: Iterable[PathFacts]) -> PathReport:
@@ -546,6 +609,28 @@ def path_report(facts: Iterable[PathFacts]) -> PathReport:
     exclusions = tuple(
         (reason, sum(1 for f in ended if f.lead_class == reason)) for reason in EXCLUSION_ORDER
     )
+    names = get_args(task_path.Path)
+    shares = {
+        name: PathRatio(sum(1 for f in ended if f.initial_path == name), len(ended))
+        for name in names
+    }
+    unrecorded = sum(1 for f in ended if f.initial_path is None)
+    shares[UNRECORDED] = PathRatio(unrecorded, len(ended))
+    cycle_s, cost_usd, rates = {}, {}, {}
+    for name in names:
+        members = buckets.get(name, [])
+        counted = [f for f in members if not f.cycle_excluded]
+        cycle_s[name] = _median([f.cycle_s for f in counted])
+        cost_usd[name] = _median([f.cost_usd for f in counted])
+        promoted = sum(1 for f in members if f.promotion_kind is not None)
+        rates[name] = PathRatio(promoted, len(members))
     return PathReport(
-        paths, exclusions, promotions, (sum(1 for f in ended if f.spec_delivery), len(ended))
+        paths,
+        exclusions,
+        promotions,
+        (sum(1 for f in ended if f.spec_delivery), len(ended)),
+        shares,
+        cycle_s,
+        cost_usd,
+        rates,
     )

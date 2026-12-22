@@ -34,6 +34,7 @@ graph TD
     m_domain__stages --> m_domain__cycle
     m_domain__stages --> m_domain__parallel_factor
     m_domain__task_scores --> g_pkg__agentic__core__process
+    m_domain__task_scores --> m_domain__cycle
     m_domain__task_scores --> m_domain__metrics
     m_domain__task_scores --> m_domain__stage_report
     m_domain__task_scores --> m_domain__stages

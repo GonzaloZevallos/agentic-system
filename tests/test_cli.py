@@ -5613,7 +5613,7 @@ def test_a_dry_run_lists_every_create_with_title_and_id_and_writes_nothing(
     out = capsys.readouterr().out
     assert code == 0 and store.rows == {}
     assert "create ¿Dónde se va el tiempo? (" in out
-    assert "would created 8, updated 0, deleted 0, unchanged 0" in out
+    assert "would created 12, updated 0, deleted 0, unchanged 0" in out
 
 
 def test_a_second_apply_reports_everything_unchanged(monkeypatch, tmp_path, capsys):
@@ -5622,7 +5622,7 @@ def test_a_second_apply_reports_everything_unchanged(monkeypatch, tmp_path, caps
     capsys.readouterr()
     assert _dashboards(monkeypatch, root, store, env=DASHBOARD_ENV) == 0
     out = capsys.readouterr().out
-    assert "created 0, updated 0, deleted 0, unchanged 8" in out
+    assert "created 0, updated 0, deleted 0, unchanged 12" in out
     assert "create " not in out
 
 
