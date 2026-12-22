@@ -241,7 +241,7 @@ def stall(monkeypatch: pytest.MonkeyPatch, subcommand: str) -> list[float | None
     timeouts: list[float | None] = []
 
     def fake(argv, **kwargs):
-        if kwargs.get("env", {}).get("GIT_TERMINAL_PROMPT") != "0":
+        if "env" not in kwargs:  # the test's own git, never the adapter's
             return run(argv, **kwargs)
         timeouts.append(kwargs.get("timeout"))
         if subcommand in argv:
