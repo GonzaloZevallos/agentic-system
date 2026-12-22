@@ -98,6 +98,16 @@ def _member(issue: object, head: object) -> dict[str, object]:
         {"members": [_member(1, _sha(201)), _member("2", _sha(202)), _member(3, _sha(203))]},
         {"members": [_member(1, _sha(201)), _member(2, None), _member(3, _sha(203))]},
         {"members": [_member(1, _sha(201)), "2", _member(3, _sha(203))]},
+        {"members": [_member(1, _sha(201)), _member(2, "abc"), _member(3, _sha(203))]},
+        {"members": [_member(1, _sha(201)), _member(2, "A" * 40), _member(3, _sha(203))]},
+        {
+            "members": [
+                _member(1, _sha(201)),
+                {**_member(2, _sha(202)), "x": 1},
+                _member(3, _sha(203)),
+            ]
+        },
+        {"base": {"sha": BASE_SHA, "tree": BASE_TREE, "x": 1}},
         {"prefix_trees": [_sha(101), _sha(102)]},
         {"prefix_trees": [_sha(101), _sha(102), "x"]},
         {"prefix_trees": [_sha(101), _sha(102), _sha(101)]},
@@ -213,6 +223,8 @@ MASTER, OTHER, TREE = _sha(1), _sha(2), _sha(100)
         (_health("green", OTHER), MASTER, None, None, False),
         (_health("pending", None), MASTER, TREE, None, False),
         (_health("green", MASTER), None, TREE, TREE, False),
+        (_health("pending", MASTER), MASTER, TREE, None, False),
+        (_health("red", MASTER, OTHER), MASTER, TREE, None, False),
     ],
 )
 def test_master_health_for_compose(
