@@ -1,4 +1,4 @@
-Esta página muestra las clases públicas de los módulos del grupo `landing` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 3 de 4, con las clases en orden alfabético por módulo y clase.
+Esta página muestra las clases públicas de los módulos del grupo `landing` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 3 de 5, con las clases en orden alfabético por módulo y clase.
 
 - Padre: [Clases de domain](classes-process-domain.md)
 - Hermanas:
@@ -9,6 +9,7 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 4)](classes-process-domain-landing-4.md)
+  - [domain: landing (parte 5)](classes-process-domain-landing-5.md)
   - [domain: machine (parte 1)](classes-process-domain-machine-1.md)
   - [domain: machine (parte 2)](classes-process-domain-machine-2.md)
   - [domain: machine (parte 3)](classes-process-domain-machine-3.md)
@@ -38,20 +39,21 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
 
 ```mermaid
 classDiagram
+    class landing__Slice["Slice"]
+    class landing__SliceInputs["SliceInputs"]
     class landing__SliceUnit["SliceUnit"]
-    class landing_order__Member["Member"]
-    class landing_order__Order["Order"]
-    class landing_order__Yield["Yield"]
-    class merge_trust__Culprit["Culprit"]
-    class merge_trust__DeltaVerdict["DeltaVerdict"]
-    class merge_trust__Ledger["Ledger"]
-    class merge_trust__LedgerEntry["LedgerEntry"]
-    class merge_trust__MasterHealth["MasterHealth"]
-    class merge_trust__TrustRecord["TrustRecord"]
-    class owner_decision__Comment["Comment"]
-    class owner_decision__Consumed["Consumed"]
-    class owner_decision__RouteVerdict["RouteVerdict"]
-    class plan_view__PartEdge["PartEdge"]
-    class pull_memo__Entry["Entry"]
-    landing_order__Yield --> landing_order__Member
+    class landing_batch__Base["Base"]
+    class landing_batch__Batch["Batch"]
+    class landing_batch__BatchFacts["BatchFacts"]
+    class landing_batch__BatchMember["BatchMember"]
+    class landing_batch__BatchSpent["BatchSpent"]
+    class landing_batch__Candidate["Candidate"]
+    class landing_batch__InFlight["InFlight"]
+    class landing_batch__MemberNow["MemberNow"]
+    class landing_batch__MergeBatch["MergeBatch"]
+    class landing_batch__MergedTree["MergedTree"]
+    class landing_batch__ParentUnmerged["ParentUnmerged"]
+    landing_batch__Batch --> landing_batch__Base
+    landing_batch__InFlight --> landing_batch__MergeBatch
+    landing_batch__MergeBatch --> landing_batch__Base
 ```
