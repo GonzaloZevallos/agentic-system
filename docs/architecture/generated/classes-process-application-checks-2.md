@@ -25,6 +25,7 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
 
 ```mermaid
 classDiagram
+    class perf__PerfExit["PerfExit"]
     class perf__PerfInterrupted["PerfInterrupted"]
     class perf__PerfRefused["PerfRefused"]
     class perf__Report["Report"]
