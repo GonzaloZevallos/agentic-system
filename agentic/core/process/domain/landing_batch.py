@@ -25,7 +25,7 @@ from typing import Literal, TypeGuard
 from .instant import parse_instant
 from .landing_order import LaneDecision, Member, Order, in_queue_order
 from .merge_trust import MasterHealth
-from .rules import CI_DEFINITION_PREFIX
+from .rules import ci_untrusted
 
 BATCH_MAX = 4
 """The most members of a batch, the Cabeza included: the only batch size constant."""
@@ -282,7 +282,7 @@ def _candidate(member: Member, facts: BatchFacts | None, key: bool) -> Candidate
         return None
     if facts.decision is None or facts.stack == "unread" or facts.regeneration_unsettled:
         return None
-    if any(path.startswith(CI_DEFINITION_PREFIX) for path in facts.paths):
+    if ci_untrusted(tuple(facts.paths)):
         return None
     if spent(facts.spent, facts.head, key):
         return None
