@@ -206,24 +206,42 @@ def test_the_rule_catches_what_it_promises(tmp_path, monkeypatch, where, source,
     assert bool(violations(path)) is caught, violations(path)
 
 
-@pytest.mark.parametrize(
-    ("where", "source", "expected"),
-    [
-        (
-            "core/knowledge/domain/x.py",
-            "from agentic.core.process import adapters",
-            Case.other_context_adapter,
-        ),
-        ("core/knowledge/domain/x.py", "from .. import adapters", Case.layer_not_allowed),
-        ("core/process/x.py", "from opentelemetry import trace", Case.framework_outside_adapters),
-        (
-            "core/process/domain/x.py",
-            "from agentic.core.knowledge.domain import flags",
-            Case.foreign_context,
-        ),
-        ("core/process/domain/x.py", "from agentic import cli", Case.root_import),
-    ],
-)
+GITHUB_RUN = "from agentic.core.process.adapters.github import run"
+# The caught=True pairs of `test_the_rule_catches_what_it_promises`, each with the case its fix is
+# chosen by, and one synthetic pair for the root, which none of them reaches.
+CAUGHT_CASES = [
+    (
+        "core/knowledge/domain/x.py",
+        "from agentic.core.process import adapters",
+        Case.other_context_adapter,
+    ),
+    ("core/knowledge/domain/x.py", "from .. import adapters", Case.layer_not_allowed),
+    ("core/process/domain/x.py", "from .. import application", Case.layer_not_allowed),
+    ("core/process/x.py", "from opentelemetry import trace", Case.framework_outside_adapters),
+    ("core/process/__init__.py", "import langgraph", Case.framework_outside_adapters),
+    (
+        "core/measurement/adapters/x.py",
+        "from agentic.core.process import adapters",
+        Case.other_context_adapter,
+    ),
+    ("core/measurement/adapters/github/x.py", GITHUB_RUN, Case.other_context_adapter),
+    (
+        "core/measurement/adapters/github/x.py",
+        "from ....process.adapters.github import run",
+        Case.other_context_adapter,
+    ),
+    (
+        "core/process/domain/x.py",
+        "from agentic.core.knowledge.domain import flags",
+        Case.foreign_context,
+    ),
+    ("core/process/adapters/x.py", "from agentic.core import knowledge", Case.foreign_context),
+    ("shared/x.py", "from agentic.core.process.domain import task", Case.foreign_context),
+    ("core/process/domain/x.py", "from agentic import cli", Case.root_import),
+]
+
+
+@pytest.mark.parametrize(("where", "source", "expected"), CAUGHT_CASES)
 def test_a_broken_rule_shows_the_fix_of_its_case(tmp_path, monkeypatch, where, source, expected):
     fake = tmp_path / "agentic"
     fake.mkdir()
