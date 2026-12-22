@@ -303,8 +303,23 @@ def test_the_written_line_is_the_one_read() -> None:
         f"{MARKER} here",
         f"`{MARKER}`",
         f"{MARKER}\n{tree_line('GH-8')}",
+        "<!--agentic-split-tree: GH-7-->",
+        tree_line("GH 7"),
+        tree_line(""),
     ],
-    ids=["none", "backticks", "tildes", "quoted", "before", "after", "inline code", "two roots"],
+    ids=[
+        "none",
+        "backticks",
+        "tildes",
+        "quoted",
+        "before",
+        "after",
+        "inline code",
+        "two roots",
+        "unspaced",
+        "id with a blank",
+        "empty id",
+    ],
 )
 def test_no_root_is_read(body: str) -> None:
     assert tree_root(body) is None
