@@ -25,6 +25,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__LandRecord["LandRecord"]
     class ports__LaunchAttempt["LaunchAttempt"]
     class ports__Launcher["Launcher"]
     class ports__ListMayBeCut["ListMayBeCut"]
@@ -38,8 +39,7 @@ classDiagram
     class ports__MergeCallFailed["MergeCallFailed"]
     class ports__MergeConflict["MergeConflict"]
     class ports__MergeFailed["MergeFailed"]
-    class ports__Notified["Notified"]
-    class ports__Notifier["Notifier"]
+    class ports__MergeStepClean["MergeStepClean"]
     ports__LockHeld o-- ports__LockRecord
 ```
 

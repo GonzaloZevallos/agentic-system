@@ -25,6 +25,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__CiLogs["CiLogs"]
     class ports__CommandResult["CommandResult"]
     class ports__Commands["Commands"]
     class ports__CommitCiReader["CommitCiReader"]
@@ -39,7 +40,6 @@ classDiagram
     class ports__FlagVocabulary["FlagVocabulary"]
     class ports__FormatFiler["FormatFiler"]
     class ports__FormatFixReads["FormatFixReads"]
-    class ports__FreeSpace["FreeSpace"]
 ```
 
 ## Relaciones con otras páginas
