@@ -227,7 +227,12 @@ sequenceDiagram
    **`regenerate_master` (GH-1273)** resuelve sin modelo un conflicto con master que los docs
    generados del producto pueden regenerar. `landing_plan.regenerable_for`
    (`agentic/core/process/application/landing_plan.py`) lo habilita solo con docs en modo `commit`
-   y un registro del conflicto de ese upstream cuyos paths son todos de los docs; `_dispatch` lo
+   y un registro del conflicto de ese upstream cuyos paths son todos de los docs, y lo decide con
+   `regenerate_due` (`agentic/core/process/domain/regenerate.py`). Esa función pura, con docs en
+   modo `commit`, también da por debida la regeneración de un merge limpio en el que la rama y
+   master tocaron los docs, caso que `regenerable_for` no usa; `landing_rules.session_kept`
+   (`agentic/core/process/domain/landing.py`) dice si el Developer de una unidad tiene una sesión
+   para retomar y todavía no la llama nadie (GH-1463). `_dispatch` lo
    manda a `landing_regenerate.regenerate_master`
    (`agentic/core/process/application/landing_regenerate.py`), que lee `head` y `upstream` una
    vez y corre `regenerate` sin modelo ni spawn. Con `regenerated`,

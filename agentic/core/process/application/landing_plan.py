@@ -32,7 +32,7 @@ from ..domain.landing import LandingStep, LandingStepKind
 from ..domain.landing_order import Turn
 from ..domain.merge_probe import MergeProbe
 from ..domain.presubmit import ApiBreakLine
-from ..domain.regenerate import regenerable
+from ..domain.regenerate import regenerate_due
 from ..domain.roles import Role
 from ..domain.task import (
     INTEGRATION,
@@ -376,7 +376,7 @@ def regenerable_for(
     """Whether the conflict of this head with `upstream` is one the product's docs regenerate
     (GH-1273): the task-base `docs` block exists in mode `commit`, the conflict record applies to
     this exact pair, is read as a conflict through `rules.merge_conflicts_from` and names its
-    paths, and `domain.regenerate.regenerable` says every one is the docs'. Any doubt is `False`:
+    paths, and `domain.regenerate.regenerate_due` says every one is the docs'. Any doubt is `False`:
     the table then gives the `sync_master` it always gave."""
     head = facts.pr_head
     record = raw.get("merge_conflict")
@@ -387,7 +387,7 @@ def regenerable_for(
     if not rules.merge_conflicts_from(None, head, upstream, None, recorded=recorded):
         return False
     paths = merge_conflict.paths_of(record)
-    return paths is not None and regenerable(MergeProbe(True, paths), docs) == "all_regenerable"
+    return paths is not None and regenerate_due(MergeProbe(True, paths), docs, None, None)
 
 
 def non_code_state(
