@@ -1,0 +1,85 @@
+---
+status: accepted
+date: 2026-12-22
+---
+
+# Lotes de aterrizaje
+
+GH-1478 (parte 3 de GH-1458). Un lote de aterrizaje probará juntos, con una sola corrida de CI, a la
+Cabeza del orden y a los que la siguen. Este ADR registra las reglas que ese código deberá cumplir.
+
+**Estado:** decidido en GH-1458; no actúa mientras el stack no declare `merge_batch`. Además, al
+2026-12-22 no hay código; lo construyen las demás partes de GH-1458.
+
+1. **Tamaño y clave.** Un lote tendrá de 2 a 4 miembros: la Cabeza y los que la siguen en el orden.
+   La clave `merge_batch` es falsa por defecto y falla cerrada: ausente, ilegible o falsa, vale el
+   camino de hoy.
+2. **Cobertura por árbol de prefijo**, no por cadena de shas: cada merge crea un commit nuevo, pero
+   el árbol que deja se puede comparar con el que probó el CI. El prefijo 0 es la base y el prefijo k
+   es el árbol con los miembros 1..k. El resultado del lote cubrirá al miembro k sólo si su head es
+   el registrado, el árbol de master es el del prefijo k-1 y el resultado del `merge-tree` es el del
+   prefijo k; en cualquier otro caso valdrá el camino de hoy.
+3. **Lote verde.** Mergeará en orden en un solo hijo de merge exento; cada miembro con su propio
+   registro de merge y su `Closes`.
+4. **Lote rojo, master movido o corrida cancelada.** El lote se disolverá en miembros sueltos, en
+   orden. Es el «bisect» del pedido, resuelto como sondeo de prefijos en orden. La bisección binaria
+   se descarta porque rompe la cota de N+1 corridas.
+5. **Tabla de corridas**, con el master quieto. Incluye la corrida roja propia de cada culpable; la
+   posición del culpable no importa.
+
+   | N | verde | 1 culpable | 2 o más culpables | hoy |
+   |---|---|---|---|---|
+   | 2 | 1 | 3 | 3 | 2 |
+   | 3 | 1 | 4 | 4 | 3 |
+   | 4 | 1 | 5 | 5 | 4 |
+
+6. **Qué cuenta.** La corrida del lote cuenta siempre, también si se pierde por un master movido o
+   una cancelación. No habrá segunda corrida ni rearmado del lote, tampoco ante un rojo por test
+   inestable: el head que ya gastó su lote quedará marcado con `batch_spent`. El peor caso es N+1.
+7. **Qué no cuenta.** Los reintentos propios de un miembro suelto, el CI posterior al arreglo de un
+   culpable y la corrida repetida de un miembro suelto porque otro merge movió el master después de
+   la disolución.
+8. **Cuándo conviene.** Mientras la tasa de lotes rojos quede por debajo de (N-1)/N: 1/2, 2/3 y 3/4
+   para N = 2, 3 y 4. Esa tasa todavía no está medida.
+9. **Masters intermedios.** No se probarán solos; los juzga el CI del push a master.
+10. **Verde por árbol.** Es sólo la entrada de salud de `compose`, la función que compondrá el lote:
+    si el árbol de master es el del último lote verde, contará como verde para componer el siguiente,
+    y así los lotes se podrán encadenar. La Salud del master, `merge_trust` y `merge_disjoint` no
+    cambian.
+11. **Árbol del último lote verde.** Sobrevivirá al cierre por `merged`, lo escribirá sólo la ronda
+    con los patches de `next_record` y se leerá sólo a través de `landing_batch`. Si falta o es
+    ilegible vale la salud leída; sin verde para ese sha no hay lote. Dónde se guarda y cómo se llama
+    el campo queda como punto abierto para el plan de la parte 1 de GH-1458.
+12. **Master movido** es que el árbol de master no sea ninguno de los prefijos registrados. En el
+    prefijo j los miembros 1..j ya entraron y el lote sigue en vuelo para j+1..N; con j = N termina
+    como `merged`. Decide el árbol, no quién mergeó.
+13. **Dueño fijo.** El registro vivirá en el documento de la tarea que era Cabeza al componer, para
+    que el merge de la Cabeza no invalide su propio lote. Una Cabeza nueva no invalida el lote si la
+    dueña salió del orden porque se mergeó; si salió por otra causa, el lote se disolverá. También se
+    disolverá si cambia el head de un miembro pendiente. La limpieza conservará el registro mientras
+    `in_flight` lo acepte, aunque la dueña ya esté mergeada.
+14. **Plazos**, para que un lote colgado no retenga los merges del producto para siempre. Son dos
+    fases, de la composición al veredicto y del veredicto al último merge, cada una de
+    `ci.CI_WAIT_MAX_S` como máximo (`agentic/core/process/domain/ci.py`), sin constante nueva. Al
+    vencer, la ronda disolverá el lote y un veredicto tardío se ignorará. Vale también con el hijo de
+    merge vivo, que se detendrá en el chequeo de cobertura del miembro siguiente.
+15. **Hijo terminado.** Si el hijo de merge termina sin mergear a todos, la ronda siguiente
+    disolverá el lote, sin reintento. Esperar un cupo no es haber terminado.
+16. **Quién escribe.** Sólo la ronda escribirá la disolución.
+17. **Causas**, conjunto cerrado: `red`, `master_moved`, `cancelled`, `stale_record`, `key_off`,
+    `merged`, `expired` y `merge_stopped`.
+18. **Un lote por producto.** La ronda no compondrá mientras `in_flight` acepte un registro en algún
+    documento: primero cerrará o disolverá, después considerará componer. Si un posible documento dueño
+    es ilegible, no compondrá en esa ronda.
+19. **Retenciones con un lote en vuelo.** El poller no lanzará aterrizaje, regeneración ni merge
+    propios para los miembros, y no mergeará a ningún no miembro. El resto del trabajo de los no
+    miembros seguirá las reglas de hoy. Un PR con una corrida propia viva no puede entrar a un lote.
+    Los pushes, merges y órdenes manuales de personas se respetarán y pueden disolver el lote.
+20. **Fin de las retenciones.** Todo lote se cierra por merge completo, disolución, plazo vencido o
+    clave apagada. Cuando el lote se cierre o la clave se apague, todos volverán al camino de hoy, sin
+    esperar a que el master se mueva.
+21. **Carriles.** Se suspenderán mientras haya un lote en vuelo, y el tiempo del lote no se cobrará
+    al presupuesto de la Cabeza.
+22. **Fuera a propósito.** Los lotes disjuntos en paralelo sobre carriles.
+23. **Riesgos aceptados.** Un lote colgado puede retener los merges del producto durante dos fases de
+    plazo, y la cota N+1 supone un master quieto.

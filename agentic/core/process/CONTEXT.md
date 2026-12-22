@@ -273,6 +273,21 @@ En el código se llaman `conflict_lanes()`, `Order.conflict_lanes` y `turn_of(..
 _Avoid_: Carril rápido (es otra cosa: el limpio, sin modelo y exento), merge paralelo
 _Campo_: sin término de arte
 
+**Lote de aterrizaje**:
+La Cabeza del orden y los que la siguen en el Orden de aterrizaje, de 2 a 4 miembros, que se probarán juntos con una sola corrida y, si sale verde, se mergearán en orden. Para todos sus miembros el Motivo será `en lote #H`, con H el issue dueño del lote: la tarea que era Cabeza al componerlo. Estado: decidido en GH-1458; no actúa mientras el stack no declare `merge_batch`. Las reglas están en `docs/adr/0121-lotes-de-aterrizaje.md`.
+_Avoid_: tren de merges, Carril rápido (baja miembros disjuntos uno por uno, cada uno con sus propios chequeos)
+_Campo_: batch de una merge queue (Bors, GitHub merge queue)
+
+**Sondeo de prefijos del lote**:
+Lo que pasará cuando un lote no termine verde: se disolverá en miembros sueltos que se probarán en orden, con N+1 corridas como máximo para un lote de N, contando la del lote y con el master quieto. Estado: decidido en GH-1458; no actúa mientras el stack no declare `merge_batch`. Las reglas están en `docs/adr/0121-lotes-de-aterrizaje.md`.
+_Avoid_: bisección (la binaria se descarta porque rompe la cota de N+1), rearmado del lote
+_Campo_: lo más cercano es la bisección de lotes de Bors
+
+**`batch_spent`**:
+La marca en el documento de un miembro de que su head ya gastó su lote: no entrará a otro con ese mismo head. Estado: decidido en GH-1458; no actúa mientras el stack no declare `merge_batch`. Las reglas están en `docs/adr/0121-lotes-de-aterrizaje.md`.
+_Avoid_: exclusión permanente (con otro head puede volver a entrar a un lote)
+_Campo_: sin término de arte
+
 **Cupo reservado para aterrizaje**:
 El único cupo por encima del tope de concurrencia que sólo puede usar un aterrizaje que gasta modelo (`land_model`) de una tarea entregada: ni un lanzamiento, ni una reanudación, ni una retoma lo usan. Lo ocupa el aterrizaje mientras vive y, después, la reanudación que lanzó, que el aterrizaje espera ver registrada antes de terminar; así las corridas vivas que cuentan llegan a lo sumo al tope más uno. No es una exención: el aterrizaje y su reanudación cuentan. No arranca mientras una pausa por límite de cuenta del mismo producto espera su calendario. Lo que ve el resto de los productos mientras ese aterrizaje espera es la Espera de aterrizaje.
 En el código se llama `LAND_HEADROOM`.
