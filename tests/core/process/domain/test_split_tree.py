@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from agentic.core.process.domain.split_tree import SplitTree, TreeCause, TreeNode, flatten
+from agentic.core.process.domain.split_tree import (
+    SplitTree,
+    TreeCause,
+    TreeNode,
+    flatten,
+    shape,
+)
 from agentic.core.process.domain.task_path import TEXT_MAX
 
 
@@ -212,3 +218,60 @@ def test_a_reason_of_text_max_and_a_blank_body_on_a_split_node_pass() -> None:
     split = tree(node("1"), node("2", "1", reasons=[reason], leaf=False, body=" "), node("2.1"))
 
     assert edges(split)["T2.1"] == [(1, reason)]
+
+
+@pytest.mark.parametrize(("nodes", "words"), DEFECTS.values(), ids=DEFECTS)
+def test_shape_refuses_the_same_defective_trees(nodes: list[TreeNode], words: str) -> None:
+    with pytest.raises(ValueError, match=words):
+        shape(tree(*nodes))
+
+
+@pytest.mark.parametrize("nodes", [[], [node("1", cause="flatten_refused")]])
+def test_under_two_level_one_nodes_raises_even_when_recorded_as_refused(
+    nodes: list[TreeNode],
+) -> None:
+    with pytest.raises(ValueError, match="level-1 nodes"):
+        shape(tree(*nodes))
+    with pytest.raises(ValueError, match="level-1 nodes"):
+        flatten(tree(*nodes))
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [
+        [node("2", "1", reasons=[""])],
+        [node("2"), node("8", parent="9"), node("9", parent="8")],
+    ],
+    ids=["refused reason", "parent cycle"],
+)
+def test_a_recorded_refusal_answers_flat_where_the_tree_would_raise(
+    defect: list[TreeNode],
+) -> None:
+    split = tree(node("1", cause="flatten_refused"), *defect)
+
+    assert shape(split) == ("flat", "flatten_refused")
+    with pytest.raises(ValueError, match="node "):
+        flatten(split)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "deep", "answer"),
+    [
+        ("fits", "fits", "fits", ("complete", None)),
+        ("sizer_failed", "fits", "sizer_failed", ("complete", None)),
+        ("sizer_failed", "sizer_failed", "fits", ("flat", "sizer_failed")),
+        ("sizer_failed", "sizer_failed", "flatten_refused", ("flat", "flatten_refused")),
+        ("fits", "fits", "flatten_refused", ("flat", "flatten_refused")),
+    ],
+)
+def test_shape_reads_the_stored_causes(
+    first: TreeCause, second: TreeCause, deep: TreeCause, answer: tuple[str, str | None]
+) -> None:
+    split = tree(
+        node("1", cause=first),
+        node("2", cause=second, leaf=False),
+        node("2.1", leaf=False),
+        node("2.1.1", cause=deep),
+    )
+
+    assert shape(split) == answer

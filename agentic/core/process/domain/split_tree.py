@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
+from typing import Literal
 
 from . import plan_view, rules
 from .task import PartRecord, SplitTree, TreeCause, TreeNode
 
-__all__ = ["SplitTree", "TreeCause", "TreeNode", "flatten"]
+__all__ = ["Shape", "SplitTree", "TreeCause", "TreeNode", "flatten", "shape"]
+
+Shape = tuple[Literal["flat", "complete"], Literal["flatten_refused", "sizer_failed"] | None]
 
 # Each node's children by the parent's id (`""` at level 1), in the order of `tree["nodes"]`.
 _Children = Mapping[str, list[TreeNode]]
@@ -40,6 +43,19 @@ def flatten(tree: SplitTree) -> list[PartRecord]:
             )
         )
     return parts
+
+
+def shape(tree: SplitTree) -> Shape:
+    """What the stored causes say of `tree`; no size is compared and `complete` is never read.
+    A recorded `flatten_refused` is answered before the tree is checked, so a tree already
+    known not to flatten reads as flat instead of raising."""
+    _checked_level_one(tree)
+    if any(node.get("cause") == "flatten_refused" for node in tree["nodes"]):
+        return "flat", "flatten_refused"
+    children = _checked(tree)
+    if all(node.get("cause") == "sizer_failed" for node in children[""]):
+        return "flat", "sizer_failed"
+    return "complete", None
 
 
 def _checked_level_one(tree: SplitTree) -> None:
