@@ -242,6 +242,9 @@ def _stage(facts: IssueFacts) -> tuple[Etapa | None, str | None]:
     if status == "ready_for_review":
         return "En curso", CONFLICT_MOTIVO if facts.conflicts_with_master else IN_PR
     if facts.paused_until is not None and NEEDS_HUMAN_LABEL not in facts.labels:
+        # a held issue is not retaken at the reset, so the card promises no time for it
+        if hold.HOLD_LABEL in facts.labels:
+            return "En pausa", HELD
         return "En pausa", f"hasta {facts.paused_until:%d/%m %H:%M}"
     if (attention := _attention(facts, status)) is not None:
         return "Te necesita", attention
@@ -282,8 +285,9 @@ def _first_run_day(document: Mapping[str, object] | None) -> date | None:
 
 def card(facts: IssueFacts) -> Card:
     """The card for `facts`. Total, and a function of the issue's own state and `today`:
-    precedence cleared (no Etapa) > Hecho > En curso > En pausa until a stated account-limit reset
-    (`paused_until`, never with `needs-human`) > Te necesita > En pausa > Próximo.
+    precedence cleared (no Etapa) > Hecho > En curso > En pausa by a silent account-limit pause
+    (`paused_until`, never with `needs-human`; `agentic-hold` gives it the hold's Motivo) >
+    Te necesita > En pausa > Próximo.
     Motivo is set on every card but Hecho, and falls back to its Etapa's constant when the
     rule that put it there has none. A closed issue with no close day stays Hecho."""
     etapa, motivo = _stage(facts)

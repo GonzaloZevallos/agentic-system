@@ -6385,6 +6385,17 @@ _SLR_RESUMED = {"kind": "resumed", "value": "auto"}
             id="retaken-without-a-new-429",
         ),
         pytest.param(
+            # the new epoch's reset governs, even though the earlier epoch stated a later one
+            _slr_state(
+                _slr_failure("account_limit", "Developer", _SLR_RESET + timedelta(days=1)),
+                {"kind": "escalation", "value": "failure"},
+                _SLR_RESUMED,
+                _slr_failure("account_limit", "Developer"),
+            ),
+            _SLR_RESET,
+            id="a-second-429-after-a-retake",
+        ),
+        pytest.param(
             _slr_state(
                 _slr_failure("account_limit", "Developer"),
                 escalated=rules.ACCOUNT_LIMIT_PERSISTED,

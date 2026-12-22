@@ -542,6 +542,19 @@ def test_a_paused_until_card_yields_to_the_rows_above_it(kwargs, expected):
     assert _got(**{"paused_until": UNTIL, "document": UNTIL_DOC, **kwargs}) == expected
 
 
+def test_a_hold_outranks_a_paused_until_because_the_poller_will_not_retake_it():
+    held = _got(labels=AGENTIC | {"agentic-hold"}, paused_until=UNTIL, document=UNTIL_DOC)
+    assert held == (EN_PAUSA, board.HELD)
+
+
+def test_a_held_pause_that_needs_the_person_stays_te_necesita():
+    labels = NEEDS_HUMAN | {"agentic-hold"}
+    assert _got(labels=labels, paused_until=UNTIL, document=UNTIL_DOC) == (
+        TE_NECESITA,
+        f"{board.WAITING_ANSWER}: limit",
+    )
+
+
 def test_the_fingerprint_does_not_change_with_the_clock_before_the_reset():
     # `paused_until` is computed from `now` upstream, so the same document at two instants
     # before the reset gives the same facts and the same card.
