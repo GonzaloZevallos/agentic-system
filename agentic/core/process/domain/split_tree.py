@@ -94,7 +94,9 @@ def is_late(body: str, split_by_plan_gate: bool) -> bool:
 def _checked_level_one(tree: SplitTree) -> None:
     count = sum(not node["parent"] for node in tree["nodes"])
     if count < 2:
-        raise ValueError(f"a split tree needs two level-1 nodes, this one has {count} level-1 nodes")
+        raise ValueError(
+            f"a split tree needs two level-1 nodes, this one has {count} level-1 nodes"
+        )
 
 
 def _checked(tree: SplitTree) -> _Children:

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import random
+
 import pytest
 
+from agentic.core.process.domain import schemas
 from agentic.core.process.domain.split_tree import (
     SplitTree,
     TreeCause,
@@ -221,6 +224,7 @@ def test_a_reason_of_text_max_and_a_blank_body_on_a_split_node_pass() -> None:
     split = tree(node("1"), node("2", "1", reasons=[reason], leaf=False, body=" "), node("2.1"))
 
     assert edges(split)["T2.1"] == [(1, reason)]
+    assert shape(split) == ("complete", None)
 
 
 @pytest.mark.parametrize(("nodes", "words"), DEFECTS.values(), ids=DEFECTS)
@@ -318,3 +322,48 @@ def test_late_is_a_marked_issue_split_at_the_plan_gate(
     body: str, split_by_plan_gate: bool, late: bool
 ) -> None:
     assert is_late(body, split_by_plan_gate) is late
+
+
+def random_nodes(rng: random.Random, parent: str = "", depth: int = 1) -> list[TreeNode]:
+    """Siblings under `parent` and everything below them, each depending on a random few of its
+    earlier siblings."""
+    found: list[TreeNode] = []
+    earlier: list[str] = []
+    for index in range(1, rng.randint(2 if depth == 1 else 1, 4) + 1):
+        node_id = f"{parent}.{index}" if parent else str(index)
+        split = depth < 3 and rng.random() < 0.4
+        on = rng.sample(earlier, rng.randint(0, len(earlier)))
+        found.append(node(node_id, *on, leaf=not split, depth=depth))
+        earlier.append(node_id)
+        if split:
+            found.extend(random_nodes(rng, node_id, depth + 1))
+    return found
+
+
+@pytest.mark.parametrize("seed", range(100))
+def test_a_random_tree_flattens_to_parts_the_split_accepts(seed: int) -> None:
+    parts = flatten(tree(*random_nodes(random.Random(seed))))
+
+    for number, part in enumerate(parts, 1):
+        targets = part["depends_on"]
+        assert len(set(targets)) == len(targets) == len(part["depends_on_reasons"])
+        assert all(target < number for target in targets)
+    schemas.parts_check([dict(part) for part in parts])
+
+
+def test_declared_sizes_are_not_carried_to_the_parts() -> None:
+    sized = [node("1"), node("2", "1")]
+    for one in sized:
+        one["hand_files"] = one["hand_lines"] = one["test_lines"] = 10_000
+        one["cost_usd"] = 10_000.0
+
+    parts = flatten(tree(*sized))
+
+    assert {key for part in parts for key in part} == {
+        "title",
+        "body",
+        "depends_on",
+        "depends_on_reasons",
+        "depth",
+    }
+    schemas.parts_check([dict(part) for part in parts])
