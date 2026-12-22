@@ -49,10 +49,10 @@ classDiagram
     class task__RefusalRepair["RefusalRepair"]
     class task__ReintegrationRecord["ReintegrationRecord"]
     class task__ReleasePatch["ReleasePatch"]
+    class task__ReplacedPart["ReplacedPart"]
     class task__RestartPending["RestartPending"]
     class task__RestartSettledRow["RestartSettledRow"]
     class task__Restoration["Restoration"]
-    class task__ResumedPauseEntry["ResumedPauseEntry"]
 ```
 
 ## Relaciones con otras páginas

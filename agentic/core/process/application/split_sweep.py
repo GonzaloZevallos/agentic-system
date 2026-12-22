@@ -20,7 +20,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from ..domain import carve_out, pull_request, rules
+from ..domain import carve_out, pull_request, reroot, rules
 from ..domain.landing import IssueRef
 from ..domain.task import TaskState
 from .ports import IssueState, Ports, TrackerRateLimited, TrackerTimedOut, TrackerUnreachable
@@ -155,7 +155,8 @@ def _issue_number(url: str) -> int | None:
 
 
 def part_numbers(state: TaskState) -> list[int] | None:
-    """The issue number of each part of a split, in the order of `parts` (part 1 first). `None`
+    """The issue number of each part of a split, in the order of `parts` (part 1 first), with
+    each part listed in `replaced_parts` given as its successor (`reroot.substituted`). `None`
     for a split cut halfway (`split_issues` shorter than `parts`), a key missing or a URL that
     does not parse: nothing may be judged or re-pointed to a part that is not there."""
     parts = state.get("parts", [])
@@ -168,7 +169,7 @@ def part_numbers(state: TaskState) -> list[int] | None:
         if number is None:
             return None
         numbers.append(number)
-    return numbers
+    return reroot.substituted(numbers, state.get("replaced_parts", []))
 
 
 def repoint_targets(state: TaskState) -> tuple[list[int], set[int]] | None:
