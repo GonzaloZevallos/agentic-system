@@ -57,9 +57,9 @@ def footprint_glob_refusal(glob: str) -> str | None:
 
     The rule is textual and is defined against the segment matcher `matches`, the
     one the footprint comparison uses later: a glob this accepts is one that matcher can read,
-    and one it refuses would name every path. It is not `_path_refusal`, which refuses
-    `docs/adr/**` and any glob with an empty literal prefix, nor `glob_refusal`, which refuses
-    `*.md` and `**/x`: a footprint glob may be both."""
+    and one it refuses would name every path. It is not the `_path_refusal` of knowledge's
+    `stack.py`, which refuses `docs/adr/**` and any glob with an empty literal prefix, nor
+    `glob_refusal`, which refuses `*.md` and `**/x`: a footprint glob may be both."""
     text = glob.strip()
     if not text:
         return "empty"
