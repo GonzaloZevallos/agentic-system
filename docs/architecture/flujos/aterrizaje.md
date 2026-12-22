@@ -266,8 +266,11 @@ sequenceDiagram
    `RED_CHECKS_MAX`); la pregunta los muestra en el mismo comentario, acotado por
    `MERGE_COMMENT_MAX`, o dice que no se pudo leer el detalle.
    **GH-585:** la puerta del apply corre el nivel de entrega, `fast_tier(checks, delivery_checks)`
-   (`landing_adr._gate`), como la entrega de un Developer y no la suite completa del producto; el
-   nivel completo de la cabeza empujada lo juzga el merge. El veredicto sale de
+   (`agentic/core/process/application/landing_gate.py:build_landing_gate`), como la entrega de un
+   Developer y no la suite completa del producto; el nivel completo de la cabeza empujada lo juzga
+   el merge. `regenerate_master` usa la misma puerta
+   (`agentic/core/process/application/landing_regenerate.py:_attempt` llama a
+   `landing_gate.run_landing_gate`). El veredicto sale de
    `presubmit.gate_verdict` sobre `final_results`: un rojo real gana a un timeout, y el campo
    `timed_out` de la fila decide, nunca su texto. Si un chequeo agotó su tiempo y ninguno está en
    rojo, el resultado es `checks_timeout`: la entrada registra `red_checks` con `timed_out`, no

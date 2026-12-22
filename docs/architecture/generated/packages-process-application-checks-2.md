@@ -25,6 +25,7 @@ graph TD
     g_pkg__agentic__shared["agentic.shared (paquete)"]
     g_pkg__domain["domain (paquete)"]
     m_application__full_checks["application.full_checks"]
+    m_application__landing_gate["application.landing_gate"]
     m_application__master_health["application.master_health"]
     m_application__merge_trust_cover["application.merge_trust_cover"]
     m_application__perf["application.perf"]
@@ -38,6 +39,10 @@ graph TD
     m_application__full_checks --> g_pkg__agentic__shared
     m_application__full_checks --> g_pkg__domain
     m_application__full_checks --> m_application__presubmit
+    m_application__landing_gate --> g_application__support
+    m_application__landing_gate --> g_pkg__agentic__shared
+    m_application__landing_gate --> g_pkg__domain
+    m_application__landing_gate --> m_application__presubmit
     m_application__master_health --> g_application__support
     m_application__master_health --> g_pkg__domain
     m_application__merge_trust_cover --> g_application__landing

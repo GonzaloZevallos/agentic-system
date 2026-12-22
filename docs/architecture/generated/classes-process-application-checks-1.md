@@ -32,7 +32,7 @@ classDiagram
     class conflict_record__ConflictRound["ConflictRound"]
     class coverage_guard__InvariantCoverageGuard["InvariantCoverageGuard"]
     class drawing_probe__DrawingCarry["DrawingCarry"]
+    class landing_gate__LandingGateRun["LandingGateRun"]
     class master_health__MasterRedCarry["MasterRedCarry"]
     class merge_trust_cover__TrustCover["TrustCover"]
-    class perf__PerfExit["PerfExit"]
 ```

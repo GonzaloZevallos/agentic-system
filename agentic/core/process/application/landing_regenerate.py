@@ -29,15 +29,14 @@ from agentic.shared.configuration import Configuration
 
 from ..domain import landing, rules
 from ..domain.gate_priority import gate_priority
-from ..domain.presubmit import gate_verdict
 from ..domain.regenerate import regenerable
 from ..domain.task import INTEGRATION, ReintegrationCause, TaskState, add_reintegrations
 from . import landing_sync
 from . import resume as resuming
 from .checkouts import SetupFailed, task_base
+from .landing_gate import run_landing_gate
 from .landing_plan import LandingContext, all_entries
 from .ports import GitError, Ports
-from .presubmit import CheckoutPresubmit, fast_tier, readiness_of, reuse_of
 
 _LOG = logging.getLogger(__name__)
 
@@ -134,7 +133,8 @@ def _attempt(
                 return _Attempt("generate_failed", generate_s)
             # What generate wrote outside `docs.paths` never reaches a commit.
             workspace.restore_clean(path)
-            if not _green(ports, cfg, path, head, base, rules.lane_last(state)):
+            priority = gate_priority(INTEGRATION, True, rules.lane_last(state))
+            if not run_landing_gate(ports, cfg, path, head, base, priority=priority).green:
                 return _Attempt("checks_red", generate_s, regeneration)
             workspace.push(checkout.branch, lease=head)
             pushed = True
@@ -154,28 +154,6 @@ def _owned(state: TaskState, head: str, upstream: str) -> Callable[[str], bool]:
     """Whether a `MERGE_HEAD` is one this task's landing merged (`landing.merge_owner`)."""
     entries = all_entries(state)
     return lambda sha: landing.merge_owner(sha, upstream, head, entries) == "system"
-
-
-def _green(ports: Ports, cfg: Configuration, path: Path, head: str, base: str, lane: bool) -> bool:
-    """The fast tier over the checkout, built as the ADR step's gate is: green only when the run
-    left results, none red or timed out, and the gate refused nothing."""
-    gate = CheckoutPresubmit(
-        ports,
-        path,
-        head,
-        fast_tier(ports.stack.checks(base), ports.stack.delivery_checks(base)),
-        cfg.check_timeout_s,
-        priority=gate_priority(INTEGRATION, True, lane),
-        wait_max_s=cfg.check_wait_max_s,
-        witness=ports.stack.witness(base),
-        parallel=ports.stack.parallel_checks(base),
-        reuse=reuse_of(ports, base),
-        rerun_forms=ports.stack.rerun_checks(base),
-        readiness=readiness_of(ports, base, cfg.check_cores),
-    )
-    refusal = gate()
-    results = gate.results
-    return results is not None and gate_verdict(results) == "green" and refusal is None
 
 
 def _reset(ports: Ports, task: str, path: Path, head: str) -> None:

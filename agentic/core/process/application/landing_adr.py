@@ -38,10 +38,11 @@ from ..domain.task import AdrDecisionOutcome, TaskState, apply
 from .adr_collision import adr_collision, adr_decided
 from .checkouts import SetupFailed, task_base, task_checkout
 from .landing_fix import _accounting, escalate_adr
+from .landing_gate import LandingGateRun, build_landing_gate, run_landing_gate
 from .landing_plan import LandingContext, adr_decision_at, all_entries
 from .landing_sync import _carries, _message, _owned, merges_cleared, record_landing
 from .ports import GitError, Ports, Workspace
-from .presubmit import CheckoutPresubmit, fast_tier, readiness_of, reuse_of
+from .presubmit import CheckoutPresubmit
 from .resume import state_from
 from .run_role import run_role
 
@@ -155,7 +156,7 @@ GateTier = Literal["delivery", "all"]
 
 
 def gate_tier_of(ports: Ports, base: str) -> GateTier:
-    """The tier `_gate` runs for a product at `base`."""
+    """The tier the landing gate (`landing_gate`) runs for a product at `base`."""
     return "delivery" if ports.stack.delivery_checks(base) else "all"
 
 
@@ -311,9 +312,15 @@ def _write_and_ask(
         return _refused(context, "git_failed", "the mechanical commit made no commit")[0]
     mechanical = workspace.full_head(path)
     if not found.spots:  # rule (d) settled everything: no model pass (GH-582)
-        gate = _gate(context, state, path, context.head)
-        refusal = gate()
-        red = _gate_red(context, gate, refusal)
+        run = run_landing_gate(
+            ports,
+            context.cfg,
+            path,
+            context.head,
+            task_base(state, ports),
+            priority=landing_step_priority(),
+        )
+        red = _gate_red(context, run)
         if red is not None:
             return red
         if adr_collision(ports, sha, mechanical) is not None:
@@ -385,46 +392,21 @@ def _unanswered_spots(
     return left
 
 
-def _gate(context: LandingContext, state: TaskState, path: Path, before: str) -> CheckoutPresubmit:
-    """The delivery gate over the checkout at `path`, measured from `before`: the one
-    construction both the Developer pass and the no-spots branch go through. It runs the
-    delivery tier, as a Developer's delivery does (GH-585), never the product's whole suite."""
-    ports, cfg = context.ports, context.cfg
-    base = task_base(state, ports)
-    return CheckoutPresubmit(
-        ports,
-        path,
-        before,
-        fast_tier(ports.stack.checks(base), ports.stack.delivery_checks(base)),
-        cfg.check_timeout_s,
-        priority=landing_step_priority(),
-        wait_max_s=cfg.check_wait_max_s,
-        witness=ports.stack.witness(base),
-        parallel=ports.stack.parallel_checks(base),
-        reuse=reuse_of(ports, base),
-        rerun_forms=ports.stack.rerun_checks(base),
-        readiness=readiness_of(ports, base, cfg.check_cores),
-    )
-
-
-def _gate_red(
-    context: LandingContext, gate: CheckoutPresubmit, refusal: str | None
-) -> CheckedRed | CheckedTimeout | None:
+def _gate_red(context: LandingContext, run: LandingGateRun) -> CheckedRed | CheckedTimeout | None:
     """`CheckedRed` or `CheckedTimeout` when the gate run of the no-spots branch is not green,
-    judged by `presubmit.gate_verdict` over `gate.results` alone (a check that ran twice counts
-    by its last row; a real red beats a timeout); a refusal with no red row (the witness,
-    unstageable paths) or no results at all is red too, with an empty detail and a log line
-    naming the cause. `None` when green."""
-    results = gate.results
-    if results is None:
+    judged by the run's `verdict` (`presubmit.gate_verdict`: a check that ran twice counts by its
+    last row; a real red beats a timeout); a refusal with no red row (the witness, unstageable
+    paths) or no results at all is red too, with an empty detail and a log line naming the cause.
+    `None` when green."""
+    if run.results is None or run.verdict is None:
         context.log(
             f"agentic: land: {context.task_id}: apply_adr_decision: the gate left no results "
-            f"({'refused: ' + refusal if refusal else 'not run'})"
+            f"({'refused: ' + run.refusal if run.refusal else 'not run'})"
         )
         return CheckedRed(([], 0))
-    if (verdict := _judged(results)) is not None:
-        return verdict
-    if refusal is not None:
+    if (judged := _judged(run.verdict, run.results)) is not None:
+        return judged
+    if run.refusal is not None:
         context.log(
             f"agentic: land: {context.task_id}: apply_adr_decision: the gate refused with no "
             "red check (witness or paths)"
@@ -433,10 +415,12 @@ def _gate_red(
     return None
 
 
-def _judged(results: Sequence[CheckResult]) -> CheckedRed | CheckedTimeout | None:
-    """What `presubmit.gate_verdict` says of `results`, as the step's own closed value; `None`
-    when green. The one place the step turns a verdict into an outcome."""
-    match gate_verdict(results):
+def _judged(
+    verdict: Literal["green", "red", "timed_out"], results: Sequence[CheckResult]
+) -> CheckedRed | CheckedTimeout | None:
+    """The `presubmit.gate_verdict` of `results` as the step's own closed value; `None` when
+    green. The one place the step turns a verdict into an outcome."""
+    match verdict:
         case "red":
             return CheckedRed(red_checks(results))
         case "timed_out":
@@ -454,8 +438,7 @@ def _developer(
     checks, from `presubmit.red_checks`)."""
     ports, cfg = context.ports, context.cfg
     base = task_base(state, ports)
-    checks = fast_tier(ports.stack.checks(base), ports.stack.delivery_checks(base))
-    gate = _gate(context, state, path, mechanical)
+    gate = build_landing_gate(ports, cfg, path, mechanical, base, priority=landing_step_priority())
 
     def committed(_: dict) -> None:
         moved = ports.workspace.head(path) != mechanical
@@ -480,7 +463,7 @@ def _developer(
                 extra_input=text,
                 subtask="the ADR decision of the landing",
                 invariants="(none: apply the owner's decision to the lines listed below)",
-                checks=describe_checks(checks),
+                checks=describe_checks(gate.checks),
             )
         )
         if run is not None:
@@ -489,7 +472,8 @@ def _developer(
     ports.documents.save(apply(state_from(_document(context)), state_from(_accounting(patch))))
     if output is None:
         return _refused(context, "role_failed", "the Developer pass delivered nothing")[0]
-    return _judged(gate.results or [])
+    results = gate.results or []
+    return _judged(gate_verdict(results), results)
 
 
 def presubmit_refusal(moved: bool, clean: bool, gate: CheckoutPresubmit) -> str | None:
