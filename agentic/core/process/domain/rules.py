@@ -2140,18 +2140,24 @@ def batch_dispatch_owner(name: str) -> str | None:
     return found.group(1) if found else None
 
 
+def dispatch_ref_owner(name: str) -> str:
+    """The id of the task that judges a listed dispatch name: the owner of a batch name, else
+    the name itself, which is a task id."""
+    return batch_dispatch_owner(name) or name
+
+
 def stale_ci_dispatch_refs(
-    task_ids: Sequence[str], live_ids: Collection[str], ended_ids: Collection[str]
+    names: Sequence[str], live_ids: Collection[str], ended_ids: Collection[str]
 ) -> tuple[str, ...]:
-    """The names among `task_ids` (task ids or batch names) whose dispatch ref the poller may
+    """The names among `names` (task ids or batch names) whose dispatch ref the poller may
     delete, in input order: the same rule as `stale_ci_refs` (no live run AND the task ended;
     an escalated task and an orphan are kept). A batch name is judged by the task that owns
     it, and a live run of either the name or the owner keeps it."""
     return tuple(
         name
-        for name in task_ids
+        for name in names
         if name not in live_ids
-        and (owner := batch_dispatch_owner(name) or name) not in live_ids
+        and (owner := dispatch_ref_owner(name)) not in live_ids
         and owner in ended_ids
     )
 

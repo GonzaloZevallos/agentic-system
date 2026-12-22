@@ -88,7 +88,7 @@ def _sweep_dispatch(ports: Ports, live_ids: Collection[str]) -> list[str]:
     except GitError as exc:
         return [f"agentic: poll: CI dispatch ref sweep failed to list refs: {exc}"]
     owned = [
-        (rules.ci_dispatch_ref(name), rules.batch_dispatch_owner(name) or name)
+        (rules.ci_dispatch_ref(name), rules.dispatch_ref_owner(name))
         for name in listed
         if name not in live_ids
     ]

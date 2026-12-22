@@ -67,12 +67,10 @@ class GitBatch:
         ref = rules.ci_dispatch_ref(rules.batch_dispatch_id(owner_task_id))
         args = ("push", "--force", "origin", f"{sha}:{ref}")
         command = f"git {' '.join(args)}"
+        # As bytes: a remote hook may print any, and they must not escape as a decode error.
         try:
-            result = bounded.run_timed(
-                self.repo,
-                {**self._env(), **bounded.C_LOCALE},
-                *args,
-                timeout=bounded.FETCH_TIMEOUT_S,
+            result = bounded.run_bytes(
+                self.repo, self._env(), *args, timeout=bounded.FETCH_TIMEOUT_S
             )
         except subprocess.TimeoutExpired as exc:
             stderr = (exc.stderr or b"").decode("utf-8", errors="replace")
@@ -82,7 +80,8 @@ class GitBatch:
         except OSError as exc:
             raise GitError(f"{command} failed: {exc}") from exc
         if result.returncode != 0:
-            raise GitError(f"{command} failed: {result.stderr.strip()}", stderr=result.stderr)
+            stderr = result.stderr.decode("utf-8", errors="replace")
+            raise GitError(f"{command} failed: {stderr.strip()}", stderr=stderr)
 
     def _prefix_commit(self, tree: str, base_commit: str, head: str) -> str | None:
         """The commit of `tree` with parents `base_commit` and `head`. Its dates are the

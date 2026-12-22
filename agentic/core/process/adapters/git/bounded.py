@@ -26,13 +26,13 @@ def git_env(identity: Mapping[str, str]) -> dict[str, str]:
 
 
 def run_bounded(cwd: Path, env: Mapping[str, str], *args: str, timeout: float) -> None:
+    # The output is dropped, so it is never decoded: a remote may print any bytes.
     subprocess.run(
         ["git", *args],
         cwd=cwd,
         env=env,
         stdin=subprocess.DEVNULL,
         capture_output=True,
-        text=True,
         timeout=timeout,
     )
 

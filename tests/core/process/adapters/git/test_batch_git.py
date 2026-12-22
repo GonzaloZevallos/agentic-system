@@ -173,6 +173,33 @@ def test_a_refused_push_is_a_git_error_with_what_git_said(batch, repo, origin):
     assert DISPATCH_REF not in refs(origin)
 
 
+def test_a_refused_push_whose_remote_prints_non_utf8_bytes_is_still_a_git_error(
+    batch, repo, origin
+):
+    hook = origin / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nprintf 'not today \\377\\n' >&2\nexit 1\n")
+    hook.chmod(0o755)
+
+    with pytest.raises(GitError) as raised:
+        batch.publish_batch("GH-12", master_of(repo))
+
+    assert "not today �" in raised.value.stderr
+
+
+def test_a_fetch_whose_remote_prints_non_utf8_bytes_still_reads(repo, origin, tmp_path):
+    clone = tmp_path / "behind"
+    git("clone", "-q", str(origin), str(clone), cwd=tmp_path)
+    head = commit(repo, "late", "late.txt", "late\n")
+    noisy = tmp_path / "noisy-upload-pack"
+    noisy.write_text("#!/bin/sh\nprintf '\\377\\n' >&2\nexec git-upload-pack \"$@\"\n")
+    noisy.chmod(0o755)
+    git("config", "remote.origin.uploadpack", str(noisy), cwd=clone)
+
+    step = GitBatch(clone, IDENTITY).merge_step(master_of(clone), head)
+
+    assert isinstance(step, MergeStepClean)
+
+
 def checkout_state(repo: Path) -> tuple[object, ...]:
     return (
         refs(repo, "refs/heads/"),
