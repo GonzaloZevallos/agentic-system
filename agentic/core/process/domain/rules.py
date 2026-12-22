@@ -2122,13 +2122,44 @@ def ci_dispatch_ref(task_id: str) -> str:
     return f"{CI_DISPATCH_REF_PREFIX}{task_id}"
 
 
+_BATCH_DISPATCH_PREFIX = "batch-"
+_BATCH_DISPATCH_ID = re.compile(rf"{_BATCH_DISPATCH_PREFIX}(GH-[0-9]+)")
+
+
+def batch_dispatch_id(owner_task_id: str) -> str:
+    """The name, under the dispatch namespace, of the ref a landing batch's head is published
+    to: one per owner task (the batch's first member), so its next batch overwrites it. The
+    full ref is `ci_dispatch_ref` of it."""
+    return f"{_BATCH_DISPATCH_PREFIX}{owner_task_id}"
+
+
+def batch_dispatch_owner(name: str) -> str | None:
+    """The inverse of `batch_dispatch_id`: the owner task id of `name`, or `None` when `name`
+    is not exactly a batch name."""
+    found = _BATCH_DISPATCH_ID.fullmatch(name)
+    return found.group(1) if found else None
+
+
+def dispatch_ref_owner(name: str) -> str:
+    """The id of the task that judges a listed dispatch name: the owner of a batch name, else
+    the name itself, which is a task id."""
+    return batch_dispatch_owner(name) or name
+
+
 def stale_ci_dispatch_refs(
-    task_ids: Sequence[str], live_ids: Collection[str], ended_ids: Collection[str]
+    names: Sequence[str], live_ids: Collection[str], ended_ids: Collection[str]
 ) -> tuple[str, ...]:
-    """The task ids among `task_ids` whose dispatch ref the poller may delete, in input
-    order: the same rule as `stale_ci_refs` (no live run AND the task ended; an escalated
-    task and an orphan are kept)."""
-    return tuple(t for t in task_ids if t not in live_ids and t in ended_ids)
+    """The names among `names` (task ids or batch names) whose dispatch ref the poller may
+    delete, in input order: the same rule as `stale_ci_refs` (no live run AND the task ended;
+    an escalated task and an orphan are kept). A batch name is judged by the task that owns
+    it, and a live run of either the name or the owner keeps it."""
+    return tuple(
+        name
+        for name in names
+        if name not in live_ids
+        and (owner := dispatch_ref_owner(name)) not in live_ids
+        and owner in ended_ids
+    )
 
 
 def stale_ci_refs(

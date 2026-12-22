@@ -20,11 +20,16 @@ graph TD
     g_pkg__application["application (paquete)"]
     g_pkg__domain["domain (paquete)"]
     m_adapters__git__ancestry["adapters.git.ancestry"]
+    m_adapters__git__batch_git["adapters.git.batch_git"]
+    m_adapters__git__bounded["adapters.git.bounded"]
     m_adapters__git__guard["adapters.git.guard"]
     m_adapters__git__master_window["adapters.git.master_window"]
     m_adapters__git__object_heal["adapters.git.object_heal"]
     m_adapters__git__workspace["adapters.git.workspace"]
     m_adapters__git__ancestry --> m_adapters__git__master_window
+    m_adapters__git__batch_git --> g_pkg__application
+    m_adapters__git__batch_git --> g_pkg__domain
+    m_adapters__git__batch_git --> m_adapters__git__bounded
     m_adapters__git__guard --> g_pkg__application
     m_adapters__git__guard --> g_pkg__domain
     m_adapters__git__master_window --> g_pkg__application
@@ -34,6 +39,7 @@ graph TD
     m_adapters__git__workspace --> g_pkg__agentic__shared
     m_adapters__git__workspace --> g_pkg__application
     m_adapters__git__workspace --> g_pkg__domain
+    m_adapters__git__workspace --> m_adapters__git__bounded
     m_adapters__git__workspace --> m_adapters__git__guard
     m_adapters__git__workspace --> m_adapters__git__object_heal
 ```
