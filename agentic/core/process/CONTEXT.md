@@ -274,17 +274,17 @@ _Avoid_: Carril rápido (es otra cosa: el limpio, sin modelo y exento), merge pa
 _Campo_: sin término de arte
 
 **Lote de aterrizaje**:
-La Cabeza del orden y los que la siguen en el Orden de aterrizaje, de 2 a 4 miembros, que se probarán juntos con una sola corrida y, si sale verde, se mergearán en orden. Para todos sus miembros el Motivo será `en lote #H`, con H el issue dueño del lote: la tarea que era Cabeza al componerlo. Estado: decidido en GH-1458; no actúa mientras el stack no declare `merge_batch`. Las reglas están en `docs/adr/0120-lotes-de-aterrizaje.md`.
+La Cabeza del orden y los que la siguen en el Orden de aterrizaje, de 2 a 4 miembros, que se probarán juntos con una sola corrida y, si sale verde, se mergearán en orden. Para todos sus miembros el Motivo será `en lote #H`, con H el issue dueño del lote: la tarea que era Cabeza al componerlo. Estado: decidido en GH-1458; no actúa mientras el stack no declare `merge_batch`. Las reglas están en `docs/adr/0121-lotes-de-aterrizaje.md`.
 _Avoid_: tren de merges, Carril rápido (baja miembros disjuntos uno por uno, cada uno con sus propios chequeos)
 _Campo_: batch de una merge queue (Bors, GitHub merge queue)
 
 **Sondeo de prefijos del lote**:
-Lo que pasará cuando un lote no termine verde: se disolverá en miembros sueltos que se probarán en orden, con N+1 corridas como máximo para un lote de N, contando la del lote y con el master quieto. Estado: decidido en GH-1458; no actúa mientras el stack no declare `merge_batch`. Las reglas están en `docs/adr/0120-lotes-de-aterrizaje.md`.
+Lo que pasará cuando un lote no termine verde: se disolverá en miembros sueltos que se probarán en orden, con N+1 corridas como máximo para un lote de N, contando la del lote y con el master quieto. Estado: decidido en GH-1458; no actúa mientras el stack no declare `merge_batch`. Las reglas están en `docs/adr/0121-lotes-de-aterrizaje.md`.
 _Avoid_: bisección (la binaria se descarta porque rompe la cota de N+1), rearmado del lote
 _Campo_: lo más cercano es la bisección de lotes de Bors
 
 **`batch_spent`**:
-La marca en el documento de un miembro de que su head ya gastó su lote: no entrará a otro con ese mismo head. Estado: decidido en GH-1458; no actúa mientras el stack no declare `merge_batch`. Las reglas están en `docs/adr/0120-lotes-de-aterrizaje.md`.
+La marca en el documento de un miembro de que su head ya gastó su lote: no entrará a otro con ese mismo head. Estado: decidido en GH-1458; no actúa mientras el stack no declare `merge_batch`. Las reglas están en `docs/adr/0121-lotes-de-aterrizaje.md`.
 _Avoid_: exclusión permanente (con otro head puede volver a entrar a un lote)
 _Campo_: sin término de arte
 
