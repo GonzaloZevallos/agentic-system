@@ -522,3 +522,27 @@ def test_a_pause_with_the_needs_human_label_stays_te_necesita_before_its_reset()
     ports, _ = ports_with(board, documents(i1=_limit_document(reset)))
     mirror(ports)
     assert etapas(board) == {1: TE_NECESITA}
+
+
+@pytest.mark.parametrize(
+    ("reason", "extra_failure", "escalated"),
+    [
+        pytest.param("account_limit", "sdk", "limit", id="mixed"),
+        pytest.param("account_limit", None, rules.ACCOUNT_LIMIT_PERSISTED, id="persisted"),
+        pytest.param("github_rate_limit", None, "limit", id="github-rate-limit"),
+    ],
+)
+def test_a_pause_that_is_not_silent_on_the_account_limit_stays_te_necesita(
+    reason: str, extra_failure: str | None, escalated: str
+) -> None:
+    document = _limit_document(NOW + timedelta(hours=5))
+    failure, escalation = document["pause_log"]
+    extra = [] if extra_failure is None else [{**failure, "value": extra_failure}]
+    document |= {
+        "escalated": escalated,
+        "pause_log": [{**failure, "value": reason}, *extra, escalation],
+    }
+    board = FakeBoard(open=[row(1)])
+    ports, _ = ports_with(board, documents(i1=document))
+    mirror(ports)
+    assert etapas(board) == {1: TE_NECESITA}
