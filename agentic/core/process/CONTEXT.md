@@ -548,6 +548,12 @@ En el código se llaman `POLLER_NOTED`, `note_refusal`, `said`, `read_comments` 
 _Avoid_: aviso de rechazo, notificación, recordatorio
 _Campo_: idempotent notification keyed by state; el registro es una caché, no la fuente de verdad
 
+**Veredicto de camino interno**:
+Si el diff de una tarea de feature o bug se queda en el camino interno, el que no cambia ninguna pantalla, texto ni regla de producto (GH-1457). Da `Internal`, `Visible` (con la ruta y la razón: `veto`, `unlisted` o `tests_rewritten`) o `Unreadable` cuando el diff o un glob no se pueden leer, que nunca cuenta como interno. El veto (los documentos de producto y estándares, el prototipo y las capturas del bloque de diseño) le gana a la lista de permitidos. Todavía no lo llama nadie.
+En el código es `domain/internal_paths.py`: `InternalAllow`, `Veto`, `design_veto`, `verdict`.
+_Avoid_: tarea sin diseño, cambio trivial, camino rápido
+_Campo_: sin término de arte
+
 **Ganancia inerte del master**:
 Lo que el master ganó desde que corrió un pase registrado, cuando ningún camino de esa ganancia puede cambiar el resultado de los chequeos: todos coinciden con un glob que el producto declara en `merge_inert` (leído de la cabeza del PR) y ninguno cae en el conjunto nunca-inerte (`.agentic/stack.yaml`, `.agentic/**` salvo `.agentic/tasks/*.md`, `.github/**`, `CODING_STANDARDS.md`, manifiestos y locks). Si lo es, el pase sigue valiendo sobre el master nuevo y el merge no corre la suite; ante cualquier duda (diff ilegible, master que no es ancestro, ganancia vacía, stack ilegible) no lo es y se corre. El sistema no declara nada por defecto (ADR-0045, adenda GH-353).
 En el código se llama `gain_inert` y `masters_covered` (dominio, `domain/master_gain.py`); la ganancia la lee `Workspace.gain_paths`.

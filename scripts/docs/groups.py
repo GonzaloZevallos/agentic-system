@@ -230,6 +230,7 @@ CLUSTERS: Mapping[str, str] = {
     "domain.hold": "landing",
     "domain.hold_record": "state",
     "domain.instant": "machine",
+    "domain.internal_paths": "checks",
     "domain.issue_cache": "machine",
     "domain.landing": "landing",
     "domain.landing_order": "landing",

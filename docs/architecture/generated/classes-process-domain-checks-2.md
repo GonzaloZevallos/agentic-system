@@ -38,7 +38,6 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
 
 ```mermaid
 classDiagram
-    class ci__FullTierVerdict["FullTierVerdict"]
     class ci__GhostWatch["GhostWatch"]
     class ci__HeaderScan["HeaderScan"]
     class ci__JobLog["JobLog"]
@@ -51,6 +50,8 @@ classDiagram
     class design_size__Flag["Flag"]
     class design_size__Sizes["Sizes"]
     class design_size__Texts["Texts"]
-    class merge_ci__PairCounts["PairCounts"]
+    class internal_paths__Internal["Internal"]
+    class internal_paths__InternalAllow["InternalAllow"]
+    class internal_paths__Unreadable["Unreadable"]
     coverage__Rejected --> coverage__Refusal
 ```
