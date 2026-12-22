@@ -298,7 +298,7 @@ _Avoid_: dashboard, sincronización, tablero de verdad
 _Campo_: sin término de arte
 
 **Etapa**:
-El estado de una Tarjeta, uno de cinco: Te necesita, En curso, Próximo, En pausa, Hecho. Se decide por precedencia (limpiada, Hecho, En curso, Te necesita, En pausa, Próximo) con un mapa cerrado de los valores de `Status` del documento; solo `board.card` la calcula. Una Tarjeta sin Etapa (`None`) es la de un padre dividido o un issue cerrado hace más de siete días (`HECHO_DAYS`): el espejo limpia su Etapa y nunca le agrega un ítem. El adaptador la encuentra como el campo SINGLE_SELECT `Etapa` o, si no existe, como el `Status` incorporado cuando trae las cinco opciones; solo `_etapa_field` la resuelve.
+El estado de una Tarjeta, uno de cinco: Te necesita, En curso, Próximo, En pausa, Hecho. Se decide por precedencia (limpiada, Hecho, En curso, En pausa por un límite de cuenta con reset declarado, Te necesita, En pausa, Próximo) con un mapa cerrado de los valores de `Status` del documento; solo `board.card` la calcula. Una Tarjeta sin Etapa (`None`) es la de un padre dividido o un issue cerrado hace más de siete días (`HECHO_DAYS`): el espejo limpia su Etapa y nunca le agrega un ítem. El adaptador la encuentra como el campo SINGLE_SELECT `Etapa` o, si no existe, como el `Status` incorporado cuando trae las cinco opciones; solo `_etapa_field` la resuelve.
 _Avoid_: estado, status, columna
 _Campo_: `Status` de GitHub Projects; la API conserva el nombre `Status` al renombrarlo
 
@@ -309,7 +309,7 @@ _Avoid_: ítem, fila, entrada
 _Campo_: ítem de GitHub Projects
 
 **Motivo**:
-Por qué una Tarjeta está en su Etapa, como texto corto (por ejemplo `corriendo` o `espera #N`); nunca lo lleva Hecho. Reemplaza al antiguo Bloqueo, que solo cubría las tarjetas trabadas. `conflicto con master` aparece en una tarea entregada cuando el conflicto que git registró aplica al par actual (cabeza del pull request, master actual); lo calcula el poller y nunca sale del `mergeable` de GitHub. Solo se muestra: ninguna decisión lo lee.
+Por qué una Tarjeta está en su Etapa, como texto corto (por ejemplo `corriendo` o `espera #N`); nunca lo lleva Hecho. Reemplaza al antiguo Bloqueo, que solo cubría las tarjetas trabadas. `conflicto con master` aparece en una tarea entregada cuando el conflicto que git registró aplica al par actual (cabeza del pull request, master actual); lo calcula el poller y nunca sale del `mergeable` de GitHub. Solo se muestra: ninguna decisión lo lee. `hasta DD/MM HH:MM` (Etapa En pausa) aparece en una tarea pausada solo por el límite de uso de la cuenta mientras su reset declarado siga adelante, en la zona que declara el reset; nunca con `needs-human`, y pasado el reset la tarjeta vuelve a `se retoma sola` hasta que el poller la retome. Su única fuente es `rules.limit_paused_until`, que lee `rules.silent_limit_reset`; `board.card` solo recibe el resultado en `IssueFacts.paused_until`.
 _Avoid_: Bloqueo, razón, causa
 _Campo_: sin término de arte
 

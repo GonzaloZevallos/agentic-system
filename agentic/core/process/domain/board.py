@@ -90,7 +90,10 @@ class IssueFacts:
     child, as the cause and the issue of the chain link that caused it (`None` for none): a
     fact about this issue the round already computed, never a scheduling result.
     `conflicts_with_master` is the poller's reading of the conflict git recorded for the current
-    (pull request head, master) pair: output only, never GitHub's `mergeable`."""
+    (pull request head, master) pair: output only, never GitHub's `mergeable`.
+    `paused_until` is the reset a silent account-limit pause states while it is still ahead
+    (`rules.limit_paused_until`, GH-1455), in the offset the provider declared; `None` for any
+    other pause. The caller computes it from its clock, so `card` stays pure."""
 
     number: int
     closed: bool
@@ -103,6 +106,7 @@ class IssueFacts:
     resumes_itself: bool
     stack_pause: tuple[PauseCause, int | None] | None = None
     conflicts_with_master: bool = False
+    paused_until: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -237,6 +241,8 @@ def _stage(facts: IssueFacts) -> tuple[Etapa | None, str | None]:
         return "En curso", RUNNING
     if status == "ready_for_review":
         return "En curso", CONFLICT_MOTIVO if facts.conflicts_with_master else IN_PR
+    if facts.paused_until is not None and NEEDS_HUMAN_LABEL not in facts.labels:
+        return "En pausa", f"hasta {facts.paused_until:%d/%m %H:%M}"
     if (attention := _attention(facts, status)) is not None:
         return "Te necesita", attention
     if _paused(facts) is None and (row := _stack_paused(facts, status)) is not None:
@@ -276,7 +282,8 @@ def _first_run_day(document: Mapping[str, object] | None) -> date | None:
 
 def card(facts: IssueFacts) -> Card:
     """The card for `facts`. Total, and a function of the issue's own state and `today`:
-    precedence cleared (no Etapa) > Hecho > En curso > Te necesita > En pausa > Próximo.
+    precedence cleared (no Etapa) > Hecho > En curso > En pausa until a stated account-limit reset
+    (`paused_until`, never with `needs-human`) > Te necesita > En pausa > Próximo.
     Motivo is set on every card but Hecho, and falls back to its Etapa's constant when the
     rule that put it there has none. A closed issue with no close day stays Hecho."""
     etapa, motivo = _stage(facts)

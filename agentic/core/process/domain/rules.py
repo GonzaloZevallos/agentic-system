@@ -5078,6 +5078,13 @@ def silent_limit_reset(state: TaskState) -> datetime | None:
     return reset
 
 
+def limit_paused_until(state: TaskState, now: datetime) -> datetime | None:
+    """The reset the board shows a silent account-limit pause as paused until (GH-1455): the
+    `silent_limit_reset` while it is still ahead of `now` (aware), else `None`."""
+    reset = silent_limit_reset(state)
+    return reset if reset is not None and reset > now else None
+
+
 def task_account_paused(state: TaskState, now: datetime) -> bool:
     """Whether this task itself is paused by the account limit (GH-621): its current epoch has an
     `account_limit` failure and the reset it states, if any, is still ahead of `now` (`now` is
