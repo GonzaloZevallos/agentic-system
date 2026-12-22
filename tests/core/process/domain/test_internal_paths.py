@@ -68,7 +68,7 @@ HOST = "web/src/test/newSaleHost.tsx"
 
 ALLOW = ip.InternalAllow(
     tests=("tests/**", "web/e2e/**", "web/src/**/*.test.ts", "web/src/**/*.test.tsx"),
-    other=("app/**", "docs/**", "web/src/**"),
+    other=("app/**", "docs/design/**", "web/src/**"),
 )
 
 
