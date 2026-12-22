@@ -25,6 +25,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__Tracker["Tracker"]
     class ports__TrackerCallFailed["TrackerCallFailed"]
     class ports__TrackerRateLimited["TrackerRateLimited"]
     class ports__TrackerRefused["TrackerRefused"]
@@ -39,13 +40,11 @@ classDiagram
     class preflight__RunsOnItsOwnCheckout["RunsOnItsOwnCheckout"]
     class preflight__ScratchInARepository["ScratchInARepository"]
     class run_role__Escalating["Escalating"]
-    class run_role__EstimateCapReached["EstimateCapReached"]
     ports__TrackerRateLimited --|> ports__TrackerCallFailed
     ports__TrackerTimedOut --|> ports__TrackerCallFailed
     ports__TrackerTransient --|> ports__TrackerCallFailed
     ports__TrackerTurnRefused --|> ports__TrackerTransient
     ports__TrackerUnreachable --|> ports__TrackerCallFailed
-    run_role__EstimateCapReached --|> run_role__Escalating
 ```
 
 ## Relaciones con otras páginas
@@ -53,6 +52,7 @@ classDiagram
 - [application: landing (parte 1)](classes-process-application-landing-1.md)
   - `landing_plan.LandingContext` se asocia con `ports.Upstream`
 - [application: support (parte 10)](classes-process-application-support-10.md)
+  - `run_role.EstimateCapReached` hereda de `run_role.Escalating`
   - `run_role.PromptFailure` hereda de `run_role.Escalating`
   - `run_role.RoleFailure` hereda de `run_role.Escalating`
   - `run_role.TaskCapReached` hereda de `run_role.Escalating`
@@ -60,4 +60,7 @@ classDiagram
   - `ports.HeldListMayBeCut` hereda de `ports.TrackerCallFailed`
   - `ports.UnstageablePath` hereda de `ports.GitError`
 - [application: support (parte 6)](classes-process-application-support-6.md)
+  - `ports.Ports` se asocia con `ports.Tracker`
   - `ports.Ports` se asocia con `ports.Workspace`
+- [application: support (parte 8)](classes-process-application-support-8.md)
+  - `ports.SystemRepo` se asocia con `ports.Tracker`

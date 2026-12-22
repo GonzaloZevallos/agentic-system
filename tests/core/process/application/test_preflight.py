@@ -873,6 +873,17 @@ def test_an_invalid_risk_areas_declaration_refuses_before_spending(stage0):
         declared_stack(replace(ports, stack=stack_), "abc123")
 
 
+def test_an_invalid_internal_paths_declaration_refuses_before_spending(stage0):
+    ports = ports_where(**{str(stage0): "/r/.git", str(PRODUCT): "/other/.git"})
+    stack_ = MemoryStack()
+    assert declared_stack(replace(ports, stack=stack_), "abc123") == stack_.setup("abc123")
+    stack_.internal_paths_error = "stack.yaml: `internal_paths.tests` is refused: matches_all"
+    with pytest.raises(ValueError, match=r"`internal_paths\.tests` is refused"):
+        preflight(Configuration(product_dir=PRODUCT), replace(ports, stack=stack_))
+    with pytest.raises(ValueError, match=r"`internal_paths\.tests` is refused"):
+        declared_stack(replace(ports, stack=stack_), "abc123")
+
+
 class RawFootprintStack(MemoryStack):
     """A fake whose three footprint keys are read from a raw declaration through the domain
     loaders, as `GitStack` reads them, so a refusal is the real one."""

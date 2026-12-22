@@ -32,6 +32,7 @@ graph TD
     m_domain__owner_rules --> g_pkg__agentic__core__process
     m_domain__spec --> g_pkg__agentic__core__process
     m_domain__stack --> g_pkg__agentic__core__process
+    m_domain__stack --> m_domain__internal_declaration
     m_domain__stack --> m_domain__stack_checks
     m_domain__stack_checks --> g_pkg__agentic__core__process
 ```

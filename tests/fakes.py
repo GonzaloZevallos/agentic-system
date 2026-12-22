@@ -54,6 +54,7 @@ from agentic.core.process.application.ports import (
     GithubBudget,
     Grant,
     Inbox,
+    InternalPaths,
     IssueComment,
     IssueReadCache,
     IssueRow,
@@ -666,6 +667,10 @@ class MemoryStack:
         # text makes `risk_areas` raise it as a `ValueError`, the way a broken key does.
         self.declared_risk_areas = risk_areas
         self.risk_areas_error: str | None = None
+        # Both lists empty is a product that declares no `internal_paths`. A text makes
+        # `internal_paths` raise it as a `ValueError`, the way a broken key does.
+        self.declared_internal_paths = InternalPaths((), ())
+        self.internal_paths_error: str | None = None
         # GH-611: how the product names its ADRs, by revision (`adr_naming_at` overrides the
         # default for one), and each revision asked: a test counts the reads.
         self.declared_adr_naming = adr_naming
@@ -777,6 +782,12 @@ class MemoryStack:
         if self.risk_areas_error is not None:
             raise ValueError(self.risk_areas_error)
         return self.declared_risk_areas
+
+    def internal_paths(self, revision: str) -> InternalPaths:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        if self.internal_paths_error is not None:
+            raise ValueError(self.internal_paths_error)
+        return self.declared_internal_paths
 
     def forbidden(self, revision: str) -> list[Forbidden]:
         # Not tracked in `revisions` either, `witness`'s own reason.

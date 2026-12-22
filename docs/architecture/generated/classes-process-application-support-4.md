@@ -34,12 +34,12 @@ classDiagram
     class ports__HeldListMayBeCut["HeldListMayBeCut"]
     class ports__Inbox["Inbox"]
     class ports__InstalledProducts["InstalledProducts"]
+    class ports__InternalPaths["InternalPaths"]
     class ports__IssueComment["IssueComment"]
     class ports__IssueReadCache["IssueReadCache"]
     class ports__IssueRow["IssueRow"]
     class ports__IssueState["IssueState"]
     class ports__LabelTimeline["LabelTimeline"]
-    class ports__LandRecord["LandRecord"]
 ```
 
 ## Relaciones con otras páginas
