@@ -107,6 +107,8 @@ Los segundos entre la última vez que se agregó la etiqueta `agentic` al issue 
 _Avoid_: duración, tiempo de ciclo (el ciclo va de la primera corrida al cierre), tiempo hasta el merge (`time_to_merge_seconds` va de la apertura del PR al merge)
 _Campo_: lead time (DORA, del commit al despliegue); aquí, del buzón al merge
 
+Hay tres cifras de horas por ruta y no coinciden: el ciclo de `eval compare` va de la primera corrida al cierre; `cycle_h_by_path` va de la creación del issue al merge; el **Tiempo de entrega** va de la etiqueta al merge. Las poblaciones también difieren: el dashboard promedia solo tareas puntuadas (las de ciclo, mergeadas); `eval compare` toma las tareas terminadas de una línea de base.
+
 **Brazo**:
 La configuración de experimento bajo la que corrió una tarea: el valor de cada interruptor
 declarado (`review_mode`, `skip_ephemeral`, `plan_review`, `reviewer_model` y `plan_shape`, este
@@ -179,7 +181,7 @@ _Campo_: closed — GitHub, para un pull request que se cierra sin fusionar
 
 ### Score con fecha de merge
 
-Un score que solo existe con un merge (`cycle_h`, `stage_h.*`, `cycle_active_h`, `stage_split_known`, `slowest_stage.*`) y que se fecha en el merge del pull request, no en el fin de la tarea (`task_scores.score_time`). El dashboard «¿Dónde se va el tiempo?» (ADR-0051, adenda de GH-819) solo lee estos scores, así que la tarea cae en la semana en que se mergeó.
+Un score que solo existe con un merge (`cycle_h`, `stage_h.*`, `cycle_active_h`, `stage_split_known`, `slowest_stage.*`, `cycle_h_by_path.*`) y que se fecha en el merge del pull request, no en el fin de la tarea (`task_scores.score_time`). Los widgets de tiempo del dashboard «¿Dónde se va el tiempo?» (ADR-0051, adenda de GH-819) leen estos scores, así que la tarea cae en la semana en que se mergeó; los de ruta inicial leen además `path`, `cost_usd_by_path.*` y `promoted_by_path.*`, fechados en el fin de la tarea.
 
 **Caché de lecturas del backfill**:
 Las páginas crudas del listado de issues y pull requests de un repositorio, guardadas en disco entre corridas de `scores backfill` para que un dry run y una corrida real, o una corrida detenida y su repetición, lean cada página una vez. Guarda solo los items tal como GitHub los lista (número, `created_at`, si es pull request, `merged_at`, estado), la hora de lectura de cada página y si estaba abierta; nunca un score, un id ni un resultado. Una página abierta (la última, o con un pull request abierto sin fusionar) se confía 10 minutos, una cerrada 3 horas. Un archivo ilegible o de otra versión es una lectura nueva, no un error.

@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, get_args, get_origin
 
-from agentic.core.process.domain import roles, rules
+from agentic.core.process.domain import roles, rules, task_path
 from agentic.core.process.domain.landing import FOLLOWUP_TITLE_PREFIX
 from agentic.core.process.domain.returns import before_pr, is_return
 from agentic.core.process.domain.schemas import TaskType
@@ -31,7 +31,7 @@ from agentic.core.process.domain.task import (
     TaskState,
 )
 
-from . import metrics, stage_report
+from . import cycle, metrics, stage_report
 from .stages import (
     WORK_STAGES,
     CycleStage,
@@ -108,6 +108,10 @@ FAMILIES: dict[str, tuple[str, ...]] = {
     "cost_usd.model": family_names("cost_usd.model", members(ModelFamily)),
     "stage_h": family_names("stage_h", members(CycleStage)),
     "slowest_stage": family_names("slowest_stage", members(CycleStage)),
+    **{
+        family: family_names(family, members(task_path.Path))
+        for family in ("cost_usd_by_path", "cycle_h_by_path", "promoted_by_path")
+    },
 }
 """The per-task families (ADR-0051): one name per member of a closed domain set, never a
 literal typed beside the widget that reads it. `README` rows write a family as
@@ -118,6 +122,7 @@ FIXED_SCORE_NAMES: tuple[str, ...] = (
     "findings_important",
     "followups",
     "checks_red",
+    "path",
 )
 
 STAGE_SCORE_NAMES: tuple[str, ...] = ("cycle_active_h", "stage_split_known")
@@ -222,7 +227,7 @@ def _parse(value: object) -> datetime | None:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
-MERGE_DATED_PREFIXES: tuple[str, ...] = ("stage_h.", "slowest_stage.")
+MERGE_DATED_PREFIXES: tuple[str, ...] = ("stage_h.", "slowest_stage.", "cycle_h_by_path.")
 MERGE_DATED_NAMES: tuple[str, ...] = ("cycle_h", *STAGE_SCORE_NAMES, *WORK_SCORE_NAMES)
 
 
@@ -234,8 +239,9 @@ def merge_dated(name: str) -> bool:
 def score_time(name: str, task_time: TaskTime, pr_merged_at: str | None) -> datetime | None:
     """The instant a score is dated at, the only place one is chosen (GH-819). A score that
     needs a merge (`cycle_h`, `stage_h.*`, `cycle_active_h`, `stage_split_known`,
-    `slowest_stage.*`, `work_*`) is dated at the pull request's merge, so the weekly trend and the
-    date range put the task in the week it landed; `None` when there is no readable merge.
+    `slowest_stage.*`, `work_*`, `cycle_h_by_path.*`) is dated at the pull request's merge, so the
+    weekly trend and the date range put the task in the week it landed; `None` when there is no
+    readable merge.
     Every other score keeps the task's own end."""
     if merge_dated(name):
         return _parse(pr_merged_at)
@@ -573,6 +579,7 @@ def task_scores(
         "findings_important": (_findings_important(document), "NUMERIC"),
         "followups": (_followups(document), "NUMERIC"),
         "checks_red": (_checks_red(document), "NUMERIC"),
+        "path": (metrics.task_path_value(document), "CATEGORICAL"),
         "cycle_active_h": (_active_cycle(stage_hours, cycle_h), "NUMERIC"),
         "stage_split_known": (
             None if _parse(pr_merged_at) is None else float(bool(stage_hours)),
@@ -596,6 +603,7 @@ def task_scores(
     numeric[f"cost_usd.origin.{origin}"] = cost
     numeric.update(stage_hours)
     numeric.update(_slowest_stage(stage_hours, cycle_h))
+    numeric.update(_by_path(document, cost, cycle_h))
     values.update({name: (value, "NUMERIC") for name, value in numeric.items()})
     scores: list[Score] = []
     for name in SCORE_NAMES:
@@ -613,6 +621,21 @@ def task_scores(
             )
         )
     return scores
+
+
+def _by_path(document: Mapping[str, Any], cost: float, cycle_h: float | None) -> dict[str, float]:
+    """The task's cost, promotion (1 or 0) and cycle under its initial path, the same values as
+    `cost_usd` and `cycle_h`; nothing for a task with no `cycle.path_bucket`."""
+    path = cycle.path_bucket(document)
+    if path == cycle.UNRECORDED:
+        return {}
+    found = {
+        f"cost_usd_by_path.{path}": cost,
+        f"promoted_by_path.{path}": float(metrics.task_promoted(document)),
+    }
+    if cycle_h is not None:
+        found[f"cycle_h_by_path.{path}"] = cycle_h
+    return found
 
 
 def _delivered(document: Mapping[str, Any]) -> float | None:

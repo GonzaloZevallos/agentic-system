@@ -12,6 +12,8 @@ classDiagram
     class cycle__Escalation["Escalation"]
     class cycle__PathFacts["PathFacts"]
     class cycle__PathLeadTime["PathLeadTime"]
+    class cycle__PathMedian["PathMedian"]
+    class cycle__PathRatio["PathRatio"]
     class cycle__PathReport["PathReport"]
     class cycle__Pause["Pause"]
     class cycle__Pauses["Pauses"]
@@ -22,7 +24,6 @@ classDiagram
     class evaluation__EvaluationRecord["EvaluationRecord"]
     class evaluation__Score["Score"]
     class evaluation__TaskDocument["TaskDocument"]
-    class metrics__RefusalCounts["RefusalCounts"]
 ```
 
 ## Relaciones con otras páginas

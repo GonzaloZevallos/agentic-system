@@ -496,3 +496,38 @@ def test_a_table_naming_a_family_nothing_builds_is_rejected():
 def test_a_readme_without_the_section_is_rejected():
     with pytest.raises(AssertionError, match="heading not found"):
         documented_widgets("# nothing here")
+
+
+# --- the widgets by initial path ----------------------------------------------------------------
+
+PATH_FAMILIES = ("cost_usd_by_path", "cycle_h_by_path", "promoted_by_path")
+
+
+def test_the_bundle_has_a_share_widget_reading_the_path_score_unrecorded_included():
+    (widget,) = [w for w in widgets() if w.scores == ("path",)]
+    row = widget.row()
+    assert (row.view, row.chart_type) == ("SCORES_CATEGORICAL", "PIE")
+    assert row.dimensions == [{"field": "stringValue"}]
+    assert row.metrics == [{"measure": "count", "agg": "count"}]
+    assert [f["column"] for f in row.filters] == ["name"]
+    assert widget.placed_by == "task_time.end"
+
+
+@pytest.mark.parametrize("family", PATH_FAMILIES)
+def test_the_bundle_has_an_average_widget_reading_each_path_family(family):
+    (widget,) = [w for w in widgets() if w.scores == task_scores.FAMILIES[family]]
+    row = widget.row()
+    assert row.chart_type == "HORIZONTAL_BAR"
+    assert row.dimensions == [{"field": "name"}]
+    assert row.metrics == [{"measure": "value", "agg": "avg"}]
+    assert set(widget.scores) <= set(task_scores.SCORE_NAMES)
+
+
+def test_no_two_widgets_overlap_on_the_grid():
+    cells = [
+        (x + dx, y + dy)
+        for x, y, width, height in (w.place for w in widgets())
+        for dx in range(width)
+        for dy in range(height)
+    ]
+    assert len(cells) == len(set(cells))

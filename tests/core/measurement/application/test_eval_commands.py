@@ -407,11 +407,10 @@ async def test_compare_prints_zero_of_zero_for_a_baseline_with_no_ended_task(roo
 @pytest.mark.anyio
 async def test_compare_appends_share_hours_cost_and_promotions_per_initial_path(root, capsys):
     done = {"closed_at": "2026-10-20T14:00:00.000Z"}
-    run = {"role": "Developer", "cost_usd": 1.0}
-    run |= {"started_at": "2026-10-20T10:00:00Z", "ended_at": "2026-10-20T11:00:00Z"}
+    runs = [run("10:00:00", "11:00:00")]
     promotion = {"from_role": "Developer", "kind": "risk_area", "text": "x", "at": "t"}
-    write(root, "GH-1", "bl-a", runs=[run], cost_usd=2.0, promotion=promotion, **ROUTED, **done)
-    write(root, "GH-2", "bl-a", runs=[run], cost_usd=4.0, **ROUTED, **done)
+    write(root, "GH-1", "bl-a", runs=runs, cost_usd=2.0, promotion=promotion, **ROUTED, **done)
+    write(root, "GH-2", "bl-a", runs=runs, cost_usd=4.0, **ROUTED, **done)
     write(root, "GH-3", "bl-a", **done)
     write(root, "GH-5", "bl-b", status="developing")
     out = await compare(root, "bl-a", "bl-b", capsys)
