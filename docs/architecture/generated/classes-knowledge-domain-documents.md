@@ -6,6 +6,8 @@ Esta página muestra las clases públicas de los módulos del grupo `documents` 
 
 ```mermaid
 classDiagram
+    class internal_declaration__InternalDeclaration["InternalDeclaration"]
+    class internal_declaration__InvalidInternalPaths["InvalidInternalPaths"]
     class knowledge_index__KnowledgeIndex["KnowledgeIndex"]
     class owner_rules__Entry["Entry"]
     class owner_rules__OwnerRule["OwnerRule"]

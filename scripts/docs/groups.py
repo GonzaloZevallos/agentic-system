@@ -323,6 +323,7 @@ CLASS_GROUPING: Mapping[str, str] = {
 # fails the generator by name.
 KNOWLEDGE_CLUSTERS: Mapping[str, str] = {
     "domain.design_direction": "design_direction",
+    "domain.internal_declaration": "documents",
     "domain.knowledge_index": "documents",
     "domain.owner_rules": "documents",
     "domain.stack": "documents",

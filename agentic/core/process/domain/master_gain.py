@@ -12,6 +12,7 @@ from __future__ import annotations
 import posixpath
 from collections.abc import Mapping, Sequence
 from fnmatch import fnmatchcase
+from typing import Literal
 
 from agentic.core.process.domain.check_results import env_drifted
 
@@ -19,6 +20,12 @@ STACK_FILE = ".agentic/stack.yaml"
 # Task documents are the one thing under `.agentic/` a product may declare inert.
 _TASK_DOCUMENT = ".agentic/tasks/*.md"
 _WILDCARDS = "*?["
+
+# The closed reasons of `glob_refusal` and of `footprint_glob_refusal`.
+GlobRefusal = Literal["empty", "backslash", "absolute", "parent", "wildcard_root"]
+FootprintGlobRefusal = Literal[
+    "empty", "backslash", "absolute", "parent", "unclosed_bracket", "matches_all"
+]
 
 
 def matches(glob: str, path: str) -> bool:
@@ -28,7 +35,7 @@ def matches(glob: str, path: str) -> bool:
     return _match(_segments(glob), _segments(path))
 
 
-def glob_refusal(glob: str) -> str | None:
+def glob_refusal(glob: str) -> GlobRefusal | None:
     """Guards an allow-list: the closed reason one of its globs is refused, or None: `empty`,
     `backslash`, `absolute`, `parent` (a `..` segment) or `wildcard_root` (the first segment is a
     pattern, so `**`, `*`, `*.md` and `**/x` could whitelist the whole tree). A glob that only
@@ -47,7 +54,7 @@ def glob_refusal(glob: str) -> str | None:
     return None
 
 
-def footprint_glob_refusal(glob: str) -> str | None:
+def footprint_glob_refusal(glob: str) -> FootprintGlobRefusal | None:
     """For globs that group paths, not for an allow-list (that is `glob_refusal`): why a
     footprint glob (`hotspots`, `footprint_ignore`) is refused, as one closed reason, or None
     (GH-1230): `empty` (blank once stripped), `backslash`, `absolute` (starts with `/`),
