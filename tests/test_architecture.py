@@ -301,6 +301,13 @@ def test_the_process_guard_rejects_a_module_that_starts_its_own(tmp_path):
     (tmp_path / "popen.py").write_text("from subprocess import Popen\nPopen(['gh'])\n")
     (tmp_path / "fine.py").write_text("Run = Callable[..., subprocess.CompletedProcess[str]]\n")
     assert _starts_own_process(tmp_path) == ["late.py", "popen.py"]
+
+
+def test_the_process_guard_message_names_its_fix(tmp_path):
+    (tmp_path / "run.py").write_text("subprocess.run(['gh'])\n")  # the one allowed place
+    (tmp_path / "late.py").write_text("import subprocess\nsubprocess.run(['gh'])\n")
+    (tmp_path / "popen.py").write_text("from subprocess import Popen\nPopen(['gh'])\n")
+    (tmp_path / "fine.py").write_text("Run = Callable[..., subprocess.CompletedProcess[str]]\n")
     assert GH_RUN_FIX in process_message(_starts_own_process(tmp_path))
 
 
@@ -336,6 +343,11 @@ def test_the_latch_guard_rejects_a_call_that_omits_it(tmp_path):
     (tmp_path / "bad.py").write_text("run_gh(run, args, cwd=cwd)\nmod.run_gh(run, args)\n")
     (tmp_path / "good.py").write_text("run_gh(run, args, latch=None)\n")
     assert _run_gh_calls_without_latch(tmp_path) == ["bad.py:1", "bad.py:2"]
+
+
+def test_the_latch_guard_message_names_its_fix(tmp_path):
+    (tmp_path / "bad.py").write_text("run_gh(run, args, cwd=cwd)\nmod.run_gh(run, args)\n")
+    (tmp_path / "good.py").write_text("run_gh(run, args, latch=None)\n")
     assert LATCH_FIX in latch_message(_run_gh_calls_without_latch(tmp_path))
 
 
@@ -710,6 +722,13 @@ def test_the_gh_literal_scan_rejects_a_list_or_tuple_that_starts_with_gh(tmp_pat
     (tmp_path / "tuple.py").write_text("ARGV = ('gh', *rest)\n")
     (tmp_path / "fine.py").write_text("ARGV = ['git', 'gh']\nNAME = 'gh'\n")
     assert _gh_literals(tmp_path, "run.py") == ["list.py:1", "tuple.py:1"]
+
+
+def test_the_gh_literal_message_names_its_fix(tmp_path):
+    (tmp_path / "run.py").write_text("ARGV = ['gh', 'api']\n")
+    (tmp_path / "list.py").write_text("ARGV = ['gh', 'api']\n")
+    (tmp_path / "tuple.py").write_text("ARGV = ('gh', *rest)\n")
+    (tmp_path / "fine.py").write_text("ARGV = ['git', 'gh']\nNAME = 'gh'\n")
     assert GH_LITERAL_FIX in literal_message(_gh_literals(tmp_path, "run.py"))
 
 
@@ -759,6 +778,16 @@ def test_the_launch_scan_rejects_a_missing_argument_a_literal_none_and_a_stale_e
         "agentic/bad.py:3 stream_gh",
         "stale allow-list entry ('agentic/gone.py', 'nobody')",
     ]
+
+
+def test_the_launch_message_names_its_fixes(tmp_path):
+    root = tmp_path / "agentic"
+    root.mkdir()
+    (root / "bad.py").write_text(
+        "def read(run):\n    run_gh(run, ())\n    stream_gh((), calls=None)\n"
+        "    stream_gh((), calls=log)\n"
+    )
+    stale = {("agentic/gone.py", "nobody"): "no longer calls"}
     message = launch_message(_without_calls(root, GH_LAUNCHERS, stale))
     assert LAUNCH_FIX in message
     assert STALE_ENTRY_FIX in message
@@ -786,6 +815,14 @@ def test_the_adapter_scan_rejects_a_construction_without_the_log(tmp_path):
         "agentic/wire.py:1 GhTracker",
         "agentic/wire.py:2 GhInbox",
     ]
+
+
+def test_the_adapter_message_names_its_fix(tmp_path):
+    root = tmp_path / "agentic"
+    root.mkdir()
+    (root / "wire.py").write_text(
+        "a = GhTracker(p)\nb = GhInbox(p, calls=None)\nc = GhBoard(p, calls=log)\n"
+    )
     assert ADAPTER_FIX in adapter_message(_without_calls(root, GH_ADAPTERS, {}))
 
 
