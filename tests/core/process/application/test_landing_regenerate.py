@@ -5,6 +5,7 @@ a conflict loosely; the chain over real git is `test_landing_regenerate_for_real
 from __future__ import annotations
 
 import dataclasses
+import logging
 import re
 from datetime import datetime
 from pathlib import Path
@@ -295,9 +296,9 @@ def test_a_lost_lease_is_unknown_and_nothing_stays_pushed(world: World) -> None:
 
     assert world.workspace.pushes == []
     assert (world.path, HEAD) in world.workspace.resets
-    row = world.rows()[0]
-    assert row["cause"] == "unknown" and row["generate_s"] == 1.3
-    assert "regeneration" not in row
+    [row] = world.rows()  # written before the push: made and green, not pushed
+    assert row["cause"] == "regenerated" and row["generate_s"] == 1.3
+    assert row["regeneration"] == "r" * 40
 
 
 def test_only_the_reintegrations_of_the_document_change(world: World) -> None:
@@ -337,7 +338,7 @@ def test_a_write_made_during_the_attempt_survives_the_row(world: World) -> None:
     assert len(after["reintegrations"]) == 1
 
 
-def test_a_failed_save_raises_after_the_push(world: World) -> None:
+def test_a_failed_save_raises_before_the_push(world: World) -> None:
     class Refusing(MemoryDocuments):
         def save(self, state):
             raise OSError("disk full")
@@ -351,7 +352,7 @@ def test_a_failed_save_raises_after_the_push(world: World) -> None:
     with pytest.raises(OSError):
         regenerate(ports, world.cfg, world.state, HEAD, UPSTREAM, clock=lambda: AT)
 
-    assert world.workspace.pushes == [(BRANCH, HEAD)]
+    assert world.left_at_head()
 
 
 def test_the_decision_never_reads_a_recorded_conflict(world: World) -> None:
@@ -590,3 +591,172 @@ def test_a_fresh_docs_only_conflict_is_regenerated_through_land_and_the_verdict_
     )
     assert not isinstance(again, Abandoned)
     assert again.decision.reason != "head_not_reviewed"
+
+
+# ---- the row before the push (GH-1463) ----------------------------------------------------
+
+
+def test_regenerate_master_writes_its_one_row_before_the_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world, context, _ = _step_world(tmp_path)
+    workspace = world.workspace
+    at_push: list[list[dict]] = []
+    push = workspace.push
+
+    def observed(branch: str, *, lease: str | None = None) -> None:
+        at_push.append(world.rows())
+        push(branch, lease=lease)
+
+    monkeypatch.setattr(workspace, "push", observed)
+
+    landing_regenerate.regenerate_master(context)
+
+    [seen] = at_push
+    assert [row["regeneration"] for row in seen] == ["r" * 40]
+    assert world.rows() == seen
+
+
+def _open_entry(world: World) -> None:
+    entry = {"head": HEAD, "step": "regenerate_master", "upstream": UPSTREAM, "at": AT}
+    world.state = {**world.state, "landing": [entry]}
+    world.ports.documents.save(world.state)
+
+
+def _unsettled(world: World, pr_head: str) -> bool:
+    document = world.document()
+    return landing_rules.regeneration_unsettled(
+        document["landing"], document["reintegrations"], pr_head
+    )
+
+
+def test_a_lost_lease_leaves_one_row_and_no_unsettled_regeneration(world: World) -> None:
+    _open_entry(world)
+    foreign = "f" * 40
+    world.workspace.remote_tips[BRANCH] = foreign
+
+    assert world.run() == "unknown"
+
+    assert world.left_at_head()
+    assert [row["cause"] for row in world.rows()] == ["regenerated"]
+    assert _unsettled(world, foreign) is False
+
+
+def test_a_cut_between_the_row_and_the_push_is_not_read_as_unsettled(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _open_entry(world)
+
+    def cut(branch: str, *, lease: str | None = None) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(world.workspace, "push", cut)
+
+    with pytest.raises(KeyboardInterrupt):
+        world.run()
+
+    assert [row["regeneration"] for row in world.rows()] == ["r" * 40]
+    assert world.left_at_head()
+    assert _unsettled(world, HEAD) is False  # the pull request never moved to the recorded sha
+    assert _unsettled(world, "r" * 40) is True  # what the same cut after a push would read
+
+
+def test_with_no_document_nothing_is_pushed_and_the_line_is_logged_once(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    documents = MemoryDocuments()
+    world.ports = dataclasses.replace(world.ports, documents=documents)
+
+    with caplog.at_level(logging.INFO, logger=landing_regenerate.__name__):
+        assert world.run() == "unknown"
+
+    assert world.left_at_head()
+    assert documents.saved == []
+    assert caplog.text.count("regenerate: no document to record on") == 1
+
+
+def test_a_second_step_on_the_same_upstream_leaves_a_second_row(world: World) -> None:
+    world.commands.queues["make docs"] = [CommandResult(2, "boom"), CommandResult(2, "boom")]
+    times = iter((AT, "2026-11-28T10:05:00+00:00"))
+
+    for _ in range(2):
+        regenerate(
+            world.ports,
+            world.cfg,
+            world.state,
+            HEAD,
+            UPSTREAM,
+            clock=lambda: next(times),
+        )
+
+    assert [(row["upstream"], row["at"]) for row in world.rows()] == [
+        (UPSTREAM, AT),
+        (UPSTREAM, "2026-11-28T10:05:00+00:00"),
+    ]
+
+
+# ---- the attempt on its own ---------------------------------------------------------------
+
+
+def _attempted(
+    world: World, *, document: bool = True
+) -> tuple[landing_regenerate.RegenerationAttempt, list[tuple[object, int]]]:
+    """The attempt, and what each `before_push` call was given, with the pushes made by then."""
+    calls: list[tuple[object, int]] = []
+
+    def before_push(made: landing_regenerate.RegenerationAttempt) -> bool:
+        calls.append((made, len(world.workspace.pushes)))
+        return document
+
+    attempt = landing_regenerate.attempt_regeneration(
+        world.ports,
+        world.cfg,
+        world.state,
+        HEAD,
+        UPSTREAM,
+        before_push=before_push,
+        monotonic=Ticks(1.0, 2.26),
+    )
+    return attempt, calls
+
+
+@pytest.mark.parametrize("regeneration", ["r" * 40, None], ids=["commit", "no commit"])
+def test_the_attempt_calls_back_before_every_push_and_writes_no_row(
+    world: World, regeneration: str | None
+) -> None:
+    world.workspace.regeneration = regeneration
+
+    attempt, calls = _attempted(world)
+
+    green = landing_regenerate.RegenerationAttempt("regenerated", 1.3, regeneration)
+    assert calls == [(green, 0)]
+    assert attempt == dataclasses.replace(green, recorded=True)
+    assert world.workspace.pushes == [(BRANCH, HEAD)]
+    assert world.rows() == []
+
+
+def test_a_callback_with_no_document_stops_the_push(world: World) -> None:
+    attempt, _ = _attempted(world, document=False)
+
+    assert (attempt.outcome, attempt.recorded) == ("unknown", True)
+    assert world.left_at_head()
+
+
+@pytest.mark.parametrize("failure", ["generate_failed", "checks_red", "mixed", "unknown"])
+def test_an_attempt_that_never_reaches_the_push_is_left_for_the_caller_to_record(
+    world: World, failure: str
+) -> None:
+    if failure == "generate_failed":
+        world.commands.queues["make docs"] = [CommandResult(2, "boom")]
+    elif failure == "checks_red":
+        red = CommandResult(1, "red")
+        world.commands.queues["pytest"] = [red, red]
+    elif failure == "mixed":
+        world.workspace.probe = MergeProbe(True, (DOC, "app/code.py"))
+    else:
+        world.workspace.upstream_merge_error = "merge refused"
+
+    attempt, calls = _attempted(world)
+
+    assert (attempt.outcome, attempt.recorded) == (failure, False)
+    assert calls == [] and world.rows() == []

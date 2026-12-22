@@ -7,20 +7,19 @@ merged in the landing checkout, the conflicted paths are taken from the upstream
 rewrites the generated files, the system's regeneration commit holds what changed under
 `docs.paths`, the fast tier checks the result and the branch is pushed with a lease on `head`.
 
-Every attempt ends in one closed outcome and writes one `reintegrations` row (mode `mechanical`,
-through `landing.reintegration_row` and `add_reintegrations`, on the document read again just
-before the write): the row of a `regenerated` attempt carries the regeneration commit, which
-`review_scope` then reads as `regeneration`. Any outcome but `regenerated` leaves the landing
-checkout at `head`, with no merge open and nothing pushed. It spends no model pass and no
-conflicting-sync budget. A crash between the push and the row leaves the commit unrecorded, so
-it reads as a Developer's own commit and the head gets a full review: costly, never unsafe."""
+Every attempt ends in one closed outcome and one `reintegrations` row (mode `mechanical`), whose
+only writer is `write_reintegration`: the row of a `regenerated` attempt carries the
+regeneration commit, which `review_scope` then reads as `regeneration`. That row is written
+BEFORE the push, so a pushed regeneration commit is always recorded; it says the commit was made
+and green, not that it was pushed. Any attempt that did not push leaves the landing checkout at
+`head`, with no merge open. It spends no model pass and no conflicting-sync budget."""
 
 from __future__ import annotations
 
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -52,13 +51,15 @@ _CAUSES: dict[RegenerateOutcome, ReintegrationCause] = {
 
 
 @dataclass(frozen=True)
-class _Attempt:
-    """How one attempt ended: the outcome, how long `docs.generate` ran (`None` when it did not)
-    and the regeneration commit (`None` when none was made)."""
+class RegenerationAttempt:
+    """How one attempt ended: the outcome, how long `docs.generate` ran (`None` when it did not),
+    the regeneration commit (`None` when none was made) and `recorded`, whether the writer
+    already ran for it (see `attempt_regeneration`)."""
 
     outcome: RegenerateOutcome
     generate_s: float | None = None
     regeneration: str | None = None
+    recorded: bool = False
 
 
 def _now() -> str:
@@ -78,70 +79,100 @@ def regenerate(
     """Settle the conflict of `head` with `upstream` by regenerating the docs, when that is all
     it is, and record the attempt. Raises only what a failed document write raises."""
     started = monotonic()
-    attempt = _attempt(ports, cfg, state, head, upstream, monotonic)
-    _record(ports, state["id"], attempt, upstream, clock(), round(monotonic() - started, 1))
+
+    def record(attempt: RegenerationAttempt) -> bool:
+        return write_reintegration(
+            ports,
+            state["id"],
+            attempt,
+            upstream,
+            at=clock(),
+            attempt_s=round(monotonic() - started, 1),
+        )
+
+    attempt = attempt_regeneration(
+        ports, cfg, state, head, upstream, before_push=record, monotonic=monotonic
+    )
+    if not attempt.recorded:
+        record(attempt)
     return attempt.outcome
 
 
-def _attempt(
+def attempt_regeneration(
     ports: Ports,
     cfg: Configuration,
     state: TaskState,
     head: str,
     upstream: str,
-    monotonic: Callable[[], float],
-) -> _Attempt:
+    *,
+    before_push: Callable[[RegenerationAttempt], bool],
+    monotonic: Callable[[], float] = time.monotonic,
+) -> RegenerationAttempt:
+    """One regeneration of `head` over `upstream`, which writes no row of its own.
+
+    `before_push` is called before every push, with or without a regeneration commit, with the
+    attempt as made and green; it writes the row and answers whether there was a document to
+    write it on. On `False`, or when it raises, nothing is pushed.
+
+    `recorded` of the result: `True` means the writer already ran for this attempt, so nobody
+    writes again (pushed, a lost lease, which is `unknown` and keeps the `regenerated` row, or no
+    document); `False` means the caller writes the single row."""
     task = state["id"]
     base = task_base(state, ports)
     docs = ports.stack.docs(base)
     probe = ports.workspace.merge_conflicts(head, upstream)
     verdict = regenerable(probe, docs)
     if verdict != "all_regenerable" or docs is None or probe is None or probe.paths is None:
-        return _Attempt("mixed" if verdict == "mixed" else "unknown")
+        return RegenerationAttempt("mixed" if verdict == "mixed" else "unknown")
     try:
         checkout = landing_sync.landing_checkout(state, cfg, ports)
     except SetupFailed as failed:
         _LOG.info("agentic: land: %s: regenerate: %s", task, type(failed).__name__)
-        return _Attempt("unknown")
+        return RegenerationAttempt("unknown")
     path, workspace = checkout.path, ports.workspace
-    pushed = False
+    pushed = recorded = False
     generate_s: float | None = None
+    regeneration: str | None = None
     try:
         with landing_sync.merges_cleared(workspace, path, _owned(state, head, upstream)) as merges:
             if workspace.full_head(path) != head or not workspace.is_clean(path):
                 # Not the checkout this attempt was asked about (another merge open, work that
                 # is not committed, a branch elsewhere): nothing is merged onto it, and the
                 # reset below puts it at `head`.
-                return _Attempt("unknown")
+                return RegenerationAttempt("unknown")
             if set(merges.merge_in(upstream).conflicted) != set(probe.paths):
-                return _Attempt("unknown")
+                return RegenerationAttempt("unknown")
             workspace.settle_owned(path, probe.paths, upstream)
             if workspace.commit_all(path, f"Merge {upstream} into the task branch") is None:
-                return _Attempt("unknown")
+                return RegenerationAttempt("unknown")
             wall = ports.stack.check_timeouts(base).get("docs", landing_sync.GENERATE_WALL_S)
             began = monotonic()
             run = ports.commands.run(path, docs.generate, wall)
             generate_s = round(monotonic() - began, 1)
             if not run.passed:
-                return _Attempt("generate_failed", generate_s)
+                return RegenerationAttempt("generate_failed", generate_s)
             try:
                 made = workspace.commit_paths(path, docs.paths, _MESSAGE)
                 # `commit_paths` answers the abbreviated sha; the row records the full one.
                 regeneration = workspace.full_head(path) if made is not None else None
             except GitError as failed:
                 _LOG.info("agentic: land: %s: regenerate: %s", task, type(failed).__name__)
-                return _Attempt("generate_failed", generate_s)
+                return RegenerationAttempt("generate_failed", generate_s)
             # What generate wrote outside `docs.paths` never reaches a commit.
             workspace.restore_clean(path)
             priority = gate_priority(INTEGRATION, True, rules.lane_last(state))
             if not run_landing_gate(ports, cfg, path, head, base, priority=priority).green:
-                return _Attempt("checks_red", generate_s, regeneration)
+                return RegenerationAttempt("checks_red", generate_s, regeneration)
+            green = RegenerationAttempt("regenerated", generate_s, regeneration)
+            if not before_push(green):
+                return RegenerationAttempt("unknown", generate_s, recorded=True)
+            recorded = True
             workspace.push(checkout.branch, lease=head)
             pushed = True
-            return _Attempt("regenerated", generate_s, regeneration)
+            return replace(green, recorded=True)
     except GitError as failed:
         _LOG.info("agentic: land: %s: regenerate: %s", task, type(failed).__name__)
-        return _Attempt("unknown", generate_s)
+        return RegenerationAttempt("unknown", generate_s, regeneration, recorded)
     finally:
         if not pushed:
             _reset(ports, task, path, head)
@@ -164,15 +195,24 @@ def _reset(ports: Ports, task: str, path: Path, head: str) -> None:
         _LOG.info("agentic: land: %s: regenerate: reset %s", task, type(failed).__name__)
 
 
-def _record(
-    ports: Ports, task: str, attempt: _Attempt, upstream: str, at: str, attempt_s: float
-) -> None:
-    """One `mechanical` row, added to the document as it is now (never the state the attempt
-    began with, so a write made meanwhile survives)."""
+def write_reintegration(
+    ports: Ports,
+    task: str,
+    attempt: RegenerationAttempt,
+    upstream: str,
+    *,
+    at: str,
+    attempt_s: float,
+) -> bool:
+    """The only writer of `reintegrations`: one `mechanical` row, added to the document as it is
+    now (never the state the attempt began with, so a write made meanwhile survives) and never
+    inside a `landing` entry. A `regenerated` row means `made and green`, not `pushed`: it is
+    written before the push, which may still lose its lease. `False` when there is no document
+    to write on."""
     raw = ports.documents.load(task)
     if raw is None:
         _LOG.info("agentic: land: %s: regenerate: no document to record on", task)
-        return
+        return False
     kept = attempt.regeneration if attempt.outcome == "regenerated" else None
     row = landing.reintegration_row(
         at=at,
@@ -188,6 +228,7 @@ def _record(
     ports.documents.save(
         {**current, "reintegrations": add_reintegrations(current.get("reintegrations", []), [row])}
     )
+    return True
 
 
 def regenerate_master(context: LandingContext) -> None:

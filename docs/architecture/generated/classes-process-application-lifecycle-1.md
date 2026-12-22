@@ -33,9 +33,9 @@ classDiagram
     class dry_run__DryRunLog["DryRunLog"]
     class dry_run__DryRunRefused["DryRunRefused"]
     class dry_run__ReadOnly["ReadOnly"]
+    class landing_regenerate__RegenerationAttempt["RegenerationAttempt"]
     class notify__NotifyCarry["NotifyCarry"]
     class poll__Abandoned["Abandoned"]
     class poll__BudgetCarry["poll.BudgetCarry"]
     class poll__CiRound["CiRound"]
-    class poll__ConflictLanes["ConflictLanes"]
 ```

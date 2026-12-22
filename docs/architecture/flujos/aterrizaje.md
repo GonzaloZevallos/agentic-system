@@ -235,7 +235,9 @@ sequenceDiagram
    para retomar y todavía no la llama nadie (GH-1463). `_dispatch` lo
    manda a `landing_regenerate.regenerate_master`
    (`agentic/core/process/application/landing_regenerate.py`), que lee `head` y `upstream` una
-   vez y corre `regenerate` sin modelo ni spawn. Con `regenerated`,
+   vez y corre `regenerate` sin modelo ni spawn. La fila de `reintegrations`, con el sha de la
+   regeneración, la escribe un solo escritor (`write_reintegration`) antes del push: dice que el
+   commit se hizo y quedó en verde, no que se publicó. Con `regenerated`,
    `landing_sync.settle_regeneration` (`agentic/core/process/application/landing_sync.py`)
    acarrea el veredicto en una sola escritura (subtasks, `review_scopes` y `landing`) y resuelve
    la entrada. Si el alcance no se acarrea, reabre la unidad como `delivered` y deja la entrada
@@ -274,7 +276,7 @@ sequenceDiagram
    (`agentic/core/process/application/landing_gate.py:build_landing_gate`), como la entrega de un
    Developer y no la suite completa del producto; el nivel completo de la cabeza empujada lo juzga
    el merge. `regenerate_master` usa la misma puerta
-   (`agentic/core/process/application/landing_regenerate.py:_attempt` llama a
+   (`agentic/core/process/application/landing_regenerate.py:attempt_regeneration` llama a
    `landing_gate.run_landing_gate`). El veredicto sale de
    `presubmit.gate_verdict` sobre `final_results`: un rojo real gana a un timeout, y el campo
    `timed_out` de la fila decide, nunca su texto. Si un chequeo agotó su tiempo y ninguno está en
