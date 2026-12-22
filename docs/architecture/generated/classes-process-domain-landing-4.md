@@ -1,4 +1,4 @@
-Esta página muestra las clases públicas de los módulos del grupo `landing` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 4 de 4, con las clases en orden alfabético por módulo y clase.
+Esta página muestra las clases públicas de los módulos del grupo `landing` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 4 de 5, con las clases en orden alfabético por módulo y clase.
 
 - Padre: [Clases de domain](classes-process-domain.md)
 - Hermanas:
@@ -9,6 +9,7 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
+  - [domain: landing (parte 5)](classes-process-domain-landing-5.md)
   - [domain: machine (parte 1)](classes-process-domain-machine-1.md)
   - [domain: machine (parte 2)](classes-process-domain-machine-2.md)
   - [domain: machine (parte 3)](classes-process-domain-machine-3.md)
@@ -38,22 +39,19 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
 
 ```mermaid
 classDiagram
-    class pull_memo__Listing["Listing"]
-    class pull_memo__ListingRow["ListingRow"]
-    class pull_memo__PullMemo["PullMemo"]
-    class pull_request__BoundedBody["BoundedBody"]
-    class stacking__Absent["Absent"]
-    class stacking__Parent["Parent"]
-    class stacking__ParentFacts["ParentFacts"]
-    class stacking__ParentLink["ParentLink"]
-    class stacking__ParentMemo["ParentMemo"]
-    class stacking__StackFacts["StackFacts"]
-    class stacking__Unreadable["Unreadable"]
-    class stacking__Upstream["Upstream"]
-    class stacking__Wait["Wait"]
+    class landing_batch__Probe["Probe"]
+    class landing_order__Member["Member"]
+    class landing_order__Order["Order"]
+    class landing_order__Yield["Yield"]
+    class merge_trust__Culprit["Culprit"]
+    class merge_trust__DeltaVerdict["DeltaVerdict"]
+    class merge_trust__Ledger["Ledger"]
+    class merge_trust__LedgerEntry["LedgerEntry"]
+    class merge_trust__MasterHealth["MasterHealth"]
+    class merge_trust__TrustRecord["TrustRecord"]
+    class owner_decision__Comment["Comment"]
+    class owner_decision__Consumed["Consumed"]
+    class owner_decision__RouteVerdict["RouteVerdict"]
+    class plan_view__PartEdge["PartEdge"]
+    landing_order__Yield --> landing_order__Member
 ```
-
-## Relaciones con otras páginas
-
-- [domain: state (parte 10)](classes-process-domain-state-10.md)
-  - `stacking.ParentLink` se asocia con `task.StackParent`

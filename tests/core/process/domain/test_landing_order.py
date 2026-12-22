@@ -3,8 +3,10 @@ order. Pure: members in, the head's issue out."""
 
 from __future__ import annotations
 
+import random
 from dataclasses import fields, replace
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from typing import get_args
 
 import pytest
@@ -33,6 +35,7 @@ from agentic.core.process.domain.landing_order import (
     head,
     head_time,
     holds_turn,
+    in_queue_order,
     instant,
     integrates,
     lane_decision_of,
@@ -1562,3 +1565,13 @@ def test_queues_before_follows_the_head_election_order_and_rejects_a_later_or_un
     assert not queues_before(_m(1), _m(1))
     assert not queues_before(_m(1, queued_at=None), _m(2))
     assert queues_before(_m(2), _m(1, queued_at=None))
+
+
+def test_in_queue_order_is_the_order_the_head_is_taken_in() -> None:
+    rng = random.Random(1476)
+    for _ in range(50):
+        members = [_member(issue, rng.choice([None, 0, 10, 20])) for issue in range(1, 6)]
+        rng.shuffle(members)
+        ordered = in_queue_order(iter(members))
+        assert ordered[0].issue == head(members)
+        assert all(queues_before(a, b) for a, b in pairwise(ordered))

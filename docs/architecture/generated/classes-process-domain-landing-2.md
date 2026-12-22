@@ -1,4 +1,4 @@
-Esta página muestra las clases públicas de los módulos del grupo `landing` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 2 de 4, con las clases en orden alfabético por módulo y clase.
+Esta página muestra las clases públicas de los módulos del grupo `landing` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 2 de 5, con las clases en orden alfabético por módulo y clase.
 
 - Padre: [Clases de domain](classes-process-domain.md)
 - Hermanas:
@@ -9,6 +9,7 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
   - [domain: landing (parte 4)](classes-process-domain-landing-4.md)
+  - [domain: landing (parte 5)](classes-process-domain-landing-5.md)
   - [domain: machine (parte 1)](classes-process-domain-machine-1.md)
   - [domain: machine (parte 2)](classes-process-domain-machine-2.md)
   - [domain: machine (parte 3)](classes-process-domain-machine-3.md)
@@ -38,6 +39,7 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
 
 ```mermaid
 classDiagram
+    class cost_history__History["History"]
     class cost_history__Pair["Pair"]
     class cost_history__Raise["Raise"]
     class landing__ApiBreakAnswer["ApiBreakAnswer"]
@@ -51,8 +53,6 @@ classDiagram
     class landing__ScopeFacts["ScopeFacts"]
     class landing__ScopeStep["ScopeStep"]
     class landing__ScopeVerdict["ScopeVerdict"]
-    class landing__Slice["Slice"]
-    class landing__SliceInputs["SliceInputs"]
 ```
 
 ## Relaciones con otras páginas
