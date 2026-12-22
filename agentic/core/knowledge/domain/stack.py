@@ -9,17 +9,16 @@ is the one at the task's base commit, never the branch's: a task that edits it d
 change the bar it is measured against, and the change applies from the next task, after
 the merge.
 
-**`product`**: the name the product goes by, which every span and every metric of a run
-carries as a label (issue #47). **`checks`**: the commands with which the product says its
-code is sound. **`setup`**: the commands that prepare a fresh checkout to run them,
-optional, because a product with no dependencies prepares nothing. **`witness`**: optional,
-the command with which the product says where the code its checks just measured lives.
-**`forbidden`**: optional (issue #38), the suppressions -- a comment syntax, a linter
-directive, whatever the product's own tools spell -- an Edit or a Write may not add: a
-pattern, the extensions it applies to and the reason a denial carries verbatim. The system
-itself knows none of this; every spelling lives here, in the product's own file. Loading is
-the `ProductStack` port's job; running the setup when a checkout is born, the checks when a
-Developer delivers, and the suppression cage while it writes, is `core.process`'s.
+**`product`**: the name the product goes by, which every span and every metric of a run carries as a
+label (issue #47). **`checks`**: the commands with which the product says its code is sound.
+**`setup`**: the commands that prepare a fresh checkout to run them, optional, because a product
+with no dependencies prepares nothing. **`witness`**: optional, the command with which the product
+says where the code its checks just measured lives. **`forbidden`**: optional (issue #38), the
+suppressions -- a comment syntax, a linter directive, whatever the product's own tools spell -- an
+Edit or a Write may not add: a pattern, the extensions it applies to and the reason a denial carries
+verbatim. The system itself knows none of this; every spelling lives here, in the product's own
+file. Loading is the `ProductStack` port's job; running the setup when a checkout is born, the
+checks when a Developer delivers, and the suppression cage while it writes, is `core.process`'s.
 
 **`parallel_checks`**: optional, a strict boolean (ADR-0044), absent meaning `False`. `true`
 is the product saying that no two of its declared checks share a port, a database file or a
@@ -81,9 +80,8 @@ check, where `<name>` is a name under `checks`. The `full_checks` CI path and th
 (`GhCiLogs.flake_block`, from `gh run view --job --log`) only when the CI report is the judged
 head's, and record it as flakes: the last block per job and check wins, a check not under `checks`
 at the task's base commit is dropped, ids are capped at 50 and 200 characters each and an id with a
-newline, backtick, `<!--`, `-->`, `{{` or `}}` is dropped, and a malformed line is dropped whole.
-It is evidence from the head under test: it can add flake records, never change a verdict or a
-merge.
+newline, backtick, `<!--`, `-->`, `{{` or `}}` is dropped, and a malformed line is dropped whole. It
+is evidence from the head under test: it can add flake records, never change a verdict or a merge.
 
 **`ci_covers`**: optional (GH-453). A mapping of a check's name, which must also be under `checks`,
 to `{job, failed}`: the name of the CI job that runs the same suite as a merge gate and the regex
@@ -147,13 +145,12 @@ never count against a task's size budget, besides the lockfiles and the `docs.pa
 goes through the same refusal as a `docs` path, so a glob that matches every path is refused at
 load. Absent it reads as `()`.
 
-**`hotspots`**, **`footprint_ignore`** and **`footprint_admission`**: optional (GH-1230), read by
-nothing yet. The first two are non-empty lists of path globs, absent reading as `()`: `hotspots`
-groups paths (two task footprints overlap when each has a path matching the same glob) and
-`footprint_ignore` lists the paths that never enter a footprint. Each glob goes through
-`master_gain.footprint_glob_refusal`, which refuses a glob that matches every path and one the
-segment matcher cannot read, and a glob repeated within its key. `footprint_admission` is a strict
-boolean, absent reading as `True`; `false` turns footprint-aware admission off.
+**`hotspots`**, **`footprint_ignore`** and **`footprint_admission`**: optional (GH-1230). The
+first two are non-empty lists of path globs, absent reading as `()`: `hotspots` groups paths (two
+task footprints overlap when each has a path matching the same glob), `footprint_ignore` lists the
+paths that never enter a footprint. Each glob goes through `master_gain.footprint_glob_refusal`,
+which refuses one that matches every path or that the segment matcher cannot read; a repeat in its
+key is refused. `footprint_admission` is a strict boolean, absent `True`; `false` turns it off.
 
 **`merge_inert`**: optional. A non-empty list of path globs the product promises none of its
 checks reads: master's gain since a recorded check pass that touches only those paths cannot
@@ -163,10 +160,9 @@ it reads as `()`: the merge gate of today. Present and empty, or a wrong shape, 
 
 **`risk_areas`**: optional (GH-591). A non-empty list of `{id, description, paths?}`: the areas of
 risk the product adds to the built-in ones for the PjM's classification. `id` is a lowercase
-kebab-case slug, unique in the list and never one of the six built-in ids (`BUILTIN_RISK_IDS`);
-`description` a non-empty single line; `paths` an optional non-empty list of non-empty fnmatch
-globs, parsed and returned and matched by nothing yet. Absent it reads as `()`. Present and empty,
-or any invalid shape, fails at load, so the Puerta de arranque refuses it before anything is spent.
+kebab-case slug, unique and never a built-in id (`BUILTIN_RISK_IDS`); `description` a non-empty
+single line; `paths` an optional non-empty list of non-empty fnmatch globs. Absent it reads as `()`.
+Present and empty, or any invalid shape, fails at load, before anything is spent.
 
 **`docs`**: optional. A mapping of `generate`, the one-line command that rewrites every generated
 doc artifact, and `paths`, the non-empty list of globs it owns. With it the system adds one check,
@@ -184,12 +180,11 @@ fails when `generate` exits non-zero, restores the owned paths on every exit and
 a non-string, fails at load. Like the rest of the stack it is read at the task's base: a branch
 that adds `mode: validate` stays in `commit` until the next task.
 
-The name is the one part that is not read at the task's base. It says *who* the repository
-is, not what held at a commit: read at the base, a task older than the key would resume
-into a run with no name, and a rename mid-task would split one task's samples across two
-labels. It is also the only key the product cannot derive from anything else — a directory
-name changes when someone clones under another name, and a remote changes on a fork —
-which is why it is declared and not guessed.
+The name is the one part that is not read at the task's base. It says *who* the repository is, not
+what held at a commit: read at the base, a task older than the key would resume into a run with no
+name, and a rename mid-task would split one task's samples across two labels. It is also the only
+key the product cannot derive from anything else — a directory name changes when someone clones
+under another name, and a remote changes on a fork — which is why it is declared and not guessed.
 """
 
 from __future__ import annotations
@@ -220,7 +215,7 @@ from agentic.core.process.domain.presubmit import FlakeGate as FlakeGate
 from agentic.core.process.domain.run_check import Verification
 from agentic.core.process.domain.suppressions import Forbidden
 
-from . import stack_checks
+from . import internal_declaration, stack_checks
 
 # What a product copies to start, shown by the error when it declared nothing. It is a
 # template and no longer a default: no run ever falls back to it (issue #36).
@@ -248,6 +243,7 @@ KEYS = (
     "check_budgets",
     "merge_inert",
     "risk_areas",
+    "internal_paths",
     "docs",
     "generated",
     "verifications",
@@ -1522,11 +1518,8 @@ class DeclaredRiskArea:
 
 @dataclass(frozen=True)
 class Computed:
-    """A key whose absence is a value the reader computes itself (`{}`, `()`, `False`).
-
-    `absent_as` is the one case the generated reference cannot derive from the reader's type: a
-    bool that reads `True` when absent (`footprint_admission`) says so here, as the text the
-    reference prints, and a bool without it reads as `false`."""
+    """A key whose absence is a value the reader computes itself (`{}`, `()`, `False`). `absent_as`
+    is what the reference prints when the type cannot say it (without it a bool reads `false`)."""
 
     absent_as: str | None = None
 
@@ -1719,6 +1712,13 @@ KEY_REFERENCE: tuple[KeyReference, ...] = (
         "list of mappings of `id` (a kebab-case slug, never a built-in risk id), `description` "
         "(one line) and optionally `paths` (fnmatch globs, not matched yet): the areas of risk "
         "the PjM classifies against besides the built-in ones",
+    ),
+    KeyReference(
+        "internal_paths",
+        internal_declaration.internal_paths,
+        internal_declaration.SUB_KEYS,
+        Computed(absent_as="las dos listas vacías"),
+        "mapping of `tests` and/or `other` to lists of globs the internal task path may touch",
     ),
     KeyReference(
         "docs",
