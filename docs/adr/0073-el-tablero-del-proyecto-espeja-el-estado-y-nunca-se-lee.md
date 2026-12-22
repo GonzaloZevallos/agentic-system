@@ -218,3 +218,28 @@ escriben son Etapa, Motivo (antes Bloqueo), Costo USD, Inicio y Fin.
   que **el poller nunca edita el esquema**. Esto matiza el «Alcance del permiso» de arriba: el
   token `gh` del dueño con el scope `project` ahora edita el esquema del proyecto configurado,
   y solo cuando una persona ejecuta el verbo.
+
+## Adenda (GH-1505, 2026-12-22)
+
+El tablero muestra qué tarjeta es la de la parte MVP y cuándo aterrizó, sin pronóstico. Es una
+excepción a la tabla de Motivo de la adenda de GH-1165, que queda como está para toda tarjeta sin
+la etiqueta.
+
+- **Regla** (`domain.board.card`): si el issue lleva `board.MVP_LABEL` (`IssueFacts.labels`), la
+  marca se aplica después de resolver la Etapa y el Motivo, incluido el de `FALLBACK_MOTIVO`:
+
+  | Tarjeta | Motivo con la etiqueta |
+  | --- | --- |
+  | Etapa `Hecho` | `MVP` |
+  | cualquier otra Etapa | `MVP · <el Motivo sin la etiqueta>` |
+  | limpia (`Card.etapa` es `None`) | sin Motivo |
+
+- **La etiqueta se escribe una sola vez.** `MVP_LABEL` vive en `domain/board.py`; quien escribe la
+  etiqueta la importa de ahí. El Project sigue sin leerse: el hecho es la etiqueta del issue.
+- **Nada más cambia.** `Card` conserva sus cinco valores y `fingerprint`, `present` y `writes`
+  tratan el Motivo como cualquier otro, así que una tarjeta sin la etiqueta conserva su huella y
+  no se reescribe.
+- **Límites.** La marca en `Hecho` dura hasta que la tarjeta se limpia, 7 días después del cierre
+  (`HECHO_DAYS`, `hecho_until`). Una tarjeta ya enviada como `Hecho` antes de este cambio no se
+  relee (`board_sync._read`), así que si la etiqueta empieza a escribirse antes de que este cambio
+  aterrice, esa tarjeta queda sin marca.
