@@ -859,6 +859,20 @@ def test_a_closed_document_without_the_key_or_not_routed_is_unrecorded():
     assert cycle.lead_time_class(not_routed) == "unrecorded"
 
 
+def test_an_initial_path_outside_the_closed_set_is_unrecorded_with_no_promotion():
+    document = routed("made-up", promotion={"kind": "owner", "text": "t"})
+    assert cycle.path_bucket(document) == "unrecorded"
+    assert cycle.lead_time_class(document) == "unrecorded"
+    facts = cycle.path_facts(document)
+    assert (facts.initial_path, facts.lead_s, facts.promotion_kind) == (None, None, None)
+
+
+@pytest.mark.parametrize("path", get_args(task_path.Path))
+def test_the_bucket_of_a_routed_document_is_its_initial_path_even_when_promoted(path):
+    assert cycle.path_bucket(routed(path, path="full")) == path
+    assert cycle.path_bucket({"initial_path": path}) == "unrecorded"
+
+
 def test_path_recorded_needs_both_the_initial_path_and_the_marker():
     assert cycle.path_recorded(routed())
     assert not cycle.path_recorded({"initial_path": "light", "path": "light"})
@@ -986,3 +1000,73 @@ def test_the_report_counts_spec_deliveries_over_the_ended_tasks_without_a_record
 
 def test_the_report_of_no_tasks_has_no_spec_deliveries():
     assert report().spec_deliveries == (0, 0)
+
+
+# --- share, medians and promotion rate per initial path ---------------------------------------
+
+PATHS = get_args(task_path.Path)
+
+
+def timed(hours, initial, **over):
+    """A closed routed document whose cycle lasts `hours`."""
+    started = run(started="2026-10-20T10:00:00.000Z", ended="2026-10-20T10:30:00.000Z")
+    closed = f"2026-10-20T{10 + hours:02d}:00:00.000Z"
+    return routed(initial, **{"runs": [started], "closed_at": closed, **over})
+
+
+def test_the_share_is_over_every_ended_task_with_an_unrecorded_row():
+    result = report(
+        routed("light", path="full"),
+        routed("full", status="split"),
+        routed("full", status="tracker_only"),
+        ended_doc(initial_path="light"),
+        {"status": "developing", "initial_path": "light", "path_routed": True},
+    )
+    assert tuple(result.shares) == (*PATHS, "unrecorded")
+    assert (result.shares["light"].n, result.shares["light"].m) == (1, 4)
+    assert result.shares["light"].value == 0.25
+    assert result.shares["full"].value == 0.5
+    assert result.shares["unrecorded"].value == 0.25
+
+
+def test_the_medians_leave_out_excluded_tasks_and_count_the_unknown_ones_in_m():
+    result = report(
+        timed(1, "light", cost_usd=1.0),
+        timed(3, "light", path="full", cost_usd=5.0),
+        # an unreadable close and no cost: in m, in neither n
+        timed(2, "light", closed_at="garbage"),
+        # excluded from the time figures: in neither n nor m
+        timed(9, "light", status="split", cost_usd=100.0),
+        timed(9, "light", closed_by_slices=True, cost_usd=100.0),
+    )
+    hours, usd = result.cycle_s["light"], result.cost_usd["light"]
+    assert tuple(result.cycle_s) == tuple(result.cost_usd) == PATHS
+    assert (hours.median, hours.n, hours.m) == (2 * 3600.0, 2, 3)
+    assert (usd.median, usd.n, usd.m) == (3.0, 2, 3)
+
+
+def test_the_promotion_rate_is_over_the_buckets_ended_recorded_tasks():
+    promotion = {"from_role": "Developer", "kind": "owner", "text": None, "at": "x"}
+    result = report(
+        routed("light", path="full", promotion=promotion),
+        routed("light"),
+        routed("light", status="split"),
+        ended_doc(initial_path="light", promotion=promotion),
+    )
+    light = result.promotion_rates["light"]
+    assert tuple(result.promotion_rates) == PATHS
+    assert (light.n, light.m) == (1, 3)
+    assert light.value == pytest.approx(1 / 3)
+
+
+def test_an_empty_set_is_none_never_zero():
+    result = report()
+    assert all(result.shares[p].value is None for p in (*PATHS, "unrecorded"))
+    for p in PATHS:
+        assert result.cycle_s[p].median is None and result.cost_usd[p].median is None
+        assert result.promotion_rates[p].value is None
+
+
+@pytest.mark.parametrize("cost", [None, "1.5", True])
+def test_a_cost_that_is_not_a_number_is_unknown(cost):
+    assert cycle.path_facts({"cost_usd": cost}).cost_usd is None
