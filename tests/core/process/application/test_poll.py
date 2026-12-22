@@ -25,7 +25,7 @@ from agentic.core.process.application.ports import (
     Upstream,
 )
 from agentic.core.process.application.split import split
-from agentic.core.process.domain import rules
+from agentic.core.process.domain import account_reset, rate_limit, retakes, rules
 from agentic.core.process.domain.docs import Docs
 from agentic.core.process.domain.landing import IssueRef
 from agentic.core.process.domain.roles import INTERVIEW_SOLUTION
@@ -3079,3 +3079,101 @@ def test_a_stack_held_child_takes_no_document_read_and_the_forty_real_candidates
     # The footprint round reads the child's document as a task document (in flight, then its
     # pause kind) and never a third time as one of the candidates.
     assert with_footprints == loaded.count(f"GH-{held_child}") + 2
+
+
+# --- GH-1455: a weekly pause with a dated reset waits for it, up to seven days -----------
+
+_WEEK_T0 = datetime(2026, 12, 14, 12, 30, tzinfo=BA)
+_WEEK_TEXT = (
+    "You've hit your weekly limit · resets Dec 21, 12pm (America/Argentina/Buenos_Aires) "
+    "(terminal reason: api_error, HTTP 429, exit code 1)"
+)
+_WEEK_RESET = datetime(2026, 12, 21, 12, 0, tzinfo=BA)  # T0 + 6 d 23 h 30 min
+
+
+def _weekly_pause(ports, number: int) -> None:
+    stated = account_reset.reset_at(_WEEK_TEXT, _WEEK_T0)
+    assert stated == _WEEK_RESET
+    task_id = f"GH-{number}"
+    log = [
+        {**_failure(stated.isoformat()), "section": "Developer"},
+        _escalation(),
+    ]
+    ports.documents.save(_paused(task_id, f"Developer failed 1 times: {_WEEK_TEXT}", log))
+    ports.tracker.timestamped[task_id] = [
+        IssueComment(
+            body=f"Escalated: Developer failed 1 times: {_WEEK_TEXT}",
+            created_at=_WEEK_T0.isoformat(),
+        )
+    ]
+
+
+def _weekly_plan(ports, now, closeness=None, slots=2):
+    return rules.poll_plan(
+        closes=[],
+        resumes=poll.gather_resumes(ports, now),
+        launches=[],
+        available_slots=slots,
+        now=now,
+        closeness=closeness or {},
+    )
+
+
+def test_a_weekly_pause_is_silent_and_untouched_until_its_dated_reset_then_resumes_once():
+    ports = memory_ports()
+    _weekly_pause(ports, 373)
+    raw = ports.documents.load("GH-373") or {}
+    assert not rules.needs_a_human(raw)
+    for before in (
+        _WEEK_T0 + timedelta(minutes=16),  # past the calendar's first slot
+        _WEEK_T0 + timedelta(days=3),  # past the whole 24-slot calendar
+        _WEEK_RESET - timedelta(seconds=1),
+    ):
+        (candidate,) = poll.gather_resumes(ports, before)
+        assert candidate.resets_at == _WEEK_RESET
+        assert not rules.resume_exhausted(candidate)
+        assert not rules.account_limit_persisted(candidate)
+        assert rules.account_paused([candidate], before)
+        assert _weekly_plan(ports, before).actions == []
+        # The run is gone and its document unwritten since T0: still no retake of it.
+        verdict = rules.interrupted_run(
+            raw,
+            rules.LockFacts(other_boot=False, alive=False),
+            retakes.Budget(0, None, None),
+            before,
+            in_tray=True,
+            document_written_at=_WEEK_T0,
+        )
+        assert verdict == "none"
+    actions = _weekly_plan(ports, _WEEK_RESET).actions
+    assert [(a.kind, a.issue) for a in actions] == [("resume", 373)]
+
+
+def test_two_weekly_pauses_at_their_reset_resume_by_closeness_within_the_slots():
+    ports = memory_ports()
+    _weekly_pause(ports, 373)
+    _weekly_pause(ports, 374)
+    ranks = {373: 1, 374: 3}
+    both = _weekly_plan(ports, _WEEK_RESET, ranks, slots=2).actions
+    assert sorted(a.issue for a in both) == [373, 374]
+    (only,) = _weekly_plan(ports, _WEEK_RESET, ranks, slots=1).actions
+    assert only.kind == "resume" and only.issue == 374
+
+
+def test_a_github_rate_limit_pause_keeps_its_candidate_reset_plus_the_product_offset():
+    ports = memory_ports()
+    stated = _WEEK_T0 + timedelta(hours=1)
+    entry = {"kind": "failure", "value": "github_rate_limit", "section": "Developer"}
+    log = [
+        {**entry, "resets_at": stated.isoformat()},
+        {**_escalation(), "at": _WEEK_T0.isoformat()},
+    ]
+    ports.documents.save(_paused("GH-373", "GitHub rate limit", log))
+    ports.tracker.timestamped["GH-373"] = [
+        IssueComment(body="Escalated: GitHub rate limit", created_at=_WEEK_T0.isoformat())
+    ]
+    raw = ports.documents.load("GH-373") or {}
+    assert rules.silent_limit_reset(raw) is None
+    (candidate,) = poll.gather_resumes(ports, stated + timedelta(minutes=1))
+    assert candidate.reason == "github_rate_limit"
+    assert candidate.resets_at == stated + rate_limit.reset_offset(ports.stack.product())

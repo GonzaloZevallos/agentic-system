@@ -6336,3 +6336,147 @@ def test_reopened_under_pr_is_the_heads_pass_or_the_lanes_open_entry():
     assert not rules.reopened_under_pr(
         {**base, "subtasks": approved, "landing": [{**lane, "closed_at": "x"}]}
     )
+
+
+# --- GH-1455: the one predicate of a silent account-limit pause with a stated reset ------
+
+_SLR_RESET = datetime(2026, 12, 21, 12, 0, tzinfo=BA)
+
+
+def _slr_failure(value: str, section: str, resets_at: datetime | None = _SLR_RESET) -> dict:
+    entry: dict[str, Any] = {"kind": "failure", "value": value, "section": section}
+    if resets_at is not None and value in ("account_limit", "github_rate_limit"):
+        entry["resets_at"] = resets_at.isoformat()
+    return entry
+
+
+def _slr_state(*log: dict, **more: Any) -> Any:
+    escalation = {"kind": "escalation", "value": "failure"}
+    return {"status": "open", "pause_log": [*log, escalation], **more}
+
+
+_SLR_RESUMED = {"kind": "resumed", "value": "auto"}
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        pytest.param(
+            _slr_state(_slr_failure("account_limit", "Developer")), _SLR_RESET, id="plain"
+        ),
+        pytest.param(
+            _slr_state(
+                _slr_failure("account_limit", "Developer", _SLR_RESET - timedelta(days=1)),
+                _slr_failure("account_limit", "Tech Lead"),
+            ),
+            _SLR_RESET,
+            id="the-latest-of-the-epoch",
+        ),
+        pytest.param(
+            {
+                "status": "open",
+                "pause_log": [
+                    _slr_failure("account_limit", "Developer"),
+                    {"kind": "escalation", "value": "failure"},
+                    _SLR_RESUMED,
+                ],
+            },
+            None,
+            id="retaken-without-a-new-429",
+        ),
+        pytest.param(
+            # the new epoch's reset governs, even though the earlier epoch stated a later one
+            _slr_state(
+                _slr_failure("account_limit", "Developer", _SLR_RESET + timedelta(days=1)),
+                {"kind": "escalation", "value": "failure"},
+                _SLR_RESUMED,
+                _slr_failure("account_limit", "Developer"),
+            ),
+            _SLR_RESET,
+            id="a-second-429-after-a-retake",
+        ),
+        pytest.param(
+            _slr_state(
+                _slr_failure("account_limit", "Developer"),
+                escalated=rules.ACCOUNT_LIMIT_PERSISTED,
+            ),
+            None,
+            id="persisted",
+        ),
+        pytest.param(
+            _slr_state(
+                _slr_failure("account_limit", "Developer"), _slr_failure("sdk", "Tech Lead")
+            ),
+            None,
+            id="mixed-with-an-own-failure",
+        ),
+        pytest.param(
+            _slr_state(_slr_failure("account_limit", "Developer", None)), None, id="no-reset"
+        ),
+        pytest.param(
+            _slr_state(_slr_failure("github_rate_limit", "Developer")),
+            None,
+            id="github-rate-limit",
+        ),
+    ],
+)
+def test_silent_limit_reset_is_the_stated_reset_of_a_silent_account_limit_pause_only(
+    state, expected
+):
+    assert rules.silent_limit_reset(state) == expected
+    if expected is not None:
+        assert not rules.needs_a_human(state)
+        assert rules.auto_resumable(state) == "account_limit"
+
+
+# --- GH-1455: the board's pause-until, the silent reset while it is still ahead ---------
+
+
+@pytest.mark.parametrize(
+    ("state", "now", "expected"),
+    [
+        pytest.param(
+            _slr_state(_slr_failure("account_limit", "Developer")),
+            _SLR_RESET - timedelta(hours=3),
+            _SLR_RESET,
+            id="before-the-reset",
+        ),
+        pytest.param(
+            _slr_state(_slr_failure("account_limit", "Developer")),
+            _SLR_RESET,
+            None,
+            id="at-the-reset",
+        ),
+        pytest.param(
+            _slr_state(_slr_failure("account_limit", "Developer")),
+            _SLR_RESET + timedelta(minutes=1),
+            None,
+            id="after-the-reset",
+        ),
+        pytest.param(
+            _slr_state(_slr_failure("github_rate_limit", "Developer")),
+            _SLR_RESET - timedelta(hours=3),
+            None,
+            id="github-rate-limit",
+        ),
+        pytest.param(
+            _slr_state(
+                _slr_failure("account_limit", "Developer"),
+                escalated=rules.ACCOUNT_LIMIT_PERSISTED,
+            ),
+            _SLR_RESET - timedelta(hours=3),
+            None,
+            id="persisted",
+        ),
+        pytest.param(
+            _slr_state(
+                _slr_failure("account_limit", "Developer"), _slr_failure("sdk", "Tech Lead")
+            ),
+            _SLR_RESET - timedelta(hours=3),
+            None,
+            id="mixed",
+        ),
+    ],
+)
+def test_limit_paused_until_is_the_silent_reset_only_while_it_is_ahead(state, now, expected):
+    assert rules.limit_paused_until(state, now) == expected

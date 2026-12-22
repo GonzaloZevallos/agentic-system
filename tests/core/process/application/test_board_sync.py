@@ -480,3 +480,69 @@ def test_with_the_default_no_card_gets_the_conflict_motivo() -> None:
     ports, _ = ports_with(board, docs)
     mirror(ports)
     assert [w.value for w in board.written if w.field == "motivo"] == [domain.IN_PR]
+
+
+def _limit_document(resets_at: datetime) -> dict:
+    return {
+        "status": "waiting_on_human",
+        "escalated": "limit",
+        "pause_log": [
+            {
+                "kind": "failure",
+                "value": "account_limit",
+                "section": "Developer: api",
+                "resets_at": resets_at.isoformat(),
+            },
+            {"kind": "escalation", "value": "failure"},
+        ],
+    }
+
+
+def test_an_account_limit_pause_with_its_reset_ahead_is_en_pausa_until_it() -> None:
+    reset = NOW + timedelta(days=6, hours=20)
+    board = FakeBoard(open=[row(1)])
+    ports, _ = ports_with(board, documents(i1=_limit_document(reset)))
+    mirror(ports)
+    by_field = {w.field: w.value for w in board.written}
+    assert (by_field["etapa"], by_field["motivo"]) == (EN_PAUSA, f"hasta {reset:%d/%m %H:%M}")
+
+
+def test_the_same_pause_after_its_reset_reads_se_retoma_sola_again() -> None:
+    reset = NOW - timedelta(minutes=1)
+    board = FakeBoard(open=[row(1)])
+    ports, _ = ports_with(board, documents(i1=_limit_document(reset)))
+    mirror(ports)
+    by_field = {w.field: w.value for w in board.written}
+    assert (by_field["etapa"], by_field["motivo"]) == (TE_NECESITA, domain.RETAKES_ITSELF)
+
+
+def test_a_pause_with_the_needs_human_label_stays_te_necesita_before_its_reset() -> None:
+    reset = NOW + timedelta(hours=5)
+    board = FakeBoard(open=[row(1, AGENTIC | {"needs-human"})])
+    ports, _ = ports_with(board, documents(i1=_limit_document(reset)))
+    mirror(ports)
+    assert etapas(board) == {1: TE_NECESITA}
+
+
+@pytest.mark.parametrize(
+    ("reason", "extra_failure", "escalated"),
+    [
+        pytest.param("account_limit", "sdk", "limit", id="mixed"),
+        pytest.param("account_limit", None, rules.ACCOUNT_LIMIT_PERSISTED, id="persisted"),
+        pytest.param("github_rate_limit", None, "limit", id="github-rate-limit"),
+    ],
+)
+def test_a_pause_that_is_not_silent_on_the_account_limit_stays_te_necesita(
+    reason: str, extra_failure: str | None, escalated: str
+) -> None:
+    document = _limit_document(NOW + timedelta(hours=5))
+    failure, escalation = document["pause_log"]
+    extra = [] if extra_failure is None else [{**failure, "value": extra_failure}]
+    document |= {
+        "escalated": escalated,
+        "pause_log": [{**failure, "value": reason}, *extra, escalation],
+    }
+    board = FakeBoard(open=[row(1)])
+    ports, _ = ports_with(board, documents(i1=document))
+    mirror(ports)
+    assert etapas(board) == {1: TE_NECESITA}

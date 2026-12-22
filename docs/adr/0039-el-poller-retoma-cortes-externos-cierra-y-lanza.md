@@ -738,3 +738,25 @@ lector solo miraba la primera línea no vacía. La sección "Bloqueantes" queda 
 - La lista del split (`split_tracker_items`, ADR-0062) usa el mismo alcance.
 - Se eligió leer todo el cuerpo y no negarse a lanzar un issue con la línea fuera de lugar:
   negarse pedía un nuevo `Deferred` y dejaba vivo el error de quien escribe el issue.
+
+## Addendum (GH-1455, 2026-12-22): la hora con fecha del límite semanal
+
+Un 429 del límite semanal trae `resets Dec 21, 12pm (America/Argentina/Buenos_Aires)`, con mes y
+día. `account_reset.reset_at` solo leía la forma de sesión y descartaba todo reset a más de 5 h:
+la pausa seguía el calendario (24 × 15 min) y quedaba para el humano antes del reset (apostrophe
+GH-1624). Ahora:
+
+- La ventana depende de la forma. La de sesión (`resets 5:40am (Zona)`) sigue en 5 h y se lee
+  igual que antes. La de fecha, `resets <Mmm> <d>, <h>[:<mm>]am|pm (<Zona>)` (mes inglés de tres
+  letras, coma obligatoria, minutos opcionales), admite hasta `WEEK_WINDOW` (7 d) más el margen.
+- El año es el de `observed_at` en la zona que el texto declara, nunca en UTC; si ese instante
+  ya pasó, se prueba solo el año siguiente (cambio de año). Un día imposible (29 de febrero de
+  un año común), un mes o una zona desconocidos, un instante ya pasado o más allá de la ventana
+  dan `None`.
+- Cualquier otra forma (`resets Nov 30 at 11am`, sin coma, mes completo) da `None` y la pausa cae
+  al calendario de siempre, sin aviso. No se agrega ninguna fuente estructurada del reset: el
+  adaptador del SDK no expone ninguna hoy.
+- `rules.silent_limit_reset(state)` es la única definición de pausa de límite de cuenta silenciosa
+  con hora declarada (la retoma sola, no lleva `needs-human`); el candidato `account_limit` de
+  `poll.gather_resumes` la lee. El candidato de `github_rate_limit` no cambia.
+- Un 429 después de una retoma abre una época nueva: manda el reset nuevo, no el anterior.

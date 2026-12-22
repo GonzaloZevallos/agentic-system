@@ -4613,6 +4613,10 @@ ACCOUNT_LIMIT_SCHEDULE: tuple[int, ...] = (15,) * 24
 # reset (ADR-0039, addendum GH-381; `account_reset.reset_at`).
 SESSION_WINDOW = timedelta(hours=5)
 
+# The provider's weekly window: a dated reset (`resets Dec 21, 12pm (Zone)`) is the weekly
+# limit's and may lie up to this far away (ADR-0039, addendum GH-1455; `account_reset.reset_at`).
+WEEK_WINDOW = timedelta(days=7)
+
 # Clock skew between this machine and the provider, added to the window so a reset the
 # provider states at the window's edge is not refused (ADR-0039, addendum GH-381).
 SESSION_WINDOW_MARGIN = timedelta(minutes=10)
@@ -5057,6 +5061,28 @@ def stated_reset(state: TaskState) -> datetime | None:
         if entry["kind"] == "failure" and entry["value"] in _RESET_STATING_REASONS
     ]
     return max((t for t in stated if t is not None), default=None)
+
+
+def silent_limit_reset(state: TaskState) -> datetime | None:
+    """The reset an account-limit pause states, only when the pause is silent (GH-1455): the
+    poller retakes it on its own (`auto_resumable` is `account_limit`) and it carries no
+    `needs-human` label (`needs_a_human` is False). `None` for every other pause -- a retaken
+    epoch, a persisted one, one mixed with a failure of its own, GitHub's rate limit -- and for
+    one that states no reset. The one definition of "silent with a stated reset": the board and
+    the `account_limit` resume candidate both read it, nothing else re-evaluates it. Pure: no
+    clock, so a reset already past is still returned."""
+    if (reset := stated_reset(state)) is None:
+        return None  # nothing stated: no label decision is asked for it
+    if auto_resumable(state) != "account_limit" or needs_a_human(state):
+        return None
+    return reset
+
+
+def limit_paused_until(state: TaskState, now: datetime) -> datetime | None:
+    """The reset the board shows a silent account-limit pause as paused until (GH-1455): the
+    `silent_limit_reset` while it is still ahead of `now` (aware), else `None`."""
+    reset = silent_limit_reset(state)
+    return reset if reset is not None and reset > now else None
 
 
 def task_account_paused(state: TaskState, now: datetime) -> bool:
