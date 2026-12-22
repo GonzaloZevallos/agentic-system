@@ -256,6 +256,19 @@ def test_a_broken_merge_disjoint_refuses_before_spending(stage0):
         )
 
 
+class BrokenMergeBatchStack(MemoryStack):
+    """A stack whose `merge_batch` is not a bool."""
+
+    def merge_batch(self, revision: str) -> bool:
+        raise ValueError("stack.yaml: expected `merge_batch` to be true or false, a boolean")
+
+
+def test_a_broken_merge_batch_refuses_before_spending(stage0):
+    ports = ports_where(**{str(stage0): "/r/.git", str(PRODUCT): "/other/.git"})
+    with pytest.raises(ValueError, match="expected `merge_batch`"):
+        preflight(Configuration(product_dir=PRODUCT), replace(ports, stack=BrokenMergeBatchStack()))
+
+
 def test_a_stack_without_parallel_checks_passes_and_keeps_its_setup_as_the_answer(stage0):
     """Absent is serial, never an error; and the validation call does not move what
     `declared_stack` returns."""
