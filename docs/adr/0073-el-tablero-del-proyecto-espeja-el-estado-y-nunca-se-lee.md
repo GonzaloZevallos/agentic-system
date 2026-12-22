@@ -234,8 +234,8 @@ la etiqueta.
   | cualquier otra Etapa | `MVP · <el Motivo sin la etiqueta>` |
   | limpia (`Card.etapa` es `None`) | sin Motivo |
 
-- **La etiqueta se escribe una sola vez.** `MVP_LABEL` vive en `domain/board.py`; quien escribe la
-  etiqueta la importa de ahí. El Project sigue sin leerse: el hecho es la etiqueta del issue.
+- **El nombre de la etiqueta vive en un solo lugar:** `MVP_LABEL`, en `domain/board.py`. Quien
+  escribe la etiqueta en un issue la importa de ahí. El Project sigue sin leerse: el hecho es la etiqueta del issue.
 - **Nada más cambia.** `Card` conserva sus cinco valores y `fingerprint`, `present` y `writes`
   tratan el Motivo como cualquier otro, así que una tarjeta sin la etiqueta conserva su huella y
   no se reescribe.
