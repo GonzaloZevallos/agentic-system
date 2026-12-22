@@ -249,3 +249,11 @@ Generada por `scripts/docs/generate.py` desde `KEY_REFERENCE` en `agentic/core/k
 - **Si falta**: `false`
 - **Qué es**: boolean: true lets a merge rely on the pull request's green checks when master's delta since that pass is disjoint, once a consumer reads it; absent means false, the merge of today
 - **Lector**: `agentic.core.knowledge.domain.stack.merge_disjoint`
+
+## `merge_batch`
+
+- **Presencia**: opcional
+- **Se lee como**: `bool`
+- **Si falta**: `false`
+- **Qué es**: boolean: true lets several approved pull requests land on one shared CI run; absent means false; nothing uses it yet
+- **Lector**: `agentic.core.knowledge.domain.stack.merge_batch`

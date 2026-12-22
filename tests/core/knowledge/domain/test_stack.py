@@ -523,6 +523,25 @@ def test_a_merge_disjoint_that_is_not_a_bool_is_an_error_never_read_as_a_no(valu
         stack.merge_disjoint(declared, "stack.yaml")
 
 
+# -- `merge_batch`: the opt-in to land several pull requests on one CI run (GH-1476) ------
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_merge_batch_reads_a_declared_bool_as_it_is(value):
+    assert stack.merge_batch({"checks": {"tests": "pytest"}, "merge_batch": value}, "x") is value
+
+
+def test_a_product_that_does_not_declare_merge_batch_lands_one_pull_request_at_a_time():
+    assert stack.merge_batch({"checks": {"tests": "pytest"}}, "x") is False
+
+
+@pytest.mark.parametrize("value", ["true", 1, None, [True]])
+def test_a_merge_batch_that_is_not_a_bool_is_an_error_never_read_as_a_no(value):
+    declared = {"checks": {"tests": "pytest"}, "merge_batch": value}
+    with pytest.raises(ValueError, match=r"stack.yaml: expected `merge_batch`.*true or false"):
+        stack.merge_batch(declared, "stack.yaml")
+
+
 # -- `adr_naming`: how the product names its ADRs (GH-611) --------------------------------
 
 

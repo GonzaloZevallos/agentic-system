@@ -442,6 +442,17 @@ def test_merge_disjoint_is_read_at_the_given_revision_and_defaults_to_off(produc
         GitStack(product).merge_disjoint(bad)
 
 
+def test_merge_batch_is_read_at_the_given_revision_and_defaults_to_off(product):
+    off = commit_stack(product, "checks:\n  tests: pytest\n")
+    on = commit_stack(product, "checks:\n  tests: pytest\nmerge_batch: true\n")
+    bad = commit_stack(product, "checks:\n  tests: pytest\nmerge_batch: 'true'\n")
+    assert GitStack(product).merge_batch(off) is False
+    assert GitStack(product).merge_batch(on) is True
+    assert GitStack(product).merge_batch(off) is False  # the revision decides, not HEAD
+    with pytest.raises(ValueError, match="expected `merge_batch`"):
+        GitStack(product).merge_batch(bad)
+
+
 def test_a_stack_declaration_that_is_not_yaml_raises_value_error_never_a_yaml_error(product):
     broken = commit_stack(product, "stacking: [unclosed\n")
     with pytest.raises(ValueError, match="not valid YAML"):
@@ -596,11 +607,12 @@ def test_every_name_unprintable_is_only_counted(product):
     assert warned.lines[0].endswith("ignoring unknown key(s) +1 unprintable")
 
 
-# The five gates, with the declaration that turns each on and what it reads without it.
+# The six gates, with the declaration that turns each on and what it reads without it.
 GATES = [
     ("merge_inert", "merge_inert: [notes/*.txt]\n", ("notes/*.txt",), ()),
     ("adr_naming", "adr_naming: dated\n", "dated", "numbered"),
     ("merge_disjoint", "merge_disjoint: true\n", True, False),
+    ("merge_batch", "merge_batch: true\n", True, False),
     ("stacking", "stacking: true\n", True, False),
     ("footprint_admission", "footprint_admission: false\n", False, True),
 ]
@@ -623,6 +635,7 @@ def test_a_gate_reads_its_value_without_an_unknown_key_and_its_closed_default_wi
         ("merge_inert", "merge_inert: []\n"),
         ("adr_naming", "adr_naming: dates\n"),
         ("merge_disjoint", "merge_disjoint: 'true'\n"),
+        ("merge_batch", "merge_batch: 'true'\n"),
         ("stacking", "stacking: 'true'\n"),
         ("footprint_admission", "footprint_admission: 'no'\n"),
     ],
@@ -679,11 +692,12 @@ def test_broken_yaml_is_chained_and_its_text_is_not_in_the_message(product):
         ("merge_inert", ()),
         ("adr_naming", "numbered"),
         ("merge_disjoint", stack.StackUnreadable),
+        ("merge_batch", stack.StackUnreadable),
         ("stacking", stack.StackUnreadable),
         ("footprint_admission", stack.StackUnreadable),
     ],
 )
-def test_the_five_gates_over_the_three_failures(product, failure, gate, when_unreadable):
+def test_the_six_gates_over_the_three_failures(product, failure, gate, when_unreadable):
     revision = _unreadable_revisions(product)[failure]
     reader = GitStack(product)
     if when_unreadable is stack.StackUnreadable:
@@ -696,7 +710,14 @@ def test_the_five_gates_over_the_three_failures(product, failure, gate, when_unr
 # --- Which accessors fail closed ---
 
 FAILS_CLOSED = frozenset(
-    {"merge_inert", "adr_naming", "merge_disjoint", "stacking", "footprint_admission"}
+    {
+        "merge_inert",
+        "adr_naming",
+        "merge_disjoint",
+        "merge_batch",
+        "stacking",
+        "footprint_admission",
+    }
 )
 READS_KNOWN = {
     "checks": "an obligation: its only stricter reading is refusing the whole stack",

@@ -194,6 +194,15 @@ class GitStack:
         closed = declared.closed(False)
         return value if closed is None else closed
 
+    def merge_batch(self, revision: str) -> bool:
+        """The merge_batch switch at `revision`. A stack that cannot be read raises
+        `StackUnreadable`, a `ValueError`, so the caller reads it as off; an unknown key reads it
+        off too."""
+        declared = self._declaration(revision)
+        value = stack.merge_batch(declared.known, declared.source)
+        closed = declared.closed(False)
+        return value if closed is None else closed
+
     def risk_areas(self, revision: str) -> tuple[RiskArea, ...]:
         declared = self._declaration(revision)
         return tuple(

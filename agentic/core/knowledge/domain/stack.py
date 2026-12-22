@@ -155,6 +155,9 @@ groups paths (two task footprints overlap when each has a path matching the same
 cannot read, and a glob repeated within its key. `footprint_admission` is a strict boolean, absent
 reading as `True`; `false` turns footprint-aware admission off.
 
+**`merge_batch`**: optional, a strict boolean, absent reading as `False`. `true` lets several
+approved pull requests land on one shared CI run; nothing uses it yet.
+
 **`merge_inert`**: optional. A non-empty list of path globs the product promises none of its
 checks reads: master's gain since a recorded check pass that touches only those paths cannot
 change the pass, and the merge reuses it (ADR-0045, amendment). Each entry goes through
@@ -258,6 +261,7 @@ KEYS = (
     "footprint_ignore",
     "footprint_admission",
     "merge_disjoint",
+    "merge_batch",
 )
 # The six risk ids every product has (GH-591). The process side defines its own `BUILTIN_RISKS`
 # and a test pins the two equal: this tuple is only here so `risk_areas` can refuse a repeat.
@@ -727,6 +731,19 @@ def merge_disjoint(data: object, source: object) -> bool:
     value = declared["merge_disjoint"]
     if not isinstance(value, bool):
         raise ValueError(f"{source}: expected `merge_disjoint` to be true or false, a boolean")
+    return value
+
+
+def merge_batch(data: object, source: object) -> bool:
+    """Whether several approved pull requests may land on one shared CI run. Opt-in: a key
+    absent is `False`, one landing per run. Present, it must be a real bool, as
+    `merge_disjoint` does: a typo never reads as a yes. Nothing uses it yet."""
+    declared = _declared(data, source)
+    if "merge_batch" not in declared:
+        return False
+    value = declared["merge_batch"]
+    if not isinstance(value, bool):
+        raise ValueError(f"{source}: expected `merge_batch` to be true or false, a boolean")
     return value
 
 
@@ -1847,5 +1864,13 @@ KEY_REFERENCE: tuple[KeyReference, ...] = (
         "boolean: true lets a merge rely on the pull request's green checks when master's delta "
         "since that pass is disjoint, once a consumer reads it; absent means false, the merge "
         "of today",
+    ),
+    KeyReference(
+        "merge_batch",
+        merge_batch,
+        (),
+        Computed(),
+        "boolean: true lets several approved pull requests land on one shared CI run; absent "
+        "means false; nothing uses it yet",
     ),
 )
