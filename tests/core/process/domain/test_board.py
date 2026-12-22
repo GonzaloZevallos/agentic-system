@@ -4,7 +4,7 @@ sent and when."""
 
 import itertools
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import get_args
 
 import pytest
@@ -541,3 +541,76 @@ def test_only_a_delivered_task_shows_the_conflict_motivo(status):
     assert board.card(_facts(document=document, conflicts_with_master=True)) == board.card(
         _facts(document=document)
     )
+
+
+# -- GH-1455: an account-limit pause with a stated reset ahead is En pausa until it ---------
+
+UNTIL = datetime(2026, 12, 21, 12, 0, tzinfo=timezone(timedelta(hours=-3)))
+UNTIL_DOC = _doc("waiting_on_human", escalated="limit")
+
+
+def test_a_paused_until_card_is_en_pausa_with_the_reset_as_motivo():
+    assert _got(paused_until=UNTIL, document=UNTIL_DOC) == (EN_PAUSA, "hasta 21/12 12:00")
+
+
+def test_the_motivo_is_in_the_offset_the_reset_carries_not_utc():
+    assert _got(paused_until=UNTIL.astimezone(UTC), document=UNTIL_DOC) == (
+        EN_PAUSA,
+        "hasta 21/12 15:00",
+    )
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        pytest.param(
+            {"labels": NEEDS_HUMAN},
+            (TE_NECESITA, f"{board.WAITING_ANSWER}: limit"),
+            id="needs-human-keeps-te-necesita",
+        ),
+        pytest.param({"live": True}, (EN_CURSO, board.RUNNING), id="live-wins"),
+        pytest.param(
+            {"document": _doc("ready_for_review")}, (EN_CURSO, board.IN_PR), id="in-review-wins"
+        ),
+        pytest.param({"closed": True, "closed_at": TODAY}, (HECHO, None), id="closed-wins"),
+    ],
+)
+def test_a_paused_until_card_yields_to_the_rows_above_it(kwargs, expected):
+    assert _got(**{"paused_until": UNTIL, "document": UNTIL_DOC, **kwargs}) == expected
+
+
+def test_a_hold_outranks_a_paused_until_because_the_poller_will_not_retake_it():
+    held = _got(labels=AGENTIC | {"agentic-hold"}, paused_until=UNTIL, document=UNTIL_DOC)
+    assert held == (EN_PAUSA, board.HELD)
+
+
+def test_a_held_pause_that_needs_the_person_stays_te_necesita():
+    labels = NEEDS_HUMAN | {"agentic-hold"}
+    assert _got(labels=labels, paused_until=UNTIL, document=UNTIL_DOC) == (
+        TE_NECESITA,
+        f"{board.WAITING_ANSWER}: limit",
+    )
+
+
+def test_the_fingerprint_does_not_change_with_the_clock_before_the_reset():
+    # `paused_until` is computed from `now` upstream, so the same document at two instants
+    # before the reset gives the same facts and the same card.
+    document = {
+        "status": "waiting_on_human",
+        "escalated": "limit",
+        "pause_log": [
+            {
+                "kind": "failure",
+                "value": "account_limit",
+                "section": "Developer",
+                "resets_at": UNTIL.isoformat(),
+            },
+            {"kind": "escalation", "value": "failure"},
+        ],
+    }
+    cards = [
+        board.card(_facts(document=document, paused_until=rules.limit_paused_until(document, now)))
+        for now in (UNTIL - timedelta(hours=9), UNTIL - timedelta(minutes=1))
+    ]
+    assert cards[0].motivo == "hasta 21/12 12:00"
+    assert board.fingerprint(cards[0]) == board.fingerprint(cards[1])

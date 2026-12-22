@@ -1,8 +1,9 @@
 """The task's size, its risks and the path it takes (GH-591, part 1; glossary: Tamaño, Riesgo,
 Promoción). Pure: no I/O.
 
-`decide` is the one function that derives `light` or `full`, from what PjM declared, the owner
-label and the product's risk areas; `promote` is the one reducer that changes `path` afterwards.
+`decide` is the one function that derives `light`, `internal` or `full`, from what PjM declared,
+the owner label, the product's risk areas and the two internal flags; `promote` is the one
+reducer that changes `path` afterwards. This module is the only reader of the stored path.
 Part 2 adds the nets that ask for a promotion (`risk_hits`, `relabel`) and the request a branch
 leaves for the serialized code to apply (`PromoteRequest`, `record_request`, `select_request`).
 
@@ -21,7 +22,7 @@ from typing import Any, Final, Literal, TypedDict, get_args
 from .spec_delivery import SpecRefusal
 
 Size = Literal["small", "normal", "large"]
-Path = Literal["light", "full"]
+Path = Literal["light", "internal", "full"]
 # What the issue's owner label said: `none` is the common case, `unreadable` a label set the
 # tracker could not read -- never taken for `none`.
 PathLabel = Literal["light", "full", "both", "unreadable", "none"]
@@ -38,6 +39,7 @@ PathCause = Literal[
     "risk_flag",
     "not_small",
     "small_no_risk",
+    "internal_declared",
 ]
 PromotionKind = Literal["plan_over_cap", "risk_area", "owner", "role"]
 
@@ -64,7 +66,8 @@ BUILTIN_RISKS: Final[Mapping[str, str]] = {
 
 
 class Promotion(TypedDict):
-    """`TaskState.promotion`: the one move from `light` to `full`, as the document keeps it."""
+    """`TaskState.promotion`: the one move from `light` or `internal` to `full`, as the document
+    keeps it."""
 
     from_role: str
     kind: PromotionKind
@@ -103,12 +106,17 @@ def decide(
     risk: Sequence[str] | None,
     labels: tuple[str, ...] | None,
     known_risks: frozenset[str] | None,
+    *,
+    internal_declared: bool = False,
+    internal_allowed: bool = False,
 ) -> PathDecision:
     """The path a task starts on, with the first cause that applied.
 
     A missing, unknown or unreadable input is always `full`, whatever the owner label says;
-    the label `path:light` beats only a valid risk flag and a size above `small`. `type_` is
-    part of the contract the later parts need and changes no result here."""
+    the label `path:light` beats only a valid risk flag and a size above `small`, and
+    `path:full` beats `internal`. A `feature` or a `bug` above `small` with no risk is
+    `internal` when it was declared so and the product allows it; `type_` changes no other
+    result."""
     label = owner_label(labels)
     if label == "both":
         return PathDecision("full", "label_both")
@@ -128,9 +136,11 @@ def decide(
         return PathDecision("light", "owner_light")
     if risk:
         return PathDecision("full", "risk_flag")
-    if size != "small":
-        return PathDecision("full", "not_small")
-    return PathDecision("light", "small_no_risk")
+    if size == "small":
+        return PathDecision("light", "small_no_risk")
+    if internal_declared and internal_allowed and type_ in ("feature", "bug"):
+        return PathDecision("internal", "internal_declared")
+    return PathDecision("full", "not_small")
 
 
 def spec_decide(
@@ -167,7 +177,22 @@ def risk_menu(product_areas: Sequence[tuple[str, str]]) -> str:
 
 
 def path_of(state: Mapping[str, Any]) -> Path:
-    return "light" if state.get("path") == "light" else DEFAULT_PATH
+    """The stored path; a missing, `None` or unknown one is `full`."""
+    value = state.get("path")
+    return value if value in ("light", "internal") else DEFAULT_PATH
+
+
+def skips_definition_path(state: Mapping[str, Any]) -> bool:
+    """Whether the path leaves out the definition and design roles: `light` or `internal`."""
+    return path_of(state) in ("light", "internal")
+
+
+def is_light(state: Mapping[str, Any]) -> bool:
+    return path_of(state) == "light"
+
+
+def is_full(state: Mapping[str, Any]) -> bool:
+    return path_of(state) == "full"
 
 
 def path_label_of(state: Mapping[str, Any]) -> PathLabel:
@@ -198,7 +223,8 @@ def promote(
     at: str,
     text: str | None = None,
 ) -> tuple[dict[str, Any], str | None]:
-    """The only reducer that changes `path`: `light` to `full`, once, and never back.
+    """The only reducer that changes `path`: `light` or `internal` to `full`, once, and never
+    back.
 
     Under the owner label `path:light` it applies nothing and says so. It is not a return and
     not an escalation, and it writes `path` and `promotion` and nothing else: no counter."""

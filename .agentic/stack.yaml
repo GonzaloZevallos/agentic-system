@@ -160,3 +160,8 @@ footprint_ignore:
   - "agentic/core/*/CONTEXT.md"
   - "docs/adr/**"
   - docs/decisiones-del-dueño.md
+# `generated` (GH-1439, D-973ac74f): the complexity baseline is written only by
+# `scripts/complexity_baseline.py`, so it never counts against the size budget; the review still
+# shows its diff. It has to be declared before the file exists: the budget reads this key at the
+# task's base, and the key is accepted as text, so it governs from the task after this merges.
+generated: ["scripts/complexity_baseline.json"]

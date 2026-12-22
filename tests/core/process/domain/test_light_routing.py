@@ -104,6 +104,58 @@ def test_the_predicates_are_true_under_full_and_false_under_light():
     assert rules.qa_performance_due({**state, **FULL})
 
 
+# --- the stored path, value by value -----------------------------------------------------
+
+ABSENT = object()
+STORED = ("light", "internal", "full", ABSENT, "unknown", None)
+UI_UNIT = approved_unit(flags={"touches_ui": True, "touches_copy": True}, performance=[{"n": 1}])
+OVER_CAP = {"path_label": "none", "subtasks": {f"s{n}": sub("pending") for n in range(3)}}
+NEW_FEATURE = {"type": "feature", "description": "Export the report."}
+REQUEST = {"kind": "plan_over_cap", "from_role": "system", "text": None}
+NO_REMIT, DESIGN_REMIT = rules.CarryRemit(), rules.CarryRemit((rules.CAPABILITY_DIR,))
+
+# function, base state, then the answer for each of `STORED`
+BY_PATH = [
+    ("final_validation_due", UI_UNIT, (False, False, True, True, True, True)),
+    ("copy_review_due", UI_UNIT, (False, False, True, True, True, True)),
+    ("qa_performance_due", UI_UNIT, (False, True, True, True, True, True)),
+    ("plan_over_cap_request", OVER_CAP, (REQUEST, None, None, None, None, None)),
+    ("spec_fallback_due", NEW_FEATURE, (False, False, True, True, True, True)),
+    (
+        "carry_remit",
+        UI_UNIT,
+        (NO_REMIT, NO_REMIT, DESIGN_REMIT, DESIGN_REMIT, DESIGN_REMIT, DESIGN_REMIT),
+    ),
+    ("early_size_due", NEW_FEATURE, (False, False, True, True, True, True)),
+    ("skips_definition", NEW_FEATURE, (True, True, False, False, False, False)),
+]
+
+
+def stored(state: dict, path: object) -> dict:
+    return state if path is ABSENT else {**state, "path": path}
+
+
+@pytest.mark.parametrize(("name", "base", "answers"), BY_PATH, ids=[row[0] for row in BY_PATH])
+def test_each_reader_answers_by_the_stored_path(name, base, answers):
+    function = getattr(rules, name)
+    for path, expected in zip(STORED, answers, strict=True):
+        assert function(stored(base, path)) == expected, path
+
+
+@pytest.mark.parametrize(
+    ("kind", "light", "skips"),
+    [
+        ("feature", True, True),
+        ("bug", True, True),
+        ("feature", False, False),
+        ("bug", False, False),
+        ("platform_enhancement", True, False),
+    ],
+)
+def test_an_internal_task_skips_the_definition(kind, light, skips):
+    assert rules.skips_definition({"type": kind, "path": "internal"}, light=light) is skips
+
+
 # --- promotion -----------------------------------------------------------------------------
 
 

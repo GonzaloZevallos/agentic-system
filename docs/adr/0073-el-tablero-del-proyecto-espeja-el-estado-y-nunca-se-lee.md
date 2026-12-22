@@ -219,11 +219,36 @@ escriben son Etapa, Motivo (antes Bloqueo), Costo USD, Inicio y Fin.
   token `gh` del dueño con el scope `project` ahora edita el esquema del proyecto configurado,
   y solo cuando una persona ejecuta el verbo.
 
+## Adenda (GH-1455, 2026-12-22): la pausa por límite de cuenta es `En pausa` hasta su reset
+
+Una tarea pausada solo por el límite de uso de la cuenta, con un reset declarado por delante, se
+retoma sola: no le pide nada al dueño. Esta adenda cambia tres cosas de la de GH-1165.
+
+- **Precedencia.** Entre los pasos 4 (`ready_for_review`) y 5 (lo que necesita a la persona) va
+  uno nuevo: `IssueFacts.paused_until` presente y sin la etiqueta `needs-human`: `En pausa`. Con
+  `agentic-hold` el poller no la retoma, así que el Motivo es el de la retención y no una hora.
+- **Tabla de Motivo.** Filas nuevas:
+
+  | Situación | Etapa | Motivo |
+  | --- | --- | --- |
+  | pausa silenciosa por límite de cuenta, reset por delante | En pausa | `hasta DD/MM HH:MM` |
+  | la misma con `agentic-hold` | En pausa | `retenida: agentic-hold` |
+
+  La hora va en el desfase que declara el proveedor. Una pausa mezclada o persistida, y la de
+  `github_rate_limit`, no traen `paused_until` y siguen como antes. Pasado el reset y antes de la
+  retoma, la tarjeta vuelve a su fila anterior (`se retoma sola`).
+- **Entradas de `card`.** Se suma `IssueFacts.paused_until`, que `board_sync` llena con
+  `rules.limit_paused_until(state, now)` (la lectura de `rules.silent_limit_reset`, ADR-0039,
+  adenda GH-1455). `card` sigue siendo pura.
+- **Límite conocido.** La hora sale del documento: no ve que una persona comentó después del
+  sistema ni que el tope de la entrevista está gastado, y en esos casos el poller no retoma a la
+  hora que la tarjeta muestra.
+
 ## Adenda (GH-1505, 2026-12-22)
 
 El tablero muestra qué tarjeta es la de la parte MVP y cuándo aterrizó, sin pronóstico. Es una
-excepción a la tabla de Motivo de la adenda de GH-1165, que queda como está para toda tarjeta sin
-la etiqueta.
+excepción a las tablas de Motivo de las adendas de GH-1165 y GH-1455, que quedan como están para
+toda tarjeta sin la etiqueta.
 
 - **Regla** (`domain.board.card`): si el issue lleva `board.MVP_LABEL` (`IssueFacts.labels`), la
   marca se aplica después de resolver la Etapa y el Motivo, incluido el de `FALLBACK_MOTIVO`:
@@ -235,7 +260,8 @@ la etiqueta.
   | limpia (`Card.etapa` es `None`) | sin Motivo |
 
 - **El nombre de la etiqueta vive en un solo lugar:** `MVP_LABEL`, en `domain/board.py`. Quien
-  escribe la etiqueta en un issue la importa de ahí. El Project sigue sin leerse: el hecho es la etiqueta del issue.
+  escribe la etiqueta en un issue la importa de ahí. El Project sigue sin leerse: el hecho es la
+  etiqueta del issue.
 - **Nada más cambia.** `Card` conserva sus cinco valores y `fingerprint`, `present` y `writes`
   tratan el Motivo como cualquier otro, así que una tarjeta sin la etiqueta conserva su huella y
   no se reescribe.

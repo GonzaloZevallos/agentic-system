@@ -11,12 +11,14 @@ applications; only adapters see adapters and the frameworks. Only the root
 import ast
 import re
 import sys
+from enum import Enum
 from pathlib import Path
 
 import pytest
 
 import agentic
 from tests.docs_scripts import imports
+from tests.remediation import remediation
 
 PACKAGE = Path(agentic.__file__).parent
 OUTSIDE = ("langgraph", "langchain_core", "claude_agent_sdk", "opentelemetry", "subprocess")
@@ -60,33 +62,91 @@ def module_name(path: Path) -> str:
     return ".".join(parts)
 
 
-def violations(path: Path) -> set[str]:
+class Case(Enum):
+    """The ways an import breaks the dependency rule, in the order `classify` checks them."""
+
+    framework_outside_adapters = "framework_outside_adapters"
+    root_import = "root_import"
+    foreign_context = "foreign_context"
+    other_context_adapter = "other_context_adapter"
+    layer_not_allowed = "layer_not_allowed"
+
+
+def classify(name: str, layer: str | None, module: str) -> Case | None:
+    """The rule an import `name` breaks in a file of `module` and `layer`, or `None` when it
+    breaks none. The first match wins; this is the one place that decides the case of an import."""
+    if layer != "adapters" and name.startswith(OUTSIDE):
+        return Case.framework_outside_adapters
+    there = place(name)
+    if there is None:
+        return None
+    other, other_layer = there
+    if other == "root":
+        return Case.root_import
+    if other != module and other not in ALLOWED[module]:
+        return Case.foreign_context
+    if other != module and other_layer == "adapters":
+        return Case.other_context_adapter
+    if other_layer is not None and other_layer not in ALLOWED_LAYERS[layer]:
+        return Case.layer_not_allowed
+    return None
+
+
+def cases_of(path: Path) -> dict[str, Case]:
+    """The imports of `path` that break the rule, each with the case `classify` gives it."""
     here = place(module_name(path))
     if here is None or here[0] == "root":
-        return set()
+        return {}
     module, layer = here
-    bad = set()
+    found: dict[str, Case] = {}
     for name in imports.imports_of(path, PACKAGE.parent):
-        if layer != "adapters" and name.startswith(OUTSIDE):
-            bad.add(name)
-        there = place(name)
-        if there is None:
-            continue
-        other, other_layer = there
-        if other == "root":
-            bad.add(name)
-        elif other != module and other not in ALLOWED[module]:
-            bad.add(name)
-        elif other != module and other_layer == "adapters":
-            bad.add(name)
-        elif other_layer is not None and other_layer not in ALLOWED_LAYERS[layer]:
-            bad.add(name)
-    return bad
+        case = classify(name, layer, module)
+        if case is not None:
+            found[name] = case
+    return found
+
+
+def violations(path: Path) -> set[str]:
+    return set(cases_of(path))
+
+
+# One fix per case: a new case is a new row here, and the test below refuses a missing one.
+DEPENDENCY_FIXES: dict[Case, str] = {
+    Case.framework_outside_adapters: (
+        "move the framework import into an adapter and hand it in through a port"
+    ),
+    Case.root_import: (
+        "take the dependency as a parameter and wire it in composition, never import the root"
+    ),
+    Case.foreign_context: "depend only on the contexts that ALLOWED names for this module",
+    Case.other_context_adapter: (
+        "import the other context's port from its application/ports.py instead of its adapter"
+    ),
+    Case.layer_not_allowed: (
+        "invert the dependency: put a port in the lower layer and have the adapter implement it"
+    ),
+}
+
+
+def dependency_message(offenders: dict[str, set[str]]) -> str:
+    """One remediation line per offending import, the fix chosen by the case `classify` gave."""
+    lines: list[str] = []
+    for relative, names in sorted(offenders.items()):
+        cases = cases_of(PACKAGE / relative)
+        for name in sorted(names):
+            rule = f"{relative} imports {name}, which breaks the dependency rule (ADR-0007)"
+            lines.append(remediation(rule, DEPENDENCY_FIXES[cases[name]]))
+    return "\n".join(lines)
 
 
 def test_every_module_respects_the_dependency_rule():
     hits = {str(p.relative_to(PACKAGE)): violations(p) for p in PACKAGE.rglob("*.py")}
-    assert {k: v for k, v in hits.items() if v} == {}
+    offenders = {k: v for k, v in hits.items() if v}
+    assert offenders == {}, dependency_message(offenders)
+
+
+def test_every_case_of_the_rule_has_a_fix():
+    assert set(DEPENDENCY_FIXES) == set(Case)
 
 
 def test_the_rule_knows_where_things_are():
@@ -146,6 +206,67 @@ def test_the_rule_catches_what_it_promises(tmp_path, monkeypatch, where, source,
     assert bool(violations(path)) is caught, violations(path)
 
 
+GITHUB_RUN = "from agentic.core.process.adapters.github import run"
+# The caught=True pairs of `test_the_rule_catches_what_it_promises`, each with the case its fix is
+# chosen by, and one synthetic pair for the root, which none of them reaches.
+CAUGHT_CASES = [
+    (
+        "core/knowledge/domain/x.py",
+        "from agentic.core.process import adapters",
+        Case.other_context_adapter,
+    ),
+    ("core/knowledge/domain/x.py", "from .. import adapters", Case.layer_not_allowed),
+    ("core/process/domain/x.py", "from .. import application", Case.layer_not_allowed),
+    ("core/process/x.py", "from opentelemetry import trace", Case.framework_outside_adapters),
+    ("core/process/__init__.py", "import langgraph", Case.framework_outside_adapters),
+    (
+        "core/measurement/adapters/x.py",
+        "from agentic.core.process import adapters",
+        Case.other_context_adapter,
+    ),
+    ("core/measurement/adapters/github/x.py", GITHUB_RUN, Case.other_context_adapter),
+    (
+        "core/measurement/adapters/github/x.py",
+        "from ....process.adapters.github import run",
+        Case.other_context_adapter,
+    ),
+    (
+        "core/process/domain/x.py",
+        "from agentic.core.knowledge.domain import flags",
+        Case.foreign_context,
+    ),
+    ("core/process/adapters/x.py", "from agentic.core import knowledge", Case.foreign_context),
+    ("shared/x.py", "from agentic.core.process.domain import task", Case.foreign_context),
+    ("core/process/domain/x.py", "from agentic import cli", Case.root_import),
+]
+
+
+@pytest.mark.parametrize(("where", "source", "expected"), CAUGHT_CASES)
+def test_a_broken_rule_shows_the_fix_of_its_case(tmp_path, monkeypatch, where, source, expected):
+    fake = tmp_path / "agentic"
+    fake.mkdir()
+    monkeypatch.setattr("tests.test_architecture.PACKAGE", fake)
+    path = fake / where
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source + "\n")
+    message = dependency_message({where: violations(path)})
+    assert DEPENDENCY_FIXES[expected] in message
+    assert len(message.splitlines()) == len(violations(path))
+
+
+def test_every_case_of_the_rule_is_reached_by_a_synthetic_import():
+    reached = {
+        classify("opentelemetry", "domain", "process"),
+        classify("agentic.cli", "domain", "process"),
+        classify("agentic.core.knowledge.domain", "domain", "process"),
+        classify("agentic.core.process.adapters", "domain", "knowledge"),
+        classify("agentic.core.knowledge.application", "domain", "knowledge"),
+    }
+    assert reached == set(Case)
+    assert classify("agentic.core.process.domain", "domain", "process") is None
+    assert classify("pydantic", "domain", "process") is None
+
+
 _STARTS_A_PROCESS = re.compile(r"subprocess\.(run|Popen)\b|\bPopen\(")
 
 
@@ -157,10 +278,21 @@ def _starts_own_process(adapter: Path) -> list[str]:
     ]
 
 
+GH_RUN_FIX = "launch gh only through run_gh in the github adapter's run.py"
+
+
+def process_message(offenders: list[str]) -> str:
+    return "\n".join(
+        remediation(f"{name} starts its own process, so its gh call has no time limit", GH_RUN_FIX)
+        for name in offenders
+    )
+
+
 def test_nothing_in_the_github_adapter_starts_a_process_outside_run_py():
     """GH-266: every `gh` call goes through `run.run_gh`, so none can lack a time limit."""
     adapter = Path(agentic.__file__).parent / "core/process/adapters/github"
-    assert _starts_own_process(adapter) == []
+    offenders = _starts_own_process(adapter)
+    assert offenders == [], process_message(offenders)
 
 
 def test_the_process_guard_rejects_a_module_that_starts_its_own(tmp_path):
@@ -169,6 +301,14 @@ def test_the_process_guard_rejects_a_module_that_starts_its_own(tmp_path):
     (tmp_path / "popen.py").write_text("from subprocess import Popen\nPopen(['gh'])\n")
     (tmp_path / "fine.py").write_text("Run = Callable[..., subprocess.CompletedProcess[str]]\n")
     assert _starts_own_process(tmp_path) == ["late.py", "popen.py"]
+
+
+def test_the_process_guard_message_names_its_fix(tmp_path):
+    (tmp_path / "run.py").write_text("subprocess.run(['gh'])\n")  # the one allowed place
+    (tmp_path / "late.py").write_text("import subprocess\nsubprocess.run(['gh'])\n")
+    (tmp_path / "popen.py").write_text("from subprocess import Popen\nPopen(['gh'])\n")
+    (tmp_path / "fine.py").write_text("Run = Callable[..., subprocess.CompletedProcess[str]]\n")
+    assert GH_RUN_FIX in process_message(_starts_own_process(tmp_path))
 
 
 def _run_gh_calls_without_latch(root: Path) -> list[str]:
@@ -185,14 +325,30 @@ def _run_gh_calls_without_latch(root: Path) -> list[str]:
     return found
 
 
+LATCH_FIX = "pass `latch=` to this run_gh call: the RateLimitLatch of the adapter, or None"
+
+
+def latch_message(offenders: list[str]) -> str:
+    return "\n".join(
+        remediation(f"{where} calls run_gh without a latch", LATCH_FIX) for where in offenders
+    )
+
+
 def test_every_run_gh_call_passes_a_latch():
-    assert _run_gh_calls_without_latch(PACKAGE) == []
+    offenders = _run_gh_calls_without_latch(PACKAGE)
+    assert offenders == [], latch_message(offenders)
 
 
 def test_the_latch_guard_rejects_a_call_that_omits_it(tmp_path):
     (tmp_path / "bad.py").write_text("run_gh(run, args, cwd=cwd)\nmod.run_gh(run, args)\n")
     (tmp_path / "good.py").write_text("run_gh(run, args, latch=None)\n")
     assert _run_gh_calls_without_latch(tmp_path) == ["bad.py:1", "bad.py:2"]
+
+
+def test_the_latch_guard_message_names_its_fix(tmp_path):
+    (tmp_path / "bad.py").write_text("run_gh(run, args, cwd=cwd)\nmod.run_gh(run, args)\n")
+    (tmp_path / "good.py").write_text("run_gh(run, args, latch=None)\n")
+    assert LATCH_FIX in latch_message(_run_gh_calls_without_latch(tmp_path))
 
 
 # Invariant 7 (GH-274, ADR-0051): `psycopg` is imported by the Langfuse adapter alone, and the
@@ -542,8 +698,22 @@ def _log_constructions(root: Path, home: tuple[str, str]) -> list[str]:
     return found
 
 
+GH_LITERAL_FIX = (
+    "hand the arguments after gh to run_gh in the github adapter's run.py, the one file that"
+    " names the executable"
+)
+
+
+def literal_message(offenders: list[str]) -> str:
+    return "\n".join(
+        remediation(f"{where} writes a gh argument list outside run.py", GH_LITERAL_FIX)
+        for where in offenders
+    )
+
+
 def test_no_gh_argument_list_is_written_outside_run_py():
-    assert _gh_literals(PACKAGE, GH_HOME) == []
+    offenders = _gh_literals(PACKAGE, GH_HOME)
+    assert offenders == [], literal_message(offenders)
 
 
 def test_the_gh_literal_scan_rejects_a_list_or_tuple_that_starts_with_gh(tmp_path):
@@ -554,8 +724,45 @@ def test_the_gh_literal_scan_rejects_a_list_or_tuple_that_starts_with_gh(tmp_pat
     assert _gh_literals(tmp_path, "run.py") == ["list.py:1", "tuple.py:1"]
 
 
+def test_the_gh_literal_message_names_its_fix(tmp_path):
+    (tmp_path / "run.py").write_text("ARGV = ['gh', 'api']\n")
+    (tmp_path / "list.py").write_text("ARGV = ['gh', 'api']\n")
+    (tmp_path / "tuple.py").write_text("ARGV = ('gh', *rest)\n")
+    (tmp_path / "fine.py").write_text("ARGV = ['git', 'gh']\nNAME = 'gh'\n")
+    assert GH_LITERAL_FIX in literal_message(_gh_literals(tmp_path, "run.py"))
+
+
+LAUNCH_FIX = (
+    "pass `calls=` the process's GhCallLog to this launch, or name its enclosure in"
+    " UNCOUNTED_CALLS with the reason"
+)
+STALE_ENTRY_FIX = "delete that entry from UNCOUNTED_CALLS: nothing in it launches gh uncounted now"
+ADAPTER_FIX = (
+    "build the adapter with `calls=` the GhCallLog that composition's process_call_log makes"
+)
+
+
+def calls_message(offenders: list[str], fix: str) -> str:
+    """One remediation line per problem of `_without_calls`; a stale entry has its own fix."""
+    return "\n".join(
+        remediation(f"{problem} (an allow-list entry that is no longer needed)", STALE_ENTRY_FIX)
+        if problem.startswith("stale allow-list entry")
+        else remediation(f"{problem} is launched or built without the call log", fix)
+        for problem in offenders
+    )
+
+
+def launch_message(offenders: list[str]) -> str:
+    return calls_message(offenders, LAUNCH_FIX)
+
+
+def adapter_message(offenders: list[str]) -> str:
+    return calls_message(offenders, ADAPTER_FIX)
+
+
 def test_every_gh_launch_passes_the_call_log_but_the_ones_named_here():
-    assert _without_calls(PACKAGE, GH_LAUNCHERS, UNCOUNTED_CALLS) == []
+    offenders = _without_calls(PACKAGE, GH_LAUNCHERS, UNCOUNTED_CALLS)
+    assert offenders == [], launch_message(offenders)
 
 
 def test_the_launch_scan_rejects_a_missing_argument_a_literal_none_and_a_stale_entry(tmp_path):
@@ -573,6 +780,19 @@ def test_the_launch_scan_rejects_a_missing_argument_a_literal_none_and_a_stale_e
     ]
 
 
+def test_the_launch_message_names_its_fixes(tmp_path):
+    root = tmp_path / "agentic"
+    root.mkdir()
+    (root / "bad.py").write_text(
+        "def read(run):\n    run_gh(run, ())\n    stream_gh((), calls=None)\n"
+        "    stream_gh((), calls=log)\n"
+    )
+    stale = {("agentic/gone.py", "nobody"): "no longer calls"}
+    message = launch_message(_without_calls(root, GH_LAUNCHERS, stale))
+    assert LAUNCH_FIX in message
+    assert STALE_ENTRY_FIX in message
+
+
 def test_the_launch_scan_lets_an_allowed_enclosure_through(tmp_path):
     root = tmp_path / "agentic"
     root.mkdir()
@@ -581,7 +801,8 @@ def test_the_launch_scan_lets_an_allowed_enclosure_through(tmp_path):
 
 
 def test_every_gh_adapter_is_built_with_the_call_log():
-    assert _without_calls(PACKAGE, GH_ADAPTERS, {}) == []
+    offenders = _without_calls(PACKAGE, GH_ADAPTERS, {})
+    assert offenders == [], adapter_message(offenders)
 
 
 def test_the_adapter_scan_rejects_a_construction_without_the_log(tmp_path):
@@ -594,6 +815,15 @@ def test_the_adapter_scan_rejects_a_construction_without_the_log(tmp_path):
         "agentic/wire.py:1 GhTracker",
         "agentic/wire.py:2 GhInbox",
     ]
+
+
+def test_the_adapter_message_names_its_fix(tmp_path):
+    root = tmp_path / "agentic"
+    root.mkdir()
+    (root / "wire.py").write_text(
+        "a = GhTracker(p)\nb = GhInbox(p, calls=None)\nc = GhBoard(p, calls=log)\n"
+    )
+    assert ADAPTER_FIX in adapter_message(_without_calls(root, GH_ADAPTERS, {}))
 
 
 def test_the_process_log_is_built_only_by_process_call_log():

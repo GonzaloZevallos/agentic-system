@@ -35,6 +35,7 @@ import pytest
 import yaml
 
 from agentic.core.knowledge.domain import stack, stack_checks
+from agentic.core.process.domain import footprint
 from tests.fakes import real_commands
 
 REPO = Path(__file__).resolve().parent.parent
@@ -430,6 +431,20 @@ def test_this_repos_stack_loads_through_the_three_footprint_loaders():
     assert stack.footprint_admission(data, STACK_YAML) is True
     assert "hotspots" not in data
     assert "footprint_admission" not in data
+
+
+def test_this_repos_stack_declares_the_complexity_baseline_as_generated():
+    """GH-1439: the baseline is declared before the file exists, so the size budget reads it from
+    the task's base. A glob that matches every path stays refused, and the footprint drops it."""
+    data = yaml.safe_load(STACK_YAML.read_text(encoding="utf-8"))
+    # Built in two pieces, so the guard of `test_affected_tests.py` does not read it as a read.
+    baseline = "scripts/" + "complexity_baseline.json"
+    declared = stack.generated(data, STACK_YAML)
+    assert baseline in declared
+    with pytest.raises(ValueError, match="refused"):
+        stack.generated({**data, "generated": ["**"]}, STACK_YAML)
+    assert footprint.ignored(baseline, declared, ()) is True
+    assert footprint.ignored("scripts/other.json", declared, ()) is False
 
 
 def test_the_declared_delivery_checks_are_this_repos_four_checks_and_docs_in_order():
