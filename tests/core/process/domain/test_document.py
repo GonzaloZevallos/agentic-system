@@ -266,6 +266,68 @@ def test_a_document_without_early_split_reads_no_key_and_renders_as_the_golden()
     assert "early_split" not in document.parse(document.render(golden_state()))
 
 
+SPLIT_TREE = {
+    "nodes": [
+        {
+            "id": "1",
+            "parent": "",
+            "depth": 1,
+            "title": "Store",
+            "body": "Keep it.\n\nWith two paragraphs.",
+            "depends_on": [],
+            "depends_on_reasons": [],
+            "leaf": False,
+            "cause": "over",
+            "hand_files": 12,
+            "hand_lines": 340,
+            "test_lines": 90,
+            "cost_usd": 4.5,
+        },
+        {
+            "id": "1.2",
+            "parent": "1",
+            "depth": 2,
+            "title": "Read",
+            "body": "Read it back.",
+            "depends_on": ["1.1"],
+            "depends_on_reasons": ["needs the store"],
+            "leaf": True,
+            "cause": "flatten_refused",
+        },
+    ],
+    "complete": True,
+}
+
+
+def test_the_split_tree_keys_round_trip_through_the_frontmatter():
+    posted = "2026-12-22T10:00:00Z"
+    rendered = document.render(
+        golden_state(split_tree=SPLIT_TREE, late_split=True, split_plan_posted_at=posted)
+    )
+    parsed = document.parse(rendered)
+    assert parsed["split_tree"] == SPLIT_TREE
+    assert parsed["late_split"] is True
+    assert parsed["split_plan_posted_at"] == posted
+
+
+@pytest.mark.parametrize(
+    "unset",
+    [
+        {"split_tree": {}, "late_split": False, "split_plan_posted_at": ""},
+        {"split_tree": {"nodes": [], "complete": False}},
+        {"split_tree": {"nodes": [], "complete": True}},
+    ],
+)
+def test_empty_split_tree_keys_write_nothing(unset: dict[str, object]):
+    rendered = document.render(golden_state(**unset))
+    assert rendered == GOLDEN_WITHOUT_ASSIGNMENT
+    assert not {"split_tree", "late_split", "split_plan_posted_at"} & set(document.parse(rendered))
+
+
+def test_an_old_document_without_the_split_tree_keys_is_byte_identical_after_a_load():
+    assert document.render(document.parse(GOLDEN_WITHOUT_ASSIGNMENT)) == GOLDEN_WITHOUT_ASSIGNMENT
+
+
 EVALUATION = {"issue": 7, "base": "a" * 40, "ci": "local"}
 
 

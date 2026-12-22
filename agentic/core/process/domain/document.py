@@ -854,6 +854,11 @@ def render(
         # document written before it is byte-identical; parsed back under the same name, and
         # read only by `rules.early_measured`.
         **({"early_split": r} if (r := state.get("early_split")) else {}),
+        # The planned split tree (GH-1449): each key only when it says something, so every
+        # document without one is byte-identical; parsed back under the same names.
+        **({"split_tree": t} if (t := state.get("split_tree")) and t.get("nodes") else {}),
+        **({"late_split": True} if state.get("late_split") else {}),
+        **({"split_plan_posted_at": r} if (r := state.get("split_plan_posted_at")) else {}),
         # What reading the CI logs of a red `full_checks` run gave (GH-741): hashes and closed
         # causes only, written only when there is a row, parsed back under the same name.
         **({"full_checks_reads": r} if (r := state.get("full_checks_reads")) else {}),
