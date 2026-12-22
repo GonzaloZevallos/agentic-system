@@ -9,7 +9,10 @@ from agentic.core.process.domain.split_tree import (
     TreeCause,
     TreeNode,
     flatten,
+    is_late,
     shape,
+    tree_line,
+    tree_root,
 )
 from agentic.core.process.domain.task_path import TEXT_MAX
 
@@ -275,3 +278,43 @@ def test_shape_reads_the_stored_causes(
     )
 
     assert shape(split) == answer
+
+
+MARKER = "<!-- agentic-split-tree: GH-7 -->"
+
+
+def test_the_written_line_is_the_one_read() -> None:
+    assert tree_line("GH-7") == MARKER
+    assert tree_root(tree_line("GH-7")) == "GH-7"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "",
+        f"```\n{MARKER}\n```",
+        f"~~~\n{MARKER}\n~~~",
+        f"> {MARKER}",
+        f"see {MARKER}",
+        f"{MARKER} here",
+        f"`{MARKER}`",
+        f"{MARKER}\n{tree_line('GH-8')}",
+    ],
+    ids=["none", "backticks", "tildes", "quoted", "before", "after", "inline code", "two roots"],
+)
+def test_no_root_is_read(body: str) -> None:
+    assert tree_root(body) is None
+
+
+def test_the_same_root_twice_between_blanks_is_that_root() -> None:
+    assert tree_root(f"text\n  {MARKER}  \n\n{MARKER}\n") == "GH-7"
+
+
+@pytest.mark.parametrize(
+    ("body", "split_by_plan_gate", "late"),
+    [(MARKER, True, True), (MARKER, False, False), ("", True, False), ("", False, False)],
+)
+def test_late_is_a_marked_issue_split_at_the_plan_gate(
+    body: str, split_by_plan_gate: bool, late: bool
+) -> None:
+    assert is_late(body, split_by_plan_gate) is late

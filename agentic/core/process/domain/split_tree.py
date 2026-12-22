@@ -1,16 +1,30 @@
-"""The pure logic over the split tree a task records (`task.SplitTree`, GH-1449)."""
+"""The pure logic over the split tree a task records (`task.SplitTree`, GH-1449), and the
+marker line that says which tree an issue came from. No domain module imports this one."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator, Mapping
 from typing import Literal
 
-from . import plan_view, rules
+from . import plan_view, pull_request, rules
 from .task import PartRecord, SplitTree, TreeCause, TreeNode
 
-__all__ = ["Shape", "SplitTree", "TreeCause", "TreeNode", "flatten", "shape"]
+__all__ = [
+    "Shape",
+    "SplitTree",
+    "TreeCause",
+    "TreeNode",
+    "flatten",
+    "is_late",
+    "shape",
+    "tree_line",
+    "tree_root",
+]
 
 Shape = tuple[Literal["flat", "complete"], Literal["flatten_refused", "sizer_failed"] | None]
+
+_TREE_MARKER = re.compile(r"<!-- agentic-split-tree: (\S+) -->")
 
 # Each node's children by the parent's id (`""` at level 1), in the order of `tree["nodes"]`.
 _Children = Mapping[str, list[TreeNode]]
@@ -56,6 +70,25 @@ def shape(tree: SplitTree) -> Shape:
     if all(node.get("cause") == "sizer_failed" for node in children[""]):
         return "flat", "sizer_failed"
     return "complete", None
+
+
+def tree_line(root_id: str) -> str:
+    """The marker that says an issue came from the split tree of task `root_id`."""
+    return f"<!-- agentic-split-tree: {root_id} -->"
+
+
+def tree_root(body: str) -> str | None:
+    """The root the `tree_line` markers of `body` name, or `None` for none or for two distinct
+    ones. A marker counts only as the whole of a line outside a fenced code block. The only
+    place a body is read for it."""
+    matches = map(_TREE_MARKER.fullmatch, pull_request.unfenced_lines(body))
+    roots = {match.group(1) for match in matches if match}
+    return roots.pop() if len(roots) == 1 else None
+
+
+def is_late(body: str, split_by_plan_gate: bool) -> bool:
+    """Whether an issue of a split tree was split again at the plan gate."""
+    return split_by_plan_gate and tree_root(body) is not None
 
 
 def _checked_level_one(tree: SplitTree) -> None:

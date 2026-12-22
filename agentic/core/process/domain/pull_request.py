@@ -106,7 +106,7 @@ _FENCE_OPENER = re.compile(r"^(`{3,}|~{3,})")
 _ISSUE_URL_NUMBER = re.compile(r"/issues/(\d+)/?$")
 
 
-def _unfenced_lines(body: str) -> list[str]:
+def unfenced_lines(body: str) -> list[str]:
     """The stripped lines of `body` outside a fenced code block, delimiters excluded. A fence
     opens on a stripped line starting with 3 or more backticks or tildes and closes on a stripped
     line made only of the same character, at least as long; an unclosed fence hides the rest.
@@ -134,7 +134,7 @@ def closing_numbers(body: str, own: int | None) -> list[int]:
     outside a fenced code block, as `closes_marker` writes it: one quoted in prose or in backticks
     is never a closing line. The only place a body is read for the marker."""
     found: list[int] = []
-    for line in _unfenced_lines(body):
+    for line in unfenced_lines(body):
         match = _CLOSES_MARKER.fullmatch(line)
         if match and int(match.group(1)) != own:
             found.append(int(match.group(1)))
