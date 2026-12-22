@@ -3037,9 +3037,10 @@ class TaskState(TaskInput, total=False):
     plan_route: PlanRoute
     # The path the task takes and how it got there (GH-591, `domain/task_path.py`): recorded at
     # classify and read by nothing yet. `initial_path` is what `decide` said and never changes;
-    # `path` only ever goes `light` -> `full`, through `task_path.promote`. `path_cause` explains
-    # the initial path, `path_label` is the owner label's fact and `promotion` the one move.
-    # Written by `task_path` alone; a document without them reads as `full` / `none` / `unknown`.
+    # `path` only ever goes `light` or `internal` -> `full`, through `task_path.promote`.
+    # `path_cause` explains the initial path, `path_label` is the owner label's fact and
+    # `promotion` the one move. Written by `task_path` alone; a document without them reads as
+    # `full` / `none` / `unknown`.
     initial_path: TaskPath
     path: TaskPath
     path_cause: PathCause

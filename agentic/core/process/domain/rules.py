@@ -1158,8 +1158,8 @@ def design_step(state: TaskState) -> str | None:
     though the ladder is no longer only the design's.
 
     `None` for a spec delivery (GH-594): the slice carries the screens, so no design node or
-    texts run. It reads `spec_delivery`, not `skips_definition`: the light path must not
-    silence the ladder for a task promoted to full."""
+    texts run. It reads `spec_delivery`, not `skips_definition`: the light or internal path
+    must not silence the ladder for a task promoted to full."""
     if spec_delivery(state) or not (design_applies(state) or copy_applies(state)):
         return None
     prd_idx = _latest_index(state, PRODUCT_ANALYST.name)
@@ -2801,7 +2801,7 @@ def plan_over_cap_request(state: TaskState) -> task_path.PromoteRequest | None:
     """The promotion a light plan of more than `LIGHT_PLAN_CAP` subtasks asks for, from the
     system (GH-591). `None` under the owner label `path:light` (the plan check refuses such a
     plan instead) and on any path but light."""
-    if task_path.path_of(state) != "light" or task_path.path_label_of(state) == "light":
+    if not task_path.is_light(state) or task_path.path_label_of(state) == "light":
         return None
     if len(state.get("subtasks", {})) <= LIGHT_PLAN_CAP:
         return None
@@ -2815,7 +2815,7 @@ def spec_fallback_due(state: TaskState) -> bool:
     type, the path or the evaluation on its own."""
     return (
         state.get("type") == "feature"
-        and task_path.path_of(state) == "full"
+        and task_path.is_full(state)
         and not state.get("spec")
         and not state.get("evaluation")
     )
@@ -2825,8 +2825,8 @@ def after_classify(state: TaskState) -> str | None:
     """The fork between the paths of README §2. A feature goes through the definition
     stage; a bug through the diagnosis, the same pair without the interview (issue
     #65); a platform enhancement has no product behaviour to define and starts at the
-    plan, the shortest of the three (issue #46). A light feature or bug (GH-591) skips the
-    definition stage and goes straight to the plan."""
+    plan, the shortest of the three (issue #46). A light or internal feature or bug (GH-591)
+    skips the definition stage and goes straight to the plan."""
     if state.get("escalated"):
         return None
     return definition_entry(state, "plan")
@@ -2836,18 +2836,18 @@ def skips_definition(state: TaskState, *, light: bool = True) -> bool:
     """Whether this task skips the definition stage and its design ladder (GH-591, GH-594).
     The order of the reading: the type set (a feature or a bug; a task with no type never
     skips, and a platform enhancement has no definition stage to skip), then a spec delivery,
-    then the light path. The one place the routers read both for it. `light=False` leaves the
-    light path out: a PM return and a promotion's way back never read it (GH-591), only a spec
-    delivery skips them."""
+    then the light or internal path. The one place the routers read both for it. `light=False`
+    leaves both of those paths out: a PM return and a promotion's way back never read them
+    (GH-591), only a spec delivery skips them."""
     if state.get("type") not in ("feature", "bug"):
         return False
-    return spec_delivery(state) or (light and task_path.path_of(state) == "light")
+    return spec_delivery(state) or (light and task_path.skips_definition_path(state))
 
 
 def definition_entry(state: TaskState, default: str, *, light: bool = True) -> str:
     """The first definition node of a task, or `plan` when it skips the definition
-    (`skips_definition`, which `light` passes on). The order: type set, spec, light path, then
-    the `FIRST_NODE` map with `default` for a type it does not hold. The only reader of
+    (`skips_definition`, which `light` passes on). The order: type set, spec, light or internal
+    path, then the `FIRST_NODE` map with `default` for a type it does not hold. The only reader of
     `FIRST_NODE`."""
     if skips_definition(state, light=light):
         return "plan"
@@ -2878,17 +2878,18 @@ def after_validate(state: TaskState) -> str | None:
 
 
 def _design_or_plan(state: TaskState) -> str:
-    """Where a task goes once PRD approval is settled: the plan on the light path, else the next
-    design node, else the plan. The one fall-through `after_definition` and `after_early_size`
-    share, so the early check never changes where the task goes when it does not split."""
+    """Where a task goes once PRD approval is settled: the plan on the light or internal path,
+    else the next design node, else the plan. The one fall-through `after_definition` and
+    `after_early_size` share, so the early check never changes where the task goes when it does
+    not split."""
     return "plan" if skips_definition(state) else (design_step(state) or "plan")
 
 
 def after_definition(state: TaskState) -> str | None:
     """Where a task whose PRD PM approved (`definition_ready`) goes: nowhere when escalated; the
-    plan on the light path; the early size check while it is due (`early_size_due`, ADR-0110);
-    else the design branch or the plan. The one function `after_validate` and `resume_target`
-    both read, so a resume lands where the live routing would have."""
+    plan on the light or internal path; the early size check while it is due (`early_size_due`,
+    ADR-0110); else the design branch or the plan. The one function `after_validate` and
+    `resume_target` both read, so a resume lands where the live routing would have."""
     if state.get("escalated"):
         return None
     if skips_definition(state):
@@ -3003,7 +3004,7 @@ def final_validation_due(state: TaskState) -> bool:
     counts as the live approval over it only while `_pair_returns(PAIR_PM_TECH_LEAD)`
     has not yet caught up with how many times it ran -- the same return-matches-run
     counting `_lead_satisfied` uses, not a verdict stored per run."""
-    if task_path.path_of(state) == "light" or not design_applies(state):
+    if task_path.skips_definition_path(state) or not design_applies(state):
         return False
     if not all_approved(state):
         return False
@@ -3030,12 +3031,12 @@ class CarryRemit:
 
 def carry_remit(state: TaskState) -> CarryRemit:
     """The remit of the verifiers that can carry over a carried head, composed from the same
-    predicates as `final_validation_due` and `copy_review_due`: empty on the light path;
-    `CAPABILITY_DIR` when `design_applies` (PM final validation). Tech Writer adds no prefix:
-    what is generated under `docs.paths` is never Tech Writer's (glossary Documentación
+    predicates as `final_validation_due` and `copy_review_due`: empty on the light and internal
+    paths; `CAPABILITY_DIR` when `design_applies` (PM final validation). Tech Writer adds no
+    prefix: what is generated under `docs.paths` is never Tech Writer's (glossary Documentación
     técnica) and a carried head holds only clean merges and regenerations under `docs.paths`.
     `full_checks` and `qa_performance` never carry, so they have no remit."""
-    if task_path.path_of(state) == "light":
+    if task_path.skips_definition_path(state):
         return CarryRemit()
     return CarryRemit((CAPABILITY_DIR,) if design_applies(state) else ())
 
@@ -3046,7 +3047,7 @@ def copy_review_due(state: TaskState) -> bool:
     newer than the latest review of `integration` -- or of the single subtask. A fix after an
     important finding is reviewed again, so the review is due again. `False` outside
     `copy_applies`, byte for byte as today."""
-    if task_path.path_of(state) == "light" or not copy_applies(state) or not all_approved(state):
+    if task_path.skips_definition_path(state) or not copy_applies(state) or not all_approved(state):
         return False
     subtasks = state.get("subtasks", {})
     target = INTEGRATION if INTEGRATION in subtasks else next(iter(subtasks), None)
@@ -3068,7 +3069,7 @@ def qa_performance_due(state: TaskState) -> bool:
     run settles nothing: it reopens the subtask, and the review that approves it again is
     newer than any run that came before. `False` for a plan that convened nothing, byte
     for byte as today."""
-    if task_path.path_of(state) == "light":
+    if task_path.is_light(state):
         return False
     if not state.get("performance") or not all_approved(state):
         return False
@@ -8440,7 +8441,7 @@ def _not_a_feature(state: TaskState) -> bool:
 
 
 def _not_full_path(state: TaskState) -> bool:
-    return state.get("path", "full") != "full"
+    return not task_path.is_full(state)
 
 
 def _is_part_of_a_split(state: TaskState) -> bool:
