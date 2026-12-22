@@ -243,3 +243,29 @@ retoma sola: no le pide nada al dueño. Esta adenda cambia tres cosas de la de G
 - **Límite conocido.** La hora sale del documento: no ve que una persona comentó después del
   sistema ni que el tope de la entrevista está gastado, y en esos casos el poller no retoma a la
   hora que la tarjeta muestra.
+
+## Adenda (GH-1505, 2026-12-22)
+
+El tablero muestra qué tarjeta es la de la parte MVP y cuándo aterrizó, sin pronóstico. Es una
+excepción a las tablas de Motivo de las adendas de GH-1165 y GH-1455, que quedan como están para
+toda tarjeta sin la etiqueta.
+
+- **Regla** (`domain.board.card`): si el issue lleva `board.MVP_LABEL` (`IssueFacts.labels`), la
+  marca se aplica después de resolver la Etapa y el Motivo, incluido el de `FALLBACK_MOTIVO`:
+
+  | Tarjeta | Motivo con la etiqueta |
+  | --- | --- |
+  | Etapa `Hecho` | `MVP` |
+  | cualquier otra Etapa | `MVP · <el Motivo sin la etiqueta>` |
+  | limpia (`Card.etapa` es `None`) | sin Motivo |
+
+- **El nombre de la etiqueta vive en un solo lugar:** `MVP_LABEL`, en `domain/board.py`. Quien
+  escribe la etiqueta en un issue la importa de ahí. El Project sigue sin leerse: el hecho es la
+  etiqueta del issue.
+- **Nada más cambia.** `Card` conserva sus cinco valores y `fingerprint`, `present` y `writes`
+  tratan el Motivo como cualquier otro, así que una tarjeta sin la etiqueta conserva su huella y
+  no se reescribe.
+- **Límites.** La marca en `Hecho` dura hasta que la tarjeta se limpia, 7 días después del cierre
+  (`HECHO_DAYS`, `hecho_until`). Una tarjeta ya enviada como `Hecho` antes de este cambio no se
+  relee (`board_sync._read`), así que si la etiqueta empieza a escribirse antes de que este cambio
+  aterrice, esa tarjeta queda sin marca.

@@ -54,4 +54,6 @@ aplican al orquestar.
 
 El espejo en GitHub Project muestra, para cada issue, su Etapa (el campo Status) y su Motivo,
 que dice por qué la tarjeta está ahí; Hecho no lleva Motivo y deja de verse a los 7 días.
+La excepción es el issue de la parte MVP, con la etiqueta `board.MVP_LABEL` (`board.card`): en
+Hecho su Motivo es `MVP` y en cualquier otra Etapa lleva `MVP · ` delante.
 Etapas: Te necesita, En curso, Próximo, En pausa, Hecho.
