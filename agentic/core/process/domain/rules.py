@@ -5063,6 +5063,19 @@ def stated_reset(state: TaskState) -> datetime | None:
     return max((t for t in stated if t is not None), default=None)
 
 
+def silent_limit_reset(state: TaskState) -> datetime | None:
+    """The reset an account-limit pause states, only when the pause is silent (GH-1455): the
+    poller retakes it on its own (`auto_resumable` is `account_limit`) and it carries no
+    `needs-human` label (`needs_a_human` is False). `None` for every other pause -- a retaken
+    epoch, a persisted one, one mixed with a failure of its own, GitHub's rate limit -- and for
+    one that states no reset. The one definition of "silent with a stated reset": the board and
+    the `account_limit` resume candidate both read it, nothing else re-evaluates it. Pure: no
+    clock, so a reset already past is still returned."""
+    if auto_resumable(state) != "account_limit" or needs_a_human(state):
+        return None
+    return stated_reset(state)
+
+
 def task_account_paused(state: TaskState, now: datetime) -> bool:
     """Whether this task itself is paused by the account limit (GH-621): its current epoch has an
     `account_limit` failure and the reset it states, if any, is still ahead of `now` (`now` is
