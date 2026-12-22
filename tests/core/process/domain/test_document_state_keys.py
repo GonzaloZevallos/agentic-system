@@ -195,6 +195,26 @@ FIXTURES: dict[str, object] = {
             "estimated_cost_usd": 4.5,
         }
     ],
+    "split_tree": {
+        "nodes": [
+            {
+                "id": "1",
+                "parent": "",
+                "depth": 1,
+                "title": "Part 1",
+                "body": "b",
+                "depends_on": [],
+                "depends_on_reasons": [],
+                "leaf": True,
+                "cause": "fits",
+                "hand_files": 3,
+                "cost_usd": 4.5,
+            }
+        ],
+        "complete": False,
+    },
+    "late_split": True,
+    "split_plan_posted_at": NOW,
     "plan_held": {
         "plan": {"summary": "Two parts"},
         "departures": [{"drawing": "home", "element": "cta"}],
@@ -606,6 +626,10 @@ def test_a_spec_survives_with_the_commit_the_guard_moves():
         ("split_abandoned_at", None),
         ("format_released", []),
         ("reintegrations", []),
+        ("split_tree", {}),
+        ("split_tree", {"nodes": [], "complete": False}),
+        ("late_split", False),
+        ("split_plan_posted_at", ""),
     ],
 )
 def test_a_key_added_by_this_task_writes_nothing_when_unset(key: str, unset: object):
