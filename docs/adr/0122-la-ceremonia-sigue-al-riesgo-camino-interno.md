@@ -16,7 +16,6 @@ construya una pieza saca su fila y sus «todavía no».
 
 | Todavía no construido | Lo construye |
 |---|---|
-| la clave `internal_paths` del stack y su lectura que falla cerrada | el resto de la parte 1 (GH-1465) |
 | `visible_area`, el orden único de promoción, `Subtask.touches` y la red del plan | la parte 2d (GH-1468) |
 | la red de la entrega | la parte 2c (GH-1469) |
 | la declaración por PjM o por una parte de un split | la parte 2b (GH-1470) |
@@ -37,7 +36,7 @@ construya una pieza saca su fila y sus «todavía no».
    `internal` sólo aplica por encima de `small`, y la parte de tareas por caminos cortos es `light`
    más `internal`.
 4. **Qué decidirá que un cambio es interno:** la declaración, la lista de permitidos
-   `internal_paths`, con sus dos listas `tests` y `other` (la clave del stack todavía no existe), y
+   `internal_paths`, con sus dos listas `tests` y `other`, y
    un conjunto cerrado de vetos. El veto es `FIXED_VETO`
    (`docs/product/**`, `DESIGN_STANDARDS.md`, `WRITING_STANDARDS.md`) más lo que agrega
    `design_veto` (el prototipo, las imágenes de captura y sus `paths`; una captura sin `paths` veta
