@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import pytest
+
 from agentic.core.process.domain.split_tree import SplitTree, TreeCause, TreeNode, flatten
+from agentic.core.process.domain.task_path import TEXT_MAX
 
 
 def node(
@@ -147,3 +150,65 @@ def test_a_repeated_target_keeps_its_first_reason() -> None:
     split = tree(node("1"), node("2", "1", "1", reasons=["first", "second"]))
 
     assert edges(split)["T2"] == [(1, "first")]
+
+
+# Each tree is defective in one way, with the words its refusal must carry.
+DEFECTS: dict[str, tuple[list[TreeNode], str]] = {
+    "empty": ([], "0 level-1 nodes"),
+    "one node": ([node("1")], "1 level-1 nodes"),
+    "no id": ([node("1"), node("2"), node("", parent="")], "position 3 has no id"),
+    "duplicated id": ([node("1"), node("2"), node("2")], "node 2 is duplicated"),
+    "unknown parent": ([node("1"), node("2"), node("3.1")], "node 3.1 has unknown parent 3"),
+    "own parent": ([node("1"), node("2"), node("9", parent="9")], "node 9 is not reachable"),
+    "parent cycle": (
+        [node("1"), node("2"), node("8", parent="9"), node("9", parent="8")],
+        "node 8 is not reachable",
+    ),
+    "split without children": ([node("1"), node("2", leaf=False)], "node 2 .*no children"),
+    "leaf with children": ([node("1"), node("2"), node("2.1")], "node 2 is a leaf"),
+    "blank title": ([node("1"), node("2", title=" ")], "node 2 has no title"),
+    "blank body": ([node("1"), node("2", body="\n ")], "node 2 has no body"),
+    "unknown target": ([node("1"), node("2", "7")], "node 2 depends on 7"),
+    "target not a sibling": (
+        [node("1"), node("2", leaf=False), node("2.1", "1")],
+        "node 2.1 depends on 1",
+    ),
+    "itself": ([node("1"), node("2", "2")], "node 2 depends on 2"),
+    "later sibling": ([node("1", "2"), node("2")], "node 1 depends on 2"),
+    "fewer reasons": ([node("1"), node("2", "1", reasons=[])], "node 2 has 1 edges and 0"),
+    "more reasons": ([node("1"), node("2", reasons=["why"])], "node 2 has 0 edges and 1"),
+    "empty reason": ([node("1"), node("2", "1", reasons=[""])], "node 2.*on 1.*empty"),
+    "long reason": (
+        [node("1"), node("2", "1", reasons=["x" * (TEXT_MAX + 1)])],
+        "node 2.*on 1.*too_long",
+    ),
+    "blocked-by reason": (
+        [node("1"), node("2", "1", reasons=["Blocked by: #3"])],
+        "node 2.*on 1.*blocked_by",
+    ),
+}
+
+
+@pytest.mark.parametrize(("nodes", "words"), DEFECTS.values(), ids=DEFECTS)
+def test_flatten_refuses_a_defective_tree_naming_the_node(
+    nodes: list[TreeNode], words: str
+) -> None:
+    with pytest.raises(ValueError, match=words) as refusal:
+        flatten(tree(*nodes))
+
+    assert "part " not in str(refusal.value)
+
+
+def test_a_node_without_a_depth_is_refused_before_it_is_read() -> None:
+    stored = node("2")
+    loaded = {key: value for key, value in stored.items() if key != "depth"}
+
+    with pytest.raises(ValueError, match="node 2 has no depth"):
+        flatten(tree(node("1"), TreeNode(**loaded)))
+
+
+def test_a_reason_of_text_max_and_a_blank_body_on_a_split_node_pass() -> None:
+    reason = "x" * TEXT_MAX
+    split = tree(node("1"), node("2", "1", reasons=[reason], leaf=False, body=" "), node("2.1"))
+
+    assert edges(split)["T2.1"] == [(1, reason)]

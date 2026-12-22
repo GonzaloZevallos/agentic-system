@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 
-from . import rules
+from . import plan_view, rules
 from .task import PartRecord, SplitTree, TreeCause, TreeNode
 
 __all__ = ["SplitTree", "TreeCause", "TreeNode", "flatten"]
@@ -15,11 +15,10 @@ _Children = Mapping[str, list[TreeNode]]
 
 def flatten(tree: SplitTree) -> list[PartRecord]:
     """The leaves of `tree` as the flat parts of a split, numbered 1..N depth-first. A leaf
-    takes the edges, with their reasons, of the nearest node on its path that has any."""
+    takes the edges, with their reasons, of the nearest node on its path that has any.
+    Raises `ValueError` on a defective tree; `complete` is never read."""
+    children = _checked(tree)
     nodes = {node["id"]: node for node in tree["nodes"]}
-    children: dict[str, list[TreeNode]] = {}
-    for node in tree["nodes"]:
-        children.setdefault(node["parent"], []).append(node)
     leaves = list(_leaves(children, ""))
     number = {leaf["id"]: n for n, leaf in enumerate(leaves, 1)}
     parts: list[PartRecord] = []
@@ -41,6 +40,71 @@ def flatten(tree: SplitTree) -> list[PartRecord]:
             )
         )
     return parts
+
+
+def _checked_level_one(tree: SplitTree) -> None:
+    count = sum(not node["parent"] for node in tree["nodes"])
+    if count < 2:
+        raise ValueError(f"a split tree needs two level-1 nodes, this one has {count} level-1 nodes")
+
+
+def _checked(tree: SplitTree) -> _Children:
+    """The children map of `tree`, or `ValueError` naming the node that makes it unusable: the
+    stored record is loaded unchecked. `complete` is never read."""
+    _checked_level_one(tree)
+    ids: set[str] = set()
+    for position, node in enumerate(tree["nodes"], 1):
+        if not node.get("id"):
+            raise ValueError(f"the node at position {position} has no id")
+        if node["id"] in ids:
+            raise ValueError(f"node {node['id']} is duplicated")
+        ids.add(node["id"])
+    children: dict[str, list[TreeNode]] = {}
+    for node in tree["nodes"]:
+        if node["parent"] and node["parent"] not in ids:
+            raise ValueError(f"node {node['id']} has unknown parent {node['parent']}")
+        children.setdefault(node["parent"], []).append(node)
+    # Every node has one parent, so what level 1 reaches is a forest: no walk can loop.
+    reached = list(children[""])
+    for node in reached:
+        reached.extend(children.get(node["id"], []))
+    unreached = ids - {node["id"] for node in reached}
+    if unreached:
+        first = next(node["id"] for node in tree["nodes"] if node["id"] in unreached)
+        raise ValueError(f"node {first} is not reachable from level 1")
+    for siblings in children.values():
+        earlier: set[str] = set()
+        for node in siblings:
+            _checked_node(node, has_children=node["id"] in children, earlier=earlier)
+            earlier.add(node["id"])
+    return children
+
+
+def _checked_node(node: TreeNode, *, has_children: bool, earlier: set[str]) -> None:
+    """`earlier` is the ids of the siblings before `node`, the only ones it may depend on."""
+    name = f"node {node['id']}"
+    if not node["leaf"] and not has_children:
+        raise ValueError(f"{name} is not a leaf and has no children")
+    if node["leaf"]:
+        if has_children:
+            raise ValueError(f"{name} is a leaf and has children")
+        if not node["title"].strip():
+            raise ValueError(f"{name} has no title")
+        if not node["body"].strip():
+            raise ValueError(f"{name} has no body")
+        if "depth" not in node:
+            raise ValueError(f"{name} has no depth")
+    targets, reasons = node["depends_on"], node["depends_on_reasons"]
+    for target in targets:
+        if target not in earlier:
+            raise ValueError(f"{name} depends on {target}, which is not an earlier sibling")
+    if len(targets) != len(reasons):
+        raise ValueError(f"{name} has {len(targets)} edges and {len(reasons)} reasons")
+    for target, reason in zip(targets, reasons, strict=True):
+        # Only the cause: the words `part_line_cause` writes number a part, not a node.
+        refused = plan_view.part_line_cause(0, "reason", reason, may_be_empty=False)
+        if refused:
+            raise ValueError(f"{name}: the reason of its edge on {target} is refused: {refused[0]}")
 
 
 def _leaves(children: _Children, parent: str) -> Iterator[TreeNode]:
