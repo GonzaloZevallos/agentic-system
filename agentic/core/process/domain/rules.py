@@ -5071,9 +5071,11 @@ def silent_limit_reset(state: TaskState) -> datetime | None:
     one that states no reset. The one definition of "silent with a stated reset": the board and
     the `account_limit` resume candidate both read it, nothing else re-evaluates it. Pure: no
     clock, so a reset already past is still returned."""
+    if (reset := stated_reset(state)) is None:
+        return None  # nothing stated: no label decision is asked for it
     if auto_resumable(state) != "account_limit" or needs_a_human(state):
         return None
-    return stated_reset(state)
+    return reset
 
 
 def task_account_paused(state: TaskState, now: datetime) -> bool:
