@@ -277,8 +277,9 @@ es un filtro del widget: se elige con la barra de filtros de Langfuse (`environm
 Cómo leer la tabla:
 
 - **El tiempo.** Los demás scores se ubican por `task_time.end`, el fin de la última corrida de la
-  tarea; de los widgets, los leen los de ruta inicial (`path`, `cost_usd_by_path.*`, `promoted_by_path.*`), que se ven
-  vacíos hasta que los scores se escriban o se completen con el backfill. Los que solo existen con un merge (`cycle_h`, `stage_h.*`, `cycle_active_h`,
+  tarea; de los widgets, los leen los de ruta inicial (`path`, `cost_usd_by_path.*`, `promoted_by_path.*`). Los cuatro
+  widgets de ruta inicial (esos tres y el de `cycle_h_by_path.*`) se ven vacíos hasta que los scores se escriban o se
+  completen con el backfill. Los que solo existen con un merge (`cycle_h`, `stage_h.*`, `cycle_active_h`,
   `stage_split_known`, `slowest_stage.*`, `cycle_h_by_path.*`): esos llevan la fecha del merge del PR, para que
   la tendencia semanal y el rango pongan la tarea en la semana en que se mergeó
   (`task_scores.score_time`; GH-819). Sin merge no se escriben.

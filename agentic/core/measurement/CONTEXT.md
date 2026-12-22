@@ -107,7 +107,7 @@ Los segundos entre la última vez que se agregó la etiqueta `agentic` al issue 
 _Avoid_: duración, tiempo de ciclo (el ciclo va de la primera corrida al cierre), tiempo hasta el merge (`time_to_merge_seconds` va de la apertura del PR al merge)
 _Campo_: lead time (DORA, del commit al despliegue); aquí, del buzón al merge
 
-Hay tres cifras de horas por ruta y no coinciden: el ciclo de `eval compare` va de la primera corrida al cierre; `cycle_h_by_path` va de la creación del issue al merge; el **Tiempo de entrega** va de la etiqueta al merge. Las poblaciones también difieren: el dashboard promedia solo tareas puntuadas (las de ciclo, mergeadas); `eval compare` toma las tareas terminadas de una línea de base.
+Hay tres cifras de horas por ruta y no coinciden: el ciclo de `eval compare` va de la primera corrida al cierre; `cycle_h_by_path` va de la creación del issue al merge; el **Tiempo de entrega** va de la etiqueta al merge. Las poblaciones también difieren: el dashboard promedia solo tareas puntuadas (las de costo y promoción incluyen las descartadas; las de ciclo, solo las mergeadas); `eval compare` toma las tareas terminadas de una línea de base.
 
 **Brazo**:
 La configuración de experimento bajo la que corrió una tarea: el valor de cada interruptor

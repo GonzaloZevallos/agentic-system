@@ -296,6 +296,42 @@ def _average_by_path(
     )
 
 
+def _path_widgets() -> tuple[WidgetSpec, ...]:
+    """The share of tasks and the three per-path averages, from row 20 of the grid."""
+    return (
+        _widget(
+            "share_by_path",
+            "Tareas por ruta inicial",
+            "Share of tasks by initial path, unrecorded included.",
+            place=(0, 20, 6, 6),
+            view="SCORES_CATEGORICAL",
+            measure="count",
+            agg="count",
+            dimensions=("stringValue",),
+            names=(_score("path"),),
+            chart="PIE",
+        ),
+        _average_by_path(
+            "cost_usd_by_path",
+            "Costo por ruta inicial (USD)",
+            "Average USD per task by initial path.",
+            place=(6, 20, 6, 6),
+        ),
+        _average_by_path(
+            "cycle_h_by_path",
+            "Ciclo por ruta inicial (h)",
+            "Average hours from the issue to the merge by initial path.",
+            place=(0, 26, 6, 6),
+        ),
+        _average_by_path(
+            "promoted_by_path",
+            "Tasa de promoción por ruta inicial",
+            "Share of tasks promoted to another path, by initial path.",
+            place=(6, 26, 6, 6),
+        ),
+    )
+
+
 def _time() -> DashboardSpec:
     stages = task_scores.FAMILIES["stage_h"]
     return DashboardSpec(
@@ -376,36 +412,7 @@ def _time() -> DashboardSpec:
                 chart="PIVOT_TABLE",
                 extra={"row_limit": 10, "defaultSort": {"column": "max_value", "order": "DESC"}},
             ),
-            _widget(
-                "share_by_path",
-                "Tareas por ruta inicial",
-                "Share of tasks by initial path, unrecorded included.",
-                place=(0, 20, 6, 6),
-                view="SCORES_CATEGORICAL",
-                measure="count",
-                agg="count",
-                dimensions=("stringValue",),
-                names=(_score("path"),),
-                chart="PIE",
-            ),
-            _average_by_path(
-                "cost_usd_by_path",
-                "Costo por ruta inicial (USD)",
-                "Average USD per task by initial path.",
-                place=(6, 20, 6, 6),
-            ),
-            _average_by_path(
-                "cycle_h_by_path",
-                "Ciclo por ruta inicial (h)",
-                "Average hours from the issue to the merge by initial path.",
-                place=(0, 26, 6, 6),
-            ),
-            _average_by_path(
-                "promoted_by_path",
-                "Tasa de promoción por ruta inicial",
-                "Share of tasks promoted to another path, by initial path.",
-                place=(6, 26, 6, 6),
-            ),
+            *_path_widgets(),
         ),
     )
 
