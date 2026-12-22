@@ -46,6 +46,40 @@ def test_decide_truth_table(type_, size, risk, labels, known, path, cause):
     assert task_path.path_for(type_, size, risk, labels, known) == path
 
 
+BOTH_FLAGS = {"internal_declared": True, "internal_allowed": True}
+INTERNAL = ("internal", "internal_declared")
+
+# type, size, risk, labels, known_risks, flags -> path, cause
+INTERNAL_ROWS = [
+    ("feature", "normal", [], (), KNOWN, BOTH_FLAGS, *INTERNAL),
+    ("bug", "large", [], (), KNOWN, BOTH_FLAGS, *INTERNAL),
+    ("platform_enhancement", "normal", [], (), KNOWN, BOTH_FLAGS, "full", "not_small"),
+    ("feature", "normal", [], (), KNOWN, {"internal_declared": True}, "full", "not_small"),
+    ("feature", "normal", [], (), KNOWN, {"internal_allowed": True}, "full", "not_small"),
+    ("bug", "large", [], (), KNOWN, {"internal_declared": True}, "full", "not_small"),
+    ("bug", "large", [], (), KNOWN, {"internal_allowed": True}, "full", "not_small"),
+    ("feature", "normal", ["billing"], (), KNOWN, BOTH_FLAGS, "full", "risk_flag"),
+    ("feature", "small", ["data-migration"], (), KNOWN, BOTH_FLAGS, "full", "risk_flag"),
+    ("feature", "small", [], (), KNOWN, BOTH_FLAGS, "light", "small_no_risk"),
+    ("feature", "normal", [], (LIGHT,), KNOWN, BOTH_FLAGS, "light", "owner_light"),
+    ("feature", "normal", [], (FULL,), KNOWN, BOTH_FLAGS, "full", "owner_full"),
+    ("feature", "normal", [], (LIGHT, FULL), KNOWN, BOTH_FLAGS, "full", "label_both"),
+    ("feature", "normal", [], None, KNOWN, BOTH_FLAGS, "full", "label_unreadable"),
+    ("feature", None, [], (), KNOWN, BOTH_FLAGS, "full", "missing_size"),
+    ("feature", "normal", None, (), KNOWN, BOTH_FLAGS, "full", "missing_risk"),
+    ("feature", "normal", [], (), None, BOTH_FLAGS, "full", "stack_unreadable"),
+    ("feature", "normal", ["nope"], (), KNOWN, BOTH_FLAGS, "full", "unknown_risk"),
+]
+
+
+@pytest.mark.parametrize(
+    ("type_", "size", "risk", "labels", "known", "flags", "path", "cause"), INTERNAL_ROWS
+)
+def test_decide_with_the_internal_flags(type_, size, risk, labels, known, flags, path, cause):
+    decision = decide(type_, size, risk, labels, known, **flags)
+    assert (decision.path, decision.cause) == (path, cause)
+
+
 @pytest.mark.parametrize(
     ("labels", "expected"),
     [
@@ -83,6 +117,29 @@ def test_a_state_without_the_fields_reads_full_none_unknown():
     assert task_path.path_of({}) == "full"
     assert task_path.path_label_of({}) == "none"
     assert task_path.path_cause_of({}) == "unknown"
+
+
+ABSENT = object()
+
+
+# stored path -> path_of, skips_definition_path, is_light, is_full
+@pytest.mark.parametrize(
+    ("stored", "path", "skips", "light", "full"),
+    [
+        ("light", "light", True, True, False),
+        ("internal", "internal", True, False, False),
+        ("full", "full", False, False, True),
+        (ABSENT, "full", False, False, True),
+        ("unknown", "full", False, False, True),
+        (None, "full", False, False, True),
+    ],
+)
+def test_path_of_and_the_predicates(stored, path, skips, light, full):
+    state = {} if stored is ABSENT else {"path": stored}
+    assert task_path.path_of(state) == path
+    assert task_path.skips_definition_path(state) is skips
+    assert task_path.is_light(state) is light
+    assert task_path.is_full(state) is full
 
 
 def test_an_old_document_without_the_fields_loads_and_reads_the_defaults():
@@ -143,6 +200,32 @@ def test_promote_goes_light_to_full_once_and_writes_only_path_and_promotion():
     promoted = {**state, **patch}
     assert promote(promoted, "Developer", "role", "later") == ({}, None)
     assert promoted["initial_path"] == "light" and promoted["path_cause"] == "small_no_risk"
+
+
+def internal_state(label="none"):
+    return {
+        "initial_path": "internal",
+        "path": "internal",
+        "path_cause": "internal_declared",
+        "path_label": label,
+    }
+
+
+def test_promote_goes_internal_to_full_once_and_never_back():
+    state = internal_state()
+    patch, note = promote(state, "Developer", "role", "now")
+    assert note is None
+    assert patch == {
+        "path": "full",
+        "promotion": {"from_role": "Developer", "kind": "role", "text": None, "at": "now"},
+    }
+    assert promote({**state, **patch}, "Developer", "risk_area", "later") == ({}, None)
+
+
+def test_promote_of_an_internal_task_under_the_owner_label_light_applies_nothing():
+    patch, note = promote(internal_state("light"), "Developer", "role", "now")
+    assert patch == {}
+    assert note is not None and "path:light" in note
 
 
 def test_promote_under_the_owner_label_light_applies_nothing_and_says_so():
