@@ -2604,7 +2604,8 @@ def gather_resumes(
     """Every paused task `rules.auto_resumable` finds eligible, with the `since`/
     `prior`/`limit` `rules.next_attempt_at` needs, and the `chase_prior`/`ceiling_spent`
     `rules.resume_exhausted` decides over, and for an `account_limit` pause the stated reset
-    (`rules.silent_limit_reset`, GH-1455) and whether it was retaken since (`rules.account_limit_due`'s
+    (`rules.silent_limit_reset`, GH-1455) and whether it was retaken since
+    (`rules.account_limit_due`'s
     inputs; ADR-0039, addendum GH-381). A task with no `Escalated:` comment
     at all (its document disagrees with the issue, or it has no issue) is skipped: there
     is no wait to measure `since` from. An issue in `skip` (GH-899: a stacked child the round
