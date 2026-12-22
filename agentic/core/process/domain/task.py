@@ -1000,6 +1000,54 @@ def add_early_split(existing: list[EarlySplitRow], new: list[EarlySplitRow]) -> 
     return joined[:EARLY_SPLIT_ROWS_MAX]
 
 
+# Why a node of the planned split tree is what it is: the `EarlySplitCause` values, plus
+# `flatten_refused`.
+TreeCause = Literal["over", "fits", "close", "sizer_failed", "parts_refused", "flatten_refused"]
+
+
+class TreeNode(TypedDict):
+    """One node of the planned split tree (GH-1449): `id` such as `1` or `1.2`, `parent` the id
+    above it (empty at level 1), `depends_on` sibling ids. The declared figures (`hand_files`,
+    `hand_lines`, `test_lines`, `cost_usd`) are absent when unknown, never None."""
+
+    id: str
+    parent: str
+    depth: int
+    title: str
+    body: str
+    depends_on: list[str]
+    depends_on_reasons: list[str]
+    leaf: bool
+    cause: TreeCause
+    hand_files: NotRequired[int]
+    hand_lines: NotRequired[int]
+    test_lines: NotRequired[int]
+    cost_usd: NotRequired[float]
+
+
+class SplitTree(TypedDict):
+    """The planned split tree of a task: its nodes, and `complete` once no node is missing."""
+
+    nodes: list[TreeNode]
+    complete: bool
+
+
+def add_split_tree(existing: SplitTree | None, new: SplitTree) -> SplitTree:
+    """`existing` with `new` folded in. Nodes merge by id: a known id is replaced whole, in
+    place; a new id is appended in arrival order; a node missing from the update is never
+    removed. An id repeated within one update keeps the last value at the first position, so ids
+    are never duplicated. `complete` becomes True only when the update carries True, and is
+    never cleared. `None` and `{}` are accepted on either side (the graph's channel starts from
+    `{}` and may fold an empty update); the result is always a whole `{nodes, complete}` and the
+    inputs are not mutated."""
+    sides = [side for side in (existing, new) if side]
+    nodes = {node["id"]: node for side in sides for node in side.get("nodes", [])}
+    return SplitTree(
+        nodes=list(nodes.values()),
+        complete=any(side.get("complete") is True for side in sides),
+    )
+
+
 ReviewScope = Literal["carried", "resolution", "full"]
 ScopeCause = Literal[
     "first",
@@ -3141,6 +3189,13 @@ class TaskState(TaskInput, total=False):
     # `rules.early_measured`; a document written before it has none. The figures are read by no
     # decision.
     early_split: Annotated[list[EarlySplitRow], add_early_split]
+    # The planned split tree (GH-1449, `SplitTree`), `add_split_tree`: nodes upserted by id.
+    # `late_split` marks a tree planned late and `split_plan_posted_at` when its plan was
+    # posted. Read with `.get`: absent in a document written before them. Nothing reads or
+    # writes them yet.
+    split_tree: Annotated[SplitTree, add_split_tree]
+    late_split: Annotated[bool, last]
+    split_plan_posted_at: Annotated[str, last]
     # What reading the CI logs of a red `full_checks` run gave (GH-741, `FullChecksRead`),
     # `add_full_checks_reads`: sorted by version, only the 4 highest versions are kept (`delta`
     # emits the valid rows of those, or `after` as it is when `before` has no key, which `apply`
@@ -3196,6 +3251,8 @@ def apply(
             )
         elif reducer is add_drawing_escalation:
             merged[key] = add_drawing_escalation(merged.get(key), cast(DrawingEscalation, value))
+        elif reducer is add_split_tree:
+            merged[key] = add_split_tree(merged.get(key), cast(SplitTree, value))
         elif reducer is merge_subtasks:
             merged[key] = merge_subtasks(merged.get(key), cast(dict[str, Subtask], value))
         elif reducer is None or key not in merged:
@@ -3321,6 +3378,14 @@ def delta(before: TaskState, after: TaskState) -> TaskState:
         elif reducer is add_early_split:
             if fresh_early := [r for r in value if r not in old]:
                 patch[key] = fresh_early
+        elif reducer is add_split_tree:
+            held_nodes = {node["id"]: node for node in old.get("nodes", [])}
+            fresh_nodes = [
+                node for node in value.get("nodes", []) if held_nodes.get(node["id"]) != node
+            ]
+            done = value.get("complete", False)
+            if fresh_nodes or (done and not old.get("complete", False)):
+                patch[key] = SplitTree(nodes=fresh_nodes, complete=done)
         elif reducer is add_restorations:
             held = {r["archive"] for r in old}
             if fresh := [r for r in value if r["archive"] not in held]:

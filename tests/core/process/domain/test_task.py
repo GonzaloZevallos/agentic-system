@@ -1,16 +1,21 @@
-from typing import cast
+from typing import cast, get_args
 
 import pytest
 
 from agentic.core.process.domain.task import (
     REDUCERS,
     DrawingEscalation,
+    EarlySplitCause,
     PullRequest,
     PullRequestCommit,
+    SplitTree,
     TaskInput,
     TaskState,
+    TreeCause,
+    TreeNode,
     add,
     add_drawing_escalation,
+    add_split_tree,
     apply,
     delta,
     last,
@@ -58,6 +63,9 @@ def test_reducers_are_read_from_the_annotations():
         "merge_ci",
         "full_checks_reads",
         "early_split",
+        "split_tree",
+        "late_split",
+        "split_plan_posted_at",
         "merge_conflict",
         "merge_refusal",
         "worktree_release_lapse",
@@ -120,6 +128,8 @@ def test_reducers_are_read_from_the_annotations():
     assert REDUCERS["cost_usd"] is add and REDUCERS["sections"] is merge
     assert REDUCERS["experiment"] is last
     assert REDUCERS["carve_out"] is merge
+    assert REDUCERS["split_tree"] is add_split_tree
+    assert REDUCERS["late_split"] is last and REDUCERS["split_plan_posted_at"] is last
 
 
 def test_apply_uses_the_reducers_and_overrides_the_rest():
@@ -712,3 +722,131 @@ def test_design_items_with_and_without_cites_read_back_identically_from_the_docu
     ]
     state = {"id": "T-1", "title": "t", "description": "d", "design_items": items}
     assert document.parse(document.render(state), "T-1")["design_items"] == items
+
+
+def test_tree_causes_are_the_early_split_causes_plus_the_flatten_refusal():
+    assert get_args(TreeCause) == (*get_args(EarlySplitCause), "flatten_refused")
+
+
+def tree_node(node_id: str, title: str = "Part", **extra: object) -> TreeNode:
+    node = {
+        "id": node_id,
+        "parent": "",
+        "depth": 1,
+        "title": title,
+        "body": "Build it.",
+        "depends_on": [],
+        "depends_on_reasons": [],
+        "leaf": True,
+        "cause": "fits",
+        **extra,
+    }
+    return cast(TreeNode, node)
+
+
+def split_tree(*nodes: TreeNode, complete: bool = False) -> SplitTree:
+    return {"nodes": list(nodes), "complete": complete}
+
+
+def test_a_known_node_id_is_replaced_whole_in_place_and_a_new_one_appended():
+    held = split_tree(tree_node("1", hand_files=3), tree_node("2"))
+    merged = add_split_tree(held, split_tree(tree_node("3"), tree_node("1", title="Renamed")))
+    assert merged["nodes"] == [tree_node("1", title="Renamed"), tree_node("2"), tree_node("3")]
+    assert held == split_tree(tree_node("1", hand_files=3), tree_node("2"))
+
+
+def test_an_id_repeated_in_one_update_keeps_the_last_value_at_the_first_position():
+    new = split_tree(tree_node("1"), tree_node("2"), tree_node("1", title="Last"))
+    merged = add_split_tree(None, new)
+    assert merged == split_tree(tree_node("1", title="Last"), tree_node("2"))
+
+
+@pytest.mark.parametrize(
+    ("held", "new", "complete"),
+    [(False, False, False), (False, True, True), (True, False, True), (True, True, True)],
+)
+def test_complete_is_set_by_an_update_and_never_cleared(held: bool, new: bool, complete: bool):
+    merged = add_split_tree(split_tree(complete=held), split_tree(complete=new))
+    assert merged["complete"] is complete
+
+
+@pytest.mark.parametrize("empty", [None, cast(SplitTree, {})])
+def test_an_empty_side_gives_a_whole_record(empty: SplitTree | None):
+    tree = split_tree(tree_node("1"), complete=True)
+    assert add_split_tree(empty, tree) == tree
+    assert add_split_tree(empty, cast(SplitTree, {})) == split_tree()
+
+
+def test_an_empty_update_is_the_identity_on_a_stored_tree():
+    tree = split_tree(tree_node("1"), complete=True)
+    assert add_split_tree(tree, cast(SplitTree, {})) == tree
+
+
+def stored(state: TaskState, patch: object) -> SplitTree:
+    return apply(state, cast(TaskState, {"split_tree": patch}))["split_tree"]
+
+
+def test_a_first_write_through_apply_runs_the_reducer():
+    repeated = split_tree(tree_node("1"), tree_node("1", title="Last"))
+    assert stored({"id": "T-1"}, repeated) == split_tree(tree_node("1", title="Last"))
+    assert stored({"id": "T-1"}, {"complete": True}) == split_tree(complete=True)
+    assert stored({"id": "T-1"}, {"nodes": [tree_node("1")]}) == split_tree(tree_node("1"))
+
+
+def test_a_patch_without_split_tree_leaves_the_record_unchanged():
+    state: TaskState = {"id": "T-1", "split_tree": split_tree(tree_node("1"), complete=True)}
+    after = apply(state, {"status": "open"})
+    assert after["split_tree"] == split_tree(tree_node("1"), complete=True)
+
+
+def state_with(tree: SplitTree | None) -> TaskState:
+    return {"id": "T-1"} if tree is None else {"id": "T-1", "split_tree": tree}
+
+
+def test_resending_the_same_tree_gives_no_patch():
+    tree = split_tree(tree_node("1"), tree_node("2"), complete=True)
+    before = state_with(tree)
+    after = apply(before, {"split_tree": split_tree(tree_node("1"), tree_node("2"))})
+    assert delta(before, after) == {}
+
+
+def test_a_changed_node_is_replaced_in_place_and_is_alone_in_the_patch():
+    before = state_with(split_tree(tree_node("1"), tree_node("2"), tree_node("3")))
+    after = apply(before, {"split_tree": split_tree(tree_node("2", title="Renamed"))})
+    assert [node["id"] for node in after["split_tree"]["nodes"]] == ["1", "2", "3"]
+    assert delta(before, after) == {"split_tree": split_tree(tree_node("2", title="Renamed"))}
+
+
+def test_a_new_node_is_alone_in_the_patch_and_a_complete_record_stays_complete_in_it():
+    before = state_with(split_tree(tree_node("1"), complete=True))
+    after = apply(before, {"split_tree": split_tree(tree_node("2"))})
+    assert delta(before, after) == {"split_tree": split_tree(tree_node("2"), complete=True)}
+
+
+def test_a_flip_of_complete_alone_gives_a_patch_with_no_nodes():
+    before = state_with(split_tree(tree_node("1")))
+    after = apply(before, {"split_tree": split_tree(complete=True)})
+    assert delta(before, after) == {"split_tree": split_tree(complete=True)}
+
+
+@pytest.mark.parametrize(
+    "before_tree",
+    [None, cast(SplitTree, {}), split_tree(), split_tree(tree_node("1"), tree_node("2"))],
+)
+@pytest.mark.parametrize(
+    "update",
+    [
+        cast(SplitTree, {}),
+        split_tree(),
+        split_tree(complete=True),
+        split_tree(tree_node("2", title="Renamed"), tree_node("3")),
+        split_tree(tree_node("1"), tree_node("1", title="Last"), complete=True),
+    ],
+)
+def test_the_split_tree_delta_applied_to_before_gives_after(
+    before_tree: SplitTree | None, update: SplitTree
+):
+    before = state_with(before_tree)
+    after = apply(before, {"split_tree": update})
+    replayed = apply(before, delta(before, after))
+    assert (replayed.get("split_tree") or split_tree()) == after["split_tree"]
