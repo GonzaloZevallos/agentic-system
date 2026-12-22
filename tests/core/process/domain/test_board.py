@@ -186,17 +186,24 @@ def test_every_combination_of_facts_gives_an_etapa_or_none_and_a_motivo_unless_h
     for (closed, closed_at), live, label, report, document, resumes in itertools.product(
         closings, [False, True], labels, reports, documents, [False, True]
     ):
-        got = board.card(
-            _facts(
-                closed=closed,
-                closed_at=closed_at,
-                live=live,
-                labels=label,
-                blocker=report,
-                document=document,
-                resumes_itself=resumes,
-            )
+        facts = _facts(
+            closed=closed,
+            closed_at=closed_at,
+            live=live,
+            labels=label,
+            blocker=report,
+            document=document,
+            resumes_itself=resumes,
         )
+        got = board.card(facts)
+        marked = board.card(replace(facts, labels=label | {"mvp"}))
+        if got.etapa is None:
+            expected = None
+        elif got.etapa == HECHO:
+            expected = "MVP"
+        else:
+            expected = f"MVP · {got.motivo}"
+        assert marked == replace(got, motivo=expected)
         assert got.etapa in (*get_args(board.Etapa), None)
         if got.etapa not in (HECHO, None):
             assert got.motivo
@@ -212,6 +219,36 @@ def test_identical_facts_give_an_identical_card_and_fingerprint():
     facts = _facts(document=_doc("developing", cost_usd=1.0), blocker=BLOCKED)
     first, again = board.card(facts), board.card(facts)
     assert first == again and board.fingerprint(first) == board.fingerprint(again)
+
+
+# -- the MVP mark (GH-1505) ----------------------------------------------------------------
+
+MVP = AGENTIC | {"mvp"}
+
+
+def test_a_hecho_card_of_the_mvp_part_says_mvp_and_no_other_hecho_card_has_a_motivo():
+    closed = {"closed": True, "closed_at": TODAY}
+    assert _got(labels=MVP, **closed) == (HECHO, "MVP")
+    assert _got(**closed) == (HECHO, None)
+
+
+def test_a_proximo_card_of_the_mvp_part_prefixes_its_motivo():
+    assert _got(labels=MVP) == (PROXIMO, f"MVP · {board.WAITING_PLACE}")
+
+
+# fingerprints taken with the code from before the mark: an unlabelled card must not change
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({"closed": True, "closed_at": date(2026, 11, 25)}, "d5d25ba31cac4fba"),
+        ({"blocker": rules.BlockerReport(open=(12,))}, "f5680d32b6376e4c"),
+    ],
+    ids=["hecho", "proximo"],
+)
+def test_an_unlabelled_card_keeps_the_fingerprint_it_had_before_the_mark(kwargs, expected):
+    runs = [{"started_at": "2026-11-20T10:00:00Z"}]
+    document = _doc("definition_ready", cost_usd=1.5, runs=runs)
+    assert board.fingerprint(board.card(_facts(document=document, **kwargs))) == expected
 
 
 # -- cost, start, finish -----------------------------------------------------------------
