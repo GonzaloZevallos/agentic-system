@@ -13,14 +13,14 @@ from typing import Any, Literal, TypeVar
 
 import yaml
 
-from ....process.application.ports import RiskArea
+from ....process.application.ports import InternalPaths, RiskArea
 from ....process.domain.design import PROTOTYPE_FILES_MAX, Design, PrototypeListing
 from ....process.domain.docs import Docs
 from ....process.domain.performance import Scenario
 from ....process.domain.presubmit import ApiBreakLine, CiCover, CiDispatch, RerunForm
 from ....process.domain.run_check import Verification
 from ....process.domain.suppressions import Forbidden
-from ...domain import stack
+from ...domain import internal_declaration, stack
 
 T = TypeVar("T")
 
@@ -200,6 +200,19 @@ class GitStack:
             RiskArea(area.id, area.description, area.paths)
             for area in stack.risk_areas(declared.known, declared.source)
         )
+
+    def internal_paths(self, revision: str) -> InternalPaths:
+        """A permission: a stack that cannot be read, or that declares a key this system does not
+        know, reads both lists empty. An invalid declaration raises `InvalidInternalPaths`, also
+        beside an unknown key."""
+        try:
+            declared = self._declaration(revision)
+        except ValueError:
+            return InternalPaths((), ())
+        value = internal_declaration.internal_paths(declared.known, declared.source)
+        closed = declared.closed(internal_declaration.CLOSED)
+        found = value if closed is None else closed
+        return InternalPaths(found.tests, found.other)
 
     def forbidden(self, revision: str) -> tuple[Forbidden, ...]:
         declared = self._declaration(revision)
