@@ -1,16 +1,20 @@
 """GH-994: the reintegration provenance record (`ReintegrationRecord`), its reducer
 `add_reintegrations`, the pure row builder `landing.reintegration_row` and the document
-round trip. Nothing in production writes the rows yet."""
+round trip; GH-1463: `landing.session_kept`, whether a unit's Developer has a session to
+resume."""
 
 from __future__ import annotations
 
 import pytest
 
 from agentic.core.process.domain.document import parse, render
-from agentic.core.process.domain.landing import reintegration_row
+from agentic.core.process.domain.landing import reintegration_row, session_kept
 from agentic.core.process.domain.task import (
+    INTEGRATION,
     REDUCERS,
     ReintegrationRecord,
+    RoleRun,
+    TaskState,
     add_reintegrations,
     delta,
 )
@@ -53,6 +57,49 @@ def test_the_optional_keys_are_omitted_when_none_and_kept_when_given():
     full = _row("session", generate_s=0.0, regeneration=SHA)
     assert full["generate_s"] == 0.0  # zero is a measurement, not "absent"
     assert full["regeneration"] == SHA
+
+
+# ---- session_kept -----------------------------------------------------------------------
+
+
+def _run(unit: str, session_id: str = "sess-1", version: int = 1) -> RoleRun:
+    return {
+        "role": "Developer",
+        "section": f"Developer: {unit}",
+        "version": version,
+        "session_id": session_id,
+        "model": "m",
+        "cost_usd": 0.0,
+    }
+
+
+def _state(*runs: RoleRun, floor: int | None = None, unit: str = "api") -> TaskState:
+    state: TaskState = {"id": "GH-1", "title": "t", "description": "d", "runs": list(runs)}
+    if floor is not None:
+        state["session_floor"] = {f"Developer: {unit}": floor}
+    return state
+
+
+def test_a_unit_with_no_runs_keeps_no_session():
+    assert session_kept(_state(), "api") is False
+
+
+@pytest.mark.parametrize("unit", ["api", INTEGRATION])
+def test_the_session_of_the_units_developer_or_integrator_is_kept(unit: str):
+    assert session_kept(_state(_run(unit)), unit) is True
+
+
+def test_the_session_of_another_unit_is_not_kept():
+    assert session_kept(_state(_run("web")), "api") is False
+
+
+def test_a_session_the_floor_forgot_is_not_kept():
+    assert session_kept(_state(_run("api", version=2), floor=2), "api") is False
+    assert session_kept(_state(_run("api", version=3), floor=2), "api") is True
+
+
+def test_a_run_with_an_empty_session_id_keeps_nothing():
+    assert session_kept(_state(_run("api", session_id="")), "api") is False
 
 
 # ---- add_reintegrations -----------------------------------------------------------------

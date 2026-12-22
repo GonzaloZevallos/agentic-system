@@ -22,7 +22,7 @@ from .adr_numbers import Ambiguous, Renaming
 from .docs import Docs, owned
 from .document import HUMAN
 from .landing_order import Turn
-from .roles import LANDING_DIAGNOSER
+from .roles import DEVELOPER, LANDING_DIAGNOSER
 from .task import (
     UPSTREAM_KEY,
     VERDICT_KEY,
@@ -2949,6 +2949,13 @@ def reintegration_row(
     if regeneration is not None:
         row["regeneration"] = regeneration
     return row
+
+
+def session_kept(state: TaskState, unit: str) -> bool:
+    """Whether the Developer of `unit` has a session to resume (GH-1463), by `rules.last_session`
+    with the key `develop` uses, so a clean restart's `session_floor` is honoured. The
+    integrator shares the Developer's role name, so this answers for it too."""
+    return rules.last_session(state, DEVELOPER.name, rules.developer_section(unit)) is not None
 
 
 def restack_close(
