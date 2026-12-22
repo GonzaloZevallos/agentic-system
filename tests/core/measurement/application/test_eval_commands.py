@@ -2,6 +2,7 @@
 `agentic.core.measurement.application.eval_commands` (GH-470)."""
 
 from pathlib import Path
+from typing import get_args
 
 import pytest
 import yaml
@@ -9,6 +10,7 @@ import yaml
 from agentic.core.measurement.application import eval_commands
 from agentic.core.process.adapters.filesystem import FilesystemTaskDocuments
 from agentic.core.process.application import reflect_run
+from agentic.core.process.domain import task_path
 from agentic.shared.configuration import Configuration
 from agentic.shared.errors import CannotStart
 from tests.fakes import memory_ports
@@ -400,3 +402,38 @@ async def test_compare_prints_zero_of_zero_for_a_baseline_with_no_ended_task(roo
     write(root, "GH-5", "bl-b", status="developing")
     out = await compare(root, "bl-a", "bl-b", capsys)
     assert "spec_delivery: 0 of 0\n" in out
+
+
+@pytest.mark.anyio
+async def test_compare_appends_share_hours_cost_and_promotions_per_initial_path(root, capsys):
+    done = {"closed_at": "2026-10-20T14:00:00.000Z"}
+    run = {"role": "Developer", "cost_usd": 1.0}
+    run |= {"started_at": "2026-10-20T10:00:00Z", "ended_at": "2026-10-20T11:00:00Z"}
+    promotion = {"from_role": "Developer", "kind": "risk_area", "text": "x", "at": "t"}
+    write(root, "GH-1", "bl-a", runs=[run], cost_usd=2.0, promotion=promotion, **ROUTED, **done)
+    write(root, "GH-2", "bl-a", runs=[run], cost_usd=4.0, **ROUTED, **done)
+    write(root, "GH-3", "bl-a", **done)
+    write(root, "GH-5", "bl-b", status="developing")
+    out = await compare(root, "bl-a", "bl-b", capsys)
+
+    first, second = out.split(PATH_BLOCK)[1:3]
+    added = first.split("spec_delivery: 0 of 3\n")[1].splitlines()
+    paths = get_args(task_path.Path)
+    expected = [
+        "path_share [light]: 0.6667 (2 of 3 tasks)",
+        "path_share [unrecorded]: 0.3333 (1 of 3 tasks)",
+        "cycle_h [light]: 4.0000 (median, n=2 of 2 tasks)",
+        "cost_usd [light]: 3.0000 (median, n=2 of 2 tasks)",
+        "promoted [light]: 1 of 2 tasks (rate 0.5000)",
+        "path_share [full]: 0.0000 (0 of 3 tasks)",
+        "cycle_h [full]: n/a (median, n=0 of 0 tasks)",
+        "cost_usd [full]: n/a (median, n=0 of 0 tasks)",
+        "promoted [full]: 0 of 0 tasks (rate n/a)",
+    ]
+    assert set(expected) <= set(added)
+    labels = [line.split(":")[0] for line in added if " [" in line]
+    assert labels[: 4 * len(paths) + 1] == [
+        *(f"path_share [{p}]" for p in (*paths, "unrecorded")),
+        *(f"{figure} [{p}]" for figure in ("cycle_h", "cost_usd", "promoted") for p in paths),
+    ]
+    assert "path_share [light]: n/a (0 of 0 tasks)" in second

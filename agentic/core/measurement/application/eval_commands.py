@@ -579,7 +579,7 @@ def _print_path_report(
     product: str, baseline: str, tasks: list[tuple[str, scorecard.TaskFigures]]
 ) -> None:
     """Lead time per `initial_path`, the promotions by kind and the excluded tasks by reason
-    (GH-599). Informative: printed after the verdict, read by nothing that decides it. The
+    (GH-599), then share, cycle hours, cost and promotion rate per `initial_path`. Informative: printed after the verdict, read by nothing that decides it. The
     figures come from `cycle.path_report`; this only formats them."""
     report = cycle.path_report(figures.path_facts for _, figures in tasks)
     print(f"-- lead time by path -- {product} / {baseline} --")
@@ -592,6 +592,19 @@ def _print_path_report(
     print("excluded: " + ", ".join(f"{why}={count}" for why, count in report.exclusions))
     n, m = report.spec_deliveries
     print(f"spec_delivery: {n} of {m}")
+    for name, share in report.shares.items():
+        print(f"path_share [{name}]: {_figure(share.value)} ({share.n} of {share.m} tasks)")
+    for name, row in report.cycle_s.items():
+        hours = None if row.median is None else row.median / 3600
+        print(f"cycle_h [{name}]: {_figure(hours)} (median, n={row.n} of {row.m} tasks)")
+    for name, row in report.cost_usd.items():
+        print(f"cost_usd [{name}]: {_figure(row.median)} (median, n={row.n} of {row.m} tasks)")
+    for name, rate in report.promotion_rates.items():
+        print(f"promoted [{name}]: {rate.n} of {rate.m} tasks (rate {_figure(rate.value)})")
+
+
+def _figure(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.4f}"
 
 
 ArmGroup = tuple[str, str, list[tuple[str, scorecard.TaskFigures]]]
