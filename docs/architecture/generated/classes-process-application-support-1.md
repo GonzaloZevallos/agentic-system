@@ -39,7 +39,7 @@ classDiagram
     class ports__AddedAdr["AddedAdr"]
     class ports__AddedLine["AddedLine"]
     class ports__AttemptFailed["AttemptFailed"]
-    class ports__Board["Board"]
+    class ports__BatchGit["BatchGit"]
 ```
 
 ## Relaciones con otras páginas

@@ -25,6 +25,10 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__StopFlag["StopFlag"]
+    class ports__SystemRepo["SystemRepo"]
+    class ports__TaskDocuments["TaskDocuments"]
+    class ports__Tracker["Tracker"]
     class ports__TrackerCallFailed["TrackerCallFailed"]
     class ports__TrackerRateLimited["TrackerRateLimited"]
     class ports__TrackerRefused["TrackerRefused"]
@@ -36,28 +40,23 @@ classDiagram
     class ports__Upstream["Upstream"]
     class ports__UpstreamMerge["UpstreamMerge"]
     class ports__Workspace["Workspace"]
-    class preflight__RunsOnItsOwnCheckout["RunsOnItsOwnCheckout"]
-    class preflight__ScratchInARepository["ScratchInARepository"]
-    class run_role__Escalating["Escalating"]
-    class run_role__EstimateCapReached["EstimateCapReached"]
+    ports__SystemRepo --> ports__Tracker
     ports__TrackerRateLimited --|> ports__TrackerCallFailed
     ports__TrackerTimedOut --|> ports__TrackerCallFailed
     ports__TrackerTransient --|> ports__TrackerCallFailed
     ports__TrackerTurnRefused --|> ports__TrackerTransient
     ports__TrackerUnreachable --|> ports__TrackerCallFailed
-    run_role__EstimateCapReached --|> run_role__Escalating
 ```
 
 ## Relaciones con otras páginas
 
 - [application: landing (parte 1)](classes-process-application-landing-1.md)
   - `landing_plan.LandingContext` se asocia con `ports.Upstream`
-- [application: support (parte 10)](classes-process-application-support-10.md)
-  - `run_role.PromptFailure` hereda de `run_role.Escalating`
-  - `run_role.RoleFailure` hereda de `run_role.Escalating`
-  - `run_role.TaskCapReached` hereda de `run_role.Escalating`
 - [application: support (parte 4)](classes-process-application-support-4.md)
   - `ports.HeldListMayBeCut` hereda de `ports.TrackerCallFailed`
+  - `ports.SystemRepo` se asocia con `ports.Inbox`
   - `ports.UnstageablePath` hereda de `ports.GitError`
 - [application: support (parte 6)](classes-process-application-support-6.md)
+  - `ports.Ports` se asocia con `ports.TaskDocuments`
+  - `ports.Ports` se asocia con `ports.Tracker`
   - `ports.Ports` se asocia con `ports.Workspace`

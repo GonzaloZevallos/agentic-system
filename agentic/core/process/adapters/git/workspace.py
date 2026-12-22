@@ -65,7 +65,10 @@ from ...domain.scratch import KEPT_DIR, LEGACY_SCRATCH_DIR, kept_path_for
 from ...domain.size_budget import NumstatRow
 from ...domain.task import DependencyState, MergeOutcome
 from ...domain.worktree_sweep import task_of
-from . import object_heal
+from . import bounded, object_heal
+from .bounded import C_LOCALE as _C_LOCALE
+from .bounded import FETCH_TIMEOUT_S as FETCH_TIMEOUT_S
+from .bounded import MERGE_TREE_TIMEOUT_S as MERGE_TREE_TIMEOUT_S
 from .guard import ForeignCheckout, require_checkout
 from .object_heal import FSCK_TIMEOUT_S as FSCK_TIMEOUT_S
 from .object_heal import REFETCH_GRACE_S as REFETCH_GRACE_S
@@ -104,9 +107,6 @@ EXCLUDES = (
     f"{EVAL_INPUT_DIR}/",
 )
 
-# How long `git fetch` may take before its whole process group is killed (GH-180): the
-# network blinking must cost a run a fallback and a note, never a hang.
-FETCH_TIMEOUT_S: float = 30
 # The empty-object heal's own bounds (GH-1295): `REFETCH_TIMEOUT_S` and `REFETCH_GRACE_S`
 # (one `git fetch --refetch` and the wait between its SIGTERM and SIGKILL) and
 # `FSCK_TIMEOUT_S` (one `fsck --connectivity-only`) are defined in `object_heal`, which uses
@@ -119,9 +119,6 @@ HEAL_WINDOW_S: float = (
 # Where the stacking judgement fetches a parent's task branch (GH-858): a namespace of its own,
 # apart from the `refs/agentic/remote-tips/` ref `deliver` reads, and never under `refs/heads/`.
 STACKING_TIPS_REF = "refs/agentic/stacking-tips/"
-# How long one `git merge-tree` may take (GH-255). Declared, not measured: it bounds one
-# serial poll round, so a hung probe costs a conflict left unread, never a hung poller.
-MERGE_TREE_TIMEOUT_S: float = 30
 # How long one of the system's own `merge` / `worktree add` waits on a ref lock another
 # git process holds, in milliseconds (GH-364): a Developer committing in a sibling worktree
 # of the same `.git` holds `packed-refs` or a ref for a moment. Passed as `-c` options of
@@ -140,9 +137,6 @@ _LOCK_OPTIONS = (
     f"core.packedRefsTimeout={LOCK_TIMEOUT_MS}",
 )
 _LOCK_ERROR = re.compile(r"Unable to create '[^']*\.lock': File exists|cannot lock ref")
-# The CI path's pushes and `ls-remote`s run in the C locale (GH-487): the retry reads git's
-# English words (`domain/ci_push.classify`), whatever language the machine runs in.
-_C_LOCALE = {"LC_ALL": "C"}
 # What git says of a `push --delete` whose ref a racing delete already removed: nothing left to do.
 _REMOTE_REF_GONE = "remote ref does not exist"
 
@@ -938,11 +932,7 @@ class GitWorkspace:
 
     def _commit_bounded(self, sha: str) -> bool:
         """`fetch_commit` with every git call under a timeout: a timeout raises."""
-        exists = ("cat-file", "-e", f"{sha}^{{commit}}")
-        if self._run_timed(*exists).returncode == 0:
-            return True
-        self._run_bounded("fetch", "--quiet", "origin", sha)
-        return self._run_timed(*exists).returncode == 0
+        return bounded.has_commit(sha, self._run_timed, self._run_bounded)
 
     def changed_paths(self, base: str, head: str) -> tuple[str, ...]:
         out = self._git("diff", "--name-only", f"{base}...{head}")
@@ -1231,44 +1221,18 @@ class GitWorkspace:
             return False
 
     def _git_env(self) -> dict[str, str]:
-        """The environment of every bounded git call: the identity, and no prompt for a
-        credential a stuck remote could wait on."""
-        return {**os.environ, **self.identity, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": ""}
+        return bounded.git_env(self.identity)
 
     def _run_bounded(self, *args: str) -> None:
-        subprocess.run(
-            ["git", *args],
-            cwd=self.product_dir,
-            env=self._git_env(),
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=FETCH_TIMEOUT_S,
-        )
+        bounded.run_bounded(self.product_dir, self._git_env(), *args, timeout=FETCH_TIMEOUT_S)
 
     def _run_timed(self, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            ["git", *args],
-            cwd=self.product_dir,
-            env=self._git_env(),
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=MERGE_TREE_TIMEOUT_S,
-        )
+        env = self._git_env()
+        return bounded.run_timed(self.product_dir, env, *args, timeout=MERGE_TREE_TIMEOUT_S)
 
     def _run_bytes(self, *args: str) -> subprocess.CompletedProcess[bytes]:
-        """`_run_timed` under `LC_ALL=C` with stdout and stderr left as bytes, for output a
-        parser decodes itself (`parse_merge_tree`)."""
-        return subprocess.run(
-            ["git", *args],
-            cwd=self.product_dir,
-            env={**self._git_env(), **_C_LOCALE},
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=False,
-            timeout=MERGE_TREE_TIMEOUT_S,
-        )
+        env = self._git_env()
+        return bounded.run_bytes(self.product_dir, env, *args, timeout=MERGE_TREE_TIMEOUT_S)
 
     def overlay(self, checkout: Path, sha: str, paths: Sequence[str]) -> None:
         """`git archive <sha> -- <paths>` extracted into `checkout` (GH-318). Only the named

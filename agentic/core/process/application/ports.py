@@ -1266,6 +1266,50 @@ class PendingPaths(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class MergeStepClean:
+    """The member merged: `tree` is the merged tree and `commit` the prefix commit to merge the
+    next member onto."""
+
+    tree: str
+    commit: str
+
+
+@dataclass(frozen=True)
+class MergeStepConflict:
+    """git found a conflict."""
+
+
+@dataclass(frozen=True)
+class MergeStepUnread:
+    """git could not say: a failure, a timeout or a missing commit. Neither clean nor conflict."""
+
+
+MergeStep = MergeStepClean | MergeStepConflict | MergeStepUnread
+
+
+class BatchGit(Protocol):
+    """The git facts of a landing batch, and its publication. No method moves a ref under
+    `refs/heads/` or touches a checkout.
+
+    The caller owns the walk over the members: each step takes the commit of the previous one.
+    The tree of (member head, master) is the tree of `merge_step(master, head)`."""
+
+    def merge_step(self, base_commit: str, head: str) -> MergeStep:
+        """Merge `head` onto `base_commit` in the object database. A member that changes nothing
+        is clean, with the tree of `base_commit`. The same two commits give the same `commit`."""
+        ...
+
+    def tree_of(self, commit: str) -> str | None:
+        """The tree of `commit`, `None` when it cannot be read."""
+        ...
+
+    def publish_batch(self, owner_task_id: str, sha: str) -> None:
+        """Point the batch dispatch ref of `owner_task_id` on `origin` at `sha`, whatever it
+        held. Raises `GitError` with `stderr` on failure; no retry."""
+        ...
+
+
 class Workspace(Protocol):
     """The product repository as git sees it (ADR-0011): one branch and worktree per
     task, one per subtask, all idempotent so a use case can ask again."""
@@ -1545,9 +1589,9 @@ class Workspace(Protocol):
         ...
 
     def remote_dispatch_refs(self) -> tuple[str, ...]:
-        """The task ids `origin` holds a `refs/agentic-ci-dispatch/<id>` ref for (GH-463), without
-        the namespace: what `ci_ref_sweep` walks. A failed read or an unreachable origin
-        raises `GitError`: it is never an empty answer."""
+        """The names `origin` holds a `refs/agentic-ci-dispatch/<name>` ref for (GH-463), task
+        ids and batch names, without the namespace: what `ci_ref_sweep` walks. A failed read or an
+        unreachable origin raises `GitError`: it is never an empty answer."""
         ...
 
     def remote_refs(self, prefix: str) -> tuple[str, ...]:
