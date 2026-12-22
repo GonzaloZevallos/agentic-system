@@ -36,7 +36,7 @@ from typing import Any
 
 from agentic.shared.configuration import Configuration
 
-from ..domain import document, lead_time, plan_view, pull_request, rules
+from ..domain import document, lead_time, plan_view, pull_request, reroot, rules
 from ..domain.github_budget import split_cost
 from ..domain.landing import IssueRef
 from ..domain.roles import PJM
@@ -252,6 +252,7 @@ def _body(
     issues = state.get("split_issues", {})
     blockers = ", ".join(f"#{_issue_number(issues[str(dep)])}" for dep in part["depends_on"])
     invariants = "\n".join(f"{n}. {line}" for n, line in enumerate(state.get("invariants", []), 1))
+    lineage = reroot.carry(state["description"])
     sections = [
         # One line for every dependency, first in the body by convention: `rules.blockers_from_body`
         # reads every whole `Blocked by:` line outside a code fence (GH-415), so the position
@@ -264,6 +265,7 @@ def _body(
         f"`{document.relative_path(task_id)}`; the original task branch "
         f"`{rules.task_branch(task_id)}` is context for reading, nothing to bring in.",
         rules.split_marker(task_id, number, depth),
+        *([lineage] if lineage else []),
         *([pull_request.closes_marker(closes)] if closes is not None else []),
     ]
     return "\n\n".join(sections)
