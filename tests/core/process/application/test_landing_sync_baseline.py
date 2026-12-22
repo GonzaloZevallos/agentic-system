@@ -30,7 +30,6 @@ from tests.core.process.application.test_poll_merge import HEAD, MASTER, _ports
 from tests.fakes import MERGE_BASE
 
 MASTER_2 = "9" * 40
-NEW_2 = "8" * 40
 CLOCK = "2026-10-14T00:00:00+00:00"
 """The clock `land` is given; the stamps the step takes from the wall clock are only asserted
 to be there (`_stable`)."""
