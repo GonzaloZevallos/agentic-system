@@ -151,9 +151,9 @@ load. Absent it reads as `()`.
 nothing yet. The first two are non-empty lists of path globs, absent reading as `()`: `hotspots`
 groups paths (two task footprints overlap when each has a path matching the same glob) and
 `footprint_ignore` lists the paths that never enter a footprint. Each glob goes through
-`footprint_glob_refusal`, which refuses a glob that matches every path and one the segment matcher
-cannot read, and a glob repeated within its key. `footprint_admission` is a strict boolean, absent
-reading as `True`; `false` turns footprint-aware admission off.
+`master_gain.footprint_glob_refusal`, which refuses a glob that matches every path and one the
+segment matcher cannot read, and a glob repeated within its key. `footprint_admission` is a strict
+boolean, absent reading as `True`; `false` turns footprint-aware admission off.
 
 **`merge_inert`**: optional. A non-empty list of path globs the product promises none of its
 checks reads: master's gain since a recorded check pass that touches only those paths cannot
@@ -208,6 +208,7 @@ from agentic.core.process.domain import master_gain
 from agentic.core.process.domain import performance as perf
 from agentic.core.process.domain.design import Capture, Design
 from agentic.core.process.domain.docs import Docs
+from agentic.core.process.domain.master_gain import footprint_glob_refusal as footprint_glob_refusal
 from agentic.core.process.domain.presubmit import (
     FAILED_IDS_TOKEN,
     ApiBreakLine,
@@ -625,45 +626,6 @@ def stacking(data: object, source: object) -> bool:
     if not isinstance(value, bool):
         raise ValueError(f"{source}: expected `stacking` to be true or false, a boolean")
     return value
-
-
-def footprint_glob_refusal(glob: str) -> str | None:
-    """Why a footprint glob (`hotspots`, `footprint_ignore`) is refused, as one closed reason,
-    or None (GH-1230): `empty` (blank once stripped), `backslash`, `absolute` (starts with `/`),
-    `parent` (a `..` segment), `unclosed_bracket` (a `[` with no `]` after it in the same
-    segment) and `matches_all` (once split on `/` and the empty segments dropped, every segment
-    is made only of `*`: `*`, `**`, `**/*`, `*/**`, `***`).
-
-    The rule is textual and is defined against the segment matcher `master_gain.matches`, the
-    one the footprint comparison uses later: a glob this accepts is one that matcher can read,
-    and one it refuses would name every path. It is not `_path_refusal`, which refuses
-    `docs/adr/**` and any glob with an empty literal prefix, nor `master_gain.glob_refusal`,
-    which refuses `*.md` and `**/x`: a footprint glob may be both."""
-    text = glob.strip()
-    if not text:
-        return "empty"
-    if "\\" in text:
-        return "backslash"
-    if text.startswith("/"):
-        return "absolute"
-    segments = text.split("/")
-    if ".." in segments:
-        return "parent"
-    if any(_unclosed_bracket(segment) for segment in segments):
-        return "unclosed_bracket"
-    if all(set(segment) <= {"*"} for segment in segments):
-        return "matches_all"
-    return None
-
-
-def _unclosed_bracket(segment: str) -> bool:
-    position = segment.find("[")
-    while position != -1:
-        closing = segment.find("]", position + 1)
-        if closing == -1:
-            return True
-        position = segment.find("[", closing + 1)
-    return False
 
 
 def _footprint_globs(declared: dict[str, Any], source: object, key: str) -> tuple[str, ...]:
