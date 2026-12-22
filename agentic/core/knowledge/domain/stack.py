@@ -1509,7 +1509,7 @@ def _mapping(data: object, source: object, key: str | None = None) -> dict[str, 
 @dataclass(frozen=True)
 class DeclaredRiskArea:
     """One entry of `risk_areas`: the slug, the one-line description and the globs, kept as
-    declared and matched by nothing yet."""
+    declared."""
 
     id: str
     description: str
@@ -1710,7 +1710,7 @@ KEY_REFERENCE: tuple[KeyReference, ...] = (
         (),
         Computed(),
         "list of mappings of `id` (a kebab-case slug, never a built-in risk id), `description` "
-        "(one line) and optionally `paths` (fnmatch globs, not matched yet): the areas of risk "
+        "(one line) and optionally `paths` (fnmatch globs): the areas of risk "
         "the PjM classifies against besides the built-in ones",
     ),
     KeyReference(

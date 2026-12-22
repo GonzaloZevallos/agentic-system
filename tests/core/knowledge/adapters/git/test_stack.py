@@ -448,10 +448,10 @@ def test_internal_paths_come_back_as_the_process_type_from_the_revision_asked(pr
     with_key = commit_stack(
         product,
         "checks:\n  tests: pytest\ninternal_paths:\n"
-        "  tests: [tests/**]\n  other: [docs/**, scripts/*.py]\n",
+        "  tests: [tests/**]\n  other: [notes/**, tools/*.py]\n",
     )
     assert GitStack(product).internal_paths(with_key) == InternalPaths(
-        ("tests/**",), ("docs/**", "scripts/*.py")
+        ("tests/**",), ("notes/**", "tools/*.py")
     )
     assert GitStack(product).internal_paths(without) == InternalPaths((), ())
 
