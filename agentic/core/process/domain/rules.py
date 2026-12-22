@@ -4613,6 +4613,10 @@ ACCOUNT_LIMIT_SCHEDULE: tuple[int, ...] = (15,) * 24
 # reset (ADR-0039, addendum GH-381; `account_reset.reset_at`).
 SESSION_WINDOW = timedelta(hours=5)
 
+# The provider's weekly window: a dated reset (`resets Dec 21, 12pm (Zone)`) is the weekly
+# limit's and may lie up to this far away (ADR-0039, addendum GH-1455; `account_reset.reset_at`).
+WEEK_WINDOW = timedelta(days=7)
+
 # Clock skew between this machine and the provider, added to the window so a reset the
 # provider states at the window's edge is not refused (ADR-0039, addendum GH-381).
 SESSION_WINDOW_MARGIN = timedelta(minutes=10)
