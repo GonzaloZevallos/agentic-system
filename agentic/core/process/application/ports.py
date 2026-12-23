@@ -1371,7 +1371,19 @@ class Workspace(Protocol):
         ...
 
     def is_clean(self, path: Path) -> bool:
-        """No uncommitted change, tracked or untracked, under the checkout at `path`."""
+        """No uncommitted change, tracked or untracked, under the checkout at `path`. Ignored
+        files do not count. Untracked files count whatever `status.showUntrackedFiles` says.
+        Raises `GitError` when git cannot answer."""
+        ...
+
+    def head_on_a_ref(self, path: Path) -> bool:
+        """Whether the HEAD of the checkout at `path` is contained in a branch, a
+        remote-tracking branch or a tag (`refs/heads`, `refs/remotes`, `refs/tags`).
+        `refs/stash`, the per-worktree refs (`refs/worktree`, `refs/bisect`,
+        `refs/rewritten`) and the system's `refs/agentic/*` do not count: they are temporary
+        or disappear with the checkout, so they do not protect a commit. Raises `GitError`
+        when git cannot answer, a timeout included, or the checkout's `.git` is not a regular
+        file."""
         ...
 
     def differs_outside(self, path: Path, verified: str, head: str, excluded: str) -> bool:
