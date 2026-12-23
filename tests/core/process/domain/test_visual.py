@@ -249,7 +249,7 @@ def test_the_claimed_files_are_those_under_both_paths_and_outside_harness(files,
 
 
 def test_a_new_file_of_a_dropped_screen_is_neither_due_nor_unclaimed():
-    """Known limit (ADR-0123): claims are computed before drops."""
+    """Known limit (ADR-0124): claims are computed before drops."""
     base = _declared(_screen("alpha"), _screen("beta"))
     head = _declared(_screen("beta"))
     changes: dict[str, visual.Status] = {"ui/alpha/a.x": "deleted", "ui/alpha/new.x": "added"}

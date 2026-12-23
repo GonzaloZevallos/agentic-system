@@ -560,7 +560,7 @@ _Avoid_: tarea sin diseño, cambio trivial, camino rápido
 _Campo_: sin término de arte
 
 **Pantalla debida completa**:
-Una pantalla declarada en `design.visual` que hay que mirar en todos sus estados porque el diff toca un archivo que ella reclama (GH-1526, ADR-0123). Un archivo que ya existía en la base solo lo reclaman las pantallas de la base; uno agregado, las de la base o las de la cabeza. Las pantallas y sus estados son la unión de base y cabeza por `screen`; sacar una de la cabeza no la saca del cálculo, salvo que se hayan borrado todos los archivos que reclamaba en la base. Los que coinciden con `harness` se informan aparte y no cuentan. Los tamaños y temas salen solo de la base. Todavía no lo llama nadie.
+Una pantalla declarada en `design.visual` que hay que mirar en todos sus estados porque el diff toca un archivo que ella reclama (GH-1526, ADR-0124). Un archivo que ya existía en la base solo lo reclaman las pantallas de la base; uno agregado, las de la base o las de la cabeza. Las pantallas y sus estados son la unión de base y cabeza por `screen`; sacar una de la cabeza no la saca del cálculo, salvo que se hayan borrado todos los archivos que reclamaba en la base. Los que coinciden con `harness` se informan aparte y no cuentan. Los tamaños y temas salen solo de la base. Todavía no lo llama nadie.
 En el código es `due`, `Due` y `DueScreen` (`domain/visual.py`); `Due.full`.
 _Avoid_: pantalla del dibujo debida (`drawing.screens_due`, sobre `captures`)
 _Campo_: sin término de arte

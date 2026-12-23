@@ -1,4 +1,4 @@
-"""Which screens a diff makes due from the `design.visual` declarations (GH-1526, ADR-0123).
+"""Which screens a diff makes due from the `design.visual` declarations (GH-1526, ADR-0124).
 Pure: no git, no file and no clock, nothing is parsed, the caller hands in the diff, both
 declarations and the files at base. Nothing calls it yet."""
 
