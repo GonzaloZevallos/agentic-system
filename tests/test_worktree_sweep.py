@@ -4,7 +4,9 @@ one real temp repo through `GitWorkspace` for what git does with a directory it 
 from __future__ import annotations
 
 import errno
+import io
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -213,6 +215,26 @@ def test_a_final_listing_that_fails_alone_is_the_tasks_error_and_nothing_is_remo
 
     assert lines == ["agentic: sweep: GH-7: removal failed: cannot list"]
     assert memory.memos["GH-7"][1] == "removal_failed"
+
+
+class FullDisk(io.StringIO):
+    """A stream on a full volume: every write fails."""
+
+    def write(self, text: str) -> int:
+        raise full_disk()
+
+
+def test_a_print_that_fails_still_counts_every_checkout_that_went(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ports, _, _ = world("GH-7", "merge-GH-7", closed=(7,))
+    monkeypatch.setattr(sys, "stderr", FullDisk())
+
+    lines, memory = sweep(ports, Lock(), SweepMemory(), Clock())
+
+    assert lines[0].startswith("agentic: sweep: GH-7: no space: ")
+    assert lines[-1].startswith("agentic: sweep: removed 2 worktrees")
+    assert memory.memos["GH-7"][1] == "no_space"
 
 
 def test_a_dead_lock_is_taken_over_said_once_and_released() -> None:
