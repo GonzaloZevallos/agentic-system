@@ -1011,6 +1011,8 @@ class MemoryWorkspace:
         self.uncommitted: set[Path] = set()
         # Paths with no `.git` (`is_checkout` is True for every other one, GH-824).
         self.not_checkouts: set[Path] = set()
+        # Paths whose HEAD is on no ref (`head_on_a_ref` is True for every other one).
+        self.off_refs: set[Path] = set()
         # ADR-0065: the tree a checkout holds (scripted per path; `tree:<path>` otherwise),
         # the setup-tree records `record_setup_tree` made and each call in order.
         self.trees: dict[Path, str] = {}
@@ -1382,6 +1384,9 @@ class MemoryWorkspace:
 
     def is_committed(self, path: Path) -> bool:
         return path not in self.uncommitted
+
+    def head_on_a_ref(self, path: Path) -> bool:
+        return path not in self.off_refs
 
     def merge(
         self, path: Path, branch: str, message: str | None = None
