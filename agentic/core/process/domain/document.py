@@ -920,6 +920,7 @@ def render(
         **({"restarts": r} if (r := state.get("restarts")) else {}),
         **({"restart_pending": r} if (r := state.get("restart_pending")) else {}),
         **({"session_floor": r} if (r := state.get("session_floor")) else {}),
+        **({"repeat_floor": r} if (r := state.get("repeat_floor")) else {}),
         **({"restart_settled": r} if (r := state.get("restart_settled")) else {}),
         "subtasks": {sid: _recorded(sub) for sid, sub in state.get("subtasks", {}).items()},
         "invariants": state.get("invariants", []),

@@ -99,6 +99,47 @@ def on_return_limit(
     return "escalate"
 
 
+def finding_key(finding: FindingRecord) -> tuple[str, str]:
+    """The `(file, category)` a finding falls on: what a repeated return is compared by."""
+    return finding["location"].split(":", 1)[0], finding["category"]
+
+
+def repeated_return(
+    before: Sequence[FindingRecord],
+    after: Sequence[FindingRecord],
+    review_settled: bool,
+    history: Sequence[ChangesRequested],
+    pair: Pair,
+    attempt: int,
+    floor: int,
+    *,
+    version: int,
+    system: Sequence[FindingRecord] = (),
+) -> bool:
+    """Whether review pass `version` returns what the previous one already returned (GH-1489),
+    which escalates whatever returns are left. `before` is the unit's open blocking rows before
+    this review, `after` the blocking rows the reviewer raised now and `system` the ones the
+    system appended; `review_settled` says this review closed a row of `before`.
+
+    All must hold: the previous pass of `pair` and `attempt` is a return in `history` above
+    `floor` (an entry with `by` is the landing's reopen, not a review; one without `version`
+    stands for pass 1), nothing was settled, the reviewer raised something, and every new row
+    falls on a `finding_key` of `before`. Fewer rows is never enough, and no text is read."""
+    previous = version - 1
+    if review_settled or not after or previous <= floor:
+        return False
+    if not any(
+        h["pair"] == pair.key
+        and "by" not in h
+        and h.get("attempt", 1) == attempt
+        and h.get("version", 1) == previous
+        for h in history
+    ):
+        return False
+    known = {finding_key(row) for row in before}
+    return all(finding_key(row) in known for row in (*after, *system))
+
+
 def _rows(findings: Sequence[FindingRecord]) -> list[str]:
     return [f"- {f['location']}: {f['claim']} ({f['category']})" for f in findings]
 

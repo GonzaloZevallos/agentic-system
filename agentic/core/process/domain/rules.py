@@ -140,6 +140,7 @@ from .task import (
 # them through `rules`, like any other rule.
 on_return_limit = restart.on_return_limit
 remaining_changes = restart.remaining_changes
+repeated_return = restart.repeated_return
 ESCALATION_PROMPTS = escalation_prompts.ESCALATION_PROMPTS
 
 # The category the system stamps on PM's returns of the PRD (ADR-0016).
@@ -183,17 +184,20 @@ def record_return(state: TaskState, pair: Pair, *, category: str | None = None) 
 
 
 def change_entry(
-    pair: Pair, category: ChangeCategory, reason: str, attempt: int = 1
+    pair: Pair, category: ChangeCategory, reason: str, attempt: int = 1, version: int = 1
 ) -> ChangesRequested:
     """One entry of the return history: who returned, in which category, and the reason,
     so README §3's "same motive between the same roles" is computable. `attempt` (GH-593) is
-    written only above 1, on a return of a restarted attempt (`restart.attempt`). A `category` no
+    written only above 1, on a return of a restarted attempt (`restart.attempt`). `version`
+    (GH-1489), the review pass that returned, is written only above 1 too. A `category` no
     finding can return a subtask with (`task.returns`) is a `ValueError`."""
     if not returns(category):
         raise ValueError(f"a {category!r} finding returns no subtask: it has no change entry")
     entry: ChangesRequested = {"pair": pair.key, "category": category, "reason": reason}
     if attempt > 1:
         entry["attempt"] = attempt
+    if version > 1:
+        entry["version"] = version
     return entry
 
 
