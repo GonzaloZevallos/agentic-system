@@ -23,9 +23,9 @@ graph TD
     g_domain__checks["checks (grupo de domain)"]
     g_domain__landing["landing (grupo de domain)"]
     g_domain__machine["machine (grupo de domain)"]
-    g_domain__roles["roles (grupo de domain)"]
     g_domain__state["state (grupo de domain)"]
     m_application__adr_collision["application.adr_collision"]
+    m_application__adr_commit["application.adr_commit"]
     m_application__api_break["application.api_break"]
     m_application__ci_flakes["application.ci_flakes"]
     m_application__ci_ref_sweep["application.ci_ref_sweep"]
@@ -33,9 +33,10 @@ graph TD
     m_application__conflict_lane_round["application.conflict_lane_round"]
     m_application__conflict_record["application.conflict_record"]
     m_application__coverage_guard["application.coverage_guard"]
-    m_application__drawing_probe["application.drawing_probe"]
     m_application__adr_collision --> g_application__support
     m_application__adr_collision --> g_domain__landing
+    m_application__adr_commit --> g_application__support
+    m_application__adr_commit --> g_domain__landing
     m_application__api_break --> g_application__support
     m_application__api_break --> g_domain__landing
     m_application__ci_flakes --> g_application__support
@@ -54,8 +55,4 @@ graph TD
     m_application__conflict_record --> g_domain__machine
     m_application__coverage_guard --> g_application__support
     m_application__coverage_guard --> g_domain__checks
-    m_application__drawing_probe --> g_application__support
-    m_application__drawing_probe --> g_domain__machine
-    m_application__drawing_probe --> g_domain__roles
-    m_application__drawing_probe --> g_domain__state
 ```

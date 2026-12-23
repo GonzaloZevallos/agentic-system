@@ -36,10 +36,11 @@ from ..domain.presubmit import CheckResult, RedCheck, describe_checks, gate_verd
 from ..domain.roles import DEVELOPER
 from ..domain.task import AdrDecisionOutcome, TaskState, apply
 from .adr_collision import adr_collision, adr_decided
+from .adr_commit import renumber_message
 from .checkouts import SetupFailed, task_base, task_checkout
 from .landing_fix import _accounting, escalate_adr
 from .landing_plan import LandingContext, adr_decision_at, all_entries
-from .landing_sync import _carries, _message, _owned, merges_cleared, record_landing
+from .landing_sync import _carries, _owned, merges_cleared, record_landing
 from .ports import GitError, Ports, Workspace
 from .presubmit import CheckoutPresubmit, fast_tier, readiness_of, reuse_of
 from .resume import state_from
@@ -307,7 +308,7 @@ def _write_and_ask(
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
     relatives = sorted({old for old, _ in renaming.moves} | set(renaming.texts))
-    if workspace.commit_paths(path, relatives, _message(renaming.moves)) is None:
+    if workspace.commit_paths(path, relatives, renumber_message(renaming.moves)) is None:
         return _refused(context, "git_failed", "the mechanical commit made no commit")[0]
     mechanical = workspace.full_head(path)
     if not found.spots:  # rule (d) settled everything: no model pass (GH-582)

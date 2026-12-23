@@ -24,6 +24,7 @@ graph TD
     g_application__support["support (grupo)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
     g_pkg__domain["domain (paquete)"]
+    m_application__drawing_probe["application.drawing_probe"]
     m_application__full_checks["application.full_checks"]
     m_application__master_health["application.master_health"]
     m_application__merge_trust_cover["application.merge_trust_cover"]
@@ -32,6 +33,8 @@ graph TD
     m_application__run_check["application.run_check"]
     m_application__schema_guard["application.schema_guard"]
     m_application__verifiers["application.verifiers"]
+    m_application__drawing_probe --> g_application__support
+    m_application__drawing_probe --> g_pkg__domain
     m_application__full_checks --> g_application__checks__1
     m_application__full_checks --> g_application__definition
     m_application__full_checks --> g_application__support

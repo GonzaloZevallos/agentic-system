@@ -49,6 +49,7 @@ from ..domain.task import (
 from . import docs_settlement, drawing_probe, review_scope, spec_guard
 from . import resume as resuming
 from .adr_collision import adr_collision
+from .adr_commit import dated_message, dated_texts, renamed_changes, renumber_message
 from .checkouts import Checkout, SetupFailed, task_base, task_checkout
 from .landing_plan import LandingContext, all_entries
 from .ports import GitError, Ports, UpstreamMerge, Workspace
@@ -712,27 +713,6 @@ def _state_of(ports: Ports, task_id: str) -> TaskState | None:
     return resuming.state_from(raw) if raw is not None else None
 
 
-def _message(moves: Sequence[tuple[str, str]]) -> str:
-    renamed = f"{', '.join(adr_numbers.old_numbers(dict(moves)))} -> "
-    renamed += ", ".join(adr_numbers.new_numbers(dict(moves)))
-    return (
-        f"Renumber ADR {renamed}: master already took the number\n\n"
-        "Renamed and rewritten by the landing (ADR-0049); only the ADR files and the lines "
-        "the branch added that cite them."
-    )
-
-
-def _changes(workspace: Workspace, head: str, found: Renaming) -> list[landing.LineChange]:
-    """The lines `found` changes against what `head` holds: a moved file against its old
-    path, under its new one."""
-    source = {new: old for old, new in found.moves}
-    changes: list[landing.LineChange] = []
-    for path, text in found.texts.items():
-        before = workspace.show(head, source.get(path, path)) or ""
-        changes.extend(landing.line_changes(path, before, text))
-    return changes
-
-
 def renumber_adr(context: LandingContext) -> None:
     """Rename the branch's ADR whose number master took and rewrite what cites it
     (GH-229, ADR-0049): the `Renaming` is `adr_collision`'s, recomputed here against the one
@@ -768,7 +748,7 @@ def renumber_adr(context: LandingContext) -> None:
             if _bring_in(context, state, checkout, merges):
                 context.log(f"agentic: land: {context.task_id}: renumber: head conflicts locally")
                 return
-            changes = _changes(workspace, head, found)
+            changes = renamed_changes(workspace, head, found)
             for old, _ in found.moves:
                 (checkout.path / old).unlink(missing_ok=True)
             for path, text in found.texts.items():
@@ -776,7 +756,8 @@ def renumber_adr(context: LandingContext) -> None:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(text, encoding="utf-8")
             relatives = sorted({old for old, _ in found.moves} | set(found.texts))
-            if workspace.commit_paths(checkout.path, relatives, _message(found.moves)) is None:
+            message = renumber_message(found.moves)
+            if workspace.commit_paths(checkout.path, relatives, message) is None:
                 context.log(f"agentic: land: {context.task_id}: renumber: nothing to commit")
                 return
             new_head = workspace.full_head(checkout.path)
@@ -820,24 +801,6 @@ def renumber_adr(context: LandingContext) -> None:
         f"agentic: land: {context.task_id}: renumbered {record['from']} -> {record['to']}, "
         f"pushed {new_head}" + ("" if result.carried else result.note())
     )
-
-
-def _dated_texts(
-    workspace: Workspace, sha: str, head: str, own: Sequence[adr_numbers.OwnAdr]
-) -> dict[str, tuple[str | None, str]]:
-    """`(text at master, text at head)` of every file the rename may change: the own ADRs and
-    each file at `head` that names one of their old numbers (the product's own `git grep`)."""
-    paths = {adr.path for adr in own}
-    for adr in own:
-        number = adr_numbers.number_of(adr.path.rsplit("/", 1)[-1])
-        if number is not None:
-            paths.update(workspace.paths_naming(head, number))
-    texts: dict[str, tuple[str | None, str]] = {}
-    for path in sorted(paths):
-        text = workspace.show(head, path)
-        if text is not None:
-            texts[path] = (workspace.show(sha, path), text)
-    return texts
 
 
 def _record_dated(
@@ -892,7 +855,7 @@ def _renamed_by_date(
             if _bring_in(context, state, checkout, merges):
                 context.log(f"agentic: land: {task}: renumber: head conflicts locally")
                 return
-            texts = _dated_texts(workspace, sha, head, found.own)
+            texts = dated_texts(workspace, sha, head, found.own)
             first: dict[str, date | None] = {}
             for adr in found.own:
                 try:
@@ -936,7 +899,7 @@ def _renamed_by_date(
             )
             _record_dated(context, state, "declined", result.cause)
             return
-        changes = _dated_changes(workspace, head, result)
+        changes = renamed_changes(workspace, head, result)
         try:
             for old, _ in result.moves:
                 (checkout.path / old).unlink(missing_ok=True)
@@ -960,7 +923,7 @@ def _renamed_by_date(
             relatives = sorted(
                 {old for old, _ in result.moves} | set(result.texts) | set(generated)
             )
-            message = _dated_message(result.moves)
+            message = dated_message(result.moves)
             if workspace.commit_paths(checkout.path, relatives, message) is None:
                 context.log(f"agentic: land: {task}: renumber: nothing to commit")
                 return
@@ -1006,25 +969,3 @@ def _renamed_by_date(
         f"agentic: land: {task}: renamed {record['from']} -> {record['to']}, pushed {new_head}"
         + ("" if carry.carried else carry.note())
     )
-
-
-def _dated_message(moves: Sequence[tuple[str, str]]) -> str:
-    renamed = ", ".join(
-        f"{old.rsplit('/', 1)[-1]} -> {new.rsplit('/', 1)[-1]}" for old, new in moves
-    )
-    return (
-        f"Rename ADR to the dated form: {renamed}\n\n"
-        "The product names its ADRs by date (GH-611, the owner's rule); renamed and rewritten by "
-        "the landing, the generated docs regenerated."
-    )
-
-
-def _dated_changes(
-    workspace: Workspace, head: str, found: adr_dated.DatedRenaming
-) -> list[landing.LineChange]:
-    source = {new: old for old, new in found.moves}
-    changes: list[landing.LineChange] = []
-    for path, text in found.texts.items():
-        before = workspace.show(head, source.get(path, path)) or ""
-        changes.extend(landing.line_changes(path, before, text))
-    return changes
