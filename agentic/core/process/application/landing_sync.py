@@ -49,6 +49,7 @@ from ..domain.task import (
 from . import docs_settlement, drawing_probe, review_scope, spec_guard
 from . import resume as resuming
 from .adr_collision import adr_collision
+from .adr_commit import dated_message, dated_texts, renamed_changes, renumber_message
 from .checkouts import Checkout, SetupFailed, task_base, task_checkout
 from .landing_plan import LandingContext, all_entries
 from .ports import GitError, Ports, UpstreamMerge, Workspace
@@ -128,6 +129,18 @@ class HeadContext(Protocol):
     def head(self) -> str: ...
 
 
+class ResumeNotStarted(Exception):
+    """The resume `spawn_and_mark` marked did not start (GH-1555). `spawned_at` is the
+    `resume_spawned_at` it had just written (`None` when there was no entry to mark) and
+    `previous` what the two mark keys held before, absent keys left out: what `put_mark_back`
+    needs. `land` alone catches it, since only the lock's owner may write again. Not a
+    `ValueError` nor an `OSError`, which callers on the way catch."""
+
+    def __init__(self, reason: str, spawned_at: str | None, previous: Mapping[str, object]) -> None:
+        super().__init__(reason)
+        self.spawned_at, self.previous = spawned_at, dict(previous)
+
+
 class ResumeContext(Protocol):
     """The part of a `LandingContext` that spawning a resume reads: `land`'s recovery branch
     has no step to hand, only the task, its ports and the spawner."""
@@ -151,37 +164,28 @@ class ResumeContext(Protocol):
         ...
 
 
-def spawn_resume(context: ResumeContext) -> int | None:
-    """The pid `agentic resume` was spawned with; `None` when nothing could spawn it (no
-    resumer, no issue number) or the launcher answered no pid."""
+MARK_KEYS = ("resume_spawns", "resume_spawned_at")
+
+
+def spawn_and_mark(context: ResumeContext, clock: Callable[[], str] = _now) -> int | None:
+    """Counts the resume on the last `landing` entry (`resume_spawns`, `resume_spawned_at`),
+    spawns it and waits for it to register. The mark comes first because the spawner `land`
+    passes releases the task lock before it spawns (GH-1555), and `land` writes nothing once
+    it has let go. `None`, with nothing written, when nothing could spawn it (no resumer, no
+    issue number); `ResumeNotStarted` when the launcher answered no pid or raised `OSError`."""
     number = context.ports.inbox.issue_of(context.task_id)
     if context.resume is None or number is None:
         context.log(f"agentic: land: {context.task_id}: reopened, nothing to resume it with")
         return None
-    pid = context.resume(number)
+    spawned_at, previous = _mark_spawn(context, clock)
+    try:
+        pid = context.resume(number)
+    except OSError as exc:
+        raise ResumeNotStarted(f"spawn failed: {exc}", spawned_at, previous) from exc
     context.log(f"agentic: land: {context.task_id}: reopened, resume -> pid {pid}")
-    return pid
-
-
-def spawn_and_mark(context: ResumeContext, clock: Callable[[], str] = _now) -> int | None:
-    """Spawns the resume and, only when it answered a pid, counts it on the last `landing`
-    entry (`resume_spawns`, `resume_spawned_at`): a spawn that never happened is not counted,
-    so a later `land` still owes it (`landing.resume_owed`)."""
-    pid = spawn_resume(context)
     if pid is None:
-        return None
-    written = [
-        dict(entry) for entry in all_entries(context.ports.documents.load(context.task_id) or {})
-    ]
-    if not written:
-        return pid
-    last = written[-1]
-    spawns = last.get("resume_spawns", 0)
-    last["resume_spawns"] = (spawns if isinstance(spawns, int) else 0) + 1
-    last["resume_spawned_at"] = clock()
-    record_landing(context, [landing.entry_of(entry) for entry in written])
-    # The mark is written before the wait (GH-270): whatever the wait does, the spawn is
-    # counted. The land stays registered through it, so a poll round in the gap between
+        raise ResumeNotStarted("the launcher answered no pid", spawned_at, previous)
+    # The land stays registered through the wait (GH-270), so a poll round in the gap between
     # this child exiting and the resume registering still counts one of the two.
     if context.await_resume is not None and not context.await_resume(context.task_id):
         context.log(
@@ -189,6 +193,43 @@ def spawn_and_mark(context: ResumeContext, clock: Callable[[], str] = _now) -> i
             f"after {REGISTER_WAIT_S:g} s"
         )
     return pid
+
+
+def _mark_spawn(
+    context: ResumeContext, clock: Callable[[], str]
+) -> tuple[str | None, dict[str, object]]:
+    """Writes the mark, answering the `resume_spawned_at` written and what the two keys held."""
+    written = [
+        dict(entry) for entry in all_entries(context.ports.documents.load(context.task_id) or {})
+    ]
+    if not written:
+        return None, {}
+    last = written[-1]
+    previous = {key: last[key] for key in MARK_KEYS if key in last}
+    spawns = last.get("resume_spawns", 0)
+    spawned_at = clock()
+    last["resume_spawns"] = (spawns if isinstance(spawns, int) else 0) + 1
+    last["resume_spawned_at"] = spawned_at
+    record_landing(context, [landing.entry_of(entry) for entry in written])
+    return spawned_at, previous
+
+
+def put_mark_back(ports: Ports, task_id: str, failed: ResumeNotStarted) -> None:
+    """Restores the two mark keys of the last `landing` entry, so a spawn that never started
+    is not counted and `landing.resume_owed` stays true; the reopening stands. Nothing is
+    written when that entry no longer carries the mark `failed` wrote. The caller holds the
+    task lock."""
+    written = [dict(entry) for entry in all_entries(ports.documents.load(task_id) or {})]
+    if not written or failed.spawned_at is None:
+        return
+    last = written[-1]
+    if last.get("resume_spawned_at") != failed.spawned_at:
+        return
+    kept = {key: value for key, value in last.items() if key not in MARK_KEYS}
+    written[-1] = {**kept, **failed.previous}
+    ports.documents.record_closure(
+        task_id, {"landing": [landing.entry_of(entry) for entry in written]}
+    )
 
 
 def record_landing(context: ResumeContext, written: Sequence[Mapping[str, object]]) -> None:
@@ -672,27 +713,6 @@ def _state_of(ports: Ports, task_id: str) -> TaskState | None:
     return resuming.state_from(raw) if raw is not None else None
 
 
-def _message(moves: Sequence[tuple[str, str]]) -> str:
-    renamed = f"{', '.join(adr_numbers.old_numbers(dict(moves)))} -> "
-    renamed += ", ".join(adr_numbers.new_numbers(dict(moves)))
-    return (
-        f"Renumber ADR {renamed}: master already took the number\n\n"
-        "Renamed and rewritten by the landing (ADR-0049); only the ADR files and the lines "
-        "the branch added that cite them."
-    )
-
-
-def _changes(workspace: Workspace, head: str, found: Renaming) -> list[landing.LineChange]:
-    """The lines `found` changes against what `head` holds: a moved file against its old
-    path, under its new one."""
-    source = {new: old for old, new in found.moves}
-    changes: list[landing.LineChange] = []
-    for path, text in found.texts.items():
-        before = workspace.show(head, source.get(path, path)) or ""
-        changes.extend(landing.line_changes(path, before, text))
-    return changes
-
-
 def renumber_adr(context: LandingContext) -> None:
     """Rename the branch's ADR whose number master took and rewrite what cites it
     (GH-229, ADR-0049): the `Renaming` is `adr_collision`'s, recomputed here against the one
@@ -728,7 +748,7 @@ def renumber_adr(context: LandingContext) -> None:
             if _bring_in(context, state, checkout, merges):
                 context.log(f"agentic: land: {context.task_id}: renumber: head conflicts locally")
                 return
-            changes = _changes(workspace, head, found)
+            changes = renamed_changes(workspace, head, found)
             for old, _ in found.moves:
                 (checkout.path / old).unlink(missing_ok=True)
             for path, text in found.texts.items():
@@ -736,7 +756,8 @@ def renumber_adr(context: LandingContext) -> None:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(text, encoding="utf-8")
             relatives = sorted({old for old, _ in found.moves} | set(found.texts))
-            if workspace.commit_paths(checkout.path, relatives, _message(found.moves)) is None:
+            message = renumber_message(found.moves)
+            if workspace.commit_paths(checkout.path, relatives, message) is None:
                 context.log(f"agentic: land: {context.task_id}: renumber: nothing to commit")
                 return
             new_head = workspace.full_head(checkout.path)
@@ -780,24 +801,6 @@ def renumber_adr(context: LandingContext) -> None:
         f"agentic: land: {context.task_id}: renumbered {record['from']} -> {record['to']}, "
         f"pushed {new_head}" + ("" if result.carried else result.note())
     )
-
-
-def _dated_texts(
-    workspace: Workspace, sha: str, head: str, own: Sequence[adr_numbers.OwnAdr]
-) -> dict[str, tuple[str | None, str]]:
-    """`(text at master, text at head)` of every file the rename may change: the own ADRs and
-    each file at `head` that names one of their old numbers (the product's own `git grep`)."""
-    paths = {adr.path for adr in own}
-    for adr in own:
-        number = adr_numbers.number_of(adr.path.rsplit("/", 1)[-1])
-        if number is not None:
-            paths.update(workspace.paths_naming(head, number))
-    texts: dict[str, tuple[str | None, str]] = {}
-    for path in sorted(paths):
-        text = workspace.show(head, path)
-        if text is not None:
-            texts[path] = (workspace.show(sha, path), text)
-    return texts
 
 
 def _record_dated(
@@ -852,7 +855,7 @@ def _renamed_by_date(
             if _bring_in(context, state, checkout, merges):
                 context.log(f"agentic: land: {task}: renumber: head conflicts locally")
                 return
-            texts = _dated_texts(workspace, sha, head, found.own)
+            texts = dated_texts(workspace, sha, head, found.own)
             first: dict[str, date | None] = {}
             for adr in found.own:
                 try:
@@ -896,7 +899,7 @@ def _renamed_by_date(
             )
             _record_dated(context, state, "declined", result.cause)
             return
-        changes = _dated_changes(workspace, head, result)
+        changes = renamed_changes(workspace, head, result)
         try:
             for old, _ in result.moves:
                 (checkout.path / old).unlink(missing_ok=True)
@@ -920,7 +923,7 @@ def _renamed_by_date(
             relatives = sorted(
                 {old for old, _ in result.moves} | set(result.texts) | set(generated)
             )
-            message = _dated_message(result.moves)
+            message = dated_message(result.moves)
             if workspace.commit_paths(checkout.path, relatives, message) is None:
                 context.log(f"agentic: land: {task}: renumber: nothing to commit")
                 return
@@ -966,25 +969,3 @@ def _renamed_by_date(
         f"agentic: land: {task}: renamed {record['from']} -> {record['to']}, pushed {new_head}"
         + ("" if carry.carried else carry.note())
     )
-
-
-def _dated_message(moves: Sequence[tuple[str, str]]) -> str:
-    renamed = ", ".join(
-        f"{old.rsplit('/', 1)[-1]} -> {new.rsplit('/', 1)[-1]}" for old, new in moves
-    )
-    return (
-        f"Rename ADR to the dated form: {renamed}\n\n"
-        "The product names its ADRs by date (GH-611, the owner's rule); renamed and rewritten by "
-        "the landing, the generated docs regenerated."
-    )
-
-
-def _dated_changes(
-    workspace: Workspace, head: str, found: adr_dated.DatedRenaming
-) -> list[landing.LineChange]:
-    source = {new: old for old, new in found.moves}
-    changes: list[landing.LineChange] = []
-    for path, text in found.texts.items():
-        before = workspace.show(head, source.get(path, path)) or ""
-        changes.extend(landing.line_changes(path, before, text))
-    return changes

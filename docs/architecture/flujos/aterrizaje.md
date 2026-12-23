@@ -317,8 +317,17 @@ sequenceDiagram
    las de la versión vigente, y una entrada sin `bounds` vale 1.
 5. **Cuando el paso reabre el stage técnico.** Un `fix` o un `re_review` que necesita a un
    Developer lanza una reanudación desde el documento
-   (`agentic/cli.py:_resume_spawner`: `agentic resume --issue N --from-document --yes --detach`)
-   y espera a que se registre.
+   (`agentic/cli.py:_resume_spawner`: `agentic resume --issue N --from-document --yes --detach`).
+   Todo lanzamiento pasa por `agentic/core/process/application/landing_sync.py:spawn_and_mark`, en
+   este orden (GH-1555): escribe la marca (`resume_spawns`, `resume_spawned_at`) en la última
+   entrada de `landing` mientras todavía tiene el lock de la tarea, suelta el lock
+   (`agentic/core/process/application/landing.py:_releasing_first`), lanza y espera a que se
+   registre. El hijo rechaza una tarea cuyo lock tiene un pid vivo, así que `land` no puede ser
+   ese pid cuando el hijo arranca. Si el lanzador no devuelve pid o levanta `OSError`
+   (`landing_sync.py:ResumeNotStarted`), `land` vuelve a tomar el lock, repone las dos claves de la
+   marca (`landing_sync.py:put_mark_back`) y responde `stopped` con `resume_not_started`: la
+   reapertura queda y el siguiente `land` lanza de nuevo. Si hay otro registro de lock, no escribe
+   el documento (`landing.py:_undo_mark`).
 6. **Presupuestos.** Los pases del modelo y las sincronizaciones tienen topes por tarea
    (`agentic/core/process/domain/landing.py:LANDING_PASSES_MAX`,
    `agentic/core/process/domain/landing.py:LANDING_SYNCS_MAX`). Cuando uno se agota, todos
