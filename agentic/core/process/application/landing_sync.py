@@ -128,6 +128,18 @@ class HeadContext(Protocol):
     def head(self) -> str: ...
 
 
+class ResumeNotStarted(Exception):
+    """The resume `spawn_and_mark` marked did not start (GH-1555). `spawned_at` is the
+    `resume_spawned_at` it had just written (`None` when there was no entry to mark) and
+    `previous` what the two mark keys held before, absent keys left out: what `put_mark_back`
+    needs. `land` alone catches it, since only the lock's owner may write again. Not a
+    `ValueError` nor an `OSError`, which callers on the way catch."""
+
+    def __init__(self, reason: str, spawned_at: str | None, previous: Mapping[str, object]) -> None:
+        super().__init__(reason)
+        self.spawned_at, self.previous = spawned_at, dict(previous)
+
+
 class ResumeContext(Protocol):
     """The part of a `LandingContext` that spawning a resume reads: `land`'s recovery branch
     has no step to hand, only the task, its ports and the spawner."""
@@ -151,37 +163,28 @@ class ResumeContext(Protocol):
         ...
 
 
-def spawn_resume(context: ResumeContext) -> int | None:
-    """The pid `agentic resume` was spawned with; `None` when nothing could spawn it (no
-    resumer, no issue number) or the launcher answered no pid."""
+MARK_KEYS = ("resume_spawns", "resume_spawned_at")
+
+
+def spawn_and_mark(context: ResumeContext, clock: Callable[[], str] = _now) -> int | None:
+    """Counts the resume on the last `landing` entry (`resume_spawns`, `resume_spawned_at`),
+    spawns it and waits for it to register. The mark comes first because the spawner `land`
+    passes releases the task lock before it spawns (GH-1555), and `land` writes nothing once
+    it has let go. `None`, with nothing written, when nothing could spawn it (no resumer, no
+    issue number); `ResumeNotStarted` when the launcher answered no pid or raised `OSError`."""
     number = context.ports.inbox.issue_of(context.task_id)
     if context.resume is None or number is None:
         context.log(f"agentic: land: {context.task_id}: reopened, nothing to resume it with")
         return None
-    pid = context.resume(number)
+    spawned_at, previous = _mark_spawn(context, clock)
+    try:
+        pid = context.resume(number)
+    except OSError as exc:
+        raise ResumeNotStarted(f"spawn failed: {exc}", spawned_at, previous) from exc
     context.log(f"agentic: land: {context.task_id}: reopened, resume -> pid {pid}")
-    return pid
-
-
-def spawn_and_mark(context: ResumeContext, clock: Callable[[], str] = _now) -> int | None:
-    """Spawns the resume and, only when it answered a pid, counts it on the last `landing`
-    entry (`resume_spawns`, `resume_spawned_at`): a spawn that never happened is not counted,
-    so a later `land` still owes it (`landing.resume_owed`)."""
-    pid = spawn_resume(context)
     if pid is None:
-        return None
-    written = [
-        dict(entry) for entry in all_entries(context.ports.documents.load(context.task_id) or {})
-    ]
-    if not written:
-        return pid
-    last = written[-1]
-    spawns = last.get("resume_spawns", 0)
-    last["resume_spawns"] = (spawns if isinstance(spawns, int) else 0) + 1
-    last["resume_spawned_at"] = clock()
-    record_landing(context, [landing.entry_of(entry) for entry in written])
-    # The mark is written before the wait (GH-270): whatever the wait does, the spawn is
-    # counted. The land stays registered through it, so a poll round in the gap between
+        raise ResumeNotStarted("the launcher answered no pid", spawned_at, previous)
+    # The land stays registered through the wait (GH-270), so a poll round in the gap between
     # this child exiting and the resume registering still counts one of the two.
     if context.await_resume is not None and not context.await_resume(context.task_id):
         context.log(
@@ -189,6 +192,43 @@ def spawn_and_mark(context: ResumeContext, clock: Callable[[], str] = _now) -> i
             f"after {REGISTER_WAIT_S:g} s"
         )
     return pid
+
+
+def _mark_spawn(
+    context: ResumeContext, clock: Callable[[], str]
+) -> tuple[str | None, dict[str, object]]:
+    """Writes the mark, answering the `resume_spawned_at` written and what the two keys held."""
+    written = [
+        dict(entry) for entry in all_entries(context.ports.documents.load(context.task_id) or {})
+    ]
+    if not written:
+        return None, {}
+    last = written[-1]
+    previous = {key: last[key] for key in MARK_KEYS if key in last}
+    spawns = last.get("resume_spawns", 0)
+    spawned_at = clock()
+    last["resume_spawns"] = (spawns if isinstance(spawns, int) else 0) + 1
+    last["resume_spawned_at"] = spawned_at
+    record_landing(context, [landing.entry_of(entry) for entry in written])
+    return spawned_at, previous
+
+
+def put_mark_back(ports: Ports, task_id: str, failed: ResumeNotStarted) -> None:
+    """Restores the two mark keys of the last `landing` entry, so a spawn that never started
+    is not counted and `landing.resume_owed` stays true; the reopening stands. Nothing is
+    written when that entry no longer carries the mark `failed` wrote. The caller holds the
+    task lock."""
+    written = [dict(entry) for entry in all_entries(ports.documents.load(task_id) or {})]
+    if not written or failed.spawned_at is None:
+        return
+    last = written[-1]
+    if last.get("resume_spawned_at") != failed.spawned_at:
+        return
+    kept = {key: value for key, value in last.items() if key not in MARK_KEYS}
+    written[-1] = {**kept, **failed.previous}
+    ports.documents.record_closure(
+        task_id, {"landing": [landing.entry_of(entry) for entry in written]}
+    )
 
 
 def record_landing(context: ResumeContext, written: Sequence[Mapping[str, object]]) -> None:

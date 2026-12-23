@@ -74,29 +74,6 @@ def _red_reason(context: LandingContext, document: Mapping[str, object]) -> str:
     return f"CI is red on {context.head}:\n" + "\n".join(lines)
 
 
-def _resume(context: LandingContext) -> None:
-    """The run that carries the reopened units: the spawner the verb was given, else the
-    launcher's `agentic resume --issue N --yes`."""
-    if context.resume is not None:
-        landing_sync.spawn_resume(context)
-        return
-    number = context.ports.inbox.issue_of(context.task_id)
-    if context.launcher is None or number is None:
-        context.log(f"agentic: land: {context.task_id}: no way to spawn the resume")
-        return
-    argv = [
-        context.argv0,
-        "resume",
-        "--issue",
-        str(number),
-        "--yes",
-        "--product-dir",
-        str(context.cfg.product_dir),
-    ]
-    pid = context.launcher.spawn(argv)
-    context.log(f"agentic: land: {context.task_id}: resume -> pid {pid}")
-
-
 def fix(context: LandingContext) -> None:
     """Reopens the step's units as `returned` with the open blocking rows, or the failing
     checks, as the reason, and resumes the task. Counts as a model pass in the `landing`
@@ -129,7 +106,7 @@ def _reopen_and_resume(
     )
     context.ports.documents.save({**reopened, "landing": marked})
     landing_sync.record_landing(context, marked)
-    _resume(context)
+    landing_sync.spawn_and_mark(context, context.clock or _now)
 
 
 def _reason_line(row: FindingRecord) -> str:

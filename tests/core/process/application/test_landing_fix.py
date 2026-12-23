@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from agentic.core.process.adapters.filesystem.lock import FilesystemRunLock
 from agentic.core.process.adapters.github.tracker import pull_request_number
 from agentic.core.process.application import landing, landing_fix, landing_plan, merge, poll
 from agentic.core.process.application.landing_plan import LandingContext
@@ -45,6 +46,15 @@ from tests.gh150_stranded import GH150_STRANDED
 NOW = "2026-10-14T00:00:00+00:00"
 
 
+def _resume_over(launcher, tmp_path):
+    """The `resume=` spawner `cli` wires, over the fake launcher."""
+    if launcher is None:
+        return None
+    argv = ["agentic", "resume", "--issue"]
+    rest = ["--yes", "--product-dir", str(tmp_path)]
+    return lambda number: launcher.spawn([*argv, str(number), *rest])
+
+
 def _land(ports, tmp_path, launcher=None):
     lines: list[str] = []
     result = landing.land(
@@ -56,6 +66,7 @@ def _land(ports, tmp_path, launcher=None):
         frozenset(),
         lines.append,
         clock=lambda: NOW,
+        resume=_resume_over(launcher, tmp_path),
         launcher=launcher,
         argv0="agentic",
         turn="head",
@@ -183,6 +194,40 @@ def test_a_blocking_finding_owned_by_a_sibling_reopens_that_unit_and_resumes_the
     assert argv[:6] == ["agentic", "resume", "--issue", "5", "--yes", "--product-dir"]
 
 
+@pytest.mark.parametrize(
+    ("severity", "step"), [("blocking", "fix"), ("important", "fix_important")]
+)
+def test_a_fix_marks_its_resume_and_spawns_it_with_the_task_lock_free(tmp_path, severity, step):
+    ports = _ports()
+    ports.tracker.prs[URL.format(5)] = _pr_open()
+    _sibling(ports, severity)
+    lock = FilesystemRunLock(tmp_path / "runs")
+    at_spawn: list[tuple[str | None, object]] = []
+
+    def resume(number: int) -> int:
+        entry = _doc(ports)["landing"][-1]
+        at_spawn.append((lock.refusal(f"GH-{number}"), entry.get("resume_spawns")))
+        return 777
+
+    result = landing.land(
+        "GH-5",
+        _cfg(tmp_path),
+        ports,
+        lock,
+        Upstream("origin/master", MASTER, None),
+        frozenset(),
+        lambda line: None,
+        clock=lambda: NOW,
+        resume=resume,
+        turn="head",
+    )
+
+    assert result.step == step
+    assert at_spawn == [(None, 1)]
+    [entry] = _doc(ports)["landing"]
+    assert entry["resume_spawned_at"] == NOW and "cost_base" in entry
+
+
 def _pr_open():
     from tests.core.process.application.test_poll_merge import _pr
 
@@ -267,14 +312,14 @@ def test_reopen_rejects_a_name_that_is_not_a_subtask_by_reopening_the_reviewed_u
     assert "changes_requested" not in reopened
 
 
-def test_land_without_a_launcher_logs_it_and_still_reopens(tmp_path):
+def test_land_without_a_resumer_logs_it_and_still_reopens(tmp_path):
     ports = _ports()
     _sibling(ports)
     ports.tracker.prs[URL.format(5)] = _pr_open()
 
     _, lines = _land(ports, tmp_path, None)
 
-    assert any("no way to spawn the resume" in line for line in lines)
+    assert any("nothing to resume it with" in line for line in lines)
     assert _doc(ports)["subtasks"]["a"]["status"] == "returned"
 
 
@@ -714,6 +759,7 @@ class _Driver(FakeLauncher):
                 frozenset(),
                 lambda line: None,
                 clock=lambda: NOW,
+                resume=_resume_over(self, self.tmp_path),
                 launcher=self,
                 argv0="agentic",
                 turn="head",
@@ -1038,6 +1084,7 @@ def _land_at(ports, tmp_path, when, launcher=None):
         frozenset(),
         lines.append,
         clock=lambda: when.isoformat(),
+        resume=_resume_over(launcher, tmp_path),
         launcher=launcher,
         argv0="agentic",
         turn="head",
