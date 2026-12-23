@@ -115,7 +115,11 @@ paso del presupuesto, y el lazo imprime una sola línea al empezar la espera. La
 `tests/test_poll_inventory.py`): perderlo cuesta una ronda limitada.
 
 Al final de cada ronda, `poll.run_once` corre el barrido de worktrees (GH-824): borra los
-checkouts bajo `.agentic/worktrees` de las tareas cuyo issue está CLOSED, nunca las ramas. Corre
+checkouts bajo `.agentic/worktrees` de las tareas cuyo issue está CLOSED, nunca las ramas. Deja
+la tarea entera si alguno de sus checkouts tiene cambios sin commitear o archivos sin seguimiento
+no ignorados, si su estado no se puede leer o si su HEAD no está en ninguna ref (de esta última
+regla están exentos `merge-GH-N` y `slice-GH-N`); juzga la lista tomada bajo el lock de la tarea y
+escribe una línea en stderr por cada checkout que quitó. Corre
 después de `execute` y antes de `board_sync.mirror`, fuera de `registry.exclusive()`, y solo si la
 ronda no está retenida, no es dry run y hay un `worktree_sweep.SweepCarry`: el lazo de
 `cli._poll` crea uno como local y lo pasa en cada ronda, y `_dry_round` no pasa ninguno. El carry
