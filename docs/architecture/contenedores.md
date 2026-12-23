@@ -119,9 +119,10 @@ checkouts bajo `.agentic/worktrees` de las tareas cuyo issue está CLOSED, nunca
 la tarea entera si alguno de sus checkouts tiene cambios sin commitear o archivos sin seguimiento
 no ignorados, si su estado no se puede leer o si su HEAD no está en ninguna ref (de esta última
 regla están exentos `merge-GH-N` y `slice-GH-N`). Qué retiene un checkout lo decide
-`checkout_fate` en `domain/worktree_sweep.py`. `application/worktree_sweep.py` juzga (`_judge`) la
-lista tomada bajo el lock de la tarea y escribe (`_record`) una línea en stderr por cada checkout
-que quitó. Corre
+`agentic/core/process/domain/worktree_sweep.py:checkout_fate`. La lista tomada bajo el lock de la
+tarea la juzga `agentic/core/process/application/worktree_sweep.py:_judge`, y
+`agentic/core/process/application/worktree_sweep.py:_record` escribe una línea en stderr por cada
+checkout que quitó. Corre
 después de `execute` y antes de `board_sync.mirror`, fuera de `registry.exclusive()`, y solo si la
 ronda no está retenida, no es dry run y hay un `worktree_sweep.SweepCarry`: el lazo de
 `cli._poll` crea uno como local y lo pasa en cada ronda, y `_dry_round` no pasa ninguno. El carry
