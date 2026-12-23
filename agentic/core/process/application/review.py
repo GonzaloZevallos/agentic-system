@@ -395,17 +395,25 @@ async def review(
         # A return discards the pushed run (GH-465): the head will move, and the record that
         # named the old one must not stand for the next.
         patch = apply(patch, {"ci_speculation": None})
-    # The one decision of what a return does at the pair's limit (GH-593): count it, restart the
-    # subtask clean, or escalate. Nothing here compares the counter with the limit.
-    decision = rules.on_return_limit(state, pair, cfg.max_changes_requested_per_pair, subtask_id)
+    # The one decision of what a return does (GH-593): count it, restart the subtask clean, or
+    # escalate. Nothing here compares the counter with the limit.
+    decision, escalation = _return_decision(
+        state,
+        subtask_id,
+        cfg.max_changes_requested_per_pair,
+        version=version,
+        patch=patch,
+        own=own,
+        system=system,
+        reason=reason,
+    )
     if decision == "count":
+        attempt = restart.attempt(state, pair)
         patch = apply(
             patch,
             {
                 "changes_requested": rules.record_return(state, pair),
-                "change_history": [
-                    rules.change_entry(pair, category, reason, restart.attempt(state, pair))
-                ],
+                "change_history": [rules.change_entry(pair, category, reason, attempt, version)],
             },
         )
     elif decision == "restart":
@@ -423,14 +431,62 @@ async def review(
         )
         patch = apply(patch, restart.restart_patch(after, subtask_id, pair, text, head))
     else:
-        # Returned as well, without counting: the limit is spent. The human's answer
-        # resets the pair and the resume sends the subtask back to its Developer.
-        patch |= rules.escalation(
-            "returns", rules.limit_reached(pair, cfg.max_changes_requested_per_pair, reason)
-        )
+        # Returned as well, without counting: the limit is spent, or this return repeats the
+        # previous one. The human's answer resets the pair and the resume sends the subtask back
+        # to its Developer.
+        patch |= rules.escalation("returns", escalation)
         patch = rules.logged(patch, at=ports.now())
         patch["status"] = WAITING_ON_HUMAN
     return done(patch)
+
+
+def _return_decision(
+    state: TaskState,
+    subtask_id: str,
+    limit: int,
+    *,
+    version: int,
+    patch: TaskState,
+    own: list[dict[str, Any]],
+    system: list[dict[str, Any]],
+    reason: str,
+) -> tuple[restart.ReturnLimit, str]:
+    """What this return of the unit does, and the escalation text when it escalates. A repeat of
+    the previous pass (GH-1489) escalates before the limit is asked, so it wins over `count` and
+    over `restart`. `patch` is this review's so far: a row of `before` it closed is progress.
+    The new rows are built from this review's findings, never picked from the table by
+    `version`, which other verifiers number with their own counters."""
+    pair = pair_for(subtask_id)
+
+    def blocking(findings: list[dict[str, Any]]) -> list[FindingRecord]:
+        records = rules.finding_records(subtask_id, version, findings)
+        return [r for r in records if r["severity"] == "blocking"]
+
+    def open_rows(document: TaskState) -> dict[tuple[str, str], FindingRecord]:
+        rows = rules.findings_rows(document)
+        return {(r["location"], r["claim"]): r for r in rows if r["status"] == "open"}
+
+    before = {
+        key: row
+        for key, row in open_rows(state).items()
+        if row["severity"] == "blocking" and subtask_id in row["subtask"].split(", ")
+    }
+    after, added = blocking(own), blocking(system)
+    if rules.repeated_return(
+        list(before.values()),
+        after,
+        bool(before.keys() - open_rows(apply(state, patch)).keys()),
+        state.get("change_history", []),
+        pair,
+        restart.attempt(state, pair),
+        state.get("repeat_floor", {}).get(subtask_id, 0),
+        version=version,
+        system=added,
+    ):
+        keys = [restart.finding_key(row) for row in (*after, *added)]
+        return "escalate", rules.return_repeated(pair, keys, reason)
+    decision = rules.on_return_limit(state, pair, limit, subtask_id)
+    return decision, rules.limit_reached(pair, limit, reason)
 
 
 def _timeout_rows(

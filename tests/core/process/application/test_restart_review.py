@@ -171,3 +171,70 @@ async def test_a_finding_without_a_blocking_row_never_restarts():
     patch = await run(state, reviewed("approved", findings=[finding(severity="observation")]))
     assert patch["subtasks"]["api"]["status"] == "approved"
     assert "restart_pending" not in patch
+
+
+# --- a repeated return (GH-1489) ------------------------------------------------------------
+
+
+def unchanged(claim):
+    """A review returning `api` for the file and category `at_limit` already holds open."""
+    same = {**finding(claim=claim), "location": "agentic/x.py:7"}
+    return reviewed("returned", claim, findings=[same])
+
+
+@pytest.mark.parametrize("returns_counted", [1, 2])
+async def test_a_repeat_escalates_with_returns_left_and_instead_of_a_restart(returns_counted):
+    """At 1 the pair has a return left; at 2 `on_return_limit` would say `restart`."""
+    state = at_limit(changes_requested={PAIR.key: returns_counted})
+
+    patch = await run(state, unchanged("still wrong"))
+
+    assert patch["escalation_class"] == "returns"
+    assert patch["escalated"] == rules.return_repeated(
+        PAIR, [("agentic/x.py", "spec-behaviour")], "still wrong"
+    )
+    assert patch["status"] == "waiting_on_human"
+    assert patch["subtasks"]["api"]["status"] == "returned"
+    written = {"change_history", "changes_requested", "restarts", "restart_pending"}
+    assert not written & patch.keys()
+
+
+async def test_a_return_that_settled_a_row_counts():
+    state = at_limit(changes_requested={PAIR.key: 1})
+    same = {**finding(), "location": "agentic/x.py:7"}
+
+    patch = await run(
+        state, reviewed("returned", "less", findings=[same], settled=["agentic/y.py:2"])
+    )
+
+    assert "escalated" not in patch
+    assert patch["changes_requested"] == {PAIR.key: 2}
+    assert patch["change_history"][0]["version"] == 2
+
+
+def redelivered(state, patch):
+    """The document after `patch`, with `api` delivered again."""
+    after = apply(state, patch)
+    api = {**after["subtasks"]["api"], "status": "delivered"}
+    return apply(after, {"subtasks": {"api": api}})
+
+
+async def test_the_owners_decision_buys_exactly_one_more_pass():
+    first = at_limit(changes_requested={}, change_history=[], findings=[], runs=[])
+    counted = await run(first, unchanged("one"))
+    assert counted["changes_requested"] == {PAIR.key: 1}
+
+    second = redelivered(first, counted)
+    escalated = await run(second, unchanged("two"))
+    assert escalated["escalation_class"] == "returns"
+
+    waiting = redelivered(second, escalated)
+    decided = redelivered(waiting, rules.resumed(waiting, "go on", at="2026-12-23T12:00:00+00:00"))
+    assert decided["repeat_floor"] == {"api": 2}
+    once_more = await run(decided, unchanged("three"))
+    assert "escalated" not in once_more
+    assert once_more["changes_requested"] == {PAIR.key: 1}
+
+    again = await run(redelivered(decided, once_more), unchanged("four"))
+    assert again["escalation_class"] == "returns"
+    assert "returned the same findings again" in again["escalated"]
