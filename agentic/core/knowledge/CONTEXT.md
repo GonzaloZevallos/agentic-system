@@ -106,6 +106,26 @@ Las pantallas del diseño del humano, estáticas y enlazadas entre sí, que se p
 _Avoid_: mockup, maqueta, lienzo (el lienzo es donde el humano lo diseñó; el prototipo es lo que el producto guarda en su repo)
 _Campo_: clickable prototype — estándar en diseño de interacción
 
+**Declaración visual**:
+Lo que el producto dice en `design.visual` sobre cómo se miran sus pantallas (GH-1527): qué archivos son de interfaz (`paths`), qué pantallas hay, en qué tamaños y temas, con qué comando se sacan las fotos (`capture`), dónde están los criterios y los ejemplos (`criteria`, `examples` y, opcional, `calibration`) y qué archivos sacan las fotos (`harness`). Es opcional y la lee `stack.design()` (`domain/stack.py`), que rechaza al cargar cualquier valor mal formado y no comprueba que ningún archivo exista. Sus globs se comparan segmento por segmento (`master_gain.matches`): `*` no cruza `/`, a diferencia de `captures[].paths`, y una carpeta sola coincide solo con esa ruta exacta. Hoy nadie la consume. En el código es `Visual` (`core/process/domain/design.py`).
+_Avoid_: dibujo aprobado (es el prototipo y sus capturas), configuración de capturas
+_Campo_: visual regression configuration; sin término de arte
+
+**Pantalla declarada**:
+Una entrada de `design.visual.screens`: el nombre de la pantalla, los globs de los archivos que la dibujan y sus estados. El nombre y cada estado son slugs (`SLUG` en `domain/stack.py`), sin repetir entre pantallas el nombre ni dentro de una pantalla el estado. No es la `screen` de una captura (`captures[].screen`), que sigue siendo texto libre. En el código es `VisualScreen` (`core/process/domain/design.py`).
+_Avoid_: captura, ruta de la app
+_Campo_: sin término de arte
+
+**Tamaño declarado**:
+Una entrada de `design.visual.sizes`: un nombre (slug sin repetir) con su ancho y su alto, enteros mayores que 0. En el código es `VisualSize` (`core/process/domain/design.py`).
+_Avoid_: resolución, breakpoint
+_Campo_: viewport
+
+**Arnés de fotos**:
+Los archivos que sacan las fotos de las pantallas, declarados como globs en `design.visual.harness`. Se vetan del camino interno igual que los de interfaz, porque un cambio en lo que saca las fotos no puede saltarse a los roles de diseño (`design_veto` en `core/process/domain/internal_paths.py`).
+_Avoid_: tests visuales, script de capturas
+_Campo_: test harness
+
 **App de muestra**:
 La app construida corriendo con datos de muestra, aparte de la del humano y sin tocar sus datos, que el producto sabe levantar con un comando que dice la dirección y el usuario. Es lo que UX Lead recorre en la validación final.
 _Avoid_: demo, staging (staging es un entorno desplegado; esta vive y muere con la tarea)

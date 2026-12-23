@@ -38,7 +38,6 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
 
 ```mermaid
 classDiagram
-    class schemas__PerfScenario["PerfScenario"]
     class schemas__PlanCritique["PlanCritique"]
     class schemas__PlanSize["PlanSize"]
     class schemas__PlatformAnswers["PlatformAnswers"]
@@ -51,6 +50,8 @@ classDiagram
     class schemas__StackProposal["StackProposal"]
     class schemas__Subtask["Subtask"]
     class schemas__TechAnswers["TechAnswers"]
+    class schemas__TechAnswersWithAssumptions["TechAnswersWithAssumptions"]
+    class schemas__TechPlan["TechPlan"]
     schemas__PlanCritique --|> schemas__RoleOutput
     schemas__PlanSize --|> schemas__RoleOutput
     schemas__PlatformAnswers --|> schemas__RoleOutput
@@ -60,6 +61,8 @@ classDiagram
     schemas__Ruling --|> schemas__RoleOutput
     schemas__StackProposal --|> schemas__RoleOutput
     schemas__TechAnswers --|> schemas__RoleOutput
+    schemas__TechAnswersWithAssumptions --|> schemas__TechAnswers
+    schemas__TechPlan --|> schemas__RoleOutput
 ```
 
 ## Relaciones con otras páginas
@@ -85,7 +88,6 @@ classDiagram
   - `schemas.PRD` hereda de `schemas.RoleOutput`
   - `schemas.SolutionTurn` hereda de `schemas.InterviewTurn`
 - [domain: roles (parte 6)](classes-process-domain-roles-6.md)
-  - `schemas.TechAnswersWithAssumptions` hereda de `schemas.TechAnswers`
-  - `schemas.TechPlan` hereda de `schemas.RoleOutput`
+  - `schemas.TechPlanWithAssumptions` hereda de `schemas.TechPlan`
   - `schemas.UiDesignReview` hereda de `schemas.RoleOutput`
   - `schemas.Verdict` hereda de `schemas.RoleOutput`

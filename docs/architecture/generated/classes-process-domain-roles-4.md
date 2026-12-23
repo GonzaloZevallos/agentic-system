@@ -51,6 +51,7 @@ classDiagram
     class schemas__PRD["PRD"]
     class schemas__Part["Part"]
     class schemas__PerfBudget["PerfBudget"]
+    class schemas__PerfScenario["PerfScenario"]
     schemas__FinalValidationWithAssumptions --|> schemas__FinalValidation
 ```
 
