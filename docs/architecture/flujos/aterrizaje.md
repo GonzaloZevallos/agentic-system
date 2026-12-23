@@ -317,7 +317,8 @@ sequenceDiagram
    las de la versión vigente, y una entrada sin `bounds` vale 1.
 5. **Cuando el paso reabre el stage técnico.** Un `fix` o un `re_review` que necesita a un
    Developer lanza una reanudación desde el documento
-   (`agentic/cli.py:_resume_spawner`: `agentic resume --issue N --from-document --yes --detach`).
+   (`agentic/cli.py:_LandResume`: `agentic resume --issue N --from-document --yes`, sin `--detach`
+   porque el lanzador ya lo separa de la sesión y `land` necesita el proceso real para ver si muere).
    Todo lanzamiento pasa por `agentic/core/process/application/landing_sync.py:spawn_and_mark`, en
    este orden (GH-1555): escribe la marca (`resume_spawns`, `resume_spawned_at`) en la última
    entrada de `landing` mientras todavía tiene el lock de la tarea, suelta el lock
@@ -328,6 +329,16 @@ sequenceDiagram
    marca (`landing_sync.py:put_mark_back`) y responde `stopped` con `resume_not_started`: la
    reapertura queda y el siguiente `land` lanza de nuevo. Si hay otro registro de lock, no escribe
    el documento (`landing.py:_undo_mark`).
+   La espera (`agentic/cli.py:_LandResume.await_start`, sobre
+   `agentic/core/process/application/registration.py:await_registration`) termina en uno de tres
+   resultados (`registration.py:ResumeStart`):
+   - `registered`: apareció en el registro, o terminó con código 0 antes de que se lo viera. `land`
+     responde `dispatched`.
+   - `exited`: terminó con otro código sin registrarse. Es un lanzamiento que no arrancó, como los de
+     arriba, y la razón es la última línea no vacía de su log.
+   - `pending`: sigue vivo y sin registrarse cuando vence la espera. La marca queda, para que la
+     gracia no permita un segundo hijo, y `land` responde `stopped` con `resume_not_registered`, el
+     pid y la ruta del log.
 6. **Presupuestos.** Los pases del modelo y las sincronizaciones tienen topes por tarea
    (`agentic/core/process/domain/landing.py:LANDING_PASSES_MAX`,
    `agentic/core/process/domain/landing.py:LANDING_SYNCS_MAX`). Cuando uno se agota, todos

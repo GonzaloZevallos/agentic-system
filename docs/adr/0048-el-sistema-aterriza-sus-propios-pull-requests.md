@@ -700,3 +700,14 @@ tomarlo. Un lanzamiento que no arranca sigue sin contarse: `land` retoma el lock
 anterior (`landing_sync.py:put_mark_back`, `landing.py:_undo_mark`) y responde `stopped`. Un `fix` y un
 `fix_important` marcan igual que los demás (`landing_fix.py:_reopen_and_resume`), así que la gracia y el
 tope de dos lanzamientos también valen para ellos.
+
+`land` dice `dispatched` solo si el `resume` arrancó. La espera devuelve un resultado cerrado
+(`agentic/core/process/application/registration.py:ResumeStart`), que `agentic/cli.py:_LandResume`
+arma con el proceso hijo y su log; para eso el hijo se lanza sin `--detach`. Si terminó con un código
+distinto de 0 sin registrarse, `land` repone la marca y responde `stopped` con `resume_not_started` y
+la última línea del log. Si terminó con 0, cuenta como arrancado. Si sigue vivo y sin registrarse al
+vencer la espera, la marca queda y responde `stopped` con `resume_not_registered`
+(`landing_sync.py:ResumeNotRegistered`): la gracia cubre ese caso sin lanzar un segundo hijo.
+
+El tope de corridas (`AGENTIC_MAX_CONCURRENT_RUNS`) no interviene: lo leen el poller y la evaluación,
+no `land` ni `resume`, así que `land` no espera turno.

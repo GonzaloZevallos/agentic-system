@@ -28,6 +28,7 @@ classDiagram
     class landing_sync__HeadContext["HeadContext"]
     class landing_sync__Merges["Merges"]
     class landing_sync__ResumeContext["ResumeContext"]
+    class landing_sync__ResumeNotRegistered["ResumeNotRegistered"]
     class landing_sync__ResumeNotStarted["ResumeNotStarted"]
     class landing_sync__SettleContext["SettleContext"]
     class merge__MergeResult["MergeResult"]
