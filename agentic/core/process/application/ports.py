@@ -421,6 +421,11 @@ class TaskDocuments(Protocol):
         archived run's flakes are not here (ADR-0078), so the count is a lower bound."""
         ...
 
+    def status(self, task_id: str) -> str | None:
+        """The status of the task's document. None when the document is missing, unreadable
+        or unparseable, or when the status is not a string."""
+        ...
+
     def load(self, task_id: str) -> dict | None:
         """The document as its frontmatter and sections say, raw: what the system records
         beyond the state (plugins, system commit) comes along. None when there is none."""

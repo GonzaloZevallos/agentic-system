@@ -250,6 +250,7 @@ def test_the_reads_of_the_real_filesystem_adapters_leave_the_disk_alone(tmp_path
                 "ids_touched_since": (NOW,),
                 "load": ("T",),
                 "path_for": ("T",),
+                "status": ("T",),
                 "text": ("T",),
             },
         ),

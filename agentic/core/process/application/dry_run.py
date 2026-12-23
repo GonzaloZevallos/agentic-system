@@ -112,7 +112,7 @@ READS = {
         pull_request_body
         pull_requests_on queue queue_entries timestamped_comments watched_branch_ci"""
     ),
-    "TaskDocuments": _names("flakes_since ids ids_touched_since load path_for text"),
+    "TaskDocuments": _names("flakes_since ids ids_touched_since load path_for status text"),
     "Workspace": _names(
         """added_adrs added_lines adr_first_date ancestry base_of branch_head branches
         changed_lines changed_paths checkout_names checkout_path commit_date commit_messages

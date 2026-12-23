@@ -29,6 +29,10 @@ BUDGET = 64 * 1024 * 1024
 # timestamp tick as our read would leave the key unchanged, so it is never cached.
 RACY_WINDOW_NS = 2_000_000_000
 
+# What reading and parsing one document on disk can raise. The reads that must survive a bad
+# document swallow these here: the application may not import `yaml`.
+_UNREADABLE = (OSError, ValueError, TypeError, KeyError, AttributeError, yaml.YAMLError)
+
 _Key = tuple[int, int, int, int]
 
 
@@ -131,12 +135,20 @@ class FilesystemTaskDocuments:
         for task_id in self.ids_touched_since(cutoff):
             try:
                 loaded = self.load(task_id)
-            except (OSError, ValueError, TypeError, KeyError, AttributeError, yaml.YAMLError):
+            except _UNREADABLE:
                 continue
             records = _flake_records((loaded or {}).get("flakes"))
             if records:
                 found[task_id] = records
         return found
+
+    def status(self, task_id: str) -> str | None:
+        try:
+            loaded = self.load(task_id)
+        except _UNREADABLE:
+            return None
+        status = None if loaded is None else loaded.get("status")
+        return status if isinstance(status, str) else None
 
     def save(self, state: TaskState) -> Path:
         path = self.path_for(state["id"])
