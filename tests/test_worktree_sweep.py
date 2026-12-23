@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import errno
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from agentic.core.process.adapters.git import GitWorkspace
 from agentic.core.process.application.ports import (
+    LockRecord,
     TrackerCallFailed,
 )
 from agentic.core.process.application.worktree_sweep import SweepCarry, sweep
@@ -34,7 +36,7 @@ def test_a_closed_task_loses_all_its_checkouts_and_keeps_its_branches() -> None:
     lines, memory = sweep(ports, lock, SweepMemory(), Clock())
 
     assert workspace.cleaned == ["GH-7"]
-    assert set(workspace.removed_checkouts) >= {"GH-7", "GH-7.x", "merge-GH-7", "slice-GH-7"}
+    assert workspace.stale_checkouts == ["GH-70", "perf-1", "playbook"]
     assert not {"GH-70", "perf-1", "playbook"} & set(workspace.removed_checkouts)
     assert workspace.existing_branches == {"agentic/GH-7": ("abc", "base")}
     assert lock.events[:2] == [("acquire", "GH-7"), ("release", "GH-7")]
@@ -95,6 +97,122 @@ def test_a_checkout_whose_status_cannot_be_read_keeps_the_task_and_the_next_task
 
     assert workspace.cleaned == ["GH-8"]
     assert "cannot read" in lines[0] and memory.memos["GH-7"][1] == "dirty"
+
+
+@pytest.mark.parametrize(
+    ("attribute", "name", "said"),
+    [
+        ("off_refs", "GH-7.x", "kept, HEAD of GH-7.x is on no ref"),
+        ("unreadable_refs", "GH-7.x", "kept, cannot read the state of GH-7.x"),
+        ("unreadable", "merge-GH-7", "kept, cannot read the state of merge-GH-7"),
+    ],
+)
+def test_a_kept_cause_keeps_every_checkout_and_is_said_once(
+    attribute: str, name: str, said: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ports, workspace, _ = world("GH-7", "GH-7.x", "merge-GH-7", closed=(7,))
+    getattr(workspace, attribute).add(workspace.checkout_path(name))
+
+    first, memory = sweep(ports, Lock(), SweepMemory(), Clock())
+    for _ in range(30):  # the memo expires: judged again, not said again
+        again, memory = sweep(ports, Lock(), memory, Clock())
+
+    assert first == [f"agentic: sweep: GH-7: {said}"] and again == []
+    assert workspace.removed_checkouts == [] and workspace.cleaned == []
+    assert memory.memos["GH-7"][1] == "dirty" and capsys.readouterr().err == ""
+
+
+def test_a_detached_scratch_checkout_goes_and_each_removal_has_its_line(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    ports, workspace, _ = world("GH-7", "merge-GH-7", closed=(7,))
+    workspace.off_refs.add(workspace.checkout_path("merge-GH-7"))
+
+    lines, memory = sweep(ports, Lock(), SweepMemory(), Clock())
+
+    assert sorted(capsys.readouterr().err.splitlines()) == [
+        "agentic: sweep: GH-7: removed GH-7 (closed)",
+        "agentic: sweep: GH-7: removed merge-GH-7 (closed)",
+    ]
+    assert lines[0].startswith("agentic: sweep: removed 2 worktrees")
+    assert memory.memos["GH-7"][1] == "removed"
+
+
+class LockAfter(Lock):
+    """A lock under which the disk changes: `change` runs as the lock is taken."""
+
+    def __init__(self, change: Callable[[], None]) -> None:
+        super().__init__()
+        self.change = change
+
+    def acquire(self, task_id: str, command: str) -> LockRecord | None:
+        self.change()
+        return super().acquire(task_id, command)
+
+
+def test_a_checkout_that_appears_before_the_lock_is_judged() -> None:
+    ports, workspace, _ = world("GH-7", closed=(7,))
+    workspace.uncommitted.add(workspace.checkout_path("GH-7.late"))
+    lock = LockAfter(lambda: workspace.stale_checkouts.append("GH-7.late"))
+
+    lines, memory = sweep(ports, lock, SweepMemory(), Clock())
+
+    assert workspace.removed_checkouts == [] and "GH-7.late" in lines[0]
+    assert memory.memos["GH-7"][1] == "dirty"
+
+
+def test_checkouts_gone_before_the_lock_say_nothing_and_leave_no_memo() -> None:
+    ports, workspace, _ = world("GH-7", closed=(7,))
+    lock = LockAfter(workspace.stale_checkouts.clear)
+
+    lines, memory = sweep(ports, lock, SweepMemory(), Clock())
+
+    assert lines == [] and workspace.cleaned == [] and "GH-7" not in memory.memos
+
+
+def test_a_checkout_that_survives_is_removal_failed_said_once_and_the_rest_logged(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    ports, workspace, _ = world("GH-7", "merge-GH-7", "slice-GH-7", closed=(7,))
+    workspace.stubborn = {"slice-GH-7"}
+
+    first, memory = sweep(ports, Lock(), SweepMemory(), Clock())
+    logged = capsys.readouterr().err
+    for _ in range(30):
+        again, memory = sweep(ports, Lock(), memory, Clock())
+
+    assert first[0] == "agentic: sweep: GH-7: removal failed: slice-GH-7 still on disk"
+    assert first[1].startswith("agentic: sweep: removed 2 worktrees") and again == []
+    assert "removed GH-7 (closed)" in logged and "removed merge-GH-7 (closed)" in logged
+    assert "slice-GH-7" not in logged
+    assert memory.memos["GH-7"][1] == "removal_failed"
+
+
+@pytest.mark.parametrize("listing_also_fails", [False, True])
+def test_a_removal_that_raises_halfway_logs_what_went_and_keeps_its_own_error(
+    listing_also_fails: bool, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ports, workspace, _ = world("GH-7", "merge-GH-7", closed=(7,))
+    workspace.cleanup_error = "worktree is locked"
+    workspace.listing_fails_after_cleanup = listing_also_fails
+
+    lines, memory = sweep(ports, Lock(), SweepMemory(), Clock())
+
+    assert lines[0] == "agentic: sweep: GH-7: removal failed: worktree is locked"
+    assert memory.memos["GH-7"][1] == "removal_failed"
+    logged = capsys.readouterr().err
+    assert ("removed merge-GH-7 (closed)" in logged) is not listing_also_fails
+    assert "removed GH-7 (closed)" not in logged
+
+
+def test_a_final_listing_that_fails_alone_is_the_tasks_error_and_nothing_is_removed() -> None:
+    ports, workspace, _ = world("GH-7", closed=(7,))
+    workspace.listing_fails_after_cleanup = True
+
+    lines, memory = sweep(ports, Lock(), SweepMemory(), Clock())
+
+    assert lines == ["agentic: sweep: GH-7: removal failed: cannot list"]
+    assert memory.memos["GH-7"][1] == "removal_failed"
 
 
 def test_a_dead_lock_is_taken_over_said_once_and_released() -> None:
@@ -266,7 +384,7 @@ def test_no_space_is_said_once_across_rounds() -> None:
 @pytest.mark.parametrize("code", [errno.ENOSPC, errno.EDQUOT])
 def test_no_space_from_a_removal_rewinds_the_cursor_to_that_task(code: int) -> None:
     ports, workspace, tracker = world("GH-1", "GH-2", "GH-3", closed=(1, 2, 3))
-    workspace.full_for = {"GH-2"}
+    workspace.full_for = {"merge-GH-2"}  # `release_task` removes scratch names
     workspace.full_errno = code
 
     lines, memory = sweep(ports, Lock(), SweepMemory(), Clock())

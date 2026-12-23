@@ -69,6 +69,18 @@ class Workspace(MemoryWorkspace):
             self.order.events.append("listed")
         return super().checkout_names(prefix)
 
+    def remove_checkout(self, name: str) -> None:
+        super().remove_checkout(name)
+        self.stale_checkouts = [left for left in self.stale_checkouts if left != name]
+
+    def cleanup(self, task_id: str) -> None:
+        super().cleanup(task_id)
+        self.stale_checkouts = [
+            left
+            for left in self.stale_checkouts
+            if left != task_id and not left.startswith(f"{task_id}.")
+        ]
+
 
 class Tracker(MemoryTracker):
     def __init__(self) -> None:
@@ -179,7 +191,7 @@ def test_the_sweep_runs_after_the_launch_of_the_same_round() -> None:
     lines = world.run(SweepCarry())
 
     assert world.order.events[:2] == ["launch", "listed"]
-    assert "GH-7" in world.workspace.removed_checkouts
+    assert "GH-7" not in world.workspace.stale_checkouts
     assert "agentic: poll: launch #3 -> pid 4242" in lines
     assert any(line.startswith("agentic: sweep: removed 1 worktrees") for line in lines)
 
@@ -210,7 +222,7 @@ def test_a_round_held_with_the_product_volume_sweeps_and_says_no_held_line(
 
     lines = world.run(carry)
 
-    assert "GH-7" in world.workspace.removed_checkouts
+    assert "GH-7" not in world.workspace.stale_checkouts
     assert any(line.startswith("agentic: sweep: removed 1 worktrees") for line in lines)
     assert HELD_LINE not in lines and not carry.held_said
     assert world.launcher.spawned == []  # the round is still held: nothing starts
@@ -282,7 +294,7 @@ def test_a_live_task_of_another_product_does_not_protect_this_products_closed_ta
 
     world.run(SweepCarry())
 
-    assert "GH-7" in world.workspace.removed_checkouts
+    assert "GH-7" not in world.workspace.stale_checkouts
 
 
 def test_a_live_task_of_this_product_is_left_for_the_next_round() -> None:
