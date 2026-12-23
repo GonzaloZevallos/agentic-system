@@ -559,6 +559,24 @@ En el código es `domain/internal_paths.py`: `InternalAllow`, `Veto`, `design_ve
 _Avoid_: tarea sin diseño, cambio trivial, camino rápido
 _Campo_: sin término de arte
 
+**Pantalla debida completa**:
+Una pantalla declarada en `design.visual` que hay que mirar en todos sus estados porque el diff toca un archivo que ella reclama (GH-1526, ADR-0124). Un archivo que ya existía en la base solo lo reclaman las pantallas de la base; uno agregado, las de la base o las de la cabeza. Las pantallas y sus estados son la unión de base y cabeza por `screen`; sacar una de la cabeza no la saca del cálculo, salvo que se hayan borrado todos los archivos que reclamaba en la base. Los que coinciden con `harness` se informan aparte y no cuentan. Los tamaños y temas salen solo de la base. Todavía no lo llama nadie.
+En el código es `due`, `Due` y `DueScreen` (`domain/visual.py`); `Due.full`.
+_Avoid_: pantalla del dibujo debida (`drawing.screens_due`, sobre `captures`)
+_Campo_: sin término de arte
+
+**Pantalla debida por muestra**:
+Una pantalla que se mira en un solo estado, el primero, porque el diff cambia o borra un archivo de interfaz que ya existía y ninguna pantalla reclama: puede afectar a cualquiera, y mirar toda la matriz costaría demasiado. Una pantalla debida completa nunca es además muestra. Todavía no lo llama nadie.
+En el código es `Due.sample` (`domain/visual.py`).
+_Avoid_: muestreo al azar
+_Campo_: smoke check — de testing
+
+**Archivo agregado sin reclamar**:
+Un archivo de interfaz (dentro de `design.visual.paths` de la base) que el diff agrega y ninguna pantalla de la base ni de la cabeza reclama. No debe ninguna pantalla: se informa. Todavía no lo llama nadie.
+En el código es `Due.unclaimed` (`domain/visual.py`).
+_Avoid_: archivo compartido (ese ya existía y da muestra)
+_Campo_: sin término de arte
+
 **Ganancia inerte del master**:
 Lo que el master ganó desde que corrió un pase registrado, cuando ningún camino de esa ganancia puede cambiar el resultado de los chequeos: todos coinciden con un glob que el producto declara en `merge_inert` (leído de la cabeza del PR) y ninguno cae en el conjunto nunca-inerte (`.agentic/stack.yaml`, `.agentic/**` salvo `.agentic/tasks/*.md`, `.github/**`, `CODING_STANDARDS.md`, manifiestos y locks). Si lo es, el pase sigue valiendo sobre el master nuevo y el merge no corre la suite; ante cualquier duda (diff ilegible, master que no es ancestro, ganancia vacía, stack ilegible) no lo es y se corre. El sistema no declara nada por defecto (ADR-0045, adenda GH-353).
 En el código se llama `gain_inert` y `masters_covered` (dominio, `domain/master_gain.py`); la ganancia la lee `Workspace.gain_paths`.

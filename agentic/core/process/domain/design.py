@@ -51,7 +51,8 @@ class Visual:
     """The optional `design.visual` block (GH-1527): how the product's screens are looked at.
     `paths` are the globs of the UI files and `harness` those of what takes the pictures, both
     matched by `master_gain.matches`; `capture` is the command that takes them; `criteria`,
-    `examples` and `calibration` are files of the repo, normalised. Nothing reads it yet."""
+    `examples` and `calibration` are files of the repo, normalised. `visual.due` reads it and
+    nothing calls `due` yet."""
 
     paths: tuple[str, ...]
     sizes: tuple[VisualSize, ...]

@@ -298,6 +298,7 @@ CLUSTERS: Mapping[str, str] = {
     "domain.tracker_items": "roles",
     "domain.tracker_refs": "state",
     "domain.turn_notice": "roles",
+    "domain.visual": "checks",
     "domain.worktree_sweep": "state",
 }
 
