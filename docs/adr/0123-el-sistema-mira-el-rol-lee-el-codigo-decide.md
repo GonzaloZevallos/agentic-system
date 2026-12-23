@@ -9,11 +9,12 @@ GH-1526. Una tarea que toca la interfaz tiene que mirarse ya construida, no solo
 El reparto es éste: el sistema saca las fotos, un rol las lee y el código decide qué pantallas hay
 que mirar y con qué profundidad.
 
-**Estado:** hoy existen la declaración `design.visual`, su lectura en `stack.design()`, el veto del
+**Estado:** hoy existen la declaración `design.visual` y su lectura en `stack.design()`. El veto del
 camino interno (`internal_paths.design_veto`) y la regla pura `due`
-(`agentic/core/process/domain/visual.py`). Nada llama a `due`, nada saca fotos y ningún rol las lee.
-La captura, la lectura, los rechazos, los topes y el registro de calibración los construyen partes
-posteriores de GH-1526.
+(`agentic/core/process/domain/visual.py`) están escritos, pero a ninguno de los dos lo llama nadie:
+hoy ninguna tarea puede tomar `internal` (ADR-0122), así que la sección 7 está decidida y todavía no
+actúa. Nada saca fotos y ningún rol las lee. La captura, la lectura, los rechazos, los topes y el
+registro de calibración los construyen partes posteriores de GH-1526.
 
 1. **La declaración** dice qué archivos son de interfaz (`paths`), qué pantallas hay (`screens`:
    nombre, globs y estados), en qué tamaños y temas, con qué comando se sacan las fotos y qué

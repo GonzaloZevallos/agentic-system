@@ -108,7 +108,9 @@ def test_an_added_file_nobody_claims_is_reported_and_makes_nothing_due():
 
 def test_an_existing_file_nobody_claims_makes_every_screen_due_as_a_sample():
     base = _declared(_screen("alpha"), _screen("beta", states=("lit", "off")))
-    head = _declared(_screen("gamma", states=("new", "old")), _screen("alpha"))
+    head = _declared(
+        _screen("gamma", states=("new", "old")), _screen("alpha"), _screen("delta", states=("lit",))
+    )
 
     result = visual.due({"ui/shared/a.x": "modified"}, base, head, ["ui/shared/a.x"])
 
@@ -116,6 +118,7 @@ def test_an_existing_file_nobody_claims_makes_every_screen_due_as_a_sample():
         visual.DueScreen("alpha", ("idle",)),
         visual.DueScreen("beta", ("lit",)),
         visual.DueScreen("gamma", ("new",)),
+        visual.DueScreen("delta", ("lit",)),
     )
     assert (result.full, result.unclaimed) == ((), ())
 
