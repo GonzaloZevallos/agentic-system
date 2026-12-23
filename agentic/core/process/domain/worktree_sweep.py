@@ -26,7 +26,7 @@ Outcome = Literal[
     "dead_lock_taken",
     "no_space",
 ]
-Fate = Literal["empty", "clean", "dirty"]
+Fate = Literal["empty", "clean", "changes", "unreadable", "off_ref"]
 
 # Rounds an outcome is not looked at again; 0 means the next round looks again.
 MEMO_TTL_ROUNDS: dict[Outcome, int] = {
@@ -40,7 +40,11 @@ MEMO_TTL_ROUNDS: dict[Outcome, int] = {
     "no_space": 1,
 }
 
-_TASK_NAME = re.compile(r"^(?:(?:merge|slice)-)?(GH-\d+)(?:\..+)?$")
+# The scratch checkouts a merge and a landing slice make beside a task's worktrees (GH-178).
+SCRATCH_PREFIXES = ("merge", "slice")
+_SCRATCH = "|".join(SCRATCH_PREFIXES)
+_TASK_NAME = re.compile(rf"^(?:(?:{_SCRATCH})-)?(GH-\d+)(?:\..+)?$")
+_SCRATCH_NAME = re.compile(rf"^(?:{_SCRATCH})-GH-\d+$")
 
 
 def task_of(name: str) -> str | None:
@@ -49,6 +53,11 @@ def task_of(name: str) -> str | None:
     kept. The only place that decides it."""
     found = _TASK_NAME.match(name)
     return found.group(1) if found else None
+
+
+def is_scratch(name: str) -> bool:
+    """Whether a directory is a scratch checkout: `merge-GH-N` or `slice-GH-N`."""
+    return _SCRATCH_NAME.match(name) is not None
 
 
 @dataclass(frozen=True)
@@ -96,15 +105,27 @@ def verdict(state: str) -> bool:
     return state == "CLOSED"
 
 
-def checkout_fate(is_checkout: bool, committed: bool | None) -> Fate:
+def checkout_fate(
+    is_checkout: bool, clean: bool | None, on_ref: bool | None, scratch: bool
+) -> Fate:
     """What a directory under a task is. No `.git` is `empty`: removable, and removing it
-    DISCARDS whatever the directory holds, git no longer knows it. A checkout with no change
-    to a tracked file is `clean`; one with changes, or whose `is_committed` raised (None), is
-    `dirty` and keeps the whole task. Untracked files deliberately do not make a checkout
-    dirty (venvs, build artefacts), as `is_committed`'s `--untracked-files=no`."""
+    DISCARDS whatever the directory holds, git no longer knows it. A checkout is kept, and
+    keeps the whole task, when its status could not be read (`clean` None: `unreadable`),
+    when it has uncommitted changes or untracked non-ignored files (`changes`), or when its
+    HEAD is on no ref (`off_ref`; `on_ref` None is `unreadable`). A `scratch` checkout is
+    exempt from the ref rule only: its merge commit is meant to be thrown away. Ignored files
+    never keep a checkout. Anything else is `clean`."""
     if not is_checkout:
         return "empty"
-    return "clean" if committed else "dirty"
+    if clean is None:
+        return "unreadable"
+    if not clean:
+        return "changes"
+    if scratch:
+        return "clean"
+    if on_ref is None:
+        return "unreadable"
+    return "clean" if on_ref else "off_ref"
 
 
 def remember(memory: SweepMemory, task: str, outcome: Outcome) -> SweepMemory:

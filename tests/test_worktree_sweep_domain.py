@@ -154,17 +154,34 @@ def test_verdict_removes_only_for_exactly_closed(state: str, removes: bool) -> N
 
 
 @pytest.mark.parametrize(
-    ("is_checkout", "committed", "fate"),
+    ("is_checkout", "clean", "on_ref", "scratch", "fate"),
     [
-        (False, None, "empty"),
-        (False, True, "empty"),
-        (True, True, "clean"),
-        (True, False, "dirty"),
-        (True, None, "dirty"),
+        (False, None, None, False, "empty"),
+        (False, None, None, True, "empty"),
+        (True, True, True, False, "clean"),
+        (True, False, True, False, "changes"),
+        (True, False, False, False, "changes"),  # changes are said before the ref
+        (True, None, True, False, "unreadable"),
+        (True, True, None, False, "unreadable"),
+        (True, True, False, False, "off_ref"),
+        (True, True, None, True, "clean"),  # scratch: exempt from the ref rule only
+        (True, True, False, True, "clean"),
+        (True, False, None, True, "changes"),
+        (True, None, None, True, "unreadable"),
     ],
 )
-def test_checkout_fate(is_checkout: bool, committed: bool | None, fate: str) -> None:
-    assert checkout_fate(is_checkout, committed) == fate
+def test_checkout_fate(
+    is_checkout: bool, clean: bool | None, on_ref: bool | None, scratch: bool, fate: str
+) -> None:
+    assert checkout_fate(is_checkout, clean, on_ref, scratch) == fate
+
+
+@pytest.mark.parametrize(
+    ("name", "scratch"),
+    [("merge-GH-7", True), ("slice-GH-7", True), ("GH-7", False), ("GH-7.merge-x", False)],
+)
+def test_is_scratch(name: str, scratch: bool) -> None:
+    assert sweep.is_scratch(name) is scratch
 
 
 def test_say_is_true_only_the_first_time_a_task_and_cause_pair_is_said() -> None:

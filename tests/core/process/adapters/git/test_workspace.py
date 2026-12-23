@@ -136,6 +136,43 @@ def test_a_checkout_is_clean_only_without_changes_tracked_or_not(product):
     assert not ws.is_clean(task.path)
 
 
+def test_a_checkout_that_hides_untracked_files_by_config_is_still_not_clean(product):
+    ws = GitWorkspace(product, IDENTITY)
+    task = ws.task_checkout("GH-12")
+    git("config", "status.showUntrackedFiles", "no", cwd=product)
+    (product / ".git/info/exclude").write_text(".venv/\n")
+    (task.path / ".venv").mkdir()
+    (task.path / ".venv/bin").write_text("x\n")
+    assert ws.is_clean(task.path)  # an ignored file is nothing to lose
+    (task.path / "notes.txt").write_text("x\n")
+    assert not ws.is_clean(task.path)
+
+
+def test_head_is_on_a_ref_only_while_a_branch_remote_or_tag_holds_it(product):
+    ws = GitWorkspace(product, IDENTITY)
+    task = ws.task_checkout("GH-12")
+    assert ws.head_on_a_ref(task.path)  # on its own branch
+    git("checkout", "-q", "--detach", cwd=task.path)
+    assert ws.head_on_a_ref(task.path)  # detached, but a branch still holds the commit
+    (task.path / "only-here").write_text("x\n")
+    ws.commit_all(task.path, "GH-12: on no branch")
+    assert not ws.head_on_a_ref(task.path)
+    git("update-ref", "refs/worktree/kept", "HEAD", cwd=task.path)
+    assert not ws.head_on_a_ref(task.path)  # goes away with the checkout
+    git("update-ref", "refs/agentic/kept", "HEAD", cwd=task.path)
+    assert not ws.head_on_a_ref(task.path)
+    git("tag", "kept", cwd=task.path)
+    assert ws.head_on_a_ref(task.path)
+
+
+def test_head_on_a_ref_raises_when_git_cannot_answer(product):
+    ws = GitWorkspace(product, IDENTITY)
+    task = ws.task_checkout("GH-12")
+    (task.path / ".git").write_text("gitdir: /nowhere\n")
+    with pytest.raises(GitError):
+        ws.head_on_a_ref(task.path)
+
+
 def test_what_a_resume_checks_against_git(product):
     ws = GitWorkspace(product, IDENTITY)
     task = ws.task_checkout("GH-12")
