@@ -47,7 +47,7 @@ NOW = "2026-10-14T00:00:00+00:00"
 
 
 def _resume_over(launcher, tmp_path):
-    """The `resume=` spawner `cli` wires, over the fake launcher."""
+    """A stand-in `resume=` spawner over the fake launcher; the argv is this test's own."""
     if launcher is None:
         return None
     argv = ["agentic", "resume", "--issue"]
