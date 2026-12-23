@@ -36,7 +36,7 @@ import yaml
 from dotenv import load_dotenv
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
-from langgraph.types import Command
+from langgraph.types import Command, StateSnapshot
 from pydantic import ValidationError
 
 from . import composition
@@ -2675,6 +2675,22 @@ async def _record_tracker_failures(
         await app.aupdate_state(config, {"tracker_failures": failures}, as_node=as_node)
 
 
+def _reads_document_after_end(task_id: str, snapshot: StateSnapshot, ports: Ports) -> bool:
+    """Whether a thread that ended is resumed from the document, because a pull-request task had
+    its stage reopened under it since (`rules.reopened_under_pr`, GH-1555): the checkpoint stayed
+    at its end and only the document says there is work. Says so when it is."""
+    if snapshot.next:
+        return False
+    raw = ports.documents.load(task_id)
+    if raw is None or not rules.reopened_under_pr(resuming.state_from(raw)):
+        return False
+    print(
+        f"{task_id}: its run had ended ({snapshot.values.get('status', 'open')}) and its "
+        "document was reopened under its pull request: resuming from the document"
+    )
+    return True
+
+
 async def _resume(
     task_id: str,
     cfg: Configuration,
@@ -2702,7 +2718,11 @@ async def _resume(
         app = graph.compile(checkpointer=saver)
         snapshot = await app.aget_state(config)
         try:
-            if from_document or not snapshot.values:
+            if (
+                from_document
+                or not snapshot.values
+                or _reads_document_after_end(task_id, snapshot, ports)
+            ):
                 seeded = resuming.seed_increment(task_id, cfg, ports)
                 r = resuming.prepare(
                     task_id,
