@@ -688,3 +688,15 @@ llamador. Hasta que llegue el despachador, nadie pasa `regenerable=True` y el at
 - La detección es paralela y la resolución, serial: un solo pull request por turno de Cabeza.
 - El despachador que llama al ejecutor de la parte 2a llega en un issue aparte; mientras tanto la rama de la
   tabla no tiene llamador.
+
+## Adenda (GH-1555): la marca se escribe antes de lanzar el `resume`
+
+La adenda de GH-242 dice que `spawn_and_mark` lanza el `resume` y solo escribe el contador si devolvió
+un pid. El orden ahora es marcar, soltar el lock, lanzar y esperar
+(`agentic/core/process/application/landing_sync.py:spawn_and_mark`,
+`agentic/core/process/application/landing.py:_releasing_first`): el hijo se negaba a correr una tarea
+cuyo lock todavía tenía `land`, y `land` no escribe el documento después de soltarlo sin volver a
+tomarlo. Un lanzamiento que no arranca sigue sin contarse: `land` retoma el lock, repone la marca
+anterior (`landing_sync.py:put_mark_back`, `landing.py:_undo_mark`) y responde `stopped`. Un `fix` y un
+`fix_important` marcan igual que los demás (`landing_fix.py:_reopen_and_resume`), así que la gracia y el
+tope de dos lanzamientos también valen para ellos.

@@ -25,10 +25,10 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
 
 ```mermaid
 classDiagram
-    class landing_sync__Carried["Carried"]
     class landing_sync__HeadContext["HeadContext"]
     class landing_sync__Merges["Merges"]
     class landing_sync__ResumeContext["ResumeContext"]
+    class landing_sync__ResumeNotStarted["ResumeNotStarted"]
     class landing_sync__SettleContext["SettleContext"]
     class merge__MergeResult["MergeResult"]
     class merge_trust_gate__HeldResult["HeldResult"]
