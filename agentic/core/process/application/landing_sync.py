@@ -53,7 +53,7 @@ from .adr_commit import dated_message, dated_texts, renamed_changes, renumber_me
 from .checkouts import Checkout, SetupFailed, task_base, task_checkout
 from .landing_plan import LandingContext, all_entries
 from .ports import GitError, Ports, UpstreamMerge, Workspace
-from .registration import REGISTER_WAIT_S
+from .registration import REGISTER_WAIT_S, ResumeStart
 
 CROSSCUT: ChangeCategory = "integration-crosscut"
 
@@ -141,6 +141,11 @@ class ResumeNotStarted(Exception):
         self.spawned_at, self.previous = spawned_at, dict(previous)
 
 
+class ResumeNotRegistered(Exception):
+    """The resume `spawn_and_mark` marked is alive and was not seen to register in time
+    (GH-1555). Its mark stays: the grace keeps a second child from being spawned beside it."""
+
+
 class ResumeContext(Protocol):
     """The part of a `LandingContext` that spawning a resume reads: `land`'s recovery branch
     has no step to hand, only the task, its ports and the spawner."""
@@ -158,9 +163,9 @@ class ResumeContext(Protocol):
     def log(self) -> Callable[[str], None]: ...
 
     @property
-    def await_resume(self) -> Callable[[str], bool] | None:
+    def await_resume(self) -> Callable[[str], ResumeStart] | None:
         """Waits until the resume just spawned shows in the run registry (GH-270), answering
-        whether it did in time; `None` waits for nothing."""
+        what became of it; `None` waits for nothing."""
         ...
 
 
@@ -172,7 +177,9 @@ def spawn_and_mark(context: ResumeContext, clock: Callable[[], str] = _now) -> i
     spawns it and waits for it to register. The mark comes first because the spawner `land`
     passes releases the task lock before it spawns (GH-1555), and `land` writes nothing once
     it has let go. `None`, with nothing written, when nothing could spawn it (no resumer, no
-    issue number); `ResumeNotStarted` when the launcher answered no pid or raised `OSError`."""
+    issue number); `ResumeNotStarted` when the launcher answered no pid or raised `OSError`,
+    or the resume exited without registering; `ResumeNotRegistered` when it is still alive and
+    unregistered."""
     number = context.ports.inbox.issue_of(context.task_id)
     if context.resume is None or number is None:
         context.log(f"agentic: land: {context.task_id}: reopened, nothing to resume it with")
@@ -187,11 +194,17 @@ def spawn_and_mark(context: ResumeContext, clock: Callable[[], str] = _now) -> i
         raise ResumeNotStarted("the launcher answered no pid", spawned_at, previous)
     # The land stays registered through the wait (GH-270), so a poll round in the gap between
     # this child exiting and the resume registering still counts one of the two.
-    if context.await_resume is not None and not context.await_resume(context.task_id):
+    if context.await_resume is None:
+        return pid
+    start = context.await_resume(context.task_id)
+    if start.state == "exited":
+        raise ResumeNotStarted(start.detail, spawned_at, previous)
+    if start.state == "pending":
         context.log(
             f"agentic: land: {context.task_id}: resume pid {pid} not registered "
             f"after {REGISTER_WAIT_S:g} s"
         )
+        raise ResumeNotRegistered(start.detail)
     return pid
 
 

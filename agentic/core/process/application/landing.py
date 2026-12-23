@@ -45,6 +45,7 @@ from .ports import (
     RunLock,
     Upstream,
 )
+from .registration import ResumeStart
 from .resume import state_from
 from .stack_facts import StackMemo
 
@@ -80,7 +81,7 @@ def land(
     argv0: str = "agentic",
     role_span: landing_plan.RoleSpanOpener | None = None,
     run_kind: RunKind = "land_model",
-    await_resume: Callable[[str], bool] | None = None,
+    await_resume: Callable[[str], ResumeStart] | None = None,
     turn: Turn,
 ) -> LandResult:
     """Takes `task_id`'s run lock (`LockHeld` if another process holds it) and releases it
@@ -89,7 +90,8 @@ def land(
     anything is recorded or dispatched. The lock is released right before `resume` spawns
     (GH-1555): the child refuses a task whose lock a live pid holds, so the land must not be
     that pid when the child starts, however fast it starts. A resume that does not start is
-    `stopped` and its spawn mark is put back."""
+    `stopped` and its spawn mark is put back; one alive but not seen to register is `stopped`
+    too, its mark kept."""
 
     lock.acquire(task_id, "land")
     try:
@@ -116,6 +118,8 @@ def land(
     except landing_sync.ResumeNotStarted as failed:
         _undo_mark(task_id, ports, lock, failed, log)
         return LandResult("stopped", f"resume_not_started: {failed}")
+    except landing_sync.ResumeNotRegistered as unseen:
+        return LandResult("stopped", f"resume_not_registered: {unseen}")
     finally:
         lock.release(task_id)
 
@@ -226,7 +230,7 @@ def _land(
     argv0: str,
     role_span: landing_plan.RoleSpanOpener | None,
     run_kind: RunKind,
-    await_resume: Callable[[str], bool] | None,
+    await_resume: Callable[[str], ResumeStart] | None,
     turn: Turn,
 ) -> LandResult:
     # The port answers a bare `dict`: the document carries keys beyond the state, and every
@@ -670,7 +674,7 @@ class _Recovery:
     ports: Ports
     resume: Callable[[int], int | None] | None
     log: Callable[[str], None]
-    await_resume: Callable[[str], bool] | None = None
+    await_resume: Callable[[str], ResumeStart] | None = None
 
 
 def _respawn(
@@ -682,7 +686,7 @@ def _respawn(
     clock: Callable[[], str],
     resume: Callable[[int], int | None] | None,
     run_kind: RunKind,
-    await_resume: Callable[[str], bool] | None,
+    await_resume: Callable[[str], ResumeStart] | None,
     *,
     lane: bool = False,
 ) -> LandResult:
@@ -721,7 +725,7 @@ def _continue_lane(
     clock: Callable[[], str],
     resume: Callable[[int], int | None] | None,
     run_kind: RunKind,
-    await_resume: Callable[[str], bool] | None,
+    await_resume: Callable[[str], ResumeStart] | None,
 ) -> LandResult | None:
     """The lane turn on an open lane entry whose units are reopened (GH-1430): the entry is
     continued as recorded, its resume relaunched, never recomputed as a step and never rewritten
@@ -743,7 +747,7 @@ def _recover(
     clock: Callable[[], str],
     resume: Callable[[int], int | None] | None,
     run_kind: RunKind,
-    await_resume: Callable[[str], bool] | None,
+    await_resume: Callable[[str], ResumeStart] | None,
 ) -> LandResult | None:
     """A reopened landing whose resume child is gone (`landing_rules.resume_owed`) is
     respawned, whatever the merge decision would say: its entry is already written, so the
@@ -833,7 +837,7 @@ class _Unsettled:
     log: Callable[[str], None]
     lane: bool
     resume: Callable[[int], int | None] | None = None
-    await_resume: Callable[[str], bool] | None = None
+    await_resume: Callable[[str], ResumeStart] | None = None
 
 
 def _settle_unsettled(
