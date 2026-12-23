@@ -170,7 +170,8 @@ async def test_the_resume_is_spawned_without_detaching_again(tmp_path, monkeypat
 async def test_a_resume_that_registers_is_dispatched_even_with_the_run_cap_full(
     tmp_path, monkeypatch, capsys
 ):
-    """The cap is the poller's alone: neither `land` nor the `resume` it spawns reads it."""
+    """The cap is the poller's alone: `land` does not read it. The child is a stand-in, so this
+    says nothing about `resume`."""
     land = _Land(tmp_path, monkeypatch, "exec sleep 30")
     land.cfg = _cfg(tmp_path, max_concurrent_runs=1)
     land.registers()

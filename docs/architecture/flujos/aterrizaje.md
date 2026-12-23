@@ -27,7 +27,7 @@ sequenceDiagram
         Land->>Land: nothing to do, next round decides again
     else sync_master, re_review, fix, rerun
         Land->>GitHub: bring upstream, review, fix or rerun CI
-        Land->>Land: spawn resume --from-document when the technical stage reopens
+        Land->>Land: when the technical stage reopens, mark, release the lock, spawn resume --from-document and wait for it to start
     else file_followups_and_land
         Land->>GitHub: open follow-up issues, merge
     else adr_number_taken
@@ -41,7 +41,7 @@ sequenceDiagram
     else budget spent, no slice
         Land->>Land: diagnose, then sync_master, restart or escalate
     end
-    Land-->>Poller: result printed, lock released
+    Land-->>Poller: result printed, lock released (already released if it spawned a resume)
 ```
 
 ## Paso por paso

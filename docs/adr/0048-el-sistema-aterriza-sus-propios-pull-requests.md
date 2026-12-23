@@ -711,8 +711,14 @@ vencer la espera, la marca queda y responde `stopped` con `resume_not_registered
 reemplaza, en la adenda GH-270 de ADR-0045, que al vencer la espera `spawn_and_mark` registra una
 línea y termina: la línea se sigue registrando, pero `land` ya no responde `dispatched`.
 
-El hijo se lanza con `PYTHONUNBUFFERED=1`: la razón es la última línea de su log, y sin eso el resumen
-que `resume` imprime por stdout llegaría al archivo después del rechazo que sale por stderr.
+El hijo se lanza con `PYTHONUNBUFFERED=1` (`agentic/cli.py:_LandResume`): la razón es la última línea
+de su log, y sin eso el resumen que `resume` imprime por stdout llegaría al archivo después del rechazo
+que sale por stderr.
+
+Un `resume` sin `--from-document` sobre un hilo ya terminado lee el documento si
+`rules.reopened_under_pr` es verdadero (`agentic/cli.py:_reads_document_after_end`). Esto reemplaza,
+en la sección que dice que `_resume` y su texto de rechazo no cambian, lo que toca a esas tareas; la
+escalación deliberada que aquella sección describe no cambia.
 
 El tope de corridas (`AGENTIC_MAX_CONCURRENT_RUNS`) no interviene: lo leen el poller y la evaluación,
 no `land` ni `resume`, así que `land` no espera turno.
