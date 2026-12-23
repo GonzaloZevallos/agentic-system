@@ -1712,6 +1712,9 @@ class ChangesRequested(TypedDict):
     # `2` on a return of a restarted attempt (GH-593, `restart.attempt`): absent on a return of
     # the first attempt, so a document written before restarts reads every entry as attempt 1.
     attempt: NotRequired[int]
+    # The review pass that returned (GH-1489), written only above 1: an entry without it stands
+    # for pass 1, which is all `restart.repeated_return` reads it as.
+    version: NotRequired[int]
 
 
 class EscalationPatch(TypedDict):
@@ -2931,6 +2934,9 @@ class TaskState(TaskInput, total=False):
     # `version` of the section's last run at the restart. `rules.last_session` skips every run
     # of the section at or below it, so a restarted Developer never resumes the archived attempt.
     session_floor: Annotated[dict[str, int], merge]
+    # Per unit, the review pass at or below which a return no longer counts as the previous one
+    # of a repeat (GH-1489): written only by `rules.resumed`, with a human's decision.
+    repeat_floor: Annotated[dict[str, int], merge]
     # Where a `PM: final validation` run settled its own earlier rows
     # (`plan_settlement.on_approval` / `on_return`), appended in that run's patch and never
     # derived from `runs` at read time. Applied per record by `rules.findings_rows`.

@@ -71,3 +71,8 @@ Lead) pasa a reanudarse sola con la clave `account_limit` y su espera cuenta com
   fallo real del rol) y los lectores de `landing.py` (ADR-0048) no cambian.
 - **Consecuencia.** Las horas de pausa humana y externa no se comparan de un lado al otro de este
   cambio.
+
+## Adenda GH-1489
+
+Una devolución que repite la anterior escala antes del límite y gana sobre el primer reinicio
+limpio: ver [ADR-0123](0123-una-devolucion-repetida-escala-sin-esperar-el-limite.md).

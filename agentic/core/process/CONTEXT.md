@@ -666,7 +666,7 @@ Devolución que se resuelve dentro del par sin pasar por PjM. Se reporta a PjM i
 _Campo_: sin término de arte
 
 **Límite de devoluciones**:
-Máximo de devoluciones por par antes de que la decisión única (`rules.on_return_limit`) elija: seguir contando, reiniciar o escalar. Hoy 2. El par Tech Lead→Developer de una subtarea elegible reinicia (Reinicio limpio) en el primer límite y escala en el segundo; los demás pares escalan en el primero.
+Máximo de devoluciones por par antes de que la decisión única (`rules.on_return_limit`) elija: seguir contando, reiniciar o escalar. Hoy 2. El par Tech Lead→Developer de una subtarea elegible reinicia (Reinicio limpio) en el primer límite y escala en el segundo; los demás pares escalan en el primero. Antes del límite, una revisión que repite la pasada anterior de la misma unidad (nada saldado, ningún par archivo y categoría nuevo) escala `returns` aunque queden devoluciones (`restart.repeated_return`, ADR-0123); la respuesta del dueño compra una pasada más (`repeat_floor`).
 _Campo_: sin término de arte; `max_iter` en CrewAI y `max_turns` en el OpenAI Agents SDK topean el loop de un agente solo, no el ida y vuelta entre dos
 
 **Reparación de salida**:
@@ -719,7 +719,7 @@ _Avoid_: subtarea (esas las construye un Developer), tarea de tracker
 _Campo_: sin término de arte
 
 **Reinicio limpio**:
-Lo que hace el sistema, una vez por subtarea, cuando su par Tech Lead→Developer llega al límite de devoluciones y `restart.eligible` es verdadero (subtarea nunca aprobada, devuelta solo por la revisión, sin pull request): archiva el intento en una rama `archive/restart<k>-…`, salda sus hallazgos abiertos como descartados y arranca un Developer nuevo, sin sesión ni secciones del intento archivado, a partir de la sección `Restart <subtarea>` (el brief original, los hallazgos de las dos pasadas y una nota de qué no funcionó). El intento reiniciado tiene su contador propio y `restarts` registra el reinicio en el mismo parche (`restart.restart_patch`); la respuesta del humano no lo borra. Distinto de reiniciar una tarea entera (D-03258899), que este mecanismo no enmienda.
+Lo que hace el sistema, una vez por subtarea, cuando su par Tech Lead→Developer llega al límite de devoluciones y `restart.eligible` es verdadero (subtarea nunca aprobada, devuelta solo por la revisión, sin pull request): archiva el intento en una rama `archive/restart<k>-…`, salda sus hallazgos abiertos como descartados y arranca un Developer nuevo, sin sesión ni secciones del intento archivado, a partir de la sección `Restart <subtarea>` (el brief original, los hallazgos de las dos pasadas y una nota de qué no funcionó). El intento reiniciado tiene su contador propio y `restarts` registra el reinicio en el mismo parche (`restart.restart_patch`); la respuesta del humano no lo borra. Distinto de reiniciar una tarea entera (D-03258899), que este mecanismo no enmienda. Una devolución repetida gana sobre el reinicio: escala sin reiniciar (ADR-0123).
 _Avoid_: reintento (eso es tras un fallo de rol), relanzar
 _Campo_: clean restart / fresh context — Claude Code ("tras dos correcciones, limpiá el contexto"), Cursor
 

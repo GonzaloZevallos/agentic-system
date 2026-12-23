@@ -296,6 +296,7 @@ FIXTURES: dict[str, object] = {
     "restarts": {"PM→Product Analyst": 1},
     "restart_pending": {"subtask": "api", "archived_head": SHA},
     "session_floor": {"Developer": 2},
+    "repeat_floor": {"api": 2},
     "plan_settled": [{"location": "a.py:1", "claim": "c", "version": 1, "by": "approved"}],
     "task_head": SHA,
     "full_checks": {"version": 1, "head": SHA, "passed": True, "duration_s": 12.5},

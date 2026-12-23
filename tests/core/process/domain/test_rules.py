@@ -33,6 +33,7 @@ from agentic.core.process.domain.roles import (
     PJM,
     PRODUCT_ANALYST_BUG,
     TECH_LEAD_EPHEMERAL,
+    pair_for,
 )
 from agentic.core.process.domain.schemas import FitDecision, TaskType
 from agentic.core.process.domain.scratch import INODE_FLOOR, SpaceReading
@@ -6480,3 +6481,60 @@ def test_silent_limit_reset_is_the_stated_reset_of_a_silent_account_limit_pause_
 )
 def test_limit_paused_until_is_the_silent_reset_only_while_it_is_ahead(state, now, expected):
     assert rules.limit_paused_until(state, now) == expected
+
+
+# --- a repeated return (GH-1489) ------------------------------------------------------------
+
+
+def test_change_entry_writes_the_review_pass_only_above_one():
+    pair = pair_for("api")
+    assert "version" not in rules.change_entry(pair, "spec-behaviour", "r", version=1)
+    assert rules.change_entry(pair, "spec-behaviour", "r", version=2)["version"] == 2
+
+
+@pytest.mark.parametrize("unit", ["api", INTEGRATION])
+def test_return_repeated_names_each_key_once_and_resolves_to_its_pair(unit):
+    pair = pair_for(unit)
+    keys = [("x.py", "spec-behaviour"), ("y.py", "spec-scope"), ("x.py", "spec-behaviour")]
+    reason = f"{pair.key} hit 2 returns: quoted"
+
+    text = rules.return_repeated(pair, keys, reason)
+
+    assert text == (
+        f"{pair.key} returned the same findings again: x.py (spec-behaviour), "
+        f"y.py (spec-scope). {reason}"
+    )
+    assert rules.returns_pair({"escalated": text, "escalation_class": "returns"}) == pair.key
+    limit = rules.limit_reached(pair, 2, "it returned the same findings again: x")
+    assert rules.pair_at_limit(limit) == pair.key
+
+
+def _reviewed_once(location: str) -> Any:
+    """`api` reviewed once, holding a row another verifier numbered 3; `ui` never reviewed."""
+    row = {
+        "subtask": "api",
+        "version": 3,
+        "location": location,
+        "claim": "c",
+        "severity": "blocking",
+        "scope": "plan",
+        "category": "spec-behaviour",
+        "status": "open",
+    }
+    return {
+        "subtasks": {"api": {"id": "api"}, "ui": {"id": "ui"}},
+        "runs": [{"role": "Tech Lead", "section": "Tech Lead: review api", "version": 1}],
+        "findings": [row],
+    }
+
+
+@pytest.mark.parametrize("location", ["QA Performance", "full_checks:tests"])
+def test_a_decision_writes_the_repeat_floor_from_each_units_review_runs(location):
+    patch = rules.resumed(_reviewed_once(location), "go on", at=_STAMP)
+    assert patch["repeat_floor"] == {"api": 1}
+
+
+def test_a_resume_writes_no_repeat_floor_without_a_decision_or_a_review():
+    assert "repeat_floor" not in rules.resumed(_reviewed_once("x.py:1"), "  ", at=_STAMP)
+    unreviewed: Any = {"subtasks": {"api": {"id": "api"}}}
+    assert "repeat_floor" not in rules.resumed(unreviewed, "go on", at=_STAMP)

@@ -14,7 +14,7 @@ from agentic.core.process.domain import rules
 from agentic.core.process.domain.roles import pair_for
 from agentic.core.process.domain.task import INTEGRATION, WAITING_ON_HUMAN, apply
 from agentic.shared.configuration import Configuration
-from tests.fakes import MemoryWorkspace, ScriptedRunner, memory_ports, reviewed
+from tests.fakes import MemoryWorkspace, ScriptedRunner, finding, memory_ports, reviewed
 
 pytestmark = pytest.mark.anyio
 
@@ -202,18 +202,23 @@ async def test_a_lone_subtask_under_single_is_still_reviewed(monkeypatch):
     assert len(calls) == 1
 
 
+def returned_in(round_):
+    """A return on a file of its own, so no pass repeats the one before (GH-1489)."""
+    return reviewed("returned", findings=[{**finding(), "location": f"x{round_}.py:1"}])
+
+
 async def test_blocking_verdicts_under_single_use_the_integrations_pair_and_the_third_escalates():
     config = cfg(review_mode="single")
     pair = pair_for(INTEGRATION)
     state = integration_state()
     for round_ in (1, 2):
-        runner = ScriptedRunner(tech_lead_review=[reviewed("returned")])
+        runner = ScriptedRunner(tech_lead_review=[returned_in(round_)])
         patch = await review(state, config, memory_ports(runner))
         assert patch["subtasks"][INTEGRATION]["status"] == "returned"
         assert "escalated" not in patch
         state = apply(state, patch)
         assert state["changes_requested"] == {pair.key: round_}
-    runner = ScriptedRunner(tech_lead_review=[reviewed("returned")])
+    runner = ScriptedRunner(tech_lead_review=[returned_in(3)])
     patch = await review(state, config, memory_ports(runner))
     assert patch["escalation_class"] == "returns"
     assert patch["status"] == WAITING_ON_HUMAN

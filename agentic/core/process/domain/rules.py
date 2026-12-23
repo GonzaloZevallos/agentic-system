@@ -140,6 +140,7 @@ from .task import (
 # them through `rules`, like any other rule.
 on_return_limit = restart.on_return_limit
 remaining_changes = restart.remaining_changes
+repeated_return = restart.repeated_return
 ESCALATION_PROMPTS = escalation_prompts.ESCALATION_PROMPTS
 
 # The category the system stamps on PM's returns of the PRD (ADR-0016).
@@ -183,17 +184,20 @@ def record_return(state: TaskState, pair: Pair, *, category: str | None = None) 
 
 
 def change_entry(
-    pair: Pair, category: ChangeCategory, reason: str, attempt: int = 1
+    pair: Pair, category: ChangeCategory, reason: str, attempt: int = 1, version: int = 1
 ) -> ChangesRequested:
     """One entry of the return history: who returned, in which category, and the reason,
     so README §3's "same motive between the same roles" is computable. `attempt` (GH-593) is
-    written only above 1, on a return of a restarted attempt (`restart.attempt`). A `category` no
+    written only above 1, on a return of a restarted attempt (`restart.attempt`). `version`
+    (GH-1489), the review pass that returned, is written only above 1 too. A `category` no
     finding can return a subtask with (`task.returns`) is a `ValueError`."""
     if not returns(category):
         raise ValueError(f"a {category!r} finding returns no subtask: it has no change entry")
     entry: ChangesRequested = {"pair": pair.key, "category": category, "reason": reason}
     if attempt > 1:
         entry["attempt"] = attempt
+    if version > 1:
+        entry["version"] = version
     return entry
 
 
@@ -1372,6 +1376,13 @@ def limit_reached(pair: Pair, limit: int, reason: str) -> str:
     return f"{pair.key} hit {limit} returns: {reason}"
 
 
+def return_repeated(pair: Pair, keys: Sequence[tuple[str, str]], reason: str) -> str:
+    """The escalation text when `pair` returned the same findings again (GH-1489): the pair,
+    each repeated `(file, category)` once, in order, and the verifier's reason."""
+    named = ", ".join(f"{file} ({category})" for file, category in dict.fromkeys(keys))
+    return f"{pair.key} returned the same findings again: {named}. {reason}"
+
+
 # The motive of a failed attempt (issue #66; `docs/product/role-failures.md`): "the
 # motive of an attempt that failed, and of the escalation that follows two of them,
 # never has an empty or tautological diagnostic part". Two SDK shapes report a broken
@@ -1599,12 +1610,13 @@ def motive(text: str, reason: FailureReason) -> str:
     return _elide(normalized)
 
 
-_LIMIT_REACHED = re.compile(r"^(.+?) hit \d+ returns: ")
+_LIMIT_REACHED = re.compile(r"^(.+?) (?:hit \d+ returns|returned the same findings again): ")
 
 
 def pair_at_limit(reason: str | None) -> str | None:
-    """The key of the pair whose limit an escalation reason reports, the one whose
-    counter the human's answer resets (README.md, 3); None for any other escalation.
+    """The key of the pair whose limit an escalation reason reports (`limit_reached`), or that
+    returned the same findings again (`return_repeated`, GH-1489): the one whose counter the
+    human's answer resets (README.md, 3); None for any other escalation.
 
     Parses the text; kept as the fallback `returns_pair` uses for a document written
     before `escalation_class` existed (ADR-0003, addendum)."""
@@ -3983,6 +3995,14 @@ def resumed(
     decided = bool(decision and decision.strip())
     if decided:
         patch["sections"] = {HUMAN: human_section(state, reason, decision or "")}
+        # The decision buys one more pass (GH-1489): no return so far is the previous one of a
+        # repeat. Counted in review runs, not finding versions, which other verifiers number.
+        if floor := {
+            unit: passes
+            for unit in state.get("subtasks", {})
+            if (passes := next_version(state, review_section(unit)) - 1)
+        }:
+            patch["repeat_floor"] = floor
     pending = list(state.get("tracker_human", []))
     if not pending:
         patch["tracker_human"] = []
