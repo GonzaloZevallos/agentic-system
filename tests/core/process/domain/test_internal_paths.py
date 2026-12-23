@@ -79,8 +79,8 @@ def _allowing(pattern, *, as_tests=False):
     return ip.InternalAllow(ALLOW.tests, (*ALLOW.other, pattern))
 
 
-def _design(*, prototype="scripts/design", image=CAPTURE_IMAGE, paths=("web/e2e/*.ts",)):
-    return ip.design_veto(prototype, [Capture(image, "Home", paths)])
+def _design(*, prototype="scripts/design", image=CAPTURE_IMAGE, paths=("web/e2e/*.ts",), visual=()):
+    return ip.design_veto(prototype, [Capture(image, "Home", paths)], visual)
 
 
 @dataclass(frozen=True)
@@ -180,6 +180,24 @@ CASES = {
         ip.Visible("design[v2]/Home.html", "veto"),
         veto=_design(prototype="design[v2]"),
     ),
+    # The globs of `design.visual`: its `paths`, then its `harness`.
+    "visual-paths-glob": Case(
+        ("app/lobby/view.py",),
+        ip.Visible("app/lobby/view.py", "veto"),
+        veto=_design(visual=("app/lobby/**", "app/shots/**")),
+    ),
+    "visual-harness-outside-paths": Case(
+        ("app/shots/take.py",),
+        ip.Visible("app/shots/take.py", "veto"),
+        veto=_design(visual=("app/lobby/**", "app/shots/**")),
+    ),
+    "visual-single-star-stays-in-its-segment": Case(
+        ("app/lobby/parts/view.py",), ip.Internal(), veto=_design(visual=("app/*",))
+    ),
+    "visual-bare-directory-matches-only-itself": Case(
+        ("app/lobby/view.py",), ip.Internal(), veto=_design(visual=("app/lobby",))
+    ),
+    "no-visual-globs": Case(("app/lobby/view.py",), ip.Internal(), veto=_design(visual=())),
 }
 
 
