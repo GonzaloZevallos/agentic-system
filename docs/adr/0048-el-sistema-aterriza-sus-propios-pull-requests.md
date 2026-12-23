@@ -688,3 +688,37 @@ llamador. Hasta que llegue el despachador, nadie pasa `regenerable=True` y el at
 - La detección es paralela y la resolución, serial: un solo pull request por turno de Cabeza.
 - El despachador que llama al ejecutor de la parte 2a llega en un issue aparte; mientras tanto la rama de la
   tabla no tiene llamador.
+
+## Adenda (GH-1555): la marca se escribe antes de lanzar el `resume`
+
+La adenda de GH-242 dice que `spawn_and_mark` lanza el `resume` y solo escribe el contador si devolvió
+un pid. El orden ahora es marcar, soltar el lock, lanzar y esperar
+(`agentic/core/process/application/landing_sync.py:spawn_and_mark`,
+`agentic/core/process/application/landing.py:_releasing_first`): el hijo se negaba a correr una tarea
+cuyo lock todavía tenía `land`, y `land` no escribe el documento después de soltarlo sin volver a
+tomarlo. Un lanzamiento que no arranca sigue sin contarse: `land` retoma el lock, repone la marca
+anterior (`landing_sync.py:put_mark_back`, `landing.py:_undo_mark`) y responde `stopped`. Un `fix` y un
+`fix_important` marcan igual que los demás (`landing_fix.py:_reopen_and_resume`), así que la gracia y el
+tope de dos lanzamientos también valen para ellos.
+
+`land` dice `dispatched` solo si el `resume` arrancó. La espera devuelve un resultado cerrado
+(`agentic/core/process/application/registration.py:ResumeStart`), que `agentic/cli.py:_LandResume`
+arma con el proceso hijo y su log; para eso el hijo se lanza sin `--detach`. Si terminó con un código
+distinto de 0 sin registrarse, `land` repone la marca y responde `stopped` con `resume_not_started` y
+la última línea del log. Si terminó con 0, cuenta como arrancado. Si sigue vivo y sin registrarse al
+vencer la espera, la marca queda y responde `stopped` con `resume_not_registered`
+(`landing_sync.py:ResumeNotRegistered`): la gracia cubre ese caso sin lanzar un segundo hijo. Esto
+reemplaza, en la adenda GH-270 de ADR-0045, que al vencer la espera `spawn_and_mark` registra una
+línea y termina: la línea se sigue registrando, pero `land` ya no responde `dispatched`.
+
+El hijo se lanza con `PYTHONUNBUFFERED=1` (`agentic/cli.py:_LandResume`): la razón es la última línea
+de su log, y sin eso el resumen que `resume` imprime por stdout llegaría al archivo después del rechazo
+que sale por stderr.
+
+Un `resume` sin `--from-document` sobre un hilo ya terminado lee el documento si
+`rules.reopened_under_pr` es verdadero (`agentic/cli.py:_reads_document_after_end`). Esto reemplaza,
+en la sección que dice que `_resume` y su texto de rechazo no cambian, lo que toca a esas tareas; la
+escalación deliberada que aquella sección describe no cambia.
+
+El tope de corridas (`AGENTIC_MAX_CONCURRENT_RUNS`) no interviene: lo leen el poller y la evaluación,
+no `land` ni `resume`, así que `land` no espera turno.

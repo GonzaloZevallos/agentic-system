@@ -12,6 +12,7 @@ import anyio
 import pytest
 
 from agentic import cli
+from agentic.core.process.adapters.filesystem.lock import FilesystemRunLock
 from agentic.core.process.adapters.github.gh_call_log import InProcessGhCallLog
 from agentic.core.process.application import landing, landing_plan, landing_sync
 from agentic.core.process.application.ports import GitError, LockHeld, LockRecord, Upstream
@@ -368,6 +369,44 @@ def test_a_lane_turn_on_an_open_lane_entry_with_a_reopened_unit_relaunches_its_r
     assert len(after) == len(before)
     assert after[-1]["resume_spawns"] == 1 and after[-1]["upstream"] == MASTER
     assert conflict_lane.is_conflict_lane(after[-1]) and after[0] == before[0]
+
+
+def test_a_lane_recovery_spawns_with_the_lock_free_and_a_failed_start_is_put_back(tmp_path):
+    ports = _sync_world(tmp_path, _head_entry(resolved_at="t"), _lane_entry(upstream=MASTER))
+    _reopen(ports, "returned")
+    before = _landing(ports)
+    lock = FilesystemRunLock(tmp_path / "runs")
+    at_spawn: list[tuple[str | None, object]] = []
+    pids: list[int | None] = [None, 777]
+
+    def resume(number: int) -> int | None:
+        entry = _landing(ports)[-1]
+        at_spawn.append((lock.refusal(f"GH-{number}"), entry.get("resume_spawns")))
+        return pids.pop(0)
+
+    def land() -> landing.LandResult:
+        return landing.land(
+            "GH-5",
+            _cfg(tmp_path),
+            ports,
+            lock,
+            Upstream("origin/master", MASTER, None),
+            frozenset(),
+            lambda line: None,
+            clock=lambda: NOW,
+            live=LIVE,
+            resume=resume,
+            turn="conflict_lane",
+        )
+
+    failed = land()
+
+    assert failed.kind == "stopped" and str(failed.reason).startswith("resume_not_started")
+    assert _landing(ports) == before
+    assert lock.read("GH-5") is None
+    assert land().kind == "dispatched"
+    assert at_spawn == [(None, 1), (None, 1)]
+    assert _landing(ports)[-1]["resume_spawns"] == 1
 
 
 def test_a_lane_turn_with_nothing_reopened_still_answers_lane_no_sync(tmp_path):

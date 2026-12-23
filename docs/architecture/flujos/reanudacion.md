@@ -160,6 +160,13 @@ sequenceDiagram
    estado desde el documento de la tarea, cruzado con git
    (`agentic/core/process/application/resume.py:from_document`), como si `escalate`
    acabara de correr.
+
+   Un `agentic resume --issue N` sin la bandera lee el documento si no hay checkpoint, y
+   también (GH-1555) si el hilo ya terminó pero después el documento reabrió una etapa debajo
+   del pull request (`agentic/core/process/domain/rules.py:reopened_under_pr`): `land` reabre
+   el documento y el checkpoint queda en su final. En ese caso imprime una línea que lo dice y
+   sigue como con la bandera (`agentic/cli.py:_reads_document_after_end`). Con el hilo
+   terminado y nada reabierto, rechaza con `is not paused: its run ended`.
 7. **Una pausa sobre ítems de tracker (GH-620, GH-784).** Los ítems `human` que el plan deja al
    dueño los levanta el sistema al terminar el plan, antes de construir nada, como un escalado
    `questions` con `needs-human` (`agentic/core/process/domain/tracker_items.py:escalate_human`,

@@ -1364,7 +1364,9 @@ checkpoint; toma como decisión todos los comentarios del issue posteriores al �
 juntos, y sin decisión sale con 1 si hay preguntas pendientes o un par llegó a su límite.
 Antes de gastar muestra la tarea, dónde se frenó, el motivo, lo gastado por fase, el tope, la
 decisión entera, qué reanuda, las sesiones y los worktrees, y pide confirmación. `--from-document` es el rescate: siembra el estado desde el documento,
-cruzado con git, como si `escalate` acabara de correr. `agentic run` se niega a arrancar
+cruzado con git, como si `escalate` acabara de correr. Sin la bandera, `resume` hace lo mismo si no
+hay checkpoint, o si el hilo terminó y después el documento reabrió una etapa debajo del pull request
+(GH-1555). `agentic run` se niega a arrancar
 sobre una tarea con estado salvo `--fresh`, que ya no reusa las ramas donde estaban
 (ADR-0011, adenda sexta): antes de soltar el checkpoint, `_run` archiva lo que dejó la
 corrida anterior, primera sentencia dentro del lock. Si `agentic/<tarea>` sigue viva,

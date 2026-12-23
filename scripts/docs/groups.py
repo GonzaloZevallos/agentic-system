@@ -69,6 +69,7 @@ ESCALATION_TITLE = "Escalado y reanudación"
 # fails the generator by name, with the line to paste; there is no default cluster (ADR-0076).
 CLUSTERS: Mapping[str, str] = {
     "application.adr_collision": "checks",
+    "application.adr_commit": "checks",
     "application.api_break": "checks",
     "application.archive": "lifecycle",
     "application.base_workflows": "definition",

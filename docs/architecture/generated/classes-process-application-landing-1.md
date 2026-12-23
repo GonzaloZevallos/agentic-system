@@ -34,6 +34,7 @@ classDiagram
     class landing_plan__LandingContext["LandingContext"]
     class landing_plan__Release["Release"]
     class landing_plan__RoleRun["RoleRun"]
+    class landing_sync__Carried["Carried"]
 ```
 
 ## Relaciones con otras páginas
