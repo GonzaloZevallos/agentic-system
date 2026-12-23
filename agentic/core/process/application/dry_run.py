@@ -118,8 +118,8 @@ READS = {
         changed_lines changed_paths checkout_names checkout_path commit_date commit_messages
         dependency_state differs_outside fast_forward_view fetched_upstream first_parent_commits
         first_parent_since full_head full_sha gain_paths git_version head head_on_a_ref
-        introduced_paths is_ancestor is_checkout is_clean is_committed is_ignored merge_head merge_in_progress
-        merge_resolution numstat owned_drift paths_naming remote_dispatch_refs remote_refs
+        introduced_paths is_ancestor is_checkout is_clean is_committed is_ignored merge_head
+        merge_in_progress merge_resolution numstat owned_drift paths_naming remote_dispatch_refs remote_refs
         repository_at setup_tree show touched_paths tree tree_changes tree_names upstream
         worktrees"""
     ),
