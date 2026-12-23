@@ -120,8 +120,8 @@ READS = {
         first_parent_since full_head full_sha gain_paths git_version head head_on_a_ref
         introduced_paths is_ancestor is_checkout is_clean is_committed is_ignored merge_head
         merge_in_progress merge_resolution numstat owned_drift paths_naming remote_dispatch_refs
-        remote_refs repository_at setup_tree show touched_paths tree tree_changes tree_names upstream
-        worktrees"""
+        remote_refs repository_at setup_tree show touched_paths tree tree_changes tree_names
+        upstream worktrees"""
     ),
     "RunLock": _names("read refusal"),
     "RunRegistry": _names("exempt_attempts exempt_waits land_waits launch_attempts live spend"),
