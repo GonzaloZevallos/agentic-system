@@ -707,7 +707,12 @@ arma con el proceso hijo y su log; para eso el hijo se lanza sin `--detach`. Si 
 distinto de 0 sin registrarse, `land` repone la marca y responde `stopped` con `resume_not_started` y
 la última línea del log. Si terminó con 0, cuenta como arrancado. Si sigue vivo y sin registrarse al
 vencer la espera, la marca queda y responde `stopped` con `resume_not_registered`
-(`landing_sync.py:ResumeNotRegistered`): la gracia cubre ese caso sin lanzar un segundo hijo.
+(`landing_sync.py:ResumeNotRegistered`): la gracia cubre ese caso sin lanzar un segundo hijo. Esto
+reemplaza, en la adenda GH-270 de ADR-0045, que al vencer la espera `spawn_and_mark` registra una
+línea y termina: la línea se sigue registrando, pero `land` ya no responde `dispatched`.
+
+El hijo se lanza con `PYTHONUNBUFFERED=1`: la razón es la última línea de su log, y sin eso el resumen
+que `resume` imprime por stdout llegaría al archivo después del rechazo que sale por stderr.
 
 El tope de corridas (`AGENTIC_MAX_CONCURRENT_RUNS`) no interviene: lo leen el poller y la evaluación,
 no `land` ni `resume`, así que `land` no espera turno.

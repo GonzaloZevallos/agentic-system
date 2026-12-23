@@ -1702,7 +1702,9 @@ def _spawn_detached(argv: list[str], log_path: str) -> int:
     return _spawn_child(argv, log_path).pid
 
 
-def _spawn_child(argv: list[str], log_path: str) -> subprocess.Popen[bytes]:
+def _spawn_child(
+    argv: list[str], log_path: str, extra_env: Mapping[str, str] | None = None
+) -> subprocess.Popen[bytes]:
     """A new process image (`Popen`, never a fork -- forking
     after `setsid` would still hold this terminal's fds, and forking after
     `telemetry.configure` would carry its background export threads into a run that
@@ -1718,8 +1720,9 @@ def _spawn_child(argv: list[str], log_path: str) -> subprocess.Popen[bytes]:
     checked before the `open`): a poller's own child failing every round must not leak
     one empty log file per round forever, but a log path a previous, successful
     invocation already wrote into is never this call's file to delete. The `env` this
-    builds does not otherwise change: this product's own child inherits it whole."""
-    env = {**os.environ, ENV_PREFIX + "LOG_FILE": log_path}
+    builds does not otherwise change beyond `extra_env`: this product's own child inherits it
+    whole."""
+    env = {**os.environ, **(extra_env or {}), ENV_PREFIX + "LOG_FILE": log_path}
     existed = os.path.exists(log_path)
     try:
         with open(log_path, "ab", buffering=0) as log:
@@ -3296,7 +3299,9 @@ class _LandResume:
     `agentic resume --issue N --from-document` child, since the run that delivered ended and
     its thread holds nothing to resume. No `--detach`: `_spawn_child` already detaches, and a
     second level would leave this process holding the pid of a parent that ends at once. The
-    `Popen` is kept, so the death of the child is seen (GH-1555)."""
+    `Popen` is kept, so the death of the child is seen (GH-1555). The child runs unbuffered:
+    the reason it did not start is read as the last line of its log, and a buffered summary
+    on stdout would reach the file after the refusal on stderr."""
 
     def __init__(self, cfg: Configuration) -> None:
         self._cfg = cfg
@@ -3316,7 +3321,7 @@ class _LandResume:
             str(self._cfg.product_dir),
         ]
         self._log_path = _mint_log_path(self._cfg, _poll_child_label(argv))
-        self._child = _spawn_child(argv, self._log_path)
+        self._child = _spawn_child(argv, self._log_path, {"PYTHONUNBUFFERED": "1"})
         return self._child.pid
 
     def await_start(self, registry: RunRegistry, product: str, task_id: str) -> ResumeStart:

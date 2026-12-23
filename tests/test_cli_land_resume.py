@@ -1,6 +1,7 @@
 """GH-1555: what `agentic land` answers about the resume it spawned. Through `cli._land`, with
 the real `FilesystemRunLock` under a temporary directory and a small script as the CLI's own
-executable, so the child is a real process with a real log. Only the wait's sleep is patched."""
+executable, so the child is a real process with a real log. The wait's sleep is patched: by
+default it waits for the child to end."""
 
 from __future__ import annotations
 
@@ -8,6 +9,8 @@ import json
 import os
 import signal
 import socket
+import subprocess
+import sys
 import time
 from contextlib import suppress
 from types import SimpleNamespace
@@ -38,10 +41,18 @@ class _Land:
         script.write_text(f'#!/bin/sh\necho "$@" >> "{self.argv}"\n{body}\n', encoding="utf-8")
         script.chmod(0o755)
         monkeypatch.setattr("sys.argv", [str(script), "land"])
+        children: list[subprocess.Popen[bytes]] = []
+        spawn = cli._spawn_child
+
+        def spawn_and_keep(*args):
+            children.append(spawn(*args))
+            return children[-1]
+
+        monkeypatch.setattr(cli, "_spawn_child", spawn_and_keep)
         self.registry = MemoryRunRegistry()
         monkeypatch.setattr(cli, "_registry_for", lambda cfg: self.registry)
         self.naps: list[float] = []
-        self.on_nap = lambda: time.sleep(0.1)  # long enough for the script to end
+        self.on_nap = lambda: children[-1].wait(timeout=30)  # until the script has ended
         monkeypatch.setattr(
             cli, "time", SimpleNamespace(sleep=self._nap, monotonic=time.monotonic, time=time.time)
         )
@@ -97,6 +108,30 @@ async def test_a_resume_that_dies_is_stopped_with_the_last_line_of_its_log_and_s
     await _run(land, capsys)
 
     assert len(land.spawns()) == 2
+
+
+@pytest.mark.anyio
+async def test_the_refusal_of_a_python_resume_is_read_after_the_summary_it_printed_first(
+    tmp_path, monkeypatch, capsys
+):
+    """`agentic resume` prints its summary on stdout and only then is refused on stderr. A
+    Python child buffers a redirected stdout, so the summary would reach the log after it."""
+    monkeypatch.delenv("PYTHONUNBUFFERED", raising=False)
+    child = tmp_path / "resume.py"
+    child.write_text(
+        "import sys\n"
+        "print('task:      GH-5')\n"
+        "print('from:      checkpoint')\n"
+        "print('worktree:  /somewhere')\n"
+        f"print({REFUSAL!r}, file=sys.stderr)\n"
+        "sys.exit(2)\n",
+        encoding="utf-8",
+    )
+    land = _Land(tmp_path, monkeypatch, f"exec '{sys.executable}' '{child}'")
+
+    out = await _run(land, capsys)
+
+    assert out.splitlines()[-1] == f"agentic: land: GH-5 -> stopped: resume_not_started: {REFUSAL}"
 
 
 @pytest.mark.anyio
