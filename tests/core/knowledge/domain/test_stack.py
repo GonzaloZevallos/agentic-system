@@ -5,7 +5,13 @@ import pytest
 import yaml
 
 from agentic.core.knowledge.domain import stack
-from agentic.core.process.domain.design import Capture, Design
+from agentic.core.process.domain.design import (
+    Capture,
+    Design,
+    Visual,
+    VisualScreen,
+    VisualSize,
+)
 from agentic.core.process.domain.docs import Docs
 from agentic.core.process.domain.presubmit import FAILED_IDS_TOKEN
 from agentic.core.process.domain.suppressions import Forbidden
@@ -310,6 +316,237 @@ def test_the_captures_check_is_textual_and_never_touches_the_filesystem(tmp_path
 def test_a_broken_captures_declaration_raises_at_load(captures):
     with pytest.raises(ValueError, match="stack.yaml: .*captures"):
         stack.design(_with_captures(captures), "stack.yaml")
+
+
+# -- `design.visual`: how the product's screens are looked at (GH-1527) ----------------------
+
+
+def _visual_block(**changes):
+    block = {
+        "paths": ["ui/src/**"],
+        "sizes": [{"name": "narrow", "width": 320, "height": 640}],
+        "themes": ["light", "night-mode"],
+        "capture": "  make shots  ",
+        "criteria": "docs/./look.md",
+        "examples": "docs/examples.md",
+        "screens": [{"screen": "lobby", "paths": ["ui/src/lobby/**"], "states": ["empty"]}],
+        "harness": ["tools/shots/**"],
+    }
+    block.update(changes)
+    return block
+
+
+def _with_visual(visual):
+    return {
+        "checks": {"tests": "pytest"},
+        "design": {"prototype": "pantallas", "entry": "Home", "visual": visual},
+    }
+
+
+def test_a_block_without_visual_loads_with_none():
+    found = stack.design({"design": {"prototype": "pantallas", "entry": "Home"}}, "x")
+    assert found is not None
+    assert found.visual is None
+
+
+def test_a_complete_visual_block_loads_into_its_types():
+    found = stack.design(_with_visual(_visual_block()), "x")
+    assert found is not None
+    assert found.visual == Visual(
+        paths=("ui/src/**",),
+        sizes=(VisualSize("narrow", 320, 640),),
+        themes=("light", "night-mode"),
+        capture="make shots",
+        criteria="docs/look.md",
+        examples="docs/examples.md",
+        screens=(VisualScreen("lobby", ("ui/src/lobby/**",), ("empty",)),),
+        harness=("tools/shots/**",),
+    )
+
+
+def test_a_visual_block_may_declare_a_calibration():
+    found = stack.design(_with_visual(_visual_block(calibration="docs//tuning.md")), "x")
+    assert found is not None
+    assert found.visual is not None
+    assert found.visual.calibration == "docs/tuning.md"
+
+
+def _at(path, value=None, *, drop=False):
+    """`_visual_block` with the value at `path` (keys and indexes) set, or dropped."""
+    block = _visual_block(calibration="docs/tuning.md")
+    target = block
+    for step in path[:-1]:
+        target = target[step]
+    if drop:
+        del target[path[-1]]
+    else:
+        target[path[-1]] = value
+    return block
+
+
+def _refused(visual, *says):
+    with pytest.raises(ValueError) as refusal:
+        stack.design(_with_visual(visual), "stack.yaml")
+    message = str(refusal.value)
+    assert message.startswith("stack.yaml: ")
+    for text in says:
+        assert text in message
+
+
+_SIZE = ("sizes", 0)
+_SCREEN = ("screens", 0)
+_REQUIRED = [
+    *[((key,), f"`design.visual.{key}`") for key in ("paths", "sizes", "themes", "capture")],
+    *[((key,), f"`design.visual.{key}`") for key in ("criteria", "examples", "screens")],
+    (("harness",), "`design.visual.harness`"),
+    *[((*_SIZE, key), f"`design.visual.sizes[0].{key}`") for key in ("name", "width", "height")],
+    *[
+        ((*_SCREEN, key), f"`design.visual.screens[0].{key}`")
+        for key in ("screen", "paths", "states")
+    ],
+]
+
+
+@pytest.mark.parametrize(("path", "location"), _REQUIRED)
+def test_a_missing_visual_key_is_refused_by_its_full_location(path, location):
+    _refused(_at(path, drop=True), "missing", location)
+
+
+@pytest.mark.parametrize("key", ["extra", 7])
+@pytest.mark.parametrize(
+    ("path", "where"),
+    [
+        ((), "design.visual"),
+        (_SIZE, "design.visual.sizes[0]"),
+        (_SCREEN, "design.visual.screens[0]"),
+    ],
+)
+def test_an_unknown_visual_key_is_refused_by_its_full_location(path, where, key):
+    _refused(_at((*path, key), "x"), "unknown", f"`{where}.{key}`")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ("paths",),
+        ("sizes",),
+        ("themes",),
+        ("screens",),
+        ("harness",),
+        (*_SCREEN, "paths"),
+        (*_SCREEN, "states"),
+    ],
+)
+@pytest.mark.parametrize("value", [[], None, "x", {"a": "b"}])
+def test_a_visual_list_that_is_empty_or_not_a_list_is_refused(path, value):
+    where = "design.visual" if len(path) == 1 else "design.visual.screens[0]"
+    _refused(_at(path, value), f"`{where}.{path[-1]}`, a non-empty list")
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "location"),
+    [
+        ((), None, "`design.visual`"),
+        ((), [], "`design.visual`"),
+        ((), "ui", "`design.visual`"),
+        (_SIZE, "narrow", "`design.visual.sizes[0]`"),
+        (_SCREEN, ["lobby"], "`design.visual.screens[0]`"),
+        (("paths", 0), 3, "`design.visual.paths`"),
+        (("harness", 0), "  ", "`design.visual.harness`"),
+        ((*_SCREEN, "paths", 0), None, "`design.visual.screens[0].paths`"),
+        (("themes", 0), 3, "`design.visual.themes[0]`"),
+        ((*_SCREEN, "states", 0), ["empty"], "`design.visual.screens[0].states[0]`"),
+        ((*_SCREEN, "screen"), {"a": "b"}, "`design.visual.screens[0].screen`"),
+        ((*_SIZE, "name"), 3, "`design.visual.sizes[0].name`"),
+        (("capture",), 3, "`design.visual.capture`"),
+        (("capture",), "  ", "`design.visual.capture`"),
+        (("criteria",), 3, "`design.visual.criteria`"),
+        (("examples",), None, "`design.visual.examples`"),
+        (("calibration",), None, "`design.visual.calibration`"),
+    ],
+)
+def test_a_visual_value_of_the_wrong_type_is_refused(path, value, location):
+    visual = _at(path, value) if path else value
+    _refused(visual, location)
+
+
+@pytest.mark.parametrize(
+    ("path", "location"),
+    [
+        (("themes", 0), "`design.visual.themes[0]`"),
+        ((*_SIZE, "name"), "`design.visual.sizes[0].name`"),
+        ((*_SCREEN, "screen"), "`design.visual.screens[0].screen`"),
+        ((*_SCREEN, "states", 0), "`design.visual.screens[0].states[0]`"),
+    ],
+)
+@pytest.mark.parametrize("slug", ["", "Lobby", "two words", "a--b", "-a", "lobby\n", " lobby "])
+def test_a_malformed_visual_slug_is_refused_on_its_raw_value(path, location, slug):
+    _refused(_at(path, slug), location, "slug")
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "location"),
+    [
+        (("themes",), ["dim", "dim"], "`design.visual.themes[1]` repeats 'dim'"),
+        ((*_SCREEN, "states"), ["a", "a"], "`design.visual.screens[0].states[1]` repeats 'a'"),
+        (
+            ("sizes",),
+            [{"name": "s", "width": 1, "height": 1}, {"name": "s", "width": 2, "height": 2}],
+            "`design.visual.sizes[1].name` repeats 's'",
+        ),
+        (
+            ("screens",),
+            [
+                {"screen": "hall", "paths": ["a/**"], "states": ["x"]},
+                {"screen": "hall", "paths": ["b/**"], "states": ["x"]},
+            ],
+            "`design.visual.screens[1].screen` repeats 'hall'",
+        ),
+    ],
+)
+def test_a_repeated_visual_slug_is_refused_by_key(path, value, location):
+    _refused(_at(path, value), location)
+
+
+@pytest.mark.parametrize("key", ["width", "height"])
+@pytest.mark.parametrize("value", [True, 320.0, 0, -1, "320", None])
+def test_a_visual_dimension_that_is_not_an_integer_above_zero_is_refused(key, value):
+    _refused(_at((*_SIZE, key), value), f"`design.visual.sizes[0].{key}`, an integer above 0")
+
+
+@pytest.mark.parametrize("key", ["criteria", "examples", "calibration"])
+@pytest.mark.parametrize("value", ["/abs/a.md", "../a.md", "x/../../a.md", ".", "docs/", "a\\b.md"])
+def test_a_visual_file_path_that_names_no_file_of_the_repo_is_refused(key, value):
+    _refused(_at((key,), value), f"`design.visual.{key}`")
+
+
+_GLOB_PLACES = [
+    (("paths",), "`design.visual.paths`"),
+    (("harness",), "`design.visual.harness`"),
+    ((*_SCREEN, "paths"), "`design.visual.screens[0].paths`"),
+]
+
+
+@pytest.mark.parametrize(("path", "location"), _GLOB_PLACES)
+@pytest.mark.parametrize(
+    ("globs", "why"),
+    [(["**"], "matches_all"), (["/ui/*"], "absolute"), (["ui/*", "ui/*"], "declared twice")],
+)
+def test_a_refused_visual_glob_is_named_by_its_full_location(path, location, globs, why):
+    _refused(_at(path, globs), location, why)
+
+
+@pytest.mark.parametrize(("path", "location"), _GLOB_PLACES)
+@pytest.mark.parametrize("glob", ["ui/src/", "ui/src/  "])
+def test_a_visual_glob_ending_in_a_slash_is_refused_with_the_form_to_write(path, location, glob):
+    _refused(_at(path, [glob]), location, "'ui/src/'", "'ui/src/**'")
+
+
+def test_a_bare_directory_visual_glob_loads_as_written():
+    found = stack.design(_with_visual(_visual_block(paths=["ui/src"])), "x")
+    assert found is not None
+    assert found.visual is not None
+    assert found.visual.paths == ("ui/src",)
 
 
 def test_the_template_declares_no_design_block(tmp_path):

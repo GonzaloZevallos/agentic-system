@@ -206,7 +206,13 @@ from typing import Any, Literal, Protocol, TypeGuard
 
 from agentic.core.process.domain import master_gain
 from agentic.core.process.domain import performance as perf
-from agentic.core.process.domain.design import Capture, Design
+from agentic.core.process.domain.design import (
+    Capture,
+    Design,
+    Visual,
+    VisualScreen,
+    VisualSize,
+)
 from agentic.core.process.domain.docs import Docs
 from agentic.core.process.domain.master_gain import footprint_glob_refusal as footprint_glob_refusal
 from agentic.core.process.domain.presubmit import (
@@ -290,8 +296,23 @@ BASE_TOKEN = "{base}"
 EMPTY_DECLARATION = "is declared empty; leave the key out to declare none"
 # Every sub-key `design` may declare (ADR-0040): the same "unknown is a typo" rule,
 # one level down.
-DESIGN_KEYS = ("prototype", "entry", "sample_app", "compare", "captures")
+DESIGN_KEYS = ("prototype", "entry", "sample_app", "compare", "captures", "visual")
 CAPTURE_KEYS = ("image", "screen", "paths")
+# Every sub-key of `design.visual`, of one of its sizes and of one of its screens (GH-1527).
+# All are required but those in the optional tuple.
+VISUAL_KEYS = (
+    "paths",
+    "sizes",
+    "themes",
+    "capture",
+    "criteria",
+    "examples",
+    "screens",
+    "harness",
+)
+VISUAL_OPTIONAL_KEYS = ("calibration",)
+VISUAL_SIZE_KEYS = ("name", "width", "height")
+VISUAL_SCREEN_KEYS = ("screen", "paths", "states")
 # The name is a label value in Prometheus and a variable in the dashboard: a slug keeps
 # one product from arriving under two spellings and keeps the panels' regexes honest.
 # Every sub-key one `performance` scenario declares, and the two of each limit (GH-318).
@@ -628,23 +649,27 @@ def stacking(data: object, source: object) -> bool:
     return value
 
 
-def _footprint_globs(declared: dict[str, Any], source: object, key: str) -> tuple[str, ...]:
+def _footprint_globs(
+    declared: dict[str, Any], source: object, key: str, label: str | None = None
+) -> tuple[str, ...]:
     """The globs under `key`, in file order, stripped and kept as declared. Absent is `()`;
     present, a non-empty list of non-blank strings (`[]` and `null` are `EMPTY_DECLARATION`),
-    each through `footprint_glob_refusal`, none repeated exactly."""
+    each through `footprint_glob_refusal`, none repeated exactly. `label` is the name the
+    messages give the key, when `key` alone does not say where it is."""
+    name = label or key
     if key not in declared:
         return ()
     found = _declared_nonempty(declared, source, key)
     if not isinstance(found, list) or not all(
         isinstance(glob, str) and glob.strip() for glob in found
     ):
-        raise ValueError(f"{source}: expected `{key}` to be a list of non-blank glob strings")
+        raise ValueError(f"{source}: expected `{name}` to be a list of non-blank glob strings")
     globs = tuple(glob.strip() for glob in found)
     for position, glob in enumerate(globs):
         if glob in globs[:position]:
-            raise ValueError(f"{source}: {glob!r} under `{key}` is declared twice")
+            raise ValueError(f"{source}: {glob!r} under `{name}` is declared twice")
         if reason := footprint_glob_refusal(glob):
-            raise ValueError(f"{source}: {glob!r} under `{key}` is refused: {reason}")
+            raise ValueError(f"{source}: {glob!r} under `{name}` is refused: {reason}")
     return globs
 
 
@@ -1238,6 +1263,7 @@ def design(data: object, source: object) -> Design | None:
         sample_app=_design_command(found, source, "sample_app"),
         compare=_design_command(found, source, "compare"),
         captures=_captures(found, source),
+        visual=_visual(found, source),
     )
 
 
@@ -1301,14 +1327,18 @@ def _capture(entry: object, source: object, where: str) -> Capture:
 
 
 def _capture_image(image: str, source: object, where: str) -> str:
-    what = f"the `image` of {where} under `captures`"
-    if image.endswith("/") or "\\" in image:
+    return _file_path(image, source, f"the `image` of {where} under `captures`")
+
+
+def _file_path(path: str, source: object, what: str) -> str:
+    """`path` normalised, refused unless it names a file of the repo: text only."""
+    if path.endswith("/") or "\\" in path:
         raise ValueError(
-            f"{source}: expected {what} to be a file path with `/` separators, got {image!r}"
+            f"{source}: expected {what} to be a file path with `/` separators, got {path!r}"
         )
-    normal = _repo_relative(image, source, what)
+    normal = _repo_relative(path, source, what)
     if normal == ".":
-        raise ValueError(f"{source}: expected {what} to name a file, got {image!r}")
+        raise ValueError(f"{source}: expected {what} to name a file, got {path!r}")
     return normal
 
 
@@ -1318,6 +1348,145 @@ def _repo_relative(path: str, source: object, what: str) -> str:
     if posixpath.isabs(normal) or normal == ".." or normal.startswith("../"):
         raise ValueError(f"{source}: expected {what} relative to the repo root, got {path!r}")
     return normal
+
+
+def _visual(found: dict[str, Any], source: object) -> Visual | None:
+    """The optional `visual` under `design` (GH-1527): how the product's screens are looked
+    at. Textual only, like `captures`: no file is ever checked to exist. Every refusal is a
+    `ValueError` naming the source and the full location of the value."""
+    if "visual" not in found:
+        return None
+    where = "design.visual"
+    block = _exact_keys(found["visual"], source, where, VISUAL_KEYS, VISUAL_OPTIONAL_KEYS)
+    sizes = tuple(
+        _visual_size(entry, source, f"{where}.sizes[{index}]")
+        for index, entry in enumerate(_visual_list(block, source, where, "sizes"))
+    )
+    themes = tuple(
+        _visual_slug(theme, source, f"{where}.themes[{index}]")
+        for index, theme in enumerate(_visual_list(block, source, where, "themes"))
+    )
+    screens = tuple(
+        _visual_screen(entry, source, f"{where}.screens[{index}]")
+        for index, entry in enumerate(_visual_list(block, source, where, "screens"))
+    )
+    _unrepeated([size.name for size in sizes], source, f"{where}.sizes", ".name")
+    _unrepeated(themes, source, f"{where}.themes")
+    _unrepeated([screen.screen for screen in screens], source, f"{where}.screens", ".screen")
+    calibration = (
+        _visual_file(block["calibration"], source, f"{where}.calibration")
+        if "calibration" in block
+        else None
+    )
+    return Visual(
+        paths=_visual_globs(block, source, where, "paths"),
+        sizes=sizes,
+        themes=themes,
+        capture=_visual_text(block["capture"], source, f"{where}.capture"),
+        criteria=_visual_file(block["criteria"], source, f"{where}.criteria"),
+        examples=_visual_file(block["examples"], source, f"{where}.examples"),
+        screens=screens,
+        harness=_visual_globs(block, source, where, "harness"),
+        calibration=calibration,
+    )
+
+
+def _exact_keys(
+    value: object,
+    source: object,
+    where: str,
+    required: tuple[str, ...],
+    optional: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """`value` as a mapping that holds every `required` key and no key outside `required` and
+    `optional`."""
+    if not isinstance(value, dict):
+        raise ValueError(f"{source}: expected `{where}`, a mapping")
+    known = (*required, *optional)
+    if unknown := [key for key in value if key not in known]:
+        named = ", ".join(f"`{where}.{key}`" for key in sorted(map(str, unknown)))
+        raise ValueError(f"{source}: unknown key(s) {named}; expected {known}")
+    if missing := [key for key in required if key not in value]:
+        named = ", ".join(f"`{where}.{key}`" for key in missing)
+        raise ValueError(f"{source}: missing key(s) {named}")
+    return value
+
+
+def _visual_list(block: dict[str, Any], source: object, where: str, key: str) -> list[object]:
+    value = block[key]
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"{source}: expected `{where}.{key}`, a non-empty list")
+    return value
+
+
+def _visual_size(entry: object, source: object, where: str) -> VisualSize:
+    size = _exact_keys(entry, source, where, VISUAL_SIZE_KEYS)
+    return VisualSize(
+        name=_visual_slug(size["name"], source, f"{where}.name"),
+        width=_visual_dimension(size["width"], source, f"{where}.width"),
+        height=_visual_dimension(size["height"], source, f"{where}.height"),
+    )
+
+
+def _visual_screen(entry: object, source: object, where: str) -> VisualScreen:
+    screen = _exact_keys(entry, source, where, VISUAL_SCREEN_KEYS)
+    states = tuple(
+        _visual_slug(state, source, f"{where}.states[{index}]")
+        for index, state in enumerate(_visual_list(screen, source, where, "states"))
+    )
+    _unrepeated(states, source, f"{where}.states")
+    return VisualScreen(
+        screen=_visual_slug(screen["screen"], source, f"{where}.screen"),
+        paths=_visual_globs(screen, source, where, "paths"),
+        states=states,
+    )
+
+
+def _visual_globs(block: dict[str, Any], source: object, where: str, key: str) -> tuple[str, ...]:
+    """The globs under `key`, as `_footprint_globs` reads them. An empty list is refused here
+    first, since that key is required, and so is a trailing `/`: `master_gain.matches` would
+    match no file inside the directory."""
+    _visual_list(block, source, where, key)
+    label = f"{where}.{key}"
+    globs = _footprint_globs(block, source, key, label)
+    for glob in globs:
+        if glob.endswith("/"):
+            raise ValueError(
+                f"{source}: {glob!r} under `{label}` ends in `/` and matches no file inside "
+                f"the directory; write {glob.rstrip('/') + '/**'!r}"
+            )
+    return globs
+
+
+def _visual_slug(value: object, source: object, where: str) -> str:
+    if not isinstance(value, str) or not SLUG.fullmatch(value):
+        raise ValueError(
+            f"{source}: expected `{where}` to be a slug (lowercase letters, digits and "
+            f"dashes), got {value!r}"
+        )
+    return value
+
+
+def _unrepeated(slugs: Sequence[str], source: object, where: str, key: str = "") -> None:
+    for index, slug in enumerate(slugs):
+        if slug in slugs[:index]:
+            raise ValueError(f"{source}: `{where}[{index}]{key}` repeats {slug!r}")
+
+
+def _visual_dimension(value: object, source: object, where: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+        raise ValueError(f"{source}: expected `{where}`, an integer above 0, got {value!r}")
+    return value
+
+
+def _visual_text(value: object, source: object, where: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{source}: expected `{where}`, a non-blank string")
+    return value.strip()
+
+
+def _visual_file(value: object, source: object, where: str) -> str:
+    return _file_path(_visual_text(value, source, where), source, f"`{where}`")
 
 
 def performance(data: object, source: object) -> dict[str, perf.Scenario]:
@@ -1637,8 +1806,10 @@ KEY_REFERENCE: tuple[KeyReference, ...] = (
         design,
         DESIGN_KEYS,
         Disabled(),
-        "mapping of `prototype`, `entry`, `sample_app`, `compare` and `captures`: the static "
-        "prototype and its approved captures",
+        "mapping of `prototype`, `entry`, `sample_app`, `compare`, `captures` and `visual`: the "
+        "static prototype, its approved captures and how its screens are looked at. The globs "
+        "of `visual` match segment by segment (`*` does not cross `/`), unlike "
+        "`captures[].paths`; a bare directory matches only that exact path, so use `<dir>/**`",
     ),
     KeyReference(
         "ci",
