@@ -261,8 +261,8 @@ los dos deja la tarea entera.
 - **Qué se registra:** se juzga la lista tomada bajo el lock, y se registra como quitado solo
   lo que una lista posterior ya no muestra, una línea por checkout.
 
-**Riesgo aceptado nuevo:** un proceso matado entre una remoción y su `finally` pierde las
-líneas de remoción de esa única tarea.
+**Riesgo aceptado nuevo:** un proceso matado entre una remoción y el registro que la sigue
+(`_record`) pierde las líneas de remoción de esa única tarea.
 
 ## Gate result
 

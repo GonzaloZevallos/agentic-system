@@ -1,6 +1,6 @@
 """The worktree sweep (GH-824): removes the checkouts under `.agentic/worktrees` of tasks whose
 issue is CLOSED. The decisions are `domain/worktree_sweep.py`'s; this reads the tracker and
-the disk and removes, and nothing in this part calls it (the poller does, in the next).
+the disk and removes, and the poller calls `sweep` from `poll.run_once`.
 
 Per task, under the task's own run lock (`merge` and `land` hold it too, so a live one is
 `LockHeld` and the task is left): the task's checkouts are listed again, so what is judged is
