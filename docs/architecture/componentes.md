@@ -131,7 +131,8 @@ un oid que no son 40 hex en minúscula, o cualquier falla, es `CiUnreadable`. Lo
 (lock no bloqueante, `current`, `rejected`, `switch.json` como intención que el lector
 confirma contra `current()` y que guarda `expected`, los pollers que se esperan de vuelta en el stage nuevo, como
 lista ordenada —ausente o mal formada se lee como vacía—, `promote` y `switch_current`), `Stage0Users` dice qué stages se
-usan, `MasterWindow` lee la ventana de commits de origin/master (sobre un espejo en
+usan (un proceso que niega `cwd` o `exe` no anula la respuesta, porque su `cmdline` sigue contando:
+`agentic/core/process/adapters/filesystem/stage0_users.py:ProcStage0Users`), `MasterWindow` lee la ventana de commits de origin/master (sobre un espejo en
 `<root>/.mirror`, con el CI de cada commit que entrega el puerto `CommitCiReader`, que ese adaptador
 recibe inyectado y nunca lanza), `Stage0Candidate` prepara y
 prueba un candidato, `Stage0Escalation` escala sin lanzar, y `FailurePolicy` decide qué hacer
