@@ -42,6 +42,9 @@ classDiagram
     class design__Design["Design"]
     class design__NotReady["NotReady"]
     class design__PrototypeListing["PrototypeListing"]
+    class design__Visual["Visual"]
+    class design__VisualScreen["VisualScreen"]
+    class design__VisualSize["VisualSize"]
     class docs__DiagramBudget["DiagramBudget"]
     class docs__Docs["Docs"]
     class drawing__CheckLike["CheckLike"]
@@ -49,6 +52,4 @@ classDiagram
     class drawing__DepartureLike["DepartureLike"]
     class drawing__Refused["Refused"]
     class drawing__Resolved["Resolved"]
-    class drawing__UnverifiedAsk["UnverifiedAsk"]
-    class drawing__Verdicts["Verdicts"]
 ```

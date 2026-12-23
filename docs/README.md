@@ -80,6 +80,25 @@ Flujos clave, como diagramas de secuencia:
 
 No hay API HTTP: las interfaces del sistema son la CLI y ese contrato.
 
+### `design.visual`: cómo se miran las pantallas
+
+Clave opcional del bloque `design` del stack (GH-1527), que valida `design()` en
+`agentic/core/knowledge/domain/stack.py`. Por ahora ningún producto la declara y nada consume
+`Design.visual` (`agentic/core/process/domain/design.py`).
+
+- `VISUAL_KEYS` y `VISUAL_OPTIONAL_KEYS`: son obligatorias `paths`, `sizes`, `themes`,
+  `capture`, `criteria`, `examples`, `screens` y `harness`; `calibration` es opcional.
+- `VISUAL_SIZE_KEYS` y `VISUAL_SCREEN_KEYS`: cada tamaño lleva `name`, `width` y `height`;
+  cada pantalla, `screen`, `paths` y `states`.
+- Los globs de `paths`, `harness` y `screens[].paths` se comparan segmento por segmento
+  (`master_gain.matches`): `*` no cruza `/`, a diferencia de `captures[].paths`.
+- Una carpeta sola como `ui/src` carga, pero coincide solo con esa ruta exacta y con ningún
+  archivo de adentro: escribí `ui/src/**`. Una barra al final (`ui/src/`) se rechaza al cargar
+  (`_visual_globs`).
+- `design_veto` (`agentic/core/process/domain/internal_paths.py`) recibe los globs de `paths`
+  y `harness` para que un diff que los toque no vaya por el camino interno. Todavía no lo llama
+  nadie.
+
 ## Conocimiento de producto
 
 Lo que el sistema hace, desde el punto de vista de quien lo usa, vive en `docs/product/`:

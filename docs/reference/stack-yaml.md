@@ -79,8 +79,8 @@ Generada por `scripts/docs/generate.py` desde `KEY_REFERENCE` en `agentic/core/k
 - **Presencia**: opcional
 - **Se lee como**: `Design | None`
 - **Si falta**: ausente = desactivado (el lector devuelve `None`)
-- **Subclaves**: `prototype`, `entry`, `sample_app`, `compare`, `captures`
-- **Qué es**: mapping of `prototype`, `entry`, `sample_app`, `compare` and `captures`: the static prototype and its approved captures
+- **Subclaves**: `prototype`, `entry`, `sample_app`, `compare`, `captures`, `visual`
+- **Qué es**: mapping of `prototype`, `entry`, `sample_app`, `compare`, `captures` and `visual`: the static prototype, its approved captures and how its screens are looked at. The globs of `visual` match segment by segment (`*` does not cross `/`), unlike `captures[].paths`; a bare directory matches only that exact path, so use `<dir>/**`
 - **Lector**: `agentic.core.knowledge.domain.stack.design`
 
 ## `ci`

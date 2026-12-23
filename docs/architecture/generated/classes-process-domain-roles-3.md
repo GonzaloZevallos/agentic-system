@@ -38,6 +38,7 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
 
 ```mermaid
 classDiagram
+    class schemas__CopyFinding["CopyFinding"]
     class schemas__CopyReview["CopyReview"]
     class schemas__CritiqueFinding["CritiqueFinding"]
     class schemas__DefinitionSize["DefinitionSize"]

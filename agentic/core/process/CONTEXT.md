@@ -554,7 +554,7 @@ _Avoid_: aviso de rechazo, notificación, recordatorio
 _Campo_: idempotent notification keyed by state; el registro es una caché, no la fuente de verdad
 
 **Veredicto de camino interno**:
-Si el diff de una tarea de feature o bug se queda en el camino interno, el que no cambia ninguna pantalla, texto ni regla de producto (GH-1457). Da `Internal`, `Visible` (con la ruta y la razón: `veto`, `unlisted` o `tests_rewritten`) o `Unreadable` cuando el diff o un glob no se pueden leer, que nunca cuenta como interno. El veto (los documentos de producto y estándares, el prototipo y las capturas del bloque de diseño) le gana a la lista de permitidos. Todavía no lo llama nadie.
+Si el diff de una tarea de feature o bug se queda en el camino interno, el que no cambia ninguna pantalla, texto ni regla de producto (GH-1457). Da `Internal`, `Visible` (con la ruta y la razón: `veto`, `unlisted` o `tests_rewritten`) o `Unreadable` cuando el diff o un glob no se pueden leer, que nunca cuenta como interno. El veto (los documentos de producto y estándares, el prototipo y las capturas del bloque de diseño, y los globs `paths` y `harness` de `design.visual`) le gana a la lista de permitidos. Todavía no lo llama nadie.
 En el código es `domain/internal_paths.py`: `InternalAllow`, `Veto`, `design_veto`, `verdict`.
 _Avoid_: tarea sin diseño, cambio trivial, camino rápido
 _Campo_: sin término de arte
