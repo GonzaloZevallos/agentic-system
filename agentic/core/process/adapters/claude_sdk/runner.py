@@ -818,8 +818,8 @@ class _AbandonablePresubmit:
 
 
 class _AbandonableCheck:
-    """The same for `RunCheck`, the Developer's `run_check` tool: `names`, `timeout_s` and
-    `verification_names` read through from the real object."""
+    """The same for `RunCheck`, the Developer's `run_check` tool: `names`, `timeout_s`,
+    `verification_names` and `full_on_ci_names` read through from the real object."""
 
     def __init__(self, target: RunCheck, abandon: AttemptAbandon) -> None:
         self._target = target
@@ -832,6 +832,10 @@ class _AbandonableCheck:
     @property
     def verification_names(self) -> tuple[str, ...]:
         return self._target.verification_names
+
+    @property
+    def full_on_ci_names(self) -> tuple[str, ...]:
+        return self._target.full_on_ci_names
 
     @property
     def timeout_s(self) -> float:
