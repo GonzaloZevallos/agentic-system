@@ -127,6 +127,14 @@ Generada por `scripts/docs/generate.py` desde `KEY_REFERENCE` en `agentic/core/k
 - **Qué es**: mapping of `workflow` (a bare file name under .github/workflows/) and `sha_input`; requires `ci`. A head that touches .github/ is judged by a workflow_dispatch run of the base branch's workflow at that sha, and without the key it runs the local suite ([ADR-0080](../adr/0080-un-producto-con-ci-corre-su-nivel-completo-solo-en-github.md))
 - **Lector**: `agentic.core.knowledge.domain.stack.ci_dispatch`
 
+## `full_on_ci`
+
+- **Presencia**: opcional
+- **Se lee como**: `tuple[str, ...]`
+- **Si falta**: lista vacía (`()`)
+- **Qué es**: list of check names: the checks whose full form CI runs, on the integrated head. Each is declared under `checks` and `affected_checks`; requires `ci`
+- **Lector**: `agentic.core.knowledge.domain.stack.full_on_ci`
+
 ## `api_break_line`
 
 - **Presencia**: opcional

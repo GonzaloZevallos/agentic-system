@@ -104,6 +104,11 @@ local suite and the second escalates. The
 accessor returns a `CiDispatch` or, absent, `None`. Both values are validated here, and the workflow
 name is later handed to `gh workflow run`, so it can never be a path.
 
+**`full_on_ci`**: optional. A non-empty list of distinct, non-blank check names: the checks whose
+full form CI runs, on the integrated head. Each name must be declared under `checks` and under
+`affected_checks`, and the key requires `ci`. Absent it reads as `()`. Present and empty, or any
+shape that is not that, fails at load.
+
 **`api_break_line`**: optional (GH-610). A mapping of exactly `prefix`, `check` and `step`, all
 non-empty strings, `prefix` ending in `:`: the line (`Breaking-API:`) a pull request body must
 carry for the task's approved API break, the CI check that fails without it and the name of the
@@ -250,6 +255,7 @@ KEYS = (
     "rerun_checks",
     "ci_covers",
     "ci_dispatch",
+    "full_on_ci",
     "api_break_line",
     "check_budgets",
     "merge_inert",
@@ -985,6 +991,23 @@ def ci_dispatch(data: object, source: object) -> CiDispatch | None:
     if not ci(data, source):
         raise ValueError(f"{source}: `ci_dispatch` requires `ci`: it judges what `ci` reads")
     return CiDispatch(workflow=workflow, sha_input=found["sha_input"].strip())
+
+
+def full_on_ci(data: object, source: object) -> tuple[str, ...]:
+    """The checks whose full form CI runs, on the integrated head, stripped and in the file's
+    order. Absent is `()`. Present, every shape `stack_checks.parse_full_on_ci` refuses fails at
+    load. Unlike `delivery_checks` it never adds `docs`: only the declared names come back."""
+    declared = _declared(data, source)
+    if "full_on_ci" not in declared:
+        return ()
+    found = _declared_nonempty(declared, source, "full_on_ci")
+    return stack_checks.parse_full_on_ci(
+        found,
+        source,
+        _known_checks(data, source),
+        affected_checks(data, source),
+        ci_declared=bool(ci(data, source)),
+    )
 
 
 def api_break_line(data: object, source: object) -> ApiBreakLine | None:
@@ -1858,6 +1881,14 @@ KEY_REFERENCE: tuple[KeyReference, ...] = (
         "requires `ci`. A head that touches .github/ is judged by a workflow_dispatch run of "
         "the base branch's workflow at that sha, and without the key it runs the local suite "
         "([ADR-0080](../adr/0080-un-producto-con-ci-corre-su-nivel-completo-solo-en-github.md))",
+    ),
+    KeyReference(
+        "full_on_ci",
+        full_on_ci,
+        (),
+        Computed(),
+        "list of check names: the checks whose full form CI runs, on the integrated head. Each "
+        "is declared under `checks` and `affected_checks`; requires `ci`",
     ),
     KeyReference(
         "api_break_line",

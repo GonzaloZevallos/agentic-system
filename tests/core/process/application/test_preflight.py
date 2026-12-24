@@ -665,6 +665,22 @@ def test_a_broken_delivery_checks_also_refuses_at_a_tasks_base(stage0):
         declared_stack(replace(ports, stack=BrokenDeliveryChecksStack()), "abc123")
 
 
+class BrokenFullOnCiStack(MemoryStack):
+    """A stack whose base names a `full_on_ci` check without `ci`, read by the real domain
+    function, so the message is the one a product would see."""
+
+    def full_on_ci(self, revision: str) -> tuple[str, ...]:
+        return stack.full_on_ci(
+            {"checks": {"tests": "pytest"}, "full_on_ci": ["tests"]}, "stack.yaml"
+        )
+
+
+def test_a_broken_full_on_ci_refuses_at_a_tasks_base(stage0):
+    ports = ports_where(**{str(stage0): "/r/.git", str(PRODUCT): "/other/.git"})
+    with pytest.raises(ValueError, match=r"`full_on_ci` requires `ci`"):
+        declared_stack(replace(ports, stack=BrokenFullOnCiStack()), "abc123")
+
+
 def test_a_stack_with_delivery_checks_passes_preflight(stage0):
     ports = ports_where(**{str(stage0): "/r/.git", str(PRODUCT): "/other/.git"})
     stack = MemoryStack(delivery_checks=("tests",))
