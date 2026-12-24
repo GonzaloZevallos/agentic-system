@@ -480,3 +480,31 @@ async def test_the_decision_gate_reads_only_decisions_and_a_not_yet_ended_task_b
     only_review = ScriptedRunner(reflector=[reflection(add())])
     result = await reflect_task(cfg, memory_ports(only_review), doc, {}, [], now=NOW)
     assert "not closed" in result.refused[0].reason  # the review gate wants a kept delivery
+
+
+# -- GH-1581: a task with a security row teaches nothing ---------------------------------------
+
+
+def _with_security_row() -> list[dict[str, Any]]:
+    """A settled row of another subtask: any raw row of the category closes the gate."""
+    return [finding("SECRET-CLAIM", subtask="another", category="security", status="fixed")]
+
+
+@pytest.mark.parametrize(
+    "material",
+    [
+        {"findings": [finding("OPEN-CLAIM"), *_with_security_row()]},
+        {"history": [], "prompts": {"developer": "h1"}, "sections": {HUMAN: DECISIONS}},
+    ],
+    ids=["returns and findings", "only a human decision"],
+)
+async def test_a_task_with_a_security_row_sends_the_reflector_nothing(cfg, material):
+    doc = document(**{"findings": _with_security_row(), **material})
+    runner = ScriptedRunner()  # a call would raise: nothing is scripted
+
+    result = await run(cfg, runner, doc)
+
+    assert reflect.facts(doc) == []
+    assert runner.calls == [] and result.cost_usd == 0.0 and not result.failed
+    # The same material with no security row is what it always was.
+    assert reflect.facts(document(**{**material, "findings": [finding("OPEN-CLAIM")]}))
