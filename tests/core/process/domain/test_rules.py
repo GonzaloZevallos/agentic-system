@@ -1163,6 +1163,58 @@ def test_an_unmarked_finding_records_no_needs_owner_key():
     assert "needs_owner" not in none
 
 
+def marked_records(subtask="api", version=1, **more):
+    return rules.finding_records(subtask, version, [{**found(**more), "needs_owner": MARKER}])
+
+
+def test_a_row_is_marked_when_a_later_open_record_of_it_is():
+    state = {"findings": [*rules.finding_records("api", 1, [found()]), *marked_records("domain")]}
+
+    (row,) = rules.findings_rows(state)
+
+    assert row["needs_owner"] is True
+    assert row["status"] == "open"
+
+
+def test_a_row_loses_the_mark_a_clean_restart_discarded():
+    state = {
+        "findings": [*marked_records(), *rules.finding_records("api", 2, [found()])],
+        "restart_settled": [{"subtask": "api", "version": 2, "reason": "restarted"}],
+    }
+
+    (row,) = rules.findings_rows(state)
+
+    assert row == rules.finding_records("api", 1, [found()])[0]
+
+
+def test_a_closed_row_carries_no_mark():
+    state = {"findings": marked_records(), "settled_findings": ["x.py:1"]}
+
+    (row,) = rules.findings_rows(state)
+
+    assert (row["status"], "needs_owner" in row) == ("fixed", False)
+
+
+def test_a_row_first_raised_as_dismissed_carries_no_mark():
+    state = {
+        "findings": [
+            *marked_records(severity="observation", evidence=""),
+            *marked_records("domain"),
+        ]
+    }
+
+    (row,) = rules.findings_rows(state)
+
+    assert (row["status"], "needs_owner" in row) == ("dismissed", False)
+
+
+def test_unmarked_records_fold_to_the_same_rows_as_before():
+    first = rules.finding_records("api", 1, [found()])
+    state = {"findings": [*first, *rules.finding_records("api", 2, [found()])]}
+
+    assert rules.findings_rows(state) == first
+
+
 def test_the_first_verdict_on_a_finding_is_the_one_that_stands():
     """Same location and same claim is one row. A later review raising what an earlier
     one dismissed does not reopen the argument, whichever subtask raises it."""

@@ -418,7 +418,10 @@ def findings_rows(state: TaskState) -> list[FindingRecord]:
 
     A row only a clean restart closed (`restart_settled`, GH-593) reads `dismissed`, never
     `fixed`: the attempt was thrown away, nobody fixed anything, and the findings report
-    must not credit a fix."""
+    must not credit a fix.
+
+    `needs_owner` is on a row that reads `open` when a record of its key that nothing closed
+    or discarded carries it, and on no other row."""
     # A reviewer's word never closes a `full_checks:` row: only `full_checks_settles` does.
     settled = {
         norm
@@ -453,29 +456,43 @@ def findings_rows(state: TaskState) -> list[FindingRecord]:
         )
         return record["subtask"] in bars and record["version"] < bars[record["subtask"]]
 
+    def closed_by_word(record: FindingRecord, key: tuple[str, str]) -> bool:
+        """A reviewer, an approval or a check closed this record."""
+        return (
+            _covered(record, key, approved)
+            or qa_settles(record, qa_approved)
+            or full_checks_settles(record, green)
+            or (key in plan_settled and record["version"] < plan_settled[key])
+        )
+
     def closed(row: FindingRecord, key: tuple[str, str]) -> FindingStatus:
         """`fixed` when a reviewer, an approval or a check closed the row, `dismissed` when the
         only thing that closed it is a restart discarding its subtask's attempt, `open` else."""
         if _norm(row["location"]) in settled:
             return "fixed"
         records = open_records[key]
-        by_word = [
-            _covered(record, key, approved)
-            or qa_settles(record, qa_approved)
-            or full_checks_settles(record, green)
-            or (key in plan_settled and record["version"] < plan_settled[key])
-            for record in records
-        ]
+        by_word = [closed_by_word(record, key) for record in records]
         if not all(word or discarded(record) for word, record in zip(by_word, records)):
             return "open"
         return "fixed" if any(by_word) else "dismissed"
 
-    return [
-        {**row, "status": status}
-        if row["status"] == "open" and (status := closed(row, key)) != "open"
-        else row
-        for key, row in rows.items()
-    ]
+    def folded(key: tuple[str, str], row: FindingRecord) -> FindingRecord:
+        if row["status"] == "open" and (status := closed(row, key)) != "open":
+            row = {**row, "status": status}
+        live = open_records[key] if row["status"] == "open" else []
+        return _marked(row, (r for r in live if not (closed_by_word(r, key) or discarded(r))))
+
+    return [folded(key, row) for key, row in rows.items()]
+
+
+def _marked(row: FindingRecord, live: Iterable[FindingRecord]) -> FindingRecord:
+    """`row` with `needs_owner` exactly when one of its `live` records has it: its base is
+    the first record, which may be one that no longer counts."""
+    out = row.copy()
+    out.pop("needs_owner", None)
+    if any("needs_owner" in record for record in live):
+        out["needs_owner"] = True
+    return out
 
 
 def qa_approved_version(state: TaskState) -> int:
