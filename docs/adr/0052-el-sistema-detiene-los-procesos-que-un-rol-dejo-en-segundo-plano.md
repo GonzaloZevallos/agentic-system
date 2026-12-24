@@ -264,6 +264,26 @@ los dos deja la tarea entera.
 **Riesgo aceptado nuevo:** un proceso matado entre una remoción y el registro que la sigue
 (`_record`) pierde las líneas de remoción de esa única tarea.
 
+## Adenda GH-1554: una tarea partida se barre sin preguntar a GitHub
+
+Una tarea `split` mantiene su issue abierto hasta que aterrizan todas sus partes, así que
+sus checkouts quedaban en disco aunque nadie los fuera a usar. Esto amplía la adenda GH-824,
+que solo juzgaba issues CLOSED.
+
+- **Razón `split`:** `domain/worktree_sweep.py:eligibility` responde `split`, `closed` o
+  nada a partir del estado del documento y el del issue; reemplaza a `verdict`. Las reglas
+  que retienen un checkout no cambian.
+- **Se lee del documento, dos veces:** `TaskDocuments.status` antes de decidir y otra vez
+  con el lock de la tarea tomado (`application/worktree_sweep.py:_task`). Si la tarea dejó de
+  estar `split`, se deja esa ronda, sin memo. Un documento ilegible responde `None` y decide
+  el issue: nunca termina la ronda. La línea de cada checkout quitado dice la razón leída
+  bajo el lock.
+- **Una lectura de issue fallida detiene solo las lecturas de GitHub:** tras un
+  `TrackerCallFailed` las tareas `split` que siguen en la ronda se barren igual; las demás se
+  saltan sin memo. Los 30 s y el disco lleno (`no_space`) siguen cortando la ronda.
+- **Costo:** una tarea `split` ocupa uno de los 10 lugares de la ronda, y una cerrada suma
+  una lectura local del documento bajo el lock.
+
 ## Gate result
 
 **Pasó.** `uv run pytest -m llm tests/llm/test_role_process_mark.py -v -s`, con el CLI
