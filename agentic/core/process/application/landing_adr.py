@@ -22,19 +22,26 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from ..domain import landing, rules
+from ..domain import landing, rules, run_check
 from ..domain import landing as landing_rules
 from ..domain.adr_numbers import Ambiguous, DecidedRenaming, kept_spots, outside_bounds
 from ..domain.gate_priority import landing_step_priority
-from ..domain.presubmit import CheckResult, RedCheck, describe_checks, gate_verdict, red_checks
+from ..domain.presubmit import (
+    CheckResult,
+    RedCheck,
+    cap_forms,
+    describe_checks,
+    gate_verdict,
+    red_checks,
+)
 from ..domain.roles import DEVELOPER
-from ..domain.task import AdrDecisionOutcome, TaskState, apply
+from ..domain.task import AdrDecisionOutcome, RoleRun, TaskState, apply
 from .adr_collision import adr_collision, adr_decided
 from .adr_commit import renumber_message
 from .checkouts import SetupFailed, task_base, task_checkout
@@ -42,8 +49,16 @@ from .landing_fix import _accounting, escalate_adr
 from .landing_plan import LandingContext, adr_decision_at, all_entries
 from .landing_sync import _carries, _owned, merges_cleared, record_landing
 from .ports import GitError, Ports, Workspace
-from .presubmit import CheckoutPresubmit, fast_tier, readiness_of, reuse_of
+from .presubmit import (
+    CheckoutPresubmit,
+    fast_tier,
+    left_to_ci_lines,
+    listed_plan,
+    readiness_of,
+    reuse_of,
+)
 from .resume import state_from
+from .run_check import hand_run_refusal
 from .run_role import run_role
 
 Spot = tuple[str, int, str]
@@ -314,6 +329,7 @@ def _write_and_ask(
     if not found.spots:  # rule (d) settled everything: no model pass (GH-582)
         gate = _gate(context, state, path, context.head)
         refusal = gate()
+        _log_left_to_ci(context, gate)
         red = _gate_red(context, gate, refusal)
         if red is not None:
             return red
@@ -389,15 +405,18 @@ def _unanswered_spots(
 def _gate(context: LandingContext, state: TaskState, path: Path, before: str) -> CheckoutPresubmit:
     """The delivery gate over the checkout at `path`, measured from `before`: the one
     construction both the Developer pass and the no-spots branch go through. It runs the
-    delivery tier, as a Developer's delivery does (GH-585), never the product's whole suite."""
+    delivery tier, as a Developer's delivery does (GH-585), never the product's whole suite;
+    a check of that tier whose full form is left to CI runs only its affected one (ADR-0125)."""
     ports, cfg = context.ports, context.cfg
     base = task_base(state, ports)
+    checks = fast_tier(ports.stack.checks(base), ports.stack.delivery_checks(base))
     return CheckoutPresubmit(
         ports,
         path,
         before,
-        fast_tier(ports.stack.checks(base), ports.stack.delivery_checks(base)),
+        checks,
         cfg.check_timeout_s,
+        affected=listed_plan(ports, base, list(checks)),
         priority=landing_step_priority(),
         wait_max_s=cfg.check_wait_max_s,
         witness=ports.stack.witness(base),
@@ -406,6 +425,12 @@ def _gate(context: LandingContext, state: TaskState, path: Path, before: str) ->
         rerun_forms=ports.stack.rerun_checks(base),
         readiness=readiness_of(ports, base, cfg.check_cores),
     )
+
+
+def _log_left_to_ci(context: LandingContext, gate: CheckoutPresubmit) -> None:
+    """One line of the landing's log per check whose full form the gate left to CI."""
+    for line in left_to_ci_lines(gate.results or []):
+        context.log(f"agentic: land: {context.task_id}: apply_adr_decision: {line}")
 
 
 def _gate_red(
@@ -466,6 +491,31 @@ def _developer(
     raw = _document(context)
     decision = AUTO_DECISION if automatic(raw, context.head) else decision_text(raw)
     text = brief(decision, found.renaming.moves, found.spots, found.bound)
+    # Over every declared check, not the gate's tier: a listed suite outside it must not be
+    # started by hand either.
+    declared = ports.stack.checks(base)
+    plan = listed_plan(ports, base, list(declared))
+    on_ci: list[str] = []
+    refuse: Callable[[str], str | None] | None = None
+    if plan is not None:
+        listed, affected = plan.full_on_ci, plan.commands
+        on_ci = [n for n in declared if run_check.left_to_ci_listed(n, listed, affected)]
+        verifications = ports.stack.verifications(base)
+
+        def refuse_hand_run(command: str) -> str | None:
+            return hand_run_refusal(
+                command,
+                checks=declared,
+                delivery=tuple(checks),
+                affected=affected,
+                verifications=verifications,
+                red=(),
+                base=base,
+                full_on_ci=listed,
+                has_tool=False,
+            )
+
+        refuse = refuse_hand_run
     span = context.role_span(DEVELOPER) if context.role_span else nullcontext(None)
     with span as run:
         output, patch = asyncio.run(
@@ -481,9 +531,12 @@ def _developer(
                 extra_input=text,
                 subtask="the ADR decision of the landing",
                 invariants="(none: apply the owner's decision to the lines listed below)",
-                checks=describe_checks(checks),
+                checks=describe_checks(checks, on_ci=on_ci),
+                refuse=refuse,
             )
         )
+        _log_left_to_ci(context, gate)
+        _record_forms(gate, patch)
         if run is not None:
             run.finish({**patch, "landing": state.get("landing", [])})
     # Paid whatever came of it: the cost and the run, never a section or a failure.
@@ -491,6 +544,18 @@ def _developer(
     if output is None:
         return _refused(context, "role_failed", "the Developer pass delivered nothing")[0]
     return _judged(gate.results or [])
+
+
+def _record_forms(gate: CheckoutPresubmit, patch: TaskState) -> None:
+    """Writes what each check ran and why on the pass's last run, as a delivery does, when
+    the gate had a plan, recorded forms and the role left a run."""
+    if gate.affected is None or not gate.last_forms or not patch.get("runs"):
+        return
+    kept, dropped = cap_forms([], gate.last_forms)
+    recorded: RoleRun = {**patch["runs"][-1], "forms": kept}
+    if dropped:
+        recorded["forms_dropped"] = dropped
+    patch["runs"] = [*patch["runs"][:-1], recorded]
 
 
 def presubmit_refusal(moved: bool, clean: bool, gate: CheckoutPresubmit) -> str | None:

@@ -26,6 +26,7 @@ from agentic.core.process.application.ports import (
 )
 from agentic.core.process.domain import adr_numbers, rules
 from agentic.core.process.domain import landing as landing_rules
+from agentic.core.process.domain.presubmit import describe_checks
 from tests.core.process.application.spec_fixtures import SPEC, NeverRead, SpecAt, spy_intact_at
 from tests.core.process.application.test_landing_renumber import (
     BRANCH,
@@ -39,6 +40,7 @@ from tests.core.process.application.test_poll_merge import URL, _HeldLocks, _pr
 from tests.core.process.domain.test_landing import _facts
 from tests.fakes import (
     MemoryCommands,
+    MemoryPrompts,
     MemoryStack,
     MemoryTracker,
     ScriptedRunner,
@@ -1620,3 +1622,161 @@ def test_an_applied_decision_under_an_empty_covering_record_is_still_carried(tmp
     assert document["subtasks"]["only"]["reviewed_head"] == entry["head_after"]
     assert "carry_refused" not in entry
     assert not any("review not carried" in line for line in lines)
+
+
+# --- GH-1565: the apply step leaves a listed check's full form to CI (ADR-0125) ----------------
+
+LISTED_CHECKS = {"tests": "run tests", "lint": "run lint", "e2e": "run e2e"}
+LISTED_AFFECTED = {"tests": "affected tests", "e2e": "affected e2e"}
+
+
+def _listed_world(tmp_path, commands=None, *, full_on_ci=("tests", "e2e"), edit=None, **stack):
+    """The asked collision whose product leaves `full_on_ci` to CI: `tests` and `lint` in the
+    delivery tier, `e2e` outside it."""
+    ports, head = _asked(tmp_path)
+    stack = {
+        "checks": LISTED_CHECKS,
+        "delivery_checks": ("tests", "lint"),
+        "affected_checks": LISTED_AFFECTED,
+        "full_on_ci": full_on_ci,
+    } | stack
+    ports = dataclasses.replace(
+        ports, stack=MemoryStack(**stack), commands=commands or MemoryCommands()
+    )
+    ports = dataclasses.replace(
+        ports, runner=StubDeveloper(ports, edit or _point_at_the_new_number)
+    )
+    return ports, head
+
+
+def _ran(ports) -> list[str]:
+    return [command for _, command in ports.commands.ran]
+
+
+def _land_lines(lines) -> list[str]:
+    return [line for line in lines if "full form left to CI" in line]
+
+
+def test_gh_1565_the_apply_gate_runs_a_listed_check_affected_only(tmp_path):
+    ports, head = _listed_world(tmp_path)
+
+    _round(tmp_path, ports)
+
+    assert _apply_entry(ports)["outcome"] == "applied"
+    assert _ran(ports) == ["affected tests", "run lint"]
+    assert ports.workspace.pushes == [(BRANCH, head)]
+
+
+def test_gh_1565_a_red_affected_run_is_retried_affected_and_logged_with_its_cause(tmp_path):
+    commands = MemoryCommands(**{"affected tests": [CommandResult(1, "FAILED a\n")] * 5})
+    ports, _ = _listed_world(tmp_path, commands)
+
+    _, lines = _round(tmp_path, ports)
+
+    assert _apply_entry(ports)["outcome"] == "checks_red"
+    assert "run tests" not in _ran(ports)
+    [logged] = _land_lines(lines)
+    assert logged.startswith("agentic: land: GH-5: apply_adr_decision: check tests: ")
+    assert "affected form failed" in logged and "(affected_red)" in logged
+
+
+@pytest.mark.parametrize("exit_code", [8, 9])
+def test_gh_1565_an_undecided_affected_run_does_not_fail_the_apply(tmp_path, exit_code):
+    commands = MemoryCommands(**{"affected tests": [CommandResult(exit_code, "none\n")] * 5})
+    ports, _ = _listed_world(tmp_path, commands)
+
+    _, lines = _round(tmp_path, ports)
+
+    assert _apply_entry(ports)["outcome"] == "applied", lines
+    assert "run tests" not in _ran(ports)
+    [logged] = _land_lines(lines)
+    assert "affected form decided nothing" in logged
+    assert "failed" not in logged and "passed" not in logged
+
+
+def test_gh_1565_the_no_spots_branch_runs_affected_only_and_logs_the_cause(tmp_path):
+    stack = MemoryStack(
+        checks={"docs": "run docs"},
+        affected_checks={"docs": "affected docs"},
+        affected_fallback=("*",),
+        full_on_ci=("docs",),
+    )
+    ports, _, paths = _gh_652_world(tmp_path, commands=MemoryCommands(), stack=stack)
+
+    _, lines = _round(tmp_path, ports, paths=paths)
+
+    assert _apply_entry(ports)["outcome"] == "applied", lines
+    assert ports.runner.calls == []
+    assert _ran(ports) == ["affected docs"]
+    [logged] = _land_lines(lines)
+    assert "check docs: affected form passed" in logged and "(fallback_glob)" in logged
+
+
+def test_gh_1565_the_developer_pass_logs_a_forced_green_run_and_records_its_forms(tmp_path):
+    ports, _ = _listed_world(tmp_path, affected_fallback=("*",))
+
+    _, lines = _round(tmp_path, ports)
+
+    [logged] = _land_lines(lines)
+    assert "check tests: affected form passed" in logged and "(fallback_glob)" in logged
+    run = ports.documents.load("GH-5")["runs"][-1]
+    assert [form["check"] for form in run["forms"]] == ["tests", "lint"]
+    assert run["forms"][0]["cause"] == "fallback_glob" and run["forms"][0]["left_to_ci"] is True
+    assert run["forms"][0]["mode"] == "affected-only"
+    assert "forms_dropped" not in run
+
+
+def test_gh_1565_the_developer_is_refused_every_listed_check_by_hand_and_told_ci_runs_it(
+    tmp_path,
+):
+    ports, _ = _listed_world(tmp_path)
+
+    _round(tmp_path, ports)
+
+    [call] = ports.runner.calls
+    for command in ("run tests", "run e2e"):  # inside and outside the delivery tier
+        refused = call["refuse"](command)
+        assert refused is not None and "CI" in refused, command
+        assert "run_check" not in refused
+    assert call["refuse"]("run lint") is None
+    assert "CI runs the full form of `tests`, `e2e`:" in call["system_prompt"]
+
+
+def test_gh_1565_a_listed_check_outside_the_tier_only_binds_the_developers_hand(tmp_path):
+    ports, _ = _listed_world(tmp_path, full_on_ci=("e2e",))
+
+    _, lines = _round(tmp_path, ports)
+
+    assert _ran(ports) == ["run tests", "run lint"]
+    [call] = ports.runner.calls
+    assert call["refuse"]("run e2e") is not None
+    assert call["refuse"]("run tests") is None
+    assert "CI runs the full form of `e2e`:" in call["system_prompt"]
+    assert "forms" not in ports.documents.load("GH-5")["runs"][-1]
+    assert _land_lines(lines) == []
+
+
+@pytest.mark.parametrize("full_on_ci", [(), ("lint",)], ids=["absent", "no affected form"])
+def test_gh_1565_with_nothing_listed_the_apply_step_is_as_before(tmp_path, full_on_ci):
+    ports, _ = _listed_world(tmp_path, full_on_ci=full_on_ci)
+
+    _, lines = _round(tmp_path, ports)
+
+    assert _ran(ports) == ["run tests", "run lint"]
+    [call] = ports.runner.calls
+    assert call.get("refuse") is None
+    assert describe_checks({"tests": "run tests", "lint": "run lint"}) in call["system_prompt"]
+    assert "CI runs the full form of" not in call["system_prompt"]
+    assert "forms" not in ports.documents.load("GH-5")["runs"][-1]
+    assert _land_lines(lines) == []
+
+
+def test_gh_1565_a_pass_whose_prompt_cannot_be_rendered_records_no_forms(tmp_path):
+    ports, _ = _listed_world(tmp_path)
+    ports = dataclasses.replace(ports, prompts=MemoryPrompts(developer="{{no_such_placeholder}}"))
+
+    _, lines = _round(tmp_path, ports)
+
+    assert _apply_entry(ports)["outcome"] == "role_failed", lines
+    assert ports.runner.calls == []
+    assert ports.documents.load("GH-5").get("runs", []) == []
