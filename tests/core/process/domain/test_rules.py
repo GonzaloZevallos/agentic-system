@@ -61,7 +61,8 @@ def test_record_return_adds_one_to_that_pair_only():
 
 def test_limit_reached_names_the_pair_the_limit_and_the_reason():
     assert (
-        rules.limit_reached(PAIR, 2, "still no metrics") == f"{KEY} hit 2 returns: still no metrics"
+        rules.limit_reached(PAIR, 2, "still no metrics", rows=())
+        == f"{KEY} hit 2 returns: still no metrics"
     )
 
 
@@ -393,7 +394,7 @@ def test_resume_target_sends_a_ui_feature_back_to_ux_designer_after_a_lead_hits_
         "runs": [run("Product Analyst"), run("PM"), run("UX Designer"), run("UX Lead")],
         "change_history": [rules.change_entry(PAIR_UX_LEAD, rules.PRD_RETURN, "dead end")],
         "changes_requested": {PAIR_UX_LEAD.key: 2},
-        **rules.escalation("returns", rules.limit_reached(PAIR_UX_LEAD, 2, "dead end")),
+        **rules.escalation("returns", rules.limit_reached(PAIR_UX_LEAD, 2, "dead end", rows=())),
     }
     resumed = task.apply(state, rules.resumed(state, None, at=_STAMP))
     assert resumed["changes_requested"][PAIR_UX_LEAD.key] == 0
@@ -798,7 +799,7 @@ def test_the_status_before_the_escalation_is_derived_from_the_definition_runs():
     approved = {"runs": [run("Product Analyst"), run("PM")]}
     assert rules.resumed_status(approved) == "definition_ready"
     # The last return, at the limit, is not counted, but the reason says it happened.
-    at_limit = {**approved, "escalated": rules.limit_reached(PAIR, 2, "gap")}
+    at_limit = {**approved, "escalated": rules.limit_reached(PAIR, 2, "gap", rows=())}
     assert rules.resumed_status(at_limit) == "returned"
     # The same, with the class a fresh escalation now carries alongside the text.
     assert rules.resumed_status({**at_limit, "escalation_class": "returns"}) == "returned"
@@ -6505,7 +6506,7 @@ def test_return_repeated_names_each_key_once_and_resolves_to_its_pair(unit):
         f"y.py (spec-scope). {reason}"
     )
     assert rules.returns_pair({"escalated": text, "escalation_class": "returns"}) == pair.key
-    limit = rules.limit_reached(pair, 2, "it returned the same findings again: x")
+    limit = rules.limit_reached(pair, 2, "it returned the same findings again: x", rows=())
     assert rules.pair_at_limit(limit) == pair.key
 
 

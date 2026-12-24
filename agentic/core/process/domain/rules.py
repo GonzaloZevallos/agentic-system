@@ -1371,10 +1371,16 @@ def setup_unprepared(
     }
 
 
-def limit_reached(pair: Pair, limit: int, reason: str) -> str:
+def limit_reached(
+    pair: Pair, limit: int, reason: str, *, rows: Iterable[Mapping[str, object]]
+) -> str:
     """The escalation text when `pair` used up its returns: the pair, the limit and the
-    verifier's reason, written for the human."""
-    return f"{pair.key} hit {limit} returns: {reason}"
+    verifier's reason, written for the human.
+
+    The text is public. `rows` is the task's raw `findings`: with a `security` row among
+    them, at any status, severity or subtask, the areas stand in for `reason`, which may
+    quote it."""
+    return f"{pair.key} hit {limit} returns: {security_surface.security_reason(rows) or reason}"
 
 
 def return_repeated(
@@ -3344,7 +3350,9 @@ def full_checks_return(
         patch["changes_requested"] = record_return(state, pair)
         patch["change_history"] = [change_entry(pair, "process-suite-red", reason)]
     else:
-        said = limit_reached(pair, limit, f"{reason} {repeat}" if repeat else reason)
+        # `rows=()`: code built this reason from check names, a short sha and `repeat`, never
+        # from a reviewer's text.
+        said = limit_reached(pair, limit, f"{reason} {repeat}" if repeat else reason, rows=())
         stopped = logged({**escalation("returns", said)}, at=at)
         patch = {**patch, **stopped, "status": WAITING_ON_HUMAN}
     return patch
@@ -3568,7 +3576,8 @@ def combined_return(state: TaskState, patches: Mapping[Verifier, TaskState]) -> 
     With several returners the target is returned by the first (`returned_by`) with the others
     in `returned_with`, its `reason` each returner's own prefixed by the verifier's name. Any
     escalating patch escalates the whole, with the class of the first one and a text that
-    carries every returner's reason; the others' deltas are kept, a pair that returned without
+    carries every returner's reason, or the security areas in place of each when the task has a
+    `security` row; the others' deltas are kept, a pair that returned without
     reaching its limit keeps its increment. `pending_close_docs` is whatever `final_validation`
     left, and any return clears it."""
     ordered = [(name, patches[name]) for name in VERIFIER_ORDER if name in patches]
@@ -3600,12 +3609,16 @@ def combined_return(state: TaskState, patches: Mapping[Verifier, TaskState]) -> 
         alone = merged["subtasks"][target].copy()
         del alone["returned_with"]
         merged["subtasks"] = {**merged["subtasks"], target: alone}
+    # Public, unlike the units' reasons. The rows of `state` and the ones this set just raised.
+    areas = security_surface.security_reason(
+        [*state.get("findings", []), *merged.get("findings", [])]
+    )
     for name, patch in ordered:
         if not (text := patch.get("escalated")):
             continue
         for other, _, entry, _ in returns:
-            reason = entry.get("reason", "")
-            if other != name and reason not in text:
+            reason = areas or entry.get("reason", "")
+            if other != name and (areas or reason not in text):
                 text = f"{text}\n\n{other}: {reason}"
         merged |= escalation(
             patch.get("escalation_class") or "failure", text, spec=state.get("spec")

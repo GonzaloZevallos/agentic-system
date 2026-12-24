@@ -1069,3 +1069,290 @@ def test_the_lane_mark_scan_rejects_a_module_that_writes_it_and_spares_the_home(
     (home.parent / "bad.py").write_text('x = 1\nentry["conflict_lane"] = True\n')
     (home.parent / "fine.py").write_text('turn = "conflict_lane"\n')
     assert _lane_mark_leaks(package) == ["core/process/domain/bad.py:2"]
+
+
+FINDING_TEXT = ("claim", "location", "evidence")
+_MEASURE = "agentic/core/measurement/domain"
+_APP = "agentic/core/process/application"
+_DOM = "agentic/core/process/domain"
+_DOC = "private: the local task document"
+_PUBLIC = "public: through the renderer"
+# (repo-relative path, dotted function) of every function that reads a finding's `claim`,
+# `location` or `evidence`, with where that text ends. A security detail stays in the local task
+# document, so a new reader says whether its text can leave. The walk cannot see a whole-row
+# dump, a key held in a variable, unpacking, text a caller relays, or a function that calls a
+# renderer and publishes a claim on another line.
+FINDING_READERS: dict[tuple[str, str], str] = {
+    (f"{_MEASURE}/findings_report.py", "_key"): "private: the scorecard's lookup key",
+    (f"{_MEASURE}/shadow_report.py", "_bucket"): "private: a lookup key; only counts leave",
+    (f"{_MEASURE}/shadow_report.py", "_single_review"): "private: a lookup key; only counts leave",
+    (f"{_APP}/copy.py", "_turn"): "private: the input of the copy review's turn",
+    (f"{_APP}/develop.py", "develop"): "private: the names of the checks to open a full run of",
+    (f"{_APP}/landing_fix.py", "_blocking_reason"): _PUBLIC,
+    (f"{_APP}/landing_fix.py", "_followup_body"): _PUBLIC,
+    (f"{_APP}/landing_fix.py", "_reason_line"): _PUBLIC,
+    (f"{_APP}/landing_fix.py", "escalate_ledger"): _PUBLIC,
+    (f"{_APP}/merge.py", "_accepted_without_a_fix"): _PUBLIC,
+    (f"{_APP}/plan.py", "_critique_input"): "private: the input of the plan's one revision",
+    # QA Performance's own `Row` and output, not finding rows yet.
+    (f"{_APP}/qa_performance.py", "_return"): _PUBLIC,
+    (
+        f"{_APP}/qa_performance.py",
+        "_role_blocking",
+    ): "private: claims `_return` joins; limit_reached and combined_return render them publicly",
+    (
+        f"{_APP}/qa_performance.py",
+        "_with_facts",
+    ): "private: not a finding row, the system's measured facts, which an escalation also shows",
+    (
+        f"{_APP}/reflect.py",
+        "_finding_facts",
+    ): "private: the reflector's input, which facts() leaves empty with a security row",
+    (f"{_APP}/review.py", "_return_decision.open_rows"): "private: keys to compare two passes",
+    (f"{_DOM}/ci.py", "_quoted"): "private: whether a run link is already quoted",
+    (f"{_DOM}/copy.py", "_open_copy_rows"): "private: keys of the open copy rows",
+    (f"{_DOM}/copy.py", "_real_key"): "private: a key that drops a repeated copy finding",
+    (f"{_DOM}/copy.py", "copy_records"): f"{_DOC}, its findings table",
+    (f"{_DOM}/copy.py", "current_texts"): "private: the input of the copy review's turn",
+    (f"{_DOM}/owner_decision.py", "_without_full_checks_rows"): "private: a filter by location",
+    (f"{_DOM}/plan_settlement.py", "_earlier_open"): f"{_DOC}, `plan_settled`",
+    (f"{_DOM}/plan_settlement.py", "ledger_only"): "private: a boolean",
+    (f"{_DOM}/plan_settlement.py", "pending"): f"{_DOC}, `plan_settled`",
+    (f"{_DOM}/restart.py", "_repeated"): f"{_DOC}, the Restart section of a new attempt",
+    (f"{_DOM}/restart.py", "_rows"): f"{_DOC}, the Restart section of a new attempt",
+    (
+        f"{_DOM}/restart.py",
+        "finding_key",
+    ): "private: a comparison key; return_repeated renders it before it is public",
+    (f"{_DOM}/rules.py", "_approved_versions"): "private: keys of the fold",
+    (f"{_DOM}/rules.py", "_plan_settled_versions"): "private: keys of the fold",
+    (f"{_DOM}/rules.py", "_record"): f"{_DOC}, its findings records",
+    (f"{_DOM}/rules.py", "findings_markdown"): f"{_DOC} and the roles' prompts",
+    (f"{_DOM}/rules.py", "findings_rows"): "private: keys of the fold",
+    (f"{_DOM}/rules.py", "findings_rows.closed"): "private: keys of the fold",
+    (f"{_DOM}/rules.py", "findings_rows.discarded"): "private: keys of the fold",
+    (f"{_DOM}/rules.py", "full_checks_settles"): "private: a boolean",
+    (f"{_DOM}/rules.py", "lower_landing_blocks"): f"{_DOC}, the review's section",
+    (f"{_DOM}/rules.py", "lower_unbacked_blocks"): f"{_DOC}, the review's section",
+    (f"{_DOM}/rules.py", "qa_settles"): "private: a boolean",
+    (f"{_DOM}/rules.py", "settled_on_approval"): f"{_DOC}, `approval_settled`",
+    (f"{_DOM}/rules.py", "system_blocking"): f"{_DOC}, the review's section",
+    (
+        f"{_DOM}/rules.py",
+        "verdict_reason",
+    ): "private: the unit's reason in the local document; public only through limit_reached",
+    (f"{_DOM}/task.py", "timeout_rows"): "private: a key that dedups the timeout rows",
+}
+
+
+def _scoped_nodes(tree: ast.AST) -> list[tuple[str, ast.AST]]:
+    """Every node with the dotted name of the class and function around it ("" at module level)."""
+    found: list[tuple[str, ast.AST]] = []
+
+    def walk(node: ast.AST, scope: tuple[str, ...]) -> None:
+        found.append((".".join(scope), node))
+        inner = (
+            (*scope, node.name)
+            if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef)
+            else scope
+        )
+        for child in ast.iter_child_nodes(node):
+            walk(child, inner)
+
+    walk(tree, ())
+    return found
+
+
+def _is_text_name(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and node.value in FINDING_TEXT
+
+
+def _reads_finding_text(node: ast.AST, methods: set[int]) -> bool:
+    """`x["claim"]`, `x.get("claim")` or `x.claim`; `methods` holds the ids of the nodes that
+    are called, so `store.claim()` is not a read."""
+    if isinstance(node, ast.Subscript):
+        return isinstance(node.ctx, ast.Load) and _is_text_name(node.slice)
+    if isinstance(node, ast.Call):
+        return _called_name(node) == "get" and bool(node.args) and _is_text_name(node.args[0])
+    return (
+        isinstance(node, ast.Attribute)
+        and isinstance(node.ctx, ast.Load)
+        and node.attr in FINDING_TEXT
+        and id(node) not in methods
+    )
+
+
+def _finding_readers(root: Path) -> set[tuple[str, str]]:
+    """The (module, dotted function) pairs under `root` that read a finding's text."""
+    found: set[tuple[str, str]] = set()
+    for path in _python_files(root):
+        relative = f"{root.name}/{path.relative_to(root).as_posix()}"
+        nodes = _scoped_nodes(ast.parse(path.read_text(encoding="utf-8")))
+        methods = {id(node.func) for _, node in nodes if isinstance(node, ast.Call)}
+        found |= {(relative, scope) for scope, node in nodes if _reads_finding_text(node, methods)}
+    return found
+
+
+UNLISTED_FIX = (
+    "add it to FINDING_READERS as `private: <where the text ends>`, or render the text with"
+    " security_surface.public_text before it leaves and list it as `public: through the renderer`"
+)
+
+
+VALUE_FIX = "start the value with `private: ` or `public: `"
+STALE_READER_FIX = "delete that entry from FINDING_READERS"
+RENDERER_FIX = (
+    "call security_surface.public_text, security_reason or limit_reached in that same function,"
+    " or list it as `private: <where the text ends>` if nothing public reads it"
+)
+RENDERERS = ("public_text", "security_reason", "limit_reached")
+EMPTY_ROWS_HOME = ("agentic/core/process/domain/rules.py", "full_checks_return")
+EMPTY_ROWS_FIX = (
+    "pass `rows=` the task's raw finding records; only full_checks_return, whose reason code"
+    " builds, passes an empty one"
+)
+STALE_EMPTY_ROWS_FIX = "move EMPTY_ROWS_HOME to where that call is now, or delete this check"
+
+
+def _calls(root: Path) -> list[tuple[str, str, ast.Call]]:
+    return [
+        (f"{root.name}/{path.relative_to(root).as_posix()}", scope, node)
+        for path in _python_files(root)
+        for scope, node in _enclosing_calls(ast.parse(path.read_text(encoding="utf-8")))
+    ]
+
+
+def _reader_problems(root: Path, allowed: dict[tuple[str, str], str]) -> list[str]:
+    """One remediation line per unlisted reader of `root` and per bad entry of `allowed`."""
+    readers = _finding_readers(root)
+    renders = {(m, s) for m, s, node in _calls(root) if _called_name(node) in RENDERERS}
+    problems = [
+        remediation(f"{module} {scope} reads a finding's text and is not listed", UNLISTED_FIX)
+        for module, scope in sorted(readers - set(allowed))
+    ]
+    for (module, scope), value in sorted(allowed.items()):
+        entry, where = (module, scope), f"{module} {scope}"
+        if entry not in readers:
+            gone = f"{where} is listed but reads no finding's text"
+            problems.append(remediation(gone, STALE_READER_FIX))
+        elif not value.startswith(("private: ", "public: ")):
+            problems.append(remediation(f"{where} has the value {value!r}", VALUE_FIX))
+        elif value.startswith("public: ") and entry not in renders:
+            bare = f"{where} is public and calls no renderer"
+            problems.append(remediation(bare, RENDERER_FIX))
+    return problems
+
+
+def _empty_rows_problems(root: Path) -> list[str]:
+    """`full_checks_return` is the one caller of `limit_reached` that passes a literal empty
+    `rows`: an empty one anywhere else lets a reviewer's text out."""
+    empty = {
+        (module, scope)
+        for module, scope, node in _calls(root)
+        if _called_name(node) == "limit_reached"
+        for kw in node.keywords
+        if kw.arg == "rows" and isinstance(kw.value, ast.List | ast.Tuple) and not kw.value.elts
+    }
+    problems = [
+        remediation(f"{module} {scope} passes an empty rows to limit_reached", EMPTY_ROWS_FIX)
+        for module, scope in sorted(empty - {EMPTY_ROWS_HOME})
+    ]
+    if EMPTY_ROWS_HOME not in empty:
+        gone = f"{' '.join(EMPTY_ROWS_HOME)} no longer passes an empty rows"
+        problems.append(remediation(gone, STALE_EMPTY_ROWS_FIX))
+    return problems
+
+
+def _reader_tree(tmp_path: Path, source: str) -> Path:
+    root = tmp_path / "agentic"
+    root.mkdir(exist_ok=True)
+    (root / "mod.py").write_text(source)
+    return root
+
+
+def test_an_unlisted_reader_fails_for_each_read_form_and_inside_a_nested_function(tmp_path):
+    root = _reader_tree(
+        tmp_path,
+        "def a(row):\n    return row['claim']\n"
+        "def b(row):\n    return f\"{row.get('location')}\"\n"
+        "class C:\n    def c(self, rows):\n        return [r.evidence.strip() for r in rows]\n"
+        "def d():\n    def e(row):\n        return lambda: row['claim']\n",
+    )
+    problems = _reader_problems(root, {})
+    assert [p.split(". Fix: ")[0] for p in problems] == [
+        f"agentic/mod.py {scope} reads a finding's text and is not listed"
+        for scope in ("C.c", "a", "b", "d.e")
+    ]
+    assert all(UNLISTED_FIX in p for p in problems)
+
+
+def test_a_method_call_a_store_and_a_dictionary_key_are_not_reads(tmp_path):
+    root = _reader_tree(
+        tmp_path,
+        "def a(store, tool, row):\n    store.claim(1)\n    tool.evidence()\n"
+        "    row['claim'] = 1\n    row.location = 2\n    return {'claim': 1}\n",
+    )
+    assert _reader_problems(root, {}) == []
+
+
+def test_a_stale_entry_fails(tmp_path):
+    root = _reader_tree(tmp_path, "def a(row):\n    return row\n")
+    assert _reader_problems(root, {("agentic/mod.py", "a"): "private: nowhere"}) == [
+        remediation("agentic/mod.py a is listed but reads no finding's text", STALE_READER_FIX)
+    ]
+
+
+def test_a_value_that_is_neither_private_nor_public_fails(tmp_path):
+    root = _reader_tree(tmp_path, "def a(row):\n    return row['claim']\n")
+    for value in ("goes to the log", "private:the log", "public"):
+        assert _reader_problems(root, {("agentic/mod.py", "a"): value}) == [
+            remediation(f"agentic/mod.py a has the value {value!r}", VALUE_FIX)
+        ]
+
+
+def test_a_public_entry_fails_unless_that_same_function_calls_a_renderer(tmp_path):
+    entry = {("agentic/mod.py", "a"): "public: through the renderer"}
+    root = _reader_tree(
+        tmp_path,
+        "def a(row):\n    def inner():\n        return public_text(row, 'x')\n"
+        "    return row['claim']\n",
+    )
+    assert _reader_problems(root, entry) == [
+        remediation("agentic/mod.py a is public and calls no renderer", RENDERER_FIX)
+    ]
+    for call in (
+        "security_surface.public_text(row, 'x')",
+        "security_reason([row])",
+        "limit_reached(pair, 1, 'x', rows=[row])",
+    ):
+        _reader_tree(tmp_path, f"def a(row):\n    return {call} or row['claim']\n")
+        assert _reader_problems(root, entry) == []
+
+
+def test_only_full_checks_return_may_pass_an_empty_rows_to_limit_reached(tmp_path):
+    root = tmp_path / "agentic"
+    home = root / "core/process/domain/rules.py"
+    home.parent.mkdir(parents=True)
+    home.write_text("def full_checks_return():\n    limit_reached(p, 1, r, rows=())\n")
+    assert _empty_rows_problems(root) == []
+    (root / "other.py").write_text(
+        "def a():\n    rules.limit_reached(p, 1, r, rows=[])\n"
+        "def b(found):\n    limit_reached(p, 1, r, rows=found)\n"
+    )
+    assert _empty_rows_problems(root) == [
+        remediation("agentic/other.py a passes an empty rows to limit_reached", EMPTY_ROWS_FIX)
+    ]
+    home.write_text("")
+    (root / "other.py").write_text("")
+    gone = "agentic/core/process/domain/rules.py full_checks_return no longer passes an empty rows"
+    assert _empty_rows_problems(root) == [remediation(gone, STALE_EMPTY_ROWS_FIX)]
+
+
+def test_every_reader_of_a_finding_s_text_is_listed_with_where_it_ends():
+    offenders = _reader_problems(PACKAGE, FINDING_READERS)
+    assert offenders == [], "\n".join(offenders)
+
+
+def test_no_function_but_full_checks_return_hands_limit_reached_an_empty_rows():
+    offenders = _empty_rows_problems(PACKAGE)
+    assert offenders == [], "\n".join(offenders)
