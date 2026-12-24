@@ -319,13 +319,14 @@ async def interview(
         prompt = _questions(asked, round_, consulted, transcript)
         if first_new_round:
             prompt = f"{retake_delta}\n\n{prompt}"
+        visible = asked.data.get("visible", [])
+        if marked := interview_drawing.marked_line_for(spec.interviewee, design, visible):
+            prompt = f"{prompt}\n\n{marked}"
         answers, patch = await turn(
             spec.interviewee,
             prompt,
             round_,
-            interview_drawing.check_for(
-                spec.interviewee, design, apply(state, patch), asked.data.get("visible", [])
-            ),
+            interview_drawing.check_for(spec.interviewee, design, apply(state, patch), visible),
         )
         if answers is None:
             return failed(patch)
