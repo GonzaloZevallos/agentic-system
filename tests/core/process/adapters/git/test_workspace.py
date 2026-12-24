@@ -2202,3 +2202,19 @@ def test_full_sha_resolves_a_short_rev_to_the_whole_commit_id_and_raises_for_an_
         ws.full_sha(product, "deadbeef")
     with pytest.raises(GitError):
         ws.full_sha(product, "not-a-rev")
+
+
+# -- GH-1581: the archived task document stays local -------------------------------------------
+
+
+@pytest.mark.parametrize("lease", [None, ""], ids=["plain", "leased on an absent ref"])
+@pytest.mark.parametrize("branch", ["archive/x", "refs/heads/archive/x"])
+def test_an_archived_ref_is_never_pushed(product, branch, lease):
+    ws = GitWorkspace(product, IDENTITY)
+    git("branch", "archive/x", cwd=product)
+    before = git("for-each-ref", "--format=%(refname)", cwd=_remote(product))
+
+    with pytest.raises(GitError, match="under archive/ and is never pushed"):
+        ws.push(branch, lease=lease)
+
+    assert git("for-each-ref", "--format=%(refname)", cwd=_remote(product)) == before

@@ -721,6 +721,10 @@ class GitWorkspace:
         return result.returncode == 1
 
     def push(self, branch: str, *, lease: str | None = None) -> None:
+        # The archive holds the task document, with the detail no public text carries
+        # (GH-1581): it stays in the local repository.
+        if branch.removeprefix("refs/heads/").startswith(_ARCHIVE_NAMESPACE):
+            raise GitError(f"{branch} is an archived ref: it is under archive/ and is never pushed")
         if lease is None:
             self._git("push", "-u", "origin", branch)
             return

@@ -1031,7 +1031,10 @@ def diagnose(context: LandingContext) -> None:
     verdict = landing_rules.verdict_of(output.data.get(VERDICT_KEY))
     # Before anything else happens: a close or a spawn that fails must not read as undone.
     _stamp(context, delivered=True, **({} if verdict is None else {VERDICT_KEY: verdict}))
-    reason = str(output.data.get("reason", ""))
+    # Free text that the escalation and the restart notice publish: replaced once, here. The
+    # Diagnoser's own section, in the local document, keeps the original.
+    findings = saved.get("findings", [])
+    reason = security_surface.security_reason(findings) or str(output.data.get("reason", ""))
     depth = landing_rules.restart_depth(raw)
     # The one decision: `after_diagnosis` alone turns the verdict into an action, never the
     # reason or the Markdown (GH-330).
