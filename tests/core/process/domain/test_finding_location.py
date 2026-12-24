@@ -63,4 +63,12 @@ def test_the_families_of_every_category_are_exactly_the_known_ones():
         finding_location.category_family(c)
         for c in (*get_args(FindingCategory), *get_args(CopyCategory))
     }
-    assert families == {"standard", "spec", "process", "plan", "integration", "copy"}
+    assert families == {
+        "standard",
+        "spec",
+        "process",
+        "plan",
+        "integration",
+        "copy",
+        "security",
+    }
