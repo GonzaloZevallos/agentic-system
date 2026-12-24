@@ -3576,7 +3576,8 @@ def combined_return(state: TaskState, patches: Mapping[Verifier, TaskState]) -> 
     With several returners the target is returned by the first (`returned_by`) with the others
     in `returned_with`, its `reason` each returner's own prefixed by the verifier's name. Any
     escalating patch escalates the whole, with the class of the first one and a text that
-    carries every returner's reason; the others' deltas are kept, a pair that returned without
+    carries every returner's reason, or the security areas in place of each when the task has a
+    `security` row; the others' deltas are kept, a pair that returned without
     reaching its limit keeps its increment. `pending_close_docs` is whatever `final_validation`
     left, and any return clears it."""
     ordered = [(name, patches[name]) for name in VERIFIER_ORDER if name in patches]
@@ -3608,12 +3609,16 @@ def combined_return(state: TaskState, patches: Mapping[Verifier, TaskState]) -> 
         alone = merged["subtasks"][target].copy()
         del alone["returned_with"]
         merged["subtasks"] = {**merged["subtasks"], target: alone}
+    # Public, unlike the units' reasons. The rows of `state` and the ones this set just raised.
+    areas = security_surface.security_reason(
+        [*state.get("findings", []), *merged.get("findings", [])]
+    )
     for name, patch in ordered:
         if not (text := patch.get("escalated")):
             continue
         for other, _, entry, _ in returns:
-            reason = entry.get("reason", "")
-            if other != name and reason not in text:
+            reason = areas or entry.get("reason", "")
+            if other != name and (areas or reason not in text):
                 text = f"{text}\n\n{other}: {reason}"
         merged |= escalation(
             patch.get("escalation_class") or "failure", text, spec=state.get("spec")

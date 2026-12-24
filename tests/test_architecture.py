@@ -1099,7 +1099,7 @@ FINDING_READERS: dict[tuple[str, str], str] = {
     (
         f"{_APP}/qa_performance.py",
         "_role_blocking",
-    ): "private: the claims `_return` joins into the reason, public only through limit_reached",
+    ): "private: claims `_return` joins; limit_reached and combined_return render them publicly",
     (
         f"{_APP}/qa_performance.py",
         "_with_facts",
