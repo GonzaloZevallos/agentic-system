@@ -555,9 +555,10 @@ def run_gh(
     `gh` printed.
 
     With no `retry` that is all (ADR-0050). With one (GH-389), a server error
-    (`GH_TRANSIENT_STATUSES`, 500/502/503/504), an unreachable GitHub, the primary rate limit and, when
-    `retry_timeouts` (a read), a timeout are retried up to `retry.attempts` calls: the rate
-    limit waits until the reset `gh api rate_limit` states, the rest after the backoff. One
+    (`GH_TRANSIENT_STATUSES`, 500/502/503/504), an unreachable GitHub, the primary rate limit
+    and, when `retry_timeouts` (a read), a timeout are retried up to `retry.attempts` calls:
+    the rate limit waits until the reset `gh api rate_limit` states, the rest after the
+    backoff. One
     `log` line per wait, none with stderr. What runs out ends as `TrackerTransient`,
     `TrackerUnreachable`, `TrackerTimedOut` or `TrackerRateLimited` (also when the reset is
     over `retry.max_wait_s`, with no sleep, or the stop flag ends the wait).
