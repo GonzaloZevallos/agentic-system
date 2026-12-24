@@ -10,10 +10,9 @@ The constant Spec blocks (ADR-0096, GH-718) are a snapshot the same way: each di
 of the one table, `SPEC_BLOCKS`, is read when the adapter is built, from
 `.agentic/prompts/spec/<name>.md` of the product or else `prompts/spec/<name>.md` of the
 system, and a read error is kept and raised by `spec_block` for that name. A name that fails
-`block_name_ok` is never joined into a path. With the table empty no file under `spec/` is
-opened. The names of `STANDALONE_BLOCKS`, which belong to no entry of the table, are read the same
-way. `blocks` and `standalone` exist for the tests of the adapter; no production code passes
-them."""
+`block_name_ok` is never joined into a path. The names of `STANDALONE_BLOCKS`, which belong to
+no entry of the table, are read the same way. With both empty no file under `spec/` is opened.
+`blocks` and `standalone` exist for the tests of the adapter; no production code passes them."""
 
 from __future__ import annotations
 
