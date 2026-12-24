@@ -262,7 +262,7 @@ async def review(
             },
         }
     from_base = tip if verdict.scope in ("carried", "resolution") else None
-    surface = _security_surface(state, checkout, head, ports)
+    surface = _security_surface(state, base, checkout, head, ports)
 
     async def reviewed() -> tuple[Output | None, TaskState]:
         return await run_reviewer(
@@ -509,16 +509,19 @@ def _return_decision(
 
 
 def _security_surface(
-    state: TaskState, checkout: Checkout, head: str, ports: Ports
+    state: TaskState, stack_base: str, checkout: Checkout, head: str, ports: Ports
 ) -> list[SecurityArea]:
     """The security areas the unit stores (GH-1579): the plan's declaration and what the paths of
-    the whole branch hit, from `checkout.base` and never the increment of this pass. A diff git
-    cannot read is every area (`surface_derivation`). Nothing reads the value yet."""
+    the whole branch hit, from `checkout.base` and never the increment of this pass. The
+    product's own `security_paths` globs are read at `stack_base`, the task's base, so a branch
+    cannot loosen its own review (GH-1585). A diff git cannot read, or a key that cannot be
+    read, is every area (`surface_derivation`). Nothing reads the value yet."""
     try:
+        extra = ports.stack.security_paths(stack_base)
         paths = ports.workspace.touched_paths(checkout.base, head)
-    except GitError:
-        paths = None
-    return surface_derivation.derive(state.get("security_surfaces", []), paths)
+    except (GitError, ValueError, OSError):
+        return surface_derivation.derive(state.get("security_surfaces", []), None)
+    return surface_derivation.derive(state.get("security_surfaces", []), paths, extra)
 
 
 def _timeout_rows(

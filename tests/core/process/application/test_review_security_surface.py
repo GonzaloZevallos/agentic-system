@@ -3,11 +3,13 @@ value is only stored: the reviewer's call and the verdict do not depend on it.""
 
 import pytest
 
+from agentic.core.knowledge.domain import stack
 from agentic.core.process.application.review import review
+from agentic.core.process.domain import rules
 from agentic.core.process.domain.security_surface import SECURITY_AREAS
 from agentic.core.process.domain.task import apply
 from agentic.shared.configuration import Configuration
-from tests.fakes import MemoryWorkspace, ScriptedRunner, memory_ports, reviewed
+from tests.fakes import MemoryStack, MemoryWorkspace, ScriptedRunner, memory_ports, reviewed
 
 pytestmark = pytest.mark.anyio
 
@@ -53,9 +55,9 @@ def state(*, web=None, **plan):
     }
 
 
-async def run(task, workspace, verdict="approved"):
+async def run(task, workspace, verdict="approved", stack_=None):
     runner = ScriptedRunner(tech_lead_review=[reviewed(verdict)])
-    ports = memory_ports(runner, workspace=workspace)
+    ports = memory_ports(runner, workspace=workspace, stack=stack_)
     patch = await review(task, Configuration(product_dir=MemoryWorkspace.ROOT), ports)
     return patch, runner
 
@@ -139,3 +141,48 @@ async def test_the_reviewer_is_called_the_same_whatever_the_surface_is(plain, wi
 
     assert surface(without[0]) is None and surface(with_surface[0])
     assert reviewer_call(*with_surface) == reviewer_call(*without)
+
+
+# No built-in glob hits this path.
+OWN_PATH = "src/billing/invoice.py"
+OWN_GLOBS = {"tenant-data": ("src/billing/*",)}
+TASK_BASE = "taskbase"
+
+
+@pytest.mark.parametrize(("declared", "areas"), [({}, None), (OWN_GLOBS, ["tenant-data"])])
+async def test_the_products_globs_only_add_their_area(declared, areas):
+    stack_ = MemoryStack()
+    stack_.declared_security_paths = declared
+
+    patch, _ = await run(state(), touching(OWN_PATH), stack_=stack_)
+
+    assert surface(patch) == areas
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [{"billing": ["src/*"]}, {"secrets": ["a[b"]}],
+    ids=["unknown-area", "invalid-glob"],
+)
+async def test_a_broken_security_paths_stores_every_area_and_leaves_the_verdict(raw):
+    with pytest.raises(ValueError) as broken:
+        stack.security_paths({"security_paths": raw}, "stack.yaml")
+    stack_ = MemoryStack()
+    stack_.security_paths_error = broken.value
+
+    patch, _ = await run(state(), touching("README.md"), stack_=stack_)
+
+    assert patch["subtasks"]["web"]["status"] == "approved"
+    assert surface(patch) == list(SECURITY_AREAS)
+
+
+async def test_a_branch_that_edits_the_key_does_not_change_its_own_review():
+    workspace = touching(".agentic/stack.yaml", OWN_PATH)
+    workspace.existing_branches[rules.task_branch("GH-1579")] = (FIRST_HEAD, TASK_BASE)
+    stack_ = MemoryStack()
+    # Only the task's base declares the glob: the checkout's base and the head drop it.
+    stack_.security_paths_at = {TASK_BASE: OWN_GLOBS, BASE: {}, FIRST_HEAD: {}}
+
+    patch, _ = await run(state(), workspace, stack_=stack_)
+
+    assert "tenant-data" in surface(patch)

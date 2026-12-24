@@ -889,6 +889,27 @@ def test_an_invalid_risk_areas_declaration_refuses_before_spending(stage0):
         declared_stack(replace(ports, stack=stack_), "abc123")
 
 
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ({"billing": ["src/*"]}, "'billing' under `security_paths` is not a security area"),
+        ({"secrets": ["a[b"]}, "not a usable glob"),
+    ],
+    ids=["unknown-area", "invalid-glob"],
+)
+def test_a_broken_security_paths_declaration_refuses_before_spending(stage0, raw, message):
+    ports = ports_where(**{str(stage0): "/r/.git", str(PRODUCT): "/other/.git"})
+    with pytest.raises(ValueError) as broken:
+        stack.security_paths({"security_paths": raw}, "stack.yaml")
+    stack_ = MemoryStack()
+    stack_.security_paths_error = broken.value
+
+    with pytest.raises(ValueError, match=message):
+        preflight(Configuration(product_dir=PRODUCT), replace(ports, stack=stack_))
+    with pytest.raises(ValueError, match=message):
+        declared_stack(replace(ports, stack=stack_), "abc123")
+
+
 class RawFootprintStack(MemoryStack):
     """A fake whose three footprint keys are read from a raw declaration through the domain
     loaders, as `GitStack` reads them, so a refusal is the real one."""
