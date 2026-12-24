@@ -47,12 +47,12 @@ classDiagram
     class schemas__Review["Review"]
     class schemas__RoleOutput["RoleOutput"]
     class schemas__Ruling["Ruling"]
+    class schemas__SecurityFinding["SecurityFinding"]
+    class schemas__SecurityReview["SecurityReview"]
     class schemas__SolutionTurn["SolutionTurn"]
     class schemas__StackProposal["StackProposal"]
     class schemas__Subtask["Subtask"]
     class schemas__TechAnswers["TechAnswers"]
-    class schemas__TechAnswersWithAssumptions["TechAnswersWithAssumptions"]
-    class schemas__TechPlan["TechPlan"]
     schemas__PlanCritique --|> schemas__RoleOutput
     schemas__PlanSize --|> schemas__RoleOutput
     schemas__PlatformAnswers --|> schemas__RoleOutput
@@ -60,10 +60,9 @@ classDiagram
     schemas__Reflection --|> schemas__RoleOutput
     schemas__Review --|> schemas__RoleOutput
     schemas__Ruling --|> schemas__RoleOutput
+    schemas__SecurityReview --|> schemas__Review
     schemas__StackProposal --|> schemas__RoleOutput
     schemas__TechAnswers --|> schemas__RoleOutput
-    schemas__TechAnswersWithAssumptions --|> schemas__TechAnswers
-    schemas__TechPlan --|> schemas__RoleOutput
 ```
 
 ## Relaciones con otras páginas
@@ -89,6 +88,7 @@ classDiagram
   - `schemas.PRD` hereda de `schemas.RoleOutput`
   - `schemas.SolutionTurn` hereda de `schemas.InterviewTurn`
 - [domain: roles (parte 6)](classes-process-domain-roles-6.md)
-  - `schemas.TechPlanWithAssumptions` hereda de `schemas.TechPlan`
+  - `schemas.TechAnswersWithAssumptions` hereda de `schemas.TechAnswers`
+  - `schemas.TechPlan` hereda de `schemas.RoleOutput`
   - `schemas.UiDesignReview` hereda de `schemas.RoleOutput`
   - `schemas.Verdict` hereda de `schemas.RoleOutput`
