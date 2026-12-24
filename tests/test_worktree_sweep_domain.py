@@ -1,6 +1,6 @@
 """GH-824: the worktree sweep's pure decisions.
 
-Seam: `agentic.core.process.domain.worktree_sweep` (task_of, due, verdict, checkout_fate,
+Seam: `agentic.core.process.domain.worktree_sweep` (task_of, due, eligibility, checkout_fate,
 remember, say, MEMO_TTL_ROUNDS)."""
 
 from __future__ import annotations
@@ -18,12 +18,12 @@ from agentic.core.process.domain.worktree_sweep import (
     SweepMemory,
     checkout_fate,
     due,
+    eligibility,
     remember,
     rewind,
     say,
     space_outcome,
     task_of,
-    verdict,
 )
 
 
@@ -146,11 +146,24 @@ def test_ttl_table_has_one_value_per_outcome() -> None:
 
 
 @pytest.mark.parametrize(
-    ("state", "removes"),
-    [("CLOSED", True), ("OPEN", False), ("closed", False), ("", False), ("MERGED", False)],
+    ("status", "issue_state", "reason"),
+    [
+        ("split", None, "split"),
+        ("split", "OPEN", "split"),
+        ("split", "CLOSED", "split"),
+        (None, "CLOSED", "closed"),
+        ("done", "CLOSED", "closed"),
+        (None, None, None),
+        ("done", "OPEN", None),
+        ("Split", "closed", None),
+        ("", "", None),
+        (None, "MERGED", None),
+    ],
 )
-def test_verdict_removes_only_for_exactly_closed(state: str, removes: bool) -> None:
-    assert verdict(state) is removes
+def test_eligibility_is_split_by_status_else_closed_by_the_exact_issue_state(
+    status: str | None, issue_state: str | None, reason: str | None
+) -> None:
+    assert eligibility(status, issue_state) == reason
 
 
 @pytest.mark.parametrize(

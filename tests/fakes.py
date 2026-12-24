@@ -313,6 +313,14 @@ class MemoryDocuments:
                 found[task_id] = list(raw)
         return found
 
+    def status(self, task_id: str) -> str | None:
+        """Over `load`, so a double whose `load` raises answers None as the adapter does."""
+        try:
+            status = (self.load(task_id) or {}).get("status")
+        except (OSError, ValueError):
+            return None
+        return status if isinstance(status, str) else None
+
     def load(self, task_id: str) -> dict[str, object] | None:
         mine = [s for s in self.saved if s["id"] == task_id]
         if not mine:

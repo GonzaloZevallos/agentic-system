@@ -66,6 +66,9 @@ class _Delegating:
     def flakes_since(self, cutoff: datetime) -> dict[str, list[FlakeRecord]]:
         return self._inner.flakes_since(cutoff)
 
+    def status(self, task_id: str) -> str | None:
+        return self._inner.status(task_id)
+
     def load(self, task_id: str) -> dict[str, object] | None:
         return self._inner.load(task_id)
 
