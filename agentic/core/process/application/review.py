@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import sys
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -47,6 +47,7 @@ from ..domain import (
     presubmit,
     restart,
     rules,
+    security_surface,
     speculation,
     surface_derivation,
 )
@@ -463,7 +464,10 @@ def _return_decision(
     the previous pass (GH-1489) escalates before the limit is asked, so it wins over `count` and
     over `restart`. `patch` is this review's so far: a row of `before` it closed is progress.
     The new rows are built from this review's findings, never picked from the table by
-    `version`, which other verifiers number with their own counters."""
+    `version`, which other verifiers number with their own counters.
+
+    The text is public: with a `security` row in this pass or open on the unit, at any
+    severity, the areas stand in for `reason`, which may quote it."""
     pair = pair_for(subtask_id)
 
     def blocking(findings: list[dict[str, Any]]) -> list[FindingRecord]:
@@ -474,11 +478,15 @@ def _return_decision(
         rows = rules.findings_rows(document)
         return {(r["location"], r["claim"]): r for r in rows if r["status"] == "open"}
 
-    before = {
+    unit = {
         key: row
         for key, row in open_rows(state).items()
-        if row["severity"] == "blocking" and subtask_id in row["subtask"].split(", ")
+        if subtask_id in row["subtask"].split(", ")
     }
+    before = {key: row for key, row in unit.items() if row["severity"] == "blocking"}
+    # Raw findings, not records: `rules.finding_records` drops `security_area`.
+    seen: list[Mapping[str, object]] = [*own, *system, *unit.values()]
+    shown = security_surface.security_reason(seen) or reason
     after, added = blocking(own), blocking(system)
     if rules.repeated_return(
         list(before.values()),
@@ -492,9 +500,12 @@ def _return_decision(
         system=added,
     ):
         keys = [restart.finding_key(row) for row in (*after, *added)]
-        return "escalate", rules.return_repeated(pair, keys, reason)
+        raw = [item for item in (*own, *system) if item["severity"] == "blocking"]
+        return "escalate", rules.return_repeated(
+            pair, keys, shown, rows=raw, task_id=state.get("id", "")
+        )
     decision = rules.on_return_limit(state, pair, limit, subtask_id)
-    return decision, rules.limit_reached(pair, limit, reason)
+    return decision, rules.limit_reached(pair, limit, shown)
 
 
 def _security_surface(

@@ -16,6 +16,7 @@ Esta página muestra los módulos del grupo `roles` de `domain` y los imports qu
 
 ```mermaid
 graph TD
+    g_domain__checks["checks (grupo)"]
     g_domain__machine["machine (grupo)"]
     g_domain__roles__2["roles parte 2 (grupo)"]
     g_domain__state["state (grupo)"]
@@ -27,6 +28,7 @@ graph TD
     m_domain__docs["domain.docs"]
     m_domain__drawing["domain.drawing"]
     m_domain__format_retakes["domain.format_retakes"]
+    m_domain__forward_base["domain.forward_base"]
     m_domain__copy --> g_domain__roles__2
     m_domain__copy --> g_domain__state
     m_domain__denials --> g_domain__roles__2
@@ -38,4 +40,5 @@ graph TD
     m_domain__drawing --> g_domain__machine
     m_domain__drawing --> m_domain__design
     m_domain__format_retakes --> g_domain__state
+    m_domain__forward_base --> g_domain__checks
 ```

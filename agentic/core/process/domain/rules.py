@@ -35,6 +35,7 @@ from . import (
     presubmit,
     restart,
     retakes,
+    security_surface,
     size_budget,
     stacking,
     task_path,
@@ -1376,11 +1377,27 @@ def limit_reached(pair: Pair, limit: int, reason: str) -> str:
     return f"{pair.key} hit {limit} returns: {reason}"
 
 
-def return_repeated(pair: Pair, keys: Sequence[tuple[str, str]], reason: str) -> str:
+def return_repeated(
+    pair: Pair,
+    keys: Sequence[tuple[str, str]],
+    reason: str,
+    *,
+    rows: Sequence[Mapping[str, object]] = (),
+    task_id: str = "",
+) -> str:
     """The escalation text when `pair` returned the same findings again (GH-1489): the pair,
-    each repeated `(file, category)` once, in order, and the verifier's reason."""
-    named = ", ".join(f"{file} ({category})" for file, category in dict.fromkeys(keys))
-    return f"{pair.key} returned the same findings again: {named}. {reason}"
+    each repeated `(file, category)` once, in order, and the verifier's reason.
+
+    A `security` key never prints its file: after the others comes the public text of each
+    `security` row in `rows`, once. `reason` is not sanitised here: the caller passes one
+    that is safe to publish."""
+    security = security_surface.SECURITY_CATEGORY
+    named = [f"{file} ({kind})" for file, kind in dict.fromkeys(keys) if kind != security]
+    shown = [security_surface.public_text(row, task_id) for row in rows]
+    if not any(shown) and any(kind == security for _, kind in keys):
+        shown = [security_surface.public_text({"category": security}, task_id)]
+    named += dict.fromkeys(text for text in shown if text is not None)
+    return f"{pair.key} returned the same findings again: {', '.join(named)}. {reason}"
 
 
 # The motive of a failed attempt (issue #66; `docs/product/role-failures.md`): "the
