@@ -27,6 +27,7 @@ Outcome = Literal[
     "no_space",
 ]
 Fate = Literal["empty", "clean", "changes", "unreadable", "off_ref"]
+Reason = Literal["split", "closed"]
 
 # Rounds an outcome is not looked at again; 0 means the next round looks again.
 MEMO_TTL_ROUNDS: dict[Outcome, int] = {
@@ -100,9 +101,13 @@ def _fresh(memory: SweepMemory, task: str, now: int) -> bool:
     return memo is not None and now - memo[0] < MEMO_TTL_ROUNDS[memo[1]]
 
 
-def verdict(state: str) -> bool:
-    """Remove only for exactly CLOSED: any other state, or none readable, keeps the task."""
-    return state == "CLOSED"
+def eligibility(status: str | None, issue_state: str | None) -> Reason | None:
+    """Why a task's checkouts may be swept, None when they may not. `status` is its document's,
+    `issue_state` its issue's; either is None when not known. `split` for exactly the status
+    `split` (it wins), else `closed` for exactly the state `CLOSED`."""
+    if status == "split":
+        return "split"
+    return "closed" if issue_state == "CLOSED" else None
 
 
 def checkout_fate(
