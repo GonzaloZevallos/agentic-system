@@ -755,3 +755,114 @@ def test_an_escalation_with_the_cause_stack_base_orphaned_counts_under_its_own_r
     assert [(r.cause, r.escalations) for r in card.escalations_by_cause] == [
         ("stack_base_orphaned", 1)
     ]
+
+
+# --- the security figure (GH-1583): informative, over the tasks where the axis ran ---
+
+
+def _row(**extra):
+    return {
+        "subtask": "a",
+        "version": 1,
+        "location": "x.py:1",
+        "claim": "c",
+        "severity": "blocking",
+        "scope": "subtask",
+        "category": "security",
+        "status": "open",
+        **extra,
+    }
+
+
+def _unit(unit_id="a", **extra):
+    return {unit_id: {"id": unit_id, "status": "approved", **extra}}
+
+
+def test_a_document_with_the_axis_counts_its_security_findings():
+    document = doc(
+        subtasks=_unit(security_axis=True),
+        findings=[_row(), _row(location="y.py:2", severity="important")],
+    )
+
+    assert scorecard.task_figures(document).security_findings == 2
+
+
+def test_a_document_with_the_axis_and_no_security_finding_counts_zero():
+    document = doc(subtasks=_unit(security_axis=True), findings=[])
+
+    assert scorecard.task_figures(document).security_findings == 0
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        {"security_surface": ["secrets"]},  # a surface nobody says was looked at
+        {},  # neither key
+        {"security_axis": False},
+    ],
+)
+def test_a_document_without_the_axis_is_not_measured(unit):
+    document = doc(subtasks=_unit(**unit), findings=[_row()])
+
+    assert scorecard.task_figures(document).security_findings is None
+
+
+def test_a_document_without_the_axis_never_has_its_findings_folded():
+    # A row `findings_rows` cannot read: folding it would raise.
+    unreadable = {"subtask": "a", "status": "open"}
+    document = doc(subtasks=_unit(), findings=[unreadable])
+
+    assert scorecard.task_figures(document).security_findings is None
+
+
+def test_only_blocking_and_important_security_rows_nobody_dismissed_are_counted_once():
+    document = doc(
+        subtasks={**_unit(security_axis=True), **_unit("integration", security_axis=True)},
+        findings=[
+            _row(),
+            _row(version=2),  # the same row, seen again
+            _row(location="fixed.py:1"),
+            _row(location="observed.py:1", severity="observation"),
+            _row(location="dismissed.py:1", status="dismissed"),
+            _row(location="other.py:1", category="spec-behaviour"),
+        ],
+        settled_findings=["fixed.py:1"],
+    )
+
+    assert scorecard.task_figures(document).security_findings == 2
+
+
+def _four_documents():
+    return [
+        doc(subtasks=_unit(security_axis=True), findings=[_row(), _row(location="y.py:2")]),
+        doc(subtasks=_unit(security_axis=True), findings=[]),
+        doc(subtasks=_unit(security_surface=["secrets"]), findings=[_row()]),
+        doc(subtasks=_unit(), findings=[_row()]),
+    ]
+
+
+def test_the_scorecard_sums_security_findings_over_the_tasks_that_ran_the_axis():
+    two_units = doc(
+        status="open",
+        subtasks={**_unit(security_axis=True), **_unit("b", security_axis=True)},
+        findings=[_row()],
+    )
+    documents = [*_four_documents(), two_units]
+
+    card = scorecard.build([scorecard.task_figures(d) for d in documents])
+
+    assert (card.security_findings, card.security_axis_tasks, card.security_tasks) == (3, 3, 5)
+
+
+def test_the_security_figure_never_moves_the_four_figures_or_the_verdict():
+    base = judged("merged", 5)
+    measured = [scorecard.task_figures(d) for d in _four_documents()]
+    bare = [scorecard.task_figures(doc()) for _ in _four_documents()]
+    with_security = scorecard.build([*base, *measured])
+    without = scorecard.build([*base, *bare])
+
+    assert with_security.security_findings != without.security_findings
+    for name in ("autonomy", "own_failures_per_task", "cost_per_delivery", "rework_per_task"):
+        assert getattr(with_security, name) == getattr(without, name)
+    for frm, to in ((with_security, without), (without, with_security)):
+        assert scorecard.verdict(frm, "a", to, "b") == scorecard.verdict(without, "a", without, "b")
