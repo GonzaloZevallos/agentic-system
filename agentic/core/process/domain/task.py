@@ -52,6 +52,7 @@ from .presubmit import (
 from .reaping import ReapedProcess
 from .refusal import OutputRefusal as OutputRefusal
 from .refusal import RefusalRule as RefusalRule
+from .security_surface import SecurityArea
 from .size_budget import ActualSize, PlanSize
 from .spec_delivery import SpecContract, SpecDraftRecord, SpecRefusalRecord
 from .stall import LastEvent
@@ -118,11 +119,15 @@ FindingCategory = Literal[
     "plan-calibration",
     "plan-invariant",
     "integration-crosscut",
+    "security",
 ]
 # The categories only the system writes (GH-1075): a check that timed out with no failing test is
 # an observation about the machine, not a defect of the branch. No role is offered one, none
 # returns a subtask, and `timeout_rows` is the only place that creates a row with one.
 SYSTEM_CATEGORIES: frozenset[str] = frozenset({"process-check-timeout"})
+# Not the same as a system category, which never returns a subtask: an unoffered one does, but
+# no role is offered it yet.
+UNOFFERED_CATEGORIES: frozenset[str] = frozenset({"security"})
 # What a text finding is about (the Tech Writer's review): `copy-unwritten` is a person-facing
 # text in the diff that Tech Writer never wrote, `copy-criteria-written` one it wrote that
 # breaks the product's writing criteria, `copy-criteria-changed` one the Developer changed
@@ -1818,6 +1823,8 @@ class FindingRecord(TypedDict):
     status: FindingStatus
     # The corrected text a copy row proposes (`domain.copy`); absent on every other row.
     proposed: NotRequired[str]
+    # A `security` row's area (`security_surface`); absent on every other row.
+    security_area: NotRequired[SecurityArea]
     # What the reviewer reported when the system lowered it (`lower_unbacked_blocks`); the key
     # is absent on a finding the system did not lower.
     reported_severity: NotRequired[Severity]
@@ -1918,6 +1925,10 @@ class Subtask(TypedDict, total=False):
     # existed and on a subtask with no screen of its own -- every read is
     # `.get("screens", [])`.
     screens: list[str]
+    # The security areas the unit touches and whether the security axis ran on it. Typed
+    # only: nothing writes either yet, and both are absent on older documents.
+    security_surface: list[SecurityArea]
+    security_axis: bool
     status: SubtaskStatus
     branch: str
     # Commit the branch started from: the first review diffs from it.

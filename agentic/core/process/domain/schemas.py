@@ -39,6 +39,7 @@ from .refusal import OutputRefusal, RefusalRule
 from .task import (
     INTEGRATION,
     SYSTEM_CATEGORIES,
+    UNOFFERED_CATEGORIES,
     CopyCategory,
     DiagnosisVerdict,
     FindingCategory,
@@ -1188,8 +1189,8 @@ class Delivery(RoleOutput):
 
 
 # What the reviewer is offered (GH-1075): every `FindingCategory` but the ones only the system
-# writes. A closed literal of its own so the schema's enum lists exactly these; a test pins it to
-# `CATEGORIES`.
+# writes and the ones no role is offered yet. A closed literal of its own so the schema's enum
+# lists exactly these; a test pins it to `CATEGORIES`.
 ReviewerCategory = Literal[
     "standard-architecture",
     "standard-typing-silenced",
@@ -1206,7 +1207,9 @@ ReviewerCategory = Literal[
     "integration-crosscut",
 ]
 CATEGORIES: tuple[str, ...] = tuple(
-    category for category in get_args(FindingCategory) if category not in SYSTEM_CATEGORIES
+    category
+    for category in get_args(FindingCategory)
+    if category not in SYSTEM_CATEGORIES | UNOFFERED_CATEGORIES
 )
 
 

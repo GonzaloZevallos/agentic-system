@@ -23,6 +23,7 @@ graph TD
     g_domain__state__1["state parte 1 (grupo)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
     m_domain__rules["domain.rules"]
+    m_domain__security_surface["domain.security_surface"]
     m_domain__signals["domain.signals"]
     m_domain__size_budget["domain.size_budget"]
     m_domain__spec_approval["domain.spec_approval"]
@@ -59,6 +60,7 @@ graph TD
     m_domain__task --> g_domain__machine
     m_domain__task --> g_domain__roles
     m_domain__task --> g_domain__state__1
+    m_domain__task --> m_domain__security_surface
     m_domain__task --> m_domain__size_budget
     m_domain__task --> m_domain__spec_delivery
     m_domain__task --> m_domain__task_path
