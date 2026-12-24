@@ -95,7 +95,7 @@ def affected_plan(
 def listed_plan(ports: Ports, base: str, names: Sequence[str]) -> AffectedPlan | None:
     """The `affected_plan` of the checks of the tier `names` that the stack's `full_on_ci`
     lists at `base`, their full form left to CI, or None when none is listed with an affected
-    form. No production caller yet: the landing gates take it in the next part of this work."""
+    form. The landing gates and the ADR decision pass ask here (ADR-0125)."""
     listed = [name for name in ports.stack.full_on_ci(base) if name in names]
     return affected_plan(ports, base, listed, full_on_ci=listed)
 
@@ -103,8 +103,8 @@ def listed_plan(ports: Ports, base: str, names: Sequence[str]) -> AffectedPlan |
 def left_to_ci_lines(rows: Sequence[CheckResult]) -> list[str]:
     """One log line per check of `rows` whose full form was left to CI: its name, what the
     affected form gave and the cause the row carries. A row that decided nothing is never
-    called failed. It returns text and logs nothing. No production caller yet: the landing
-    gates take it in the next part of this work."""
+    called failed. It returns text and logs nothing: the landing steps that run no role send
+    each line to their own log."""
     lines: list[str] = []
     for row in presubmit.final_results(rows):
         if "left_to_ci" not in row:

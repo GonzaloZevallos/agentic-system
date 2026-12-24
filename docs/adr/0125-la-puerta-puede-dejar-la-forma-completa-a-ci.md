@@ -12,8 +12,10 @@ apostrophe, `web-tests` se llevó unas 45 horas así en 4 días. La razón de fo
 dueño D-2ed419a0: la suite completa la decide el CI de GitHub.
 
 **Estado:** la puerta de entrega del Developer (y del integrador) y su `run_check` leen la llave
-`full_on_ci` del stack en la base de la tarea y pasan los nombres (`application/develop.py`). Las
-puertas de aterrizaje todavía no. `AffectedPlan.full_on_ci` está vacío por defecto: con el
+`full_on_ci` del stack en la base de la tarea y pasan los nombres (`application/develop.py`).
+También la leen las dos puertas de aterrizaje y la pasada del ADR (`presubmit.listed_plan`, desde
+`application/landing_adr.py` y `application/landing_regenerate.py`) y el revisor, en su texto
+(`application/review.py`). `AffectedPlan.full_on_ci` está vacío por defecto: con el
 conjunto vacío, toda puerta corre como antes.
 
 ## La regla
@@ -57,9 +59,7 @@ El costo de eso está abajo.
 ## Lo que no cambia
 
 Un producto que no lista un chequeo conserva la forma de antes. Los campos `left_to_ci` son
-opcionales, así que los documentos guardados siguen cargando y no hay migración. El
-`AffectedPlan` armado a mano en `review.py` convive con el constructor `affected_plan` hasta que
-se reemplace. El respaldo local de `full_checks`, la puerta de merge y
+opcionales, así que los documentos guardados siguen cargando y no hay migración. El respaldo local de `full_checks`, la puerta de merge y
 `landing_slice` corren la forma completa.
 
 ## Costos que se aceptan
