@@ -1065,30 +1065,38 @@ def _on_ci_outcome(outcome: str, row: CheckResult, form: GateForm | None) -> str
 
 
 def _ci_message(names: Sequence[str]) -> str:
-    """What a role is told about the checks whose full form CI runs."""
+    """What a role is told about the checks whose full form CI runs, true of a check inside
+    and outside the delivery tier."""
     listed = ", ".join(f"`{name}`" for name in names)
-    return f"CI runs the full form of {listed}: the delivery gate runs only the affected-only form."
+    return (
+        f"CI runs the full form of {listed}: this run uses only the affected-only form, and "
+        "nobody runs the full one by hand."
+    )
 
 
-def describe_checks(checks: Mapping[str, str], *, affected: AffectedPlan | None = None) -> str:
+def describe_checks(
+    checks: Mapping[str, str],
+    *,
+    affected: AffectedPlan | None = None,
+    on_ci: Sequence[str] = (),
+) -> str:
     """The declared checks as a prompt lists them. With an `affected` plan, each check
     that has an affected form also lists it, the base already in it, and the text says
-    such a row is not evidence for the whole suite. It names the checks of
-    `affected.full_on_ci` whose full form CI runs."""
-    if affected is None:
-        return "\n".join(f"- `{name}`: `{command}`" for name, command in checks.items())
+    such a row is not evidence for the whole suite. It names once the checks whose full form
+    CI runs: `on_ci`, or else those of `affected.full_on_ci`."""
     lines: list[str] = []
     for name, command in checks.items():
         lines.append(f"- `{name}`: `{command}`")
-        if name in affected.commands:
+        if affected is not None and name in affected.commands:
             form = affected_command(affected.commands[name], affected.base)
             lines.append(f"  - affected-only form: `{form}`")
-    lines.append(
-        f"An `affected-only` row selected against `{affected.base}` (the whole branch, "
-        "`task_base..head`, not the increment under review) is not evidence for the whole "
-        "suite; the full suite runs at merge (ADR-0045)."
-    )
-    on_ci = [n for n in checks if n in affected.commands and n in affected.full_on_ci]
+    if affected is not None:
+        lines.append(
+            f"An `affected-only` row selected against `{affected.base}` (the whole branch, "
+            "`task_base..head`, not the increment under review) is not evidence for the whole "
+            "suite; the full suite runs at merge (ADR-0045)."
+        )
+        on_ci = on_ci or [n for n in checks if n in affected.commands and n in affected.full_on_ci]
     if on_ci:
         lines.append(_ci_message(on_ci))
     return "\n".join(lines)

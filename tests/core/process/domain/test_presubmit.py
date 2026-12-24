@@ -1231,6 +1231,23 @@ def test_the_prompt_says_ci_runs_the_full_form_of_a_listed_check():
     assert "CI" not in before
 
 
+def test_the_prompt_without_a_plan_says_once_that_ci_runs_the_full_form_of_the_named_checks():
+    checks = {"tests": "pytest", "lint": "ruff"}
+    plain = presubmit.describe_checks(checks)
+    assert presubmit.describe_checks(checks, on_ci=()) == plain
+    told = presubmit.describe_checks(checks, on_ci=["tests"])
+    assert told.startswith(plain) and told.count("CI runs the full form of `tests`") == 1
+    both = presubmit.describe_checks(checks, affected=LISTED_PLAN, on_ci=["tests"])
+    assert both.count("CI runs the full form of") == 1
+
+
+def test_the_ci_message_holds_for_a_check_inside_and_outside_the_delivery_tier():
+    told = presubmit.describe_checks({"tests": "pytest"}, on_ci=["tests"])
+    assert "this run uses only the affected-only form" in told
+    assert "nobody runs the full one by hand" in told
+    assert "delivery gate" not in told and "only on CI" not in told
+
+
 def test_the_tier_section_says_ci_runs_the_full_form_of_the_named_checks():
     before = presubmit.tier_section(["tests"], ["lint"])
     assert presubmit.tier_section(["tests"], ["lint"], ()) == before
