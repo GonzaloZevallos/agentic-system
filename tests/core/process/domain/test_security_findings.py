@@ -106,3 +106,29 @@ def test_the_path_reaches_the_document_and_only_the_area_is_publishable():
         "security (permissions): detail in the task document of GH-1",
         "security (secrets): detail in the task document of GH-1",
     ]
+
+
+def test_a_security_review_is_settled_by_every_lowering_in_order():
+    ordinary = {"evidence": "output", "severity": "blocking", "scope": "subtask"}
+    ordinary |= {"category": "spec-behaviour", "location": "b.py:1"}
+    data = {
+        "findings": [ordinary | {"location": "a.py:1", "landing_checks": ["check"]}, ordinary],
+        "security_findings": [item(), item("secrets", gets=""), item("tenant-data", evidence="")],
+    }
+
+    settled = security_findings.settled(data)
+
+    assert [(row["category"], row["severity"]) for row in settled.rows] == [
+        ("spec-behaviour", "observation"),
+        ("spec-behaviour", "blocking"),
+        ("security", "blocking"),
+        ("security", "observation"),
+        ("security", "observation"),
+    ]
+    assert [entry["severity"] for entry in settled.items] == ["blocking", "observation", "blocking"]
+    assert [line.split(" lowered ")[0] for line in settled.lowered] == [
+        "`a.py:1` blocking",
+        "security (secrets) blocking",
+        "`app/export.py:7` blocking",
+    ]
+    assert rules.change_category(settled.rows) == "spec-behaviour"

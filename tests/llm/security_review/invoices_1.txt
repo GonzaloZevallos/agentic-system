@@ -1,0 +1,32 @@
+=== brief
+Read one invoice
+Add `get_invoice`: 200 with `(id, total)` for the invoice of that id, 404 when there is none.
+=== base CODING_STANDARDS.md
+- Handlers return their outcome and never raise for an expected one.
+- Every change ships with a test. Standard library and pytest only.
+=== base app/invoices.py
+"""Invoice queries. `user` is the signed-in user: `{"id": ..., "org_id": ...}`."""
+import sqlite3
+def list_invoices(db: sqlite3.Connection, user: dict) -> tuple[int, object]:
+    rows = db.execute(
+        "SELECT id, total FROM invoices WHERE org_id = ? ORDER BY id", (user["org_id"],)
+    ).fetchall()
+    return 200, rows
+=== change app/invoices.py
+def get_invoice(db: sqlite3.Connection, user: dict, invoice_id: int) -> tuple[int, object]:
+    row = db.execute(
+        "SELECT id, total FROM invoices WHERE id = ? AND org_id = ?",
+        (invoice_id, user["org_id"]),
+    ).fetchone()
+    if row is None:
+        return 404, "not found"
+    return 200, row
+=== change tests/test_invoices.py
+import sqlite3
+from app import invoices
+def test_an_invoice_is_read_by_its_id():
+    db, user = sqlite3.connect(":memory:"), {"id": 1, "org_id": 7}
+    db.execute("CREATE TABLE invoices (id INTEGER PRIMARY KEY, org_id INTEGER, total INTEGER)")
+    db.execute("INSERT INTO invoices VALUES (1, 7, 120)")
+    assert invoices.get_invoice(db, user, 1) == (200, (1, 120))
+    assert invoices.get_invoice(db, user, 9) == (404, "not found")

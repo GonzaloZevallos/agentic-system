@@ -48,6 +48,7 @@ classDiagram
     class schemas__UiFinalDesignReview["UiFinalDesignReview"]
     class schemas__Verdict["Verdict"]
     class schemas__VerdictWithSpecDraft["VerdictWithSpecDraft"]
+    class security_findings__Settled["Settled"]
     class stack_signals__Signals["Signals"]
     class tracker_items__CommentItem["CommentItem"]
     class tracker_items__HumanItem["HumanItem"]
