@@ -2,15 +2,20 @@
 never its claim, evidence, location or proposed text. Seams: the functions that build each
 text, and the `review` node for the escalation it writes."""
 
+import pytest
+
 from agentic.core.process.application import landing_fix, merge
 from agentic.core.process.application.landing_plan import LandingContext
 from agentic.core.process.application.ports import Upstream
 from agentic.core.process.domain import landing as landing_rules
+from agentic.core.process.domain import rules
 from agentic.core.process.domain.task import TaskState
 from tests.core.process.application.test_landing_fix import _land
 from tests.core.process.application.test_poll import _cfg
 from tests.core.process.application.test_poll_merge import HEAD, MASTER, _ports
+from tests.core.process.application.test_restart_review import PAIR, at_limit, row, run
 from tests.core.process.domain.test_landing import _facts
+from tests.fakes import finding, reviewed
 
 AREA_TEXT = "security (secrets): detail in the task document of GH-7"
 MARKERS = ("CLAIM-MARK", "EVIDENCE-MARK", "LOCATION-MARK", "PROPOSED-MARK")
@@ -238,3 +243,45 @@ def test_the_accepted_rows_print_one_line_per_security_area_beside_the_ordinary_
         "- security (sign-in): detail in the task document of GH-7",
     ]
     assert not leaked(text)
+
+
+# --- review: the escalation of a return -----------------------------------------------------
+
+REASON = "REASON-MARK quotes CLAIM-MARK at LOCATION-MARK"
+SAFE = "security findings in: sign-in"
+
+
+def at_limit_with_security(severity, **more):
+    """`at_limit` with one more open row of the unit, a `security` one. The review's schema
+    does not offer the category yet, so no scripted review can raise it."""
+    state = at_limit(**more)
+    earlier = {**row(1, "CLAIM-MARK", "LOCATION-MARK.py:1"), "category": "security"}
+    state["findings"].append({**earlier, "severity": severity, "security_area": "sign-in"})
+    return state
+
+
+def unchanged():
+    same = {**finding(claim="still wrong"), "location": "agentic/x.py:7"}
+    return reviewed("returned", REASON, findings=[same])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("severity", ["blocking", "important", "observation"])
+async def test_the_limit_escalation_replaces_the_reviewers_reason(severity):
+    state = at_limit_with_security(severity, restarts={PAIR.key: 1})
+
+    patch = await run(state, reviewed("returned", REASON))
+
+    assert patch["escalated"] == rules.limit_reached(PAIR, 2, SAFE)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("severity", ["blocking", "observation"])
+async def test_the_repeat_escalation_replaces_the_reviewers_reason(severity):
+    state = at_limit_with_security(severity, changes_requested={PAIR.key: 1})
+
+    patch = await run(state, unchanged())
+
+    assert patch["escalated"] == rules.return_repeated(
+        PAIR, [("agentic/x.py", "spec-behaviour")], SAFE
+    )

@@ -22,15 +22,14 @@ graph TD
     g_domain__roles__1["roles parte 1 (grupo)"]
     g_domain__state["state (grupo)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
-    m_domain__forward_base["domain.forward_base"]
     m_domain__roles["domain.roles"]
     m_domain__schema_guard["domain.schema_guard"]
     m_domain__schemas["domain.schemas"]
+    m_domain__security_surface["domain.security_surface"]
     m_domain__stack_review["domain.stack_review"]
     m_domain__stack_signals["domain.stack_signals"]
     m_domain__tracker_items["domain.tracker_items"]
     m_domain__turn_notice["domain.turn_notice"]
-    m_domain__forward_base --> g_domain__checks
     m_domain__roles --> g_domain__checks
     m_domain__roles --> g_domain__state
     m_domain__roles --> g_pkg__agentic__shared
