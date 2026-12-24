@@ -92,6 +92,34 @@ def affected_plan(
     return AffectedPlan(base, commands, ports.stack.affected_fallback(base), frozenset(full_on_ci))
 
 
+def listed_plan(ports: Ports, base: str, names: Sequence[str]) -> AffectedPlan | None:
+    """The `affected_plan` of the checks of the tier `names` that the stack's `full_on_ci`
+    lists at `base`, their full form left to CI, or None when none is listed with an affected
+    form. No production caller yet: the landing gates take it in the next part of this work."""
+    listed = [name for name in ports.stack.full_on_ci(base) if name in names]
+    return affected_plan(ports, base, listed, full_on_ci=listed)
+
+
+def left_to_ci_lines(rows: Sequence[CheckResult]) -> list[str]:
+    """One log line per check of `rows` whose full form was left to CI: its name, what the
+    affected form gave and the cause the row carries. A row that decided nothing is never
+    called failed. It returns text and logs nothing. No production caller yet: the landing
+    gates take it in the next part of this work."""
+    lines: list[str] = []
+    for row in presubmit.final_results(rows):
+        if "left_to_ci" not in row:
+            continue
+        if presubmit.decided_nothing(row):
+            outcome = "decided nothing"
+        else:
+            outcome = "passed" if row["passed"] else "failed"
+        lines.append(
+            f"check {row['name']}: affected form {outcome}, "
+            f"full form left to CI ({row['left_to_ci']})"
+        )
+    return lines
+
+
 def _marked(planned: PlannedForm, rows: list[CheckResult]) -> list[CheckResult]:
     """`rows` of one check, each carrying why its full form was left to CI when one was
     dropped. Marking the same rows again changes nothing."""
