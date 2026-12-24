@@ -157,4 +157,4 @@ async def test_an_approved_subtask_returned_by_final_validation_escalates_and_ne
     assert patch["status"] == WAITING_ON_HUMAN and patch["escalation_class"] == "returns"
     assert "restarts" not in patch and "restart_pending" not in patch
     assert "changes_requested" not in patch
-    assert patch["escalated"] == rules.limit_reached(PAIR_PM_TECH_LEAD, 2, "too narrow")
+    assert patch["escalated"] == rules.limit_reached(PAIR_PM_TECH_LEAD, 2, "too narrow", rows=())

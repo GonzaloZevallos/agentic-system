@@ -466,8 +466,8 @@ def _return_decision(
     The new rows are built from this review's findings, never picked from the table by
     `version`, which other verifiers number with their own counters.
 
-    The text is public: with a `security` row in this pass or open on the unit, at any
-    severity, the areas stand in for `reason`, which may quote it."""
+    The text is public: with a `security` row in this pass or anywhere in the task, at any
+    status, severity or subtask, the areas stand in for `reason`, which may quote it."""
     pair = pair_for(subtask_id)
 
     def blocking(findings: list[dict[str, Any]]) -> list[FindingRecord]:
@@ -485,7 +485,7 @@ def _return_decision(
     }
     before = {key: row for key, row in unit.items() if row["severity"] == "blocking"}
     # Raw findings, not records: `rules.finding_records` drops `security_area`.
-    seen: list[Mapping[str, object]] = [*own, *system, *unit.values()]
+    seen: list[Mapping[str, object]] = [*own, *system, *state.get("findings", [])]
     shown = security_surface.security_reason(seen) or reason
     after, added = blocking(own), blocking(system)
     if rules.repeated_return(
@@ -505,7 +505,7 @@ def _return_decision(
             pair, keys, shown, rows=raw, task_id=state.get("id", "")
         )
     decision = rules.on_return_limit(state, pair, limit, subtask_id)
-    return decision, rules.limit_reached(pair, limit, shown)
+    return decision, rules.limit_reached(pair, limit, shown, rows=seen)
 
 
 def _security_surface(

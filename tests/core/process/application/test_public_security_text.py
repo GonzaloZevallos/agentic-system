@@ -5,17 +5,39 @@ text, and the `review` node for the escalation it writes."""
 import pytest
 
 from agentic.core.process.application import landing_fix, merge
+from agentic.core.process.application.design import consolidate, design_review, ux_walk
+from agentic.core.process.application.final_validation import final_validation
 from agentic.core.process.application.landing_plan import LandingContext
 from agentic.core.process.application.ports import Upstream
+from agentic.core.process.application.validate_prd import validate_prd
 from agentic.core.process.domain import landing as landing_rules
 from agentic.core.process.domain import rules
-from agentic.core.process.domain.task import TaskState
+from agentic.core.process.domain.roles import (
+    PAIR_PM_PA,
+    PAIR_PM_TECH_LEAD,
+    PAIR_QA_PERFORMANCE_TECH_LEAD,
+    PAIR_UI_LEAD,
+    PAIR_UX_LEAD,
+)
+from agentic.core.process.domain.task import INTEGRATION, TaskState
+from agentic.shared.configuration import Configuration
 from tests.core.process.application.test_landing_fix import _land
 from tests.core.process.application.test_poll import _cfg
 from tests.core.process.application.test_poll_merge import HEAD, MASTER, _ports
+from tests.core.process.application.test_qa_performance import go, measured, state_of
 from tests.core.process.application.test_restart_review import PAIR, at_limit, row, run
+from tests.core.process.application.test_return_limit_sites import TASK, single_subtask
 from tests.core.process.domain.test_landing import _facts
-from tests.fakes import finding, reviewed
+from tests.fakes import (
+    ScriptedRunner,
+    consolidation,
+    design_findings,
+    finding,
+    memory_ports,
+    reviewed,
+    verdict,
+)
+from tests.fakes import final_validation as final_verdict
 
 AREA_TEXT = "security (secrets): detail in the task document of GH-7"
 MARKERS = ("CLAIM-MARK", "EVIDENCE-MARK", "LOCATION-MARK", "PROPOSED-MARK")
@@ -272,7 +294,7 @@ async def test_the_limit_escalation_replaces_the_reviewers_reason(severity):
 
     patch = await run(state, reviewed("returned", REASON))
 
-    assert patch["escalated"] == rules.limit_reached(PAIR, 2, SAFE)
+    assert patch["escalated"] == rules.limit_reached(PAIR, 2, SAFE, rows=())
 
 
 @pytest.mark.anyio
@@ -285,3 +307,133 @@ async def test_the_repeat_escalation_replaces_the_reviewers_reason(severity):
     assert patch["escalated"] == rules.return_repeated(
         PAIR, [("agentic/x.py", "spec-behaviour")], SAFE
     )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("elsewhere", [{"status": "fixed"}, {"subtask": "other"}])
+@pytest.mark.parametrize("repeat", [False, True], ids=["limit", "repeat"])
+async def test_a_security_row_that_is_settled_or_of_another_subtask_also_counts(elsewhere, repeat):
+    more = {"changes_requested": {PAIR.key: 1}} if repeat else {"restarts": {PAIR.key: 1}}
+    state = at_limit(**more)
+    state["findings"].append(secret(area="sign-in", **{"subtask": "api", **elsewhere}))
+
+    patch = await run(state, unchanged() if repeat else reviewed("returned", REASON))
+
+    assert patch["escalated"].startswith(f"{PAIR.key} ")
+    assert patch["escalated"].endswith(SAFE)
+    assert not leaked(patch["escalated"])
+    assert patch["subtasks"]["api"]["reason"] == REASON
+
+
+# --- the return limit: the text itself ------------------------------------------------------
+
+
+def test_the_limit_text_names_only_the_areas_of_a_settled_row_of_another_subtask():
+    rows = [ordinary(), secret(status="fixed", subtask="other", area="sign-in")]
+
+    text = rules.limit_reached(PAIR, 2, REASON, rows=rows)
+
+    assert text == f"{PAIR.key} hit 2 returns: {SAFE}"
+    assert rules.pair_at_limit(text) == PAIR.key
+
+
+def test_the_limit_text_without_a_security_row_is_todays():
+    text = rules.limit_reached(PAIR, 2, REASON, rows=[ordinary()])
+
+    assert text == f"{PAIR.key} hit 2 returns: {REASON}"
+
+
+# --- the return limit: every node that passes a free-text reason ----------------------------
+
+
+async def design_node(node, slug, reply, pair, rows, tmp_path):
+    state = {**TASK, "findings": rows, "changes_requested": {pair.key: 2}}
+    ports = memory_ports(ScriptedRunner(**{slug: [reply]}))
+    return await node(state, Configuration(product_dir=tmp_path), ports)
+
+
+async def final_node(rows, tmp_path):
+    pair = PAIR_PM_TECH_LEAD
+    state = {
+        **single_subtask(approved_once=True),
+        "findings": rows,
+        "changes_requested": {pair.key: 2},
+    }
+    runner = ScriptedRunner(
+        ux_lead_final=[design_findings("approved")],
+        ui_lead_final=[design_findings("approved")],
+        pm_final=[final_verdict("returned", REASON, blocking=["gap"])],
+    )
+    ports = memory_ports(runner)
+    checkout = ports.workspace.task_checkout(state["id"])
+    return await final_validation(
+        state, Configuration(product_dir=tmp_path), ports, checkout=checkout
+    )
+
+
+NODES = [
+    pytest.param(validate_prd, "pm", verdict("returned", REASON), PAIR_PM_PA, id="validate_prd"),
+    pytest.param(
+        ux_walk, "ux_lead", design_findings("returned", REASON), PAIR_UX_LEAD, id="ux_walk"
+    ),
+    pytest.param(
+        design_review,
+        "ui_lead",
+        design_findings("returned", REASON),
+        PAIR_UI_LEAD,
+        id="design_review",
+    ),
+    pytest.param(
+        consolidate,
+        "pm_consolidator",
+        consolidation("returned", REASON),
+        PAIR_PM_PA,
+        id="consolidate",
+    ),
+]
+# A settled row of a unit no node is looking at still counts.
+SETTLED_ELSEWHERE = {"status": "fixed", "subtask": "other", "area": "sign-in"}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("node", "slug", "reply", "pair"), NODES)
+@pytest.mark.parametrize(("secure", "said"), [(True, SAFE), (False, REASON)])
+async def test_a_definition_or_design_node_at_its_limit_escalates_a_publishable_reason(
+    node, slug, reply, pair, secure, said, tmp_path
+):
+    rows = [secret(**SETTLED_ELSEWHERE)] if secure else [ordinary()]
+
+    patch = await design_node(node, slug, reply, pair, rows, tmp_path)
+
+    assert patch["escalated"] == f"{pair.key} hit 2 returns: {said}"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("secure", "said"), [(True, SAFE), (False, REASON)])
+async def test_final_validation_at_its_limit_publishes_no_detail_and_keeps_the_units_reason(
+    secure, said, tmp_path
+):
+    rows = [secret(**SETTLED_ELSEWHERE)] if secure else [ordinary()]
+
+    patch = await final_node(rows, tmp_path)
+
+    assert patch["escalated"] == f"{PAIR_PM_TECH_LEAD.key} hit 2 returns: {said}"
+    assert patch["subtasks"]["s0"]["reason"] == REASON
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("secure", [True, False])
+async def test_qa_performance_at_its_limit_publishes_no_claim_of_its_role(secure):
+    pair = PAIR_QA_PERFORMANCE_TECH_LEAD
+    rows = [secret(**SETTLED_ELSEWHERE)] if secure else [ordinary()]
+    state = state_of(findings=rows, changes_requested={pair.key: 2})
+    role = ScriptedRunner(qa_performance=[reviewed("returned", findings=[finding(claim=REASON)])])
+
+    after, *_ = await go(state, measured(150), role=role)
+
+    reason = f"list/list_ms over 100ms; {REASON}"
+    assert after["escalated"].startswith(
+        f"{pair.key} hit 2 returns: {SAFE if secure else reason}\n\n"
+    )
+    assert bool(leaked(after["escalated"])) is not secure
+    assert after["subtasks"][INTEGRATION]["reason"] == reason
