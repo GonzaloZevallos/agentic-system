@@ -577,9 +577,9 @@ def run_gh(
     does. `latch` is `None` only for the `rate_limit` read.
 
     `access` (GH-1091, ADR-0107) is how the caller reaches GitHub; `None` is the path above,
-    unchanged. With one, a retried gateway error or rate limit also reads the HTTP headers
+    unchanged. With one, a retried server error or rate limit also reads the HTTP headers
     `gh api -i` left in stdout (`split_response`); a stdout with none falls to today's wait.
-    A gateway error then waits what `wait_from` says (`retry-after`, then
+    A server error then waits what `wait_from` says (`retry-after`, then
     `x-ratelimit-reset`, then the backoff). A rate limit still reads `gh api rate_limit` first
     (`resets_at` comes only from that read) and uses the headers only when it gave nothing. A
     header wait over `retry.max_wait_s` neither sleeps nor clamps: it ends as the kind's error

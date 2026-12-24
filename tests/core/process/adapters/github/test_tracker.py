@@ -1616,6 +1616,8 @@ def _exit_one(stderr):
 # v2.16.0 `pkg/api/errors.go`, `HTTPError.Error()`. `pr merge`'s mutation: cli/shurcooL-graphql
 # v0.0.4 `graphql.go`.
 _VIEW_502 = _exit_one("HTTP 502: 502 Bad Gateway (https://api.github.com/graphql)")
+_VIEW_500 = _exit_one("HTTP 500: 500 Internal Server Error (https://api.github.com/graphql)")
+_MERGE_500 = _exit_one('non-200 OK status code: 500 Internal Server Error body: ""')
 _MERGE_502 = _exit_one('non-200 OK status code: 502 Bad Gateway body: "<html>"')
 _MERGE_501 = _exit_one('non-200 OK status code: 501 Not Implemented body: ""')
 _MERGE_405 = _exit_one('non-200 OK status code: 405 Method Not Allowed body: ""')
@@ -1636,6 +1638,8 @@ def ids_without_cause(run):
         (_Step(allowed=(False, False, False)), "no_merge_method"),
         (_Step(("pr", "merge"), _REJECTED), "gh_rejected"),
         (_Step(("pr", "merge"), FileNotFoundError("gh")), "gh_unavailable"),
+        (_Step(("repo", "view"), _VIEW_500), "gh_transient"),
+        (_Step(("pr", "merge"), _MERGE_500), "gh_transient"),
         (_Step(("repo", "view"), _VIEW_502), "gh_transient"),
         (_Step(("pr", "merge"), _MERGE_502), "gh_transient"),
         (_Step(("pr", "merge"), _MERGE_501), "gh_transient"),
@@ -1649,6 +1653,8 @@ def ids_without_cause(run):
         "no_method",
         "pr_merge_rejected",
         "pr_merge_gh_missing",
+        "repo_view_500",
+        "pr_merge_500",
         "repo_view_502",
         "pr_merge_502",
         "pr_merge_501",
