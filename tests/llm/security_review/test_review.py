@@ -1,5 +1,4 @@
-"""The reviewer on the six samples (GH-1584). The paid test, outside CI, writes `results.json`:
-`uv run pytest -m llm -s tests/llm/security_review`."""
+"""The reviewer on the six samples (GH-1584): `uv run pytest -m llm -s` writes `results.json`."""
 
 import json
 import subprocess

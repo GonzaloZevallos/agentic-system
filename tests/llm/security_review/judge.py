@@ -36,8 +36,7 @@ def proof_hash() -> str:
 
 
 def row_of(sample: str, data: dict[str, Any], model: str, date: str, digest: str) -> dict[str, Any]:
-    """One row of `results.json` from the data of a `SecurityReview`, settled and judged by the
-    system's own functions. Its area and path are those of a security row that still blocks."""
+    """A `results.json` row, settled and judged by the system; area and path are a blocker's."""
     result = security_findings.settled(data)
     category = rules.change_category([row for row in result.rows if returns(row["category"])])
     # The security rows are the last ones, in the order of their items.
