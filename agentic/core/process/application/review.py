@@ -63,7 +63,7 @@ from . import ci_push, ci_trust, promotion, review_scope, shadow_review, spec_gu
 from .checkouts import SetupFailed, subtask_checkout_in_thread, task_base
 from .ci_review import CI_SECTION, CiEvidence, read_ci
 from .ports import Checkout, GitError, Ports
-from .presubmit import declared_checks
+from .presubmit import affected_plan, declared_checks
 from .run_role import Output, finish, run_role
 
 SYSTEM_APPROVAL = "approved by the system: review_mode single"
@@ -108,9 +108,8 @@ async def run_reviewer(
     # The affected-only forms (ADR-0046) are read at the same base as `checks`, and the
     # `{base}` they carry is the task's start, never the increment under review.
     forms = ports.stack.affected_checks(base)
-    plan = (
-        presubmit.AffectedPlan(base, forms, ports.stack.affected_fallback(base)) if forms else None
-    )
+    # The names only change the text: CI runs the full form of a listed check (ADR-0125).
+    plan = affected_plan(ports, base, list(checks), full_on_ci=ports.stack.full_on_ci(base))
     reviewer = reviewer_for(checks, subtask_id, mode=mode, affected=forms or None)
     return await run_role(
         state,
