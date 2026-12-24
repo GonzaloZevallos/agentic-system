@@ -40,6 +40,8 @@ _ATTEMPT_KEYS = frozenset(
         "returned_with",
         "conflicts",
         "conflicted_paths",
+        # The review's flag goes with its rows; the surface is the plan's and the diff's, and stays.
+        "security_axis",
     )
 )
 

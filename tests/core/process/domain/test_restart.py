@@ -112,6 +112,15 @@ def test_restart_patch_writes_every_key_in_one_patch():
     assert patch["sections"] == {"Restart a": "the brief"}
 
 
+def test_restart_drops_the_axis_key_with_the_attempt_and_keeps_the_surface():
+    state = _state(security_axis=True, security_surface=["secrets"])
+
+    fresh = restart.restart_patch(state, "a", PAIR, "b", "h")["subtasks"]["a"]
+
+    assert "security_axis" not in fresh
+    assert fresh["security_surface"] == ["secrets"]
+
+
 def test_restart_closes_the_open_rows_of_the_subtask_and_forgets_its_session():
     state = _state()
     state["findings"] = [_finding(version=2), _finding("b", location="y.py:2", version=2)]
