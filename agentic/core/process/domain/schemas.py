@@ -1044,6 +1044,16 @@ class TechPlan(RoleOutput):
         "`Breaking-API:` line in the pull request body. An empty string when the task breaks "
         "no API",
     )
+    security_surfaces: list[SecurityArea] = Field(
+        description="The security areas the whole task touches; an empty list means none. "
+        "`sign-in`: authentication and sessions. `permissions`: who may do what. "
+        "`tenant-data`: keeping one customer's data apart from another's. `route-or-input`: "
+        "endpoints and the input they accept. `external-content`: content from outside that "
+        "is read, rendered or given to a model. `secrets`: keys, tokens and how they are "
+        "handled. `dependencies`: third-party packages and their versions. `ci-permissions`: "
+        "what CI workflows may do. Declare a new input added inside an existing file: the "
+        "system also adds areas from the changed paths, and those cannot show this case"
+    )
 
     drawing_departures: list[DrawingDeparture] = Field(
         default_factory=list,

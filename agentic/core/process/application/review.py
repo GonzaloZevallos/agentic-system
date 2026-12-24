@@ -48,8 +48,10 @@ from ..domain import (
     restart,
     rules,
     speculation,
+    surface_derivation,
 )
 from ..domain.roles import QA_PERFORMANCE, TECH_LEAD, pair_for, reviewer_for
+from ..domain.security_surface import SecurityArea
 from ..domain.task import (
     INTEGRATION,
     WAITING_ON_HUMAN,
@@ -259,6 +261,7 @@ async def review(
             },
         }
     from_base = tip if verdict.scope in ("carried", "resolution") else None
+    surface = _security_surface(state, checkout, head, ports)
 
     async def reviewed() -> tuple[Output | None, TaskState]:
         return await run_reviewer(
@@ -307,10 +310,16 @@ async def review(
     # A promotion this review asks for (GH-591): stored on the unit it reviewed, whatever the
     # verdict, and only applied by the serialized code that reads it (`task_path.promote`).
     subtask = promotion.requested(
-        {k: v for k, v in subtasks[subtask_id].items() if k != "prd_recheck"},
+        {
+            k: v
+            for k, v in subtasks[subtask_id].items()
+            if k not in ("prd_recheck", "security_surface")
+        },
         section,
         output.data.get("promote"),
     )
+    if surface:
+        subtask = {**subtask, "security_surface": surface}
     # The landing lowering is first (GH-441): a finding that asks for what only the pull
     # request's CI can give is an observation before any other rule reads its severity.
     findings, landed = rules.lower_landing_blocks(output.data["findings"])
@@ -486,6 +495,19 @@ def _return_decision(
         return "escalate", rules.return_repeated(pair, keys, reason)
     decision = rules.on_return_limit(state, pair, limit, subtask_id)
     return decision, rules.limit_reached(pair, limit, reason)
+
+
+def _security_surface(
+    state: TaskState, checkout: Checkout, head: str, ports: Ports
+) -> list[SecurityArea]:
+    """The security areas the unit stores (GH-1579): the plan's declaration and what the paths of
+    the whole branch hit, from `checkout.base` and never the increment of this pass. A diff git
+    cannot read is every area (`surface_derivation`). Nothing reads the value yet."""
+    try:
+        paths = ports.workspace.touched_paths(checkout.base, head)
+    except GitError:
+        paths = None
+    return surface_derivation.derive(state.get("security_surfaces", []), paths)
 
 
 def _timeout_rows(

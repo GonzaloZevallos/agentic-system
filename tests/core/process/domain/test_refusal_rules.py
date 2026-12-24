@@ -45,6 +45,7 @@ def _plan(cost: float, files: int, parts: list[dict[str, Any]] | None = None) ->
         "markdown": "### Solution",
         "ci_required": [],
         "ci_none_reason": "The issue requires no external check.",
+        "security_surfaces": [],
         "estimated_cost_usd": cost,
         "estimated_files": files,
     }
