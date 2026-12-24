@@ -136,6 +136,9 @@ from .task import (
     timeout_rows,
 )
 
+# Defined in `task`, which `restart` can import; re-exported, callers ask for it through `rules`.
+from .task import UNSTAGEABLE as UNSTAGEABLE
+
 # The return-limit decision and the count it reads live in `restart` (GH-593); every caller asks
 # them through `rules`, like any other rule.
 on_return_limit = restart.on_return_limit
@@ -144,10 +147,6 @@ ESCALATION_PROMPTS = escalation_prompts.ESCALATION_PROMPTS
 
 # The category the system stamps on PM's returns of the PRD (ADR-0016).
 PRD_RETURN: ChangeCategory = "definition"
-
-# The paths the system keeps on the machine and never stages on a delivery branch: the task
-# documents, the run records, the logs and the worktrees. Closed: the one place that names them.
-UNSTAGEABLE = (".agentic/tasks/", ".agentic/runs/", ".agentic/logs/", ".agentic/worktrees/")
 
 
 def unstageable(relative: str) -> bool:
@@ -332,7 +331,8 @@ def finding_records(
     evidence is either the reviewer's own hunch or a `blocking` the system lowered for
     having none, and neither is something to hand the next role as a live objection.
     Everything else enters `open`; only a reviewer saying so closes it. `reported_severity`
-    is written only when the system lowered the severity, never otherwise."""
+    is written only when the system lowered the severity, never otherwise. `needs_owner` is
+    written for a finding that carries a marker: the caller has already verified it."""
     return [_record(subtask_id, version, item) for item in findings]
 
 
@@ -353,6 +353,8 @@ def _record(subtask_id: str, version: int, item: dict[str, Any]) -> FindingRecor
         record["reported_severity"] = item["reported_severity"]
     if item.get("landing_checks"):
         record["landing_checks"] = list(item["landing_checks"])
+    if item.get("needs_owner") is not None:
+        record["needs_owner"] = True
     return record
 
 

@@ -1145,6 +1145,24 @@ def test_a_finding_nobody_can_check_is_dismissed_on_the_spot():
     }
 
 
+MARKER = {"question": "which one?", "options": ["a", "b"], "cites": ["invariant:1"]}
+
+
+def test_a_marked_finding_records_that_it_needs_the_owner_and_nothing_of_the_marker():
+    (plain,) = rules.finding_records("api", 1, [found()])
+    (marked,) = rules.finding_records("api", 1, [{**found(), "needs_owner": MARKER}])
+
+    assert marked == {**plain, "needs_owner": True}
+
+
+def test_an_unmarked_finding_records_no_needs_owner_key():
+    (absent,) = rules.finding_records("api", 1, [found()])
+    (none,) = rules.finding_records("api", 1, [{**found(), "needs_owner": None}])
+
+    assert none == absent
+    assert "needs_owner" not in none
+
+
 def test_the_first_verdict_on_a_finding_is_the_one_that_stands():
     """Same location and same claim is one row. A later review raising what an earlier
     one dismissed does not reopen the argument, whichever subtask raises it."""
