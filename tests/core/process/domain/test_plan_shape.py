@@ -138,6 +138,7 @@ def plan(*ids, integration="", cost=20.0, files=3):
         "markdown": "### Solution",
         "ci_required": [],
         "ci_none_reason": "The issue requires no external check.",
+        "security_surfaces": [],
         "estimated_cost_usd": cost,
         "estimated_files": files,
         "integration": integration,
