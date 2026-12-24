@@ -428,7 +428,8 @@ def _gate(context: LandingContext, state: TaskState, path: Path, before: str) ->
 
 
 def _log_left_to_ci(context: LandingContext, gate: CheckoutPresubmit) -> None:
-    """One line of the landing's log per check whose full form the gate left to CI."""
+    """One line of the landing's log per check whose row carries why its full form was left to
+    CI (`left_to_ci_lines`)."""
     for line in left_to_ci_lines(gate.results or []):
         context.log(f"agentic: land: {context.task_id}: apply_adr_decision: {line}")
 

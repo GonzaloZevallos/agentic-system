@@ -614,10 +614,12 @@ def _commands(world: World) -> list[str]:
 
 def test_a_listed_check_runs_affected_only_and_the_others_as_today(tmp_path: Path) -> None:
     world = _listed(tmp_path)
+    world.workspace.diff_paths = ("app/code.py",)
 
     assert world.run() == "regenerated"
 
     assert _commands(world) == ["affected tests", "ruff"]
+    assert world.lines == []  # a plain green affected run dropped nothing
 
 
 def test_a_red_affected_run_is_retried_affected_and_logged_with_its_cause(tmp_path: Path) -> None:

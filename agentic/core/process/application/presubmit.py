@@ -103,8 +103,9 @@ def listed_plan(ports: Ports, base: str, names: Sequence[str]) -> AffectedPlan |
 def left_to_ci_lines(rows: Sequence[CheckResult]) -> list[str]:
     """One log line per check of `rows` whose full form was left to CI: its name, what the
     affected form gave and the cause the row carries. A row that decided nothing is never
-    called failed. It returns text and logs nothing: the landing steps that run no role send
-    each line to their own log."""
+    called failed. A check whose affected form passed with nothing forcing the full one carries
+    no cause and gets no line. It returns text and logs nothing: the landing gates' steps, the
+    ADR Developer pass included, send each line to the landing's log."""
     lines: list[str] = []
     for row in presubmit.final_results(rows):
         if "left_to_ci" not in row:

@@ -1660,10 +1660,11 @@ def _land_lines(lines) -> list[str]:
 def test_gh_1565_the_apply_gate_runs_a_listed_check_affected_only(tmp_path):
     ports, head = _listed_world(tmp_path)
 
-    _round(tmp_path, ports)
+    _, lines = _round(tmp_path, ports)
 
     assert _apply_entry(ports)["outcome"] == "applied"
     assert _ran(ports) == ["affected tests", "run lint"]
+    assert _land_lines(lines) == []  # a plain green affected run dropped nothing
     assert ports.workspace.pushes == [(BRANCH, head)]
 
 

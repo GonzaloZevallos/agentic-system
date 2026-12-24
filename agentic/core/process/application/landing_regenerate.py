@@ -178,7 +178,8 @@ def _green(
 ) -> bool:
     """The fast tier over the checkout, built as the ADR step's gate is: green only when the run
     left results, none red or timed out, and the gate refused nothing. A listed check runs only
-    its affected form, measured against the task's base, and each one is logged (ADR-0125)."""
+    its affected form, measured against the task's base, and is logged when its row carries why
+    the full form was left to CI (ADR-0125)."""
     checks = fast_tier(ports.stack.checks(base), ports.stack.delivery_checks(base))
     gate = CheckoutPresubmit(
         ports,

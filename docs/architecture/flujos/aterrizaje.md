@@ -281,8 +281,11 @@ sequenceDiagram
    (`landing_regenerate._green`). Un chequeo del nivel que está en `full_on_ci` y tiene forma
    afectada corre solo esa forma (`presubmit.listed_plan`, medida contra la base de la tarea),
    también en sus reintentos; la completa la decide el CI. Una corrida afectada que no decidió
-   nada no pone la puerta en rojo. Cada chequeo cuya completa quedó para el CI deja una línea en
-   el log del aterrizaje, con la causa, esté verde o no (`presubmit.left_to_ci_lines`). En la
+   nada no pone la puerta en rojo. Un chequeo listado deja una línea en el log del aterrizaje,
+   con la causa, cuando su fila lleva `left_to_ci`, esté la puerta verde o no
+   (`presubmit.left_to_ci_lines`): cuando algo forzaba la completa (un glob de respaldo, el stack
+   o paths desconocidos) o la afectada no pasó. Una afectada que pasa sin nada que forzara la
+   completa no deja línea (`domain/presubmit.py:left_to_ci_cause`). En la
    pasada del Developer, además, `landing_adr._developer` rechaza a mano el comando completo de
    todo chequeo listado declarado en la base, esté o no en el nivel
    (`run_check.hand_run_refusal`), se lo dice en el prompt (`describe_checks(on_ci=...)`) y anota
