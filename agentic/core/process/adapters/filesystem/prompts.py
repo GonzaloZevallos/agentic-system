@@ -10,9 +10,9 @@ The constant Spec blocks (ADR-0096, GH-718) are a snapshot the same way: each di
 of the one table, `SPEC_BLOCKS`, is read when the adapter is built, from
 `.agentic/prompts/spec/<name>.md` of the product or else `prompts/spec/<name>.md` of the
 system, and a read error is kept and raised by `spec_block` for that name. A name that fails
-`block_name_ok` is never joined into a path. With the table empty no file under `spec/` is
-opened. `blocks` and `draft_block` (the PM draft block, `None` for none) exist for the tests of the
-adapter; no production code passes them."""
+`block_name_ok` is never joined into a path. The names of `STANDALONE_BLOCKS`, which belong to
+no entry of the table, are read the same way. With both empty no file under `spec/` is opened.
+`blocks` and `standalone` exist for the tests of the adapter; no production code passes them."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from pathlib import Path
 from ...domain import playbook
 from ...domain.playbook import Playbook
 from ...domain.roles import PROMPTS_DIR, ROLES, Role
-from ...domain.spec_brief import DRAFT_BLOCK, SPEC_BLOCKS, block_name_ok
+from ...domain.spec_brief import SPEC_BLOCKS, STANDALONE_BLOCKS, block_name_ok
 
 OVERLAY_SUBDIR = Path(".agentic/prompts")
 PLAYBOOKS_SUBDIR = Path(".agentic/playbooks")
@@ -35,7 +35,7 @@ class FilesystemPrompts:
         product_dir: Path,
         system_dir: Path = PROMPTS_DIR,
         blocks: Mapping[str, str] = SPEC_BLOCKS,
-        draft_block: str | None = DRAFT_BLOCK,
+        standalone: tuple[str, ...] = STANDALONE_BLOCKS,
     ):
         self.product_dir = product_dir
         self._read: dict[str, tuple[str, Path] | OSError | UnicodeDecodeError] = {
@@ -43,7 +43,7 @@ class FilesystemPrompts:
         }
         self._blocks: dict[str, str | OSError | UnicodeDecodeError | ValueError] = {
             name: self._snapshot_block(name, system_dir)
-            for name in set(blocks.values()) | ({draft_block} if draft_block else set())
+            for name in set(blocks.values()) | set(standalone)
         }
 
     def _snapshot_block(

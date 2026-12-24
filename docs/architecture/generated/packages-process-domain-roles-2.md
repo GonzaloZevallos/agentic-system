@@ -25,6 +25,7 @@ graph TD
     m_domain__roles["domain.roles"]
     m_domain__schema_guard["domain.schema_guard"]
     m_domain__schemas["domain.schemas"]
+    m_domain__security_findings["domain.security_findings"]
     m_domain__security_surface["domain.security_surface"]
     m_domain__stack_review["domain.stack_review"]
     m_domain__stack_signals["domain.stack_signals"]
@@ -43,6 +44,7 @@ graph TD
     m_domain__schemas --> g_pkg__agentic__shared
     m_domain__schemas --> m_domain__security_surface
     m_domain__schemas --> m_domain__tracker_items
+    m_domain__security_findings --> m_domain__security_surface
     m_domain__tracker_items --> g_domain__state
     m_domain__turn_notice --> g_domain__state
     m_domain__turn_notice --> m_domain__roles

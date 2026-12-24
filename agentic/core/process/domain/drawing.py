@@ -596,7 +596,8 @@ for _reason, _names in (
     ),
     (
         "covered by tech_lead",
-        "developer developer_integrator tech_lead_review tech_lead_review_light",
+        "developer developer_integrator tech_lead_review tech_lead_review_light "
+        "spec/security_review",
     ),
     ("covered by ux_lead_final", "ux_designer ux_lead tech_writer tech_writer_review"),
     (

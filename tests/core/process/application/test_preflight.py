@@ -1150,7 +1150,7 @@ def test_preflight_refuses_a_missing_file_of_a_filesystem_table(stage0, tmp_path
         preflight(Configuration(product_dir=PRODUCT), ports)
 
 
-def test_preflight_passes_with_the_five_shipped_blocks(tmp_path):
+def test_preflight_passes_with_the_shipped_blocks(tmp_path):
     ports = memory_ports(prompts=FilesystemPrompts(tmp_path))
     assert ports.prompts.spec_block_names() == (
         "copy_review",
@@ -1159,8 +1159,18 @@ def test_preflight_passes_with_the_five_shipped_blocks(tmp_path):
         "pm_draft",
         "pm_final",
         "review",
+        "security_review",
     )
     module.refuse_unservable_spec_blocks(ports)
+
+
+def test_preflight_refuses_a_missing_security_block(tmp_path):
+    system = tmp_path / "system"
+    (system / "spec").mkdir(parents=True)
+    (system / "spec" / "pm_draft.md").write_text("Fine.", encoding="utf-8")
+    ports = memory_ports(prompts=FilesystemPrompts(tmp_path / "product", system, blocks={}))
+    with pytest.raises(ValueError, match="spec block security_review: missing"):
+        module.refuse_unservable_spec_blocks(ports)
 
 
 def test_preflight_refuses_an_overlay_block_that_would_read_a_placeholder(tmp_path):

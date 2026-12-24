@@ -264,6 +264,36 @@ def lower_landing_blocks(
     return settled, lowered
 
 
+_ATTACK_PATH = ("attacker", "sends", "gets")
+
+
+def lower_unattacked(
+    items: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """The security findings with every one that lacks an attack path made an `observation`
+    when it was `blocking` or `important`, and a line for each. A blank or all-spaces
+    `attacker`, `sends` or `gets` is a missing path; `reported_severity` keeps what the
+    reviewer said, and one already there is kept. The lines are built from the area, the
+    severity and the field names alone, never from the finding's detail. It runs on the
+    `security_findings` items, before their conversion to rows, which drops the path, and
+    before `lower_unbacked_blocks`."""
+    settled, lowered = [], []
+    for item in items:
+        blank = [name for name in _ATTACK_PATH if not item[name].strip()]
+        if blank and item["severity"] != "observation":
+            lowered.append(
+                f"security ({item['area']}) {item['severity']} lowered to observation: "
+                f"no attack path ({', '.join(blank)})"
+            )
+            item = {
+                **item,
+                "reported_severity": item.get("reported_severity", item["severity"]),
+                "severity": "observation",
+            }
+        settled.append(item)
+    return settled, lowered
+
+
 NO_LANDING_GATE = "none: this product declares no CI"
 
 
@@ -356,6 +386,8 @@ def _record(subtask_id: str, version: int, item: dict[str, Any]) -> FindingRecor
     }
     if "reported_severity" in item:
         record["reported_severity"] = item["reported_severity"]
+    if "security_area" in item:
+        record["security_area"] = item["security_area"]
     if item.get("landing_checks"):
         record["landing_checks"] = list(item["landing_checks"])
     return record

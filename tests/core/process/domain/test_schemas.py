@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 from typing import Any, cast, get_args
 
@@ -2149,6 +2150,101 @@ def test_the_ux_designers_schema_is_still_the_base_draft():
     assert UX_DESIGNER.schema is schemas.DesignDraft
     assert "design_question" not in schemas.json_schema(UX_DESIGNER.schema, VOCAB)["properties"]
     assert schemas.UiDesignDraft.__mro__[1] is schemas.DesignDraft
+
+
+def _security_review(**path) -> dict:
+    item = {
+        "location": "a.py:1",
+        "claim": "c",
+        "evidence": "e",
+        "severity": "blocking",
+        "scope": "subtask",
+        "area": "secrets",
+        "attacker": "a",
+        "sends": "s",
+        "gets": "g",
+        **path,
+    }
+    return {"markdown": "m", "reason": "r", "findings": [], "security_findings": [item]}
+
+
+def test_a_security_finding_with_a_blank_attack_path_is_valid_output():
+    raw = _security_review(attacker="", sends="  ", gets="")
+
+    data = schemas.validate(schemas.SecurityReview, raw, VOCAB)
+
+    assert data["security_findings"] == raw["security_findings"]
+
+
+@pytest.mark.parametrize("missing", ["attacker", "sends", "gets"])
+def test_a_security_finding_without_a_path_key_is_refused(missing):
+    raw = _security_review()
+    del raw["security_findings"][0][missing]
+
+    with pytest.raises(ValueError, match=missing):
+        schemas.validate(schemas.SecurityReview, raw, VOCAB)
+
+
+def test_a_security_review_without_its_list_is_refused():
+    raw = _security_review()
+    del raw["security_findings"]
+
+    with pytest.raises(ValueError, match="security_findings"):
+        schemas.validate(schemas.SecurityReview, raw, VOCAB)
+
+
+def test_a_security_finding_of_an_unknown_area_is_refused():
+    with pytest.raises(ValueError, match="area"):
+        schemas.validate(schemas.SecurityReview, _security_review(area="weather"), VOCAB)
+
+
+def test_the_security_review_schema_is_the_review_schema_plus_its_list():
+    review = schemas.json_schema(schemas.Review, VOCAB)
+    security = schemas.json_schema(schemas.SecurityReview, VOCAB)
+
+    assert "security_findings" not in review["properties"]
+    security["properties"].pop("security_findings")
+    security["required"].remove("security_findings")
+    security["$defs"].pop("SecurityFinding")
+    for schema in (review, security):
+        schema.pop("title")
+        schema.pop("description", None)
+    assert security == review
+
+
+def _field_names_and_values(node: Any) -> set[str]:
+    if isinstance(node, dict):
+        found = set(node.get("properties", {})) | set(node.get("enum", []))
+        return found.union(*(_field_names_and_values(v) for v in node.values()))
+    if isinstance(node, list):
+        return set().union(*(_field_names_and_values(v) for v in node))
+    return set()
+
+
+def _shipped_security_checklist() -> str:
+    shipped = Path(schemas.__file__).parent / "prompts" / "spec" / "security_review.md"
+    return shipped.read_text(encoding="utf-8")
+
+
+def _names_outside_the_security_schema(checklist: str) -> set[str]:
+    """The backticked names that are neither an area nor in the `SecurityReview` schema."""
+    named = set(re.findall(r"`([^`\n]+)`", checklist))
+    schema = schemas.json_schema(schemas.SecurityReview, VOCAB)
+    return named - set(SECURITY_AREAS) - _field_names_and_values(schema)
+
+
+def test_the_security_checklist_names_only_areas_and_fields_of_its_schema():
+    checklist = _shipped_security_checklist()
+
+    assert _names_outside_the_security_schema(checklist) == set()
+    for name in ("security_findings", "attacker", "sends", "gets"):
+        assert f"`{name}`" in checklist
+
+
+def test_a_name_the_security_review_schema_does_not_have_is_reported():
+    checklist = f"{_shipped_security_checklist()}\nFill `invented_field` too."
+
+    assert _names_outside_the_security_schema(checklist) == {"invented_field"}
 
 
 def _surfaced(**more: object) -> dict[str, object]:
