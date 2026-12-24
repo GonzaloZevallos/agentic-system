@@ -8,7 +8,8 @@ are the only owners of the comment grammar of the owner's answer, `flag_verdict`
 `flag_verdicts` of the `--drawing` flag's, `screens_due` of which screens a change owes a
 check for and `row_is_open` of whether a check row still blocks. `question_numbers` is the only
 reader of the interviewer's `**Qn**` markers and `question_ref` the only builder of a `Q<n>` ref;
-`unverified_lines` the only builder of the lines for questions whose drawing could not be compared;
+`unverified_lines` the only builder of the lines for questions whose drawing could not be compared
+and `marked_line` of the line naming the marked questions;
 one private classifier reads every line of a comment or an interview, through `comment_lines`.
 `interviewer_check` and `interview_check` are the pure rules of the definition interview's
 drawing checks. The module is a leaf: it imports neither `task`, `rules` nor `schemas`, not even
@@ -274,6 +275,18 @@ def question_ref(n: int) -> str:
     return f"Q{n}"
 
 
+def _visible_refs(visible: Sequence[int]) -> list[str]:
+    """The refs of the marked questions, each once, by number: the one list the interviewee is
+    told and checked against."""
+    return [question_ref(n) for n in sorted(set(visible))]
+
+
+def marked_line(visible: Sequence[int]) -> str:
+    """The line that tells the interviewee which questions owe a drawing check, "" when none."""
+    refs = _visible_refs(visible)
+    return f"Marked visible (one drawing check each): {', '.join(refs)}" if refs else ""
+
+
 def unverified_question(ref: str, drawing: str | None) -> str:
     """The line for the human when the approved drawing of a question could not be compared:
     it names the ref and the drawing path, never a key."""
@@ -475,17 +488,19 @@ def interview_refusal(
 ) -> OutputRefusal | None:
     """Why the interviewer's drawing checks are refused, `None` when they hold. `rejected` and
     `must_match` map a departure key to its number. A reason names `Q<n>`, a ref or `Drawing
-    #n`, never a key. The refusal carries its rule and field path where the table names one: a
+    #n`, never a key. Every visible question with no check is named in one refusal, before any
+    other rule is read. The refusal carries its rule and field path where the table names one: a
     question visible with no check, a drawing the design does not declare (on a check, or on a
     departure); any other reason is `unmapped` with no field."""
-    for n in sorted(set(visible)):
-        ref = question_ref(n)
-        if not any(c.subject == "question" and c.ref == ref for c in checks):
-            return OutputRefusal(
-                "visible_without_drawing_check",
-                "drawing_checks",
-                f"{ref} is marked visible but has no drawing check",
-            )
+    covered = {c.ref for c in checks if c.subject == "question"}
+    missing = [ref for ref in _visible_refs(visible) if ref not in covered]
+    if missing:
+        verb, noun = ("is", "has") if len(missing) == 1 else ("are", "have")
+        return OutputRefusal(
+            "visible_without_drawing_check",
+            "drawing_checks",
+            f"{', '.join(missing)} {verb} marked visible but {noun} no drawing check",
+        )
     departing: set[str] = set()
     matched: set[str] = set()
     keyed: list[tuple[CheckLike, str]] = []
