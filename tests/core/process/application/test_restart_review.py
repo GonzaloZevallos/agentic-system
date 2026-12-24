@@ -139,7 +139,7 @@ async def test_the_second_attempt_hitting_the_limit_escalates_with_todays_text()
     state = at_limit(restarts={PAIR.key: 1})
     patch = await run(state, reviewed("returned", "third reason"))
     assert patch["escalation_class"] == "returns"
-    assert patch["escalated"] == rules.limit_reached(PAIR, 2, "third reason")
+    assert patch["escalated"] == rules.limit_reached(PAIR, 2, "third reason", rows=())
     assert patch["status"] == "waiting_on_human"
     assert "restart_pending" not in patch and "restarts" not in patch
 
