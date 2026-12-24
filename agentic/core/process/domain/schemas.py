@@ -1312,6 +1312,49 @@ class Review(RoleOutput):
         return self
 
 
+class SecurityFinding(BaseModel):
+    """One security finding with its attack path. Not a `Finding`: it has no category nor
+    landing checks, and its detail stays private to the task document."""
+
+    location: str = Field(description="`file:line`, or the file when it is the whole file")
+    claim: str = Field(description="What is wrong, one sentence")
+    evidence: str = Field(
+        description="The command you ran and its output, or the line of the code or the "
+        "standard you cite. Empty only on an `observation`"
+    )
+    severity: Severity = Field(
+        description="`blocking`: the Developer must fix it before the subtask is done. "
+        "`important`: should be fixed, does not block. `observation`: a remark, or an "
+        "objection you could not reproduce"
+    )
+    scope: FindingScope = Field(
+        description="`subtask` when it can be fixed on the branch under review; `plan` when "
+        "it needs a change to the plan or to another subtask's branch; `outside` is work the "
+        "task did not do or the issue did not ask for"
+    )
+    area: SecurityArea = Field(description="The area of the security checklist it falls in")
+    attacker: str = Field(
+        description="Who attacks. Blank when you cannot state it: the finding is then "
+        "lowered to an observation"
+    )
+    sends: str = Field(
+        description="What the attacker sends. Blank when you cannot state it: the finding is "
+        "then lowered to an observation"
+    )
+    gets: str = Field(
+        description="What the attacker gets. Blank when you cannot state it: the finding is "
+        "then lowered to an observation"
+    )
+
+
+class SecurityReview(Review):
+    """A review of a change that touches a security surface."""
+
+    security_findings: list[SecurityFinding] = Field(
+        description="Every security finding, most severe first. Empty when there is none"
+    )
+
+
 class LandingDiagnosis(RoleOutput):
     """The landing diagnoser's one run per task (GH-239): why the pull request keeps being
     refused after every cheaper step, written for the fresh run that will start over (or

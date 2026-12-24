@@ -6539,3 +6539,76 @@ def test_a_resume_writes_no_repeat_floor_without_a_decision_or_a_review():
     assert "repeat_floor" not in rules.resumed(_reviewed_once("x.py:1"), "  ", at=_STAMP)
     unreviewed: Any = {"subtasks": {"api": {"id": "api"}}}
     assert "repeat_floor" not in rules.resumed(unreviewed, "go on", at=_STAMP)
+
+
+def attacked(severity="blocking", **path):
+    """A security finding as `SecurityReview` yields it, with a complete attack path."""
+    return {
+        "location": "app/secret_route.py:7",
+        "claim": "the export skips the owner filter",
+        "evidence": "$ curl\n200 OK",
+        "severity": severity,
+        "scope": "subtask",
+        "area": "permissions",
+        "attacker": "a signed-in stranger",
+        "sends": "another tenant's id",
+        "gets": "their invoices",
+        **path,
+    }
+
+
+@pytest.mark.parametrize("severity", ["blocking", "important", "observation"])
+@pytest.mark.parametrize("blank", ["", "  \n "])
+@pytest.mark.parametrize("name", ["attacker", "sends", "gets"])
+def test_a_finding_without_an_attack_path_is_at_most_an_observation(name, blank, severity):
+    item = attacked(severity, **{name: blank})
+    before = dict(item)
+
+    (settled,), lines = rules.lower_unattacked([item])
+
+    assert item == before
+    if severity == "observation":
+        assert settled == before
+        assert lines == []
+    else:
+        assert settled == {**before, "severity": "observation", "reported_severity": severity}
+        assert lines == [
+            f"security (permissions) {severity} lowered to observation: no attack path ({name})"
+        ]
+
+
+@pytest.mark.parametrize("severity", ["blocking", "important", "observation"])
+def test_a_complete_attack_path_is_left_untouched(severity):
+    item = attacked(severity)
+
+    assert rules.lower_unattacked([item]) == ([item], [])
+
+
+def test_lowering_for_a_missing_path_keeps_what_the_reviewer_first_said():
+    item = attacked("important", reported_severity="blocking", sends="")
+
+    (settled,), _ = rules.lower_unattacked([item])
+
+    assert settled["severity"] == "observation"
+    assert settled["reported_severity"] == "blocking"
+
+
+def test_a_lowered_line_names_every_blank_field_and_no_private_detail():
+    item = attacked(attacker="", gets=" ")
+
+    _, lines = rules.lower_unattacked([item])
+
+    assert lines == [
+        "security (permissions) blocking lowered to observation: no attack path (attacker, gets)"
+    ]
+    for private in ("location", "claim", "evidence", "sends"):
+        assert item[private] not in lines[0]
+
+
+def test_a_finding_record_keeps_the_security_area_and_adds_none_of_its_own():
+    secured = {**found(), "category": "security", "security_area": "secrets"}
+
+    with_area, without = rules.finding_records("api", 1, [secured, found()])
+
+    assert with_area["security_area"] == "secrets"
+    assert "security_area" not in without

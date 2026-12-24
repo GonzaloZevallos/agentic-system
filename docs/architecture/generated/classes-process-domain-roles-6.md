@@ -39,6 +39,8 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
 
 ```mermaid
 classDiagram
+    class schemas__TechAnswersWithAssumptions["TechAnswersWithAssumptions"]
+    class schemas__TechPlan["TechPlan"]
     class schemas__TechPlanWithAssumptions["TechPlanWithAssumptions"]
     class schemas__UiDesignDraft["UiDesignDraft"]
     class schemas__UiDesignItem["UiDesignItem"]
@@ -50,6 +52,7 @@ classDiagram
     class tracker_items__CommentItem["CommentItem"]
     class tracker_items__HumanItem["HumanItem"]
     class tracker_items__OpenIssueItem["OpenIssueItem"]
+    schemas__TechPlanWithAssumptions --|> schemas__TechPlan
     schemas__UiFinalDesignReview --|> schemas__UiDesignReview
     schemas__VerdictWithSpecDraft --|> schemas__Verdict
 ```
@@ -60,6 +63,7 @@ classDiagram
   - `schemas.UiDesignDraft` hereda de `schemas.DesignDraft`
   - `schemas.UiDesignItem` hereda de `schemas.DesignItem`
 - [domain: roles (parte 5)](classes-process-domain-roles-5.md)
-  - `schemas.TechPlanWithAssumptions` hereda de `schemas.TechPlan`
+  - `schemas.TechAnswersWithAssumptions` hereda de `schemas.TechAnswers`
+  - `schemas.TechPlan` hereda de `schemas.RoleOutput`
   - `schemas.UiDesignReview` hereda de `schemas.RoleOutput`
   - `schemas.Verdict` hereda de `schemas.RoleOutput`
