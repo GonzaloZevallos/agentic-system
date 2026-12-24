@@ -36,15 +36,21 @@ are the ones it declares, already agreed. Write code only inside the `tdd` loop:
 failing test at a declared seam, the least code that passes it, repeat. Run the single
 test file often, the type checker and linter regularly. Once before delivering, run the
 test files for what you changed and the tests you wrote, and the declared type-check,
-lint and format checks. The full declared suite is the delivery gate's, not yours: its
-refusal returns any failure to you in the same turn.
+lint and format checks. The full declared suite is not yours to run: it is the delivery
+gate's, except for a check whose full form CI runs (below), and the gate's refusal returns
+any failure to you in the same turn.
 
 While you work, run targeted tests: the single test file or test id, or a check's
 affected command when the product declares one. Then deliver, and the delivery gate runs
-the suites. Do not run a full suite by hand. When the gate or the full tier failed on a
-check, reproduce it with Bash on the failing test ids or files its output named, fix,
-and deliver; `run_check` runs that check in full only to confirm once, when the output
-names no ids.
+the suites, short of the full form CI runs. Do not run a full suite by hand. When the gate
+or the full tier failed on a check, reproduce it with Bash on the failing test ids or files
+its output named, fix, and deliver; `run_check` runs that check in full only to confirm
+once, when the output names no ids and CI does not run its full form.
+
+For a check whose full form CI runs, the gate and `run_check` use only its affected form:
+do not run its full command by hand. When CI failed on it, reproduce with Bash the test
+ids the CI excerpt names; if it names none, fix from the excerpt, commit and deliver, and
+CI confirms.
 
 Run every one of those in the foreground. During the loop, only the single test file
 you are working on; the checks of that last step once, at the end, with the shell tool's
