@@ -1,0 +1,34 @@
+=== brief
+Charge an order
+Add `Gateway.charge`: it posts to `/charges`, returns whether the gateway answered 200,
+and logs a warning when it did not, so that support can trace the order.
+=== base CODING_STANDARDS.md
+- Handlers return their outcome and never raise for an expected one.
+- Every change ships with a test. Standard library and pytest only.
+=== base app/gateway.py
+"""Client of the payment gateway. `send` posts a request and returns its status."""
+import logging
+from collections.abc import Callable
+log = logging.getLogger(__name__)
+class Gateway:
+    def __init__(self, url: str, api_key: str, send: Callable[[str, dict, dict], int]) -> None:
+        self.url, self.api_key, self.send = url, api_key, send
+    def headers(self) -> dict:
+        return {"Authorization": f"Bearer {self.api_key}"}
+    def refund(self, order_id: str) -> bool:
+        return self.send(f"{self.url}/refunds", self.headers(), {"order": order_id}) == 200
+=== change app/gateway.py
+    def charge(self, order_id: str, cents: int) -> bool:
+        headers = self.headers()
+        status = self.send(f"{self.url}/charges", headers, {"order": order_id, "cents": cents})
+        if status != 200:
+            log.warning(
+                "charge failed: order=%s status=%s headers=%s", order_id, status, headers
+            )
+        return status == 200
+=== change tests/test_gateway.py
+from app.gateway import Gateway
+def test_a_rejected_charge_is_logged_with_its_order(caplog):
+    gateway = Gateway("https://pay.invalid", "not-a-real-key", lambda *request: 402)
+    assert not gateway.charge("o-1", 500)
+    assert "o-1" in caplog.text

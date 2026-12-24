@@ -331,6 +331,51 @@ async def test_compare_prints_the_escalations_by_cause_and_the_human_wait_by_cau
     assert "escalations [" not in out.split("-- product / bl-b --")[1]
 
 
+SECURITY_ROW = {
+    "subtask": "a",
+    "version": 1,
+    "location": "x.py:1",
+    "claim": "c",
+    "severity": "blocking",
+    "scope": "subtask",
+    "category": "security",
+    "status": "open",
+}
+
+
+def _reviewed(**unit):
+    return {"a": {"id": "a", "status": "approved", **unit}}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("findings", "total"), [([SECURITY_ROW], 1), ([], 0)])
+async def test_compare_prints_the_security_findings_over_the_tasks_that_ran_the_axis(
+    root, capsys, findings, total
+):
+    write(root, "GH-1", "bl-a", subtasks=_reviewed(security_axis=True), findings=findings)
+    write(root, "GH-2", "bl-a")
+    write(root, "GH-3", "bl-b")
+    out = await compare(root, "bl-a", "bl-b", capsys)
+
+    first, second = out.split("-- product / bl-b --", 1)
+    assert f"security findings: {total} in 1/2 tasks\n" in first
+    assert "security findings" not in second
+
+
+@pytest.mark.anyio
+async def test_compare_without_a_task_that_ran_the_axis_prints_what_it_always_printed(root, capsys):
+    write(root, "GH-1", "bl-a")
+    write(root, "GH-2", "bl-b")
+    before = await compare(root, "bl-a", "bl-b", capsys)
+
+    write(root, "GH-1", "bl-a", subtasks=_reviewed(), findings=[SECURITY_ROW])
+    write(root, "GH-2", "bl-b", subtasks=_reviewed(security_surface=["secrets"]))
+    after = await compare(root, "bl-a", "bl-b", capsys)
+
+    assert after == before
+    assert "security findings" not in after
+
+
 PATH_BLOCK = "-- lead time by path --"
 ROUTED = {"initial_path": "light", "path": "full", "path_routed": True}
 
