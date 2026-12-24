@@ -100,6 +100,10 @@ class GitStack:
         declared = self._declaration(revision)
         return stack.delivery_checks(declared.known, declared.source)
 
+    def full_on_ci(self, revision: str) -> tuple[str, ...]:
+        declared = self._declaration(revision)
+        return stack.full_on_ci(declared.known, declared.source)
+
     def rerun_checks(self, revision: str) -> dict[str, RerunForm]:
         declared = self._declaration(revision)
         return stack.rerun_checks(declared.known, declared.source)

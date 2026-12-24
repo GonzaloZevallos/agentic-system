@@ -579,6 +579,7 @@ class MemoryStack:
         affected_fallback: tuple[str, ...] = (),
         performance: dict[str, Scenario] | None = None,
         delivery_checks: tuple[str, ...] = (),
+        full_on_ci: tuple[str, ...] = (),
         rerun_checks: dict[str, RerunForm] | None = None,
         merge_inert: tuple[str, ...] = (),
         check_budgets: dict[str, float] | None = None,
@@ -636,6 +637,8 @@ class MemoryStack:
         self.declared_affected_fallback = affected_fallback
         # Empty is a product with no tiers: every delivery runs all of `checks`.
         self.declared_delivery_checks = delivery_checks
+        # Empty is a product that declares no `full_on_ci`.
+        self.declared_full_on_ci = full_on_ci
         # Empty is a product with no failed-tests-only form (ADR-0066), the gate of today.
         self.declared_rerun_checks = {} if rerun_checks is None else rerun_checks
         # Empty is a product with no `ci_covers` (GH-453): nothing is ever deferred. A test
@@ -711,6 +714,10 @@ class MemoryStack:
     def delivery_checks(self, revision: str) -> tuple[str, ...]:
         # Not tracked in `revisions` either, `witness`'s own reason.
         return self.declared_delivery_checks
+
+    def full_on_ci(self, revision: str) -> tuple[str, ...]:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        return self.declared_full_on_ci
 
     def rerun_checks(self, revision: str) -> dict[str, RerunForm]:
         # Not tracked in `revisions` either, `witness`'s own reason.
