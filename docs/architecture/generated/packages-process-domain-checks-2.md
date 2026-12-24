@@ -37,6 +37,7 @@ graph TD
     m_domain__presubmit --> g_domain__state
     m_domain__run_check --> m_domain__presubmit
     m_domain__speculation --> g_domain__state
+    m_domain__surface_derivation --> g_domain__roles
     m_domain__surface_derivation --> g_domain__state
     m_domain__visual --> g_domain__roles
     m_domain__visual --> m_domain__master_gain
