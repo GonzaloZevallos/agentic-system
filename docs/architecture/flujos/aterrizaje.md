@@ -285,7 +285,7 @@ sequenceDiagram
    con la causa, cuando su fila lleva `left_to_ci`, esté la puerta verde o no
    (`presubmit.left_to_ci_lines`): cuando algo forzaba la completa (un glob de respaldo, el stack
    o paths desconocidos) o la afectada no pasó. Una afectada que pasa sin nada que forzara la
-   completa no deja línea (`domain/presubmit.py:left_to_ci_cause`). En la
+   completa no deja línea (`agentic/core/process/domain/presubmit.py:left_to_ci_cause`). En la
    pasada del Developer, además, `landing_adr._developer` rechaza a mano el comando completo de
    todo chequeo listado declarado en la base, esté o no en el nivel
    (`run_check.hand_run_refusal`), se lo dice en el prompt (`describe_checks(on_ci=...)`) y anota
