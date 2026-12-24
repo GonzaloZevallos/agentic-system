@@ -1925,8 +1925,8 @@ class Subtask(TypedDict, total=False):
     # existed and on a subtask with no screen of its own -- every read is
     # `.get("screens", [])`.
     screens: list[str]
-    # The security areas the unit touches and whether the security axis ran on it. Typed
-    # only: nothing writes either yet, and both are absent on older documents.
+    # The security areas the unit touches and whether the security axis ran on it, both
+    # written by its review (`application/review.py`); absent on older documents.
     security_surface: list[SecurityArea]
     security_axis: bool
     status: SubtaskStatus
