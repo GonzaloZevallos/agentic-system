@@ -48,6 +48,10 @@ SPEC_BLOCKS: dict[str, str] = {
 # `rules.spec_fallback_due`): a name, not a table entry, because it belongs to no role that meets
 # a slice. The adapter serves it with the table's blocks and preflight refuses it the same way.
 DRAFT_BLOCK = "pm_draft"
+# The security checklist of the technical review.
+SECURITY_BLOCK = "security_review"
+# Blocks `spec_block` serves and preflight checks that are not entries of `SPEC_BLOCKS`.
+STANDALONE_BLOCKS: tuple[str, ...] = (DRAFT_BLOCK, SECURITY_BLOCK)
 
 # The one line of a block the system fills (`roles.fill_placeholders`).
 RULE_LINE = "{{drawing_rule}}"

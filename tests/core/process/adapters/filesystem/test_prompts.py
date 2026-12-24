@@ -6,15 +6,19 @@ import yaml
 
 from agentic.core.process.adapters.filesystem import FilesystemPrompts
 from agentic.core.process.application.ports import Prompts
+from agentic.core.process.application.preflight import PLACEHOLDERS
+from agentic.core.process.application.run_role import load_prompt
 from agentic.core.process.domain import playbook
 from agentic.core.process.domain.playbook import Playbook
-from agentic.core.process.domain.roles import DEVELOPER, PJM, PM, PROMPTS_DIR
+from agentic.core.process.domain.roles import DEVELOPER, PJM, PM, PROMPTS_DIR, ROLES
+from agentic.core.process.domain.spec_brief import SECURITY_BLOCK
+from agentic.shared.configuration import Configuration
 from tests.conformance import (
     prompts_keep_an_unreadable_file_for_its_role,
     prompts_serve_spec_blocks,
     prompts_serve_the_text_of_construction,
 )
-from tests.fakes import MemoryPrompts
+from tests.fakes import MemoryPrompts, memory_ports
 
 
 def test_default_comes_from_the_domain(tmp_path):
@@ -146,7 +150,7 @@ def test_a_block_is_read_from_the_system_snapshot(tmp_path):
     system = tmp_path / "system"
     write_block(system, "build", "System block.")
     prompts = FilesystemPrompts(
-        tmp_path / "product", system, draft_block=None, blocks={"developer": "build"}
+        tmp_path / "product", system, standalone=(), blocks={"developer": "build"}
     )
     assert prompts.spec_block("build") == "System block."
     assert prompts.spec_block_names() == ("build",)
@@ -156,7 +160,7 @@ def test_the_product_overlay_of_a_block_wins(tmp_path):
     system, product = tmp_path / "system", tmp_path / "product"
     write_block(system, "build", "System block.")
     write_block(product / ".agentic/prompts", "build", "Product block.")
-    prompts = FilesystemPrompts(product, system, draft_block=None, blocks={"developer": "build"})
+    prompts = FilesystemPrompts(product, system, standalone=(), blocks={"developer": "build"})
     assert prompts.spec_block("build") == "Product block."
 
 
@@ -164,7 +168,7 @@ def test_a_block_edited_or_deleted_after_construction_still_serves_the_old_text(
     system = tmp_path / "system"
     path = write_block(system, "build", "Old.")
     prompts = FilesystemPrompts(
-        tmp_path / "product", system, draft_block=None, blocks={"developer": "build"}
+        tmp_path / "product", system, standalone=(), blocks={"developer": "build"}
     )
     path.write_text("New.", encoding="utf-8")
     assert prompts.spec_block("build") == "Old."
@@ -176,7 +180,7 @@ def test_a_block_edited_or_deleted_after_construction_still_serves_the_old_text(
 
 def test_a_missing_block_file_raises_on_the_call_and_not_on_construction(tmp_path):
     prompts = FilesystemPrompts(
-        tmp_path, tmp_path / "system", draft_block=None, blocks={"pm": "ghost", "dev": "ok"}
+        tmp_path, tmp_path / "system", standalone=(), blocks={"pm": "ghost", "dev": "ok"}
     )
     with pytest.raises(OSError):
         prompts.spec_block("ghost")
@@ -186,9 +190,7 @@ def test_a_missing_block_file_raises_on_the_call_and_not_on_construction(tmp_pat
 def test_a_block_that_is_not_utf8_raises_on_the_call(tmp_path):
     path = write_block(tmp_path / "system", "bad", "x")
     path.write_bytes(b"\xff\xfe not utf-8")
-    prompts = FilesystemPrompts(
-        tmp_path, tmp_path / "system", draft_block=None, blocks={"pm": "bad"}
-    )
+    prompts = FilesystemPrompts(tmp_path, tmp_path / "system", standalone=(), blocks={"pm": "bad"})
     with pytest.raises(UnicodeDecodeError):
         prompts.spec_block("bad")
 
@@ -199,7 +201,7 @@ def test_a_bad_name_is_kept_as_a_value_error_and_no_path_is_built_for_it(tmp_pat
         stray.parent.mkdir(parents=True, exist_ok=True)
         stray.write_text("never read", encoding="utf-8")
     table = {"pm": "../secret", "dev": "../../secret", "x": "A"}
-    prompts = FilesystemPrompts(product, system, draft_block=None, blocks=table)
+    prompts = FilesystemPrompts(product, system, standalone=(), blocks=table)
     assert prompts.spec_block_names() == ("../../secret", "../secret", "A")
     for name in prompts.spec_block_names():
         with pytest.raises(ValueError, match="not a valid spec block name"):
@@ -207,7 +209,7 @@ def test_a_bad_name_is_kept_as_a_value_error_and_no_path_is_built_for_it(tmp_pat
 
 
 def test_a_name_outside_the_snapshot_is_a_value_error_not_a_key_error(tmp_path):
-    prompts = FilesystemPrompts(tmp_path, tmp_path / "system", draft_block=None, blocks={})
+    prompts = FilesystemPrompts(tmp_path, tmp_path / "system", standalone=(), blocks={})
     with pytest.raises(ValueError, match="build"):
         prompts.spec_block("build")
     assert prompts.spec_block_names() == ()
@@ -222,7 +224,7 @@ def test_an_empty_table_means_construction_opens_nothing_under_spec(monkeypatch,
         return real(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "read_text", spy)
-    prompts = FilesystemPrompts(tmp_path, draft_block=None, blocks={})
+    prompts = FilesystemPrompts(tmp_path, standalone=(), blocks={})
     assert prompts.spec_block_names() == ()
     assert not [p for p in opened if "spec" in p.parts]
 
@@ -232,7 +234,7 @@ def test_both_implementations_serve_spec_blocks_alike(tmp_path):
         system = tmp / "system"
         for name in set(table.values()):
             write_block(system, name, f"text of {name}")
-        return FilesystemPrompts(tmp / "product", system, draft_block=None, blocks=table)
+        return FilesystemPrompts(tmp / "product", system, standalone=(), blocks=table)
 
     def memory(tmp: Path, table: Mapping[str, str]) -> Prompts:
         return MemoryPrompts(blocks={name: f"text of {name}" for name in set(table.values())})
@@ -258,3 +260,36 @@ def test_the_spec_block_contract_refuses_a_port_that_serves_an_invalid_name(tmp_
 
     with pytest.raises(AssertionError, match=r"\.\./x"):
         prompts_serve_spec_blocks(unchecked, tmp_path)
+
+
+def test_the_security_block_is_served_from_the_shipped_file(tmp_path):
+    prompts = FilesystemPrompts(tmp_path)
+    shipped = (PROMPTS_DIR / "spec" / f"{SECURITY_BLOCK}.md").read_text(encoding="utf-8")
+    assert prompts.spec_block(SECURITY_BLOCK) == shipped
+    assert SECURITY_BLOCK in prompts.spec_block_names()
+
+
+def test_a_product_overlay_of_the_security_block_wins(tmp_path):
+    write_block(tmp_path / ".agentic/prompts", SECURITY_BLOCK, "Our own checklist.")
+    assert FilesystemPrompts(tmp_path).spec_block(SECURITY_BLOCK) == "Our own checklist."
+
+
+def test_a_missing_security_block_file_raises_on_the_call(tmp_path):
+    prompts = FilesystemPrompts(tmp_path, tmp_path / "system", blocks={})
+    with pytest.raises(FileNotFoundError):
+        prompts.spec_block(SECURITY_BLOCK)
+    assert SECURITY_BLOCK in prompts.spec_block_names()
+
+
+def test_the_security_block_reaches_no_role_prompt_or_hash(tmp_path):
+    def every_prompt() -> dict[str, tuple[str, str]]:
+        ports = memory_ports(prompts=FilesystemPrompts(tmp_path))
+        cfg = Configuration(product_dir=tmp_path)
+        loaded = {role.slug: load_prompt(role, cfg, ports, {}, **PLACEHOLDERS) for role in ROLES}
+        return {slug: (prompt.text, prompt.hash) for slug, prompt in loaded.items()}
+
+    shipped = every_prompt()
+    write_block(tmp_path / ".agentic/prompts", SECURITY_BLOCK, "SECURITY-SENTINEL")
+    overlaid = every_prompt()
+    assert overlaid == shipped
+    assert not [slug for slug, (text, _) in overlaid.items() if "SECURITY-SENTINEL" in text]
