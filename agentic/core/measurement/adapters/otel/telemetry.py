@@ -45,6 +45,7 @@ from agentic.core.process.domain.github_budget import Unmeasured
 from agentic.core.process.domain.presubmit import (
     CheckResult,
     check_durations,
+    decided_nothing,
     final_results,
     outcomes,
 )
@@ -302,9 +303,10 @@ def _presubmit_arrays(
     invocation (an affected-only run and the full rerun, ADR-0046) is its final row's
     status and the sum of its rows' seconds; with one row per check, which is every
     product that declares no affected form, this is what it always was. A reused row is
-    counted but never sampled: a check with only reused rows has no duration entry, and a
-    rerun row (ADR-0066) is never sampled either. A kept row (`reused_from`, GH-1125) counts
-    as reused and is never sampled."""
+    counted but never sampled: a check with only reused rows has no duration entry. A check
+    that decided nothing (`decided_nothing`) is neither green nor red, so it has no cell, but
+    its seconds are sampled. A rerun row (ADR-0066) is never sampled either. A kept
+    row (`reused_from`, GH-1125) counts as reused and is never sampled."""
     last = len(invocations) - 1
     counts: dict[str, int] = {}
     durations: list[str] = []
@@ -313,10 +315,11 @@ def _presubmit_arrays(
         seconds = check_durations(results)
         verdicts = outcomes(results)
         for check in final_results(results):
-            result = "green" if check["passed"] else "red"
-            reused = check.get("reused", False) or "reused_from" in check
-            cell = f"{check['name']}/{result}/{final}/{reused}/{verdicts[check['name']]}"
-            counts[cell] = counts.get(cell, 0) + 1
+            if not decided_nothing(check):
+                result = "green" if check["passed"] else "red"
+                reused = check.get("reused", False) or "reused_from" in check
+                cell = f"{check['name']}/{result}/{final}/{reused}/{verdicts[check['name']]}"
+                counts[cell] = counts.get(cell, 0) + 1
             if check["name"] in seconds:
                 durations.append(f"{check['name']}={seconds[check['name']]}")
     return _counts(counts), tuple(durations)
