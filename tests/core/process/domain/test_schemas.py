@@ -15,7 +15,12 @@ from agentic.core.process.domain.schemas import (
     TechPlan,
     Verdict,
 )
-from agentic.core.process.domain.task import SYSTEM_CATEGORIES, FindingCategory, OutputRefusal
+from agentic.core.process.domain.task import (
+    SYSTEM_CATEGORIES,
+    UNOFFERED_CATEGORIES,
+    FindingCategory,
+    OutputRefusal,
+)
 from tests.fakes import PART_DEFAULTS
 
 ZERO_SIZE = {"hand_files": 0, "hand_lines": 0, "test_lines": 0}
@@ -195,8 +200,29 @@ def test_the_reviewer_is_never_offered_a_system_category():
     out = schemas.json_schema(schemas.Review, VOCAB)
     offered = json.dumps(out)
     assert "process-check-timeout" not in offered
-    assert set(schemas.CATEGORIES) == set(get_args(FindingCategory)) - SYSTEM_CATEGORIES
+    withheld = SYSTEM_CATEGORIES | UNOFFERED_CATEGORIES
+    assert set(schemas.CATEGORIES) == set(get_args(FindingCategory)) - withheld
     assert set(get_args(schemas.ReviewerCategory)) == set(schemas.CATEGORIES)
+
+
+def test_the_categories_offered_to_reviewers_are_unchanged_by_the_security_category():
+    offered = (
+        "standard-architecture",
+        "standard-typing-silenced",
+        "standard-seams",
+        "standard-other",
+        "standard-design",
+        "spec-behaviour",
+        "spec-missing-test",
+        "spec-scope",
+        "process-uncommitted",
+        "process-suite-red",
+        "plan-calibration",
+        "plan-invariant",
+        "integration-crosscut",
+    )
+    assert schemas.CATEGORIES == offered
+    assert get_args(schemas.ReviewerCategory) == offered
 
 
 def test_plan_check_accepts_a_plan_with_no_subtasks_heading():

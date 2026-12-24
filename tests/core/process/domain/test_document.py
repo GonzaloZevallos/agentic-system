@@ -328,6 +328,40 @@ def test_an_old_document_without_the_split_tree_keys_is_byte_identical_after_a_l
     assert document.render(document.parse(GOLDEN_WITHOUT_ASSIGNMENT)) == GOLDEN_WITHOUT_ASSIGNMENT
 
 
+BEFORE_SECURITY = GOLDEN_WITHOUT_ASSIGNMENT.replace(
+    "subtasks: {}\n",
+    "subtasks:\n  api:\n    id: api\n    title: Api\n    status: approved\n",
+).replace(
+    "findings: []\nsettled",
+    "findings:\n- subtask: api\n  version: 1\n  location: x.py:1\n  claim: c\n"
+    "  severity: important\n  scope: subtask\n  category: spec-scope\n  status: open\nsettled",
+)
+
+
+def test_a_document_written_before_the_security_keys_is_byte_identical_after_a_load():
+    assert document.render(document.parse(BEFORE_SECURITY)) == BEFORE_SECURITY
+
+
+def test_the_security_keys_round_trip_through_the_frontmatter():
+    unit = {"id": "api", "security_surface": ["sign-in", "secrets"], "security_axis": False}
+    row = {
+        "subtask": "api",
+        "version": 1,
+        "location": "x.py:1",
+        "claim": "c",
+        "severity": "blocking",
+        "scope": "subtask",
+        "category": "security",
+        "status": "open",
+        "security_area": "secrets",
+    }
+
+    parsed = document.parse(document.render(golden_state(subtasks={"api": unit}, findings=[row])))
+
+    assert parsed["subtasks"] == {"api": unit}
+    assert parsed["findings"] == [row]
+
+
 EVALUATION = {"issue": 7, "base": "a" * 40, "ci": "local"}
 
 

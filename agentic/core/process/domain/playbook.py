@@ -30,7 +30,7 @@ import yaml
 from .copy import copy_location_parts
 from .returns import is_return
 from .schemas import TaskType
-from .task import INTEGRATION, CopyCategory, FindingCategory
+from .task import INTEGRATION, UNOFFERED_CATEGORIES, CopyCategory, FindingCategory
 
 # At most this many items per role, and at most this many characters in one lesson: the
 # section rides in the role's system prompt, so both are hard.
@@ -41,7 +41,9 @@ LESSON_MAX_CHARS = 240
 # `in_grace` is the only comparison, and a lesson in grace is never demoted.
 GRACE_TASKS = 5
 
-CATEGORIES: tuple[str, ...] = get_args(FindingCategory)
+CATEGORIES: tuple[str, ...] = tuple(
+    category for category in get_args(FindingCategory) if category not in UNOFFERED_CATEGORIES
+)
 # What a lesson can be about: a finding category, or what a finding category cannot say
 # (ADR-0056). `design` is a lead's remark, `human-decision` what a person decided on an
 # escalation, `definition` a return of the PRD. No `FindingCategory` is added: this is a

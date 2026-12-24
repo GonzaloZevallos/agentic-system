@@ -668,6 +668,26 @@ Los hallazgos de todas las revisiones de una tarea, cada uno con su estado: abie
 _Avoid_: backlog, lista de issues, deuda
 _Campo_: sin término de arte; lo más cerca es la lista de alerts de GitHub code scanning, que vive en el repositorio y no muere con el cambio que la abrió
 
+**Superficie de seguridad**:
+La parte de un cambio que puede abrir un agujero, nombrada con una o más de ocho áreas cerradas: `sign-in`, `permissions`, `tenant-data`, `route-or-input`, `external-content`, `secrets`, `dependencies` y `ci-permissions`. Un diff ilegible, un glob inválido o una declaración malformada cuentan como todas; una clave ausente en un documento viejo, no. La declaración del plan y los globs del stack solo suman áreas a las derivadas, nunca quitan. En el código, `SecurityArea` y `SECURITY_AREAS` (`security_surface`), y en la unidad la clave `security_surface`.
+_Avoid_: superficie de ataque (es la de todo el producto; esta es la de un cambio), alcance, riesgo (Riesgo es otro término)
+_Campo_: attack surface — de la seguridad de aplicaciones (OWASP); acá recortada a lo que el cambio toca
+
+**Eje de seguridad**:
+Lo que la revisión técnica mira además, sobre un cambio con superficie de seguridad. Sus hallazgos llevan la categoría `security`, y el área en `security_area`. Que corrió se sabe solo por la clave `security_axis` de la unidad, nunca por la superficie guardada: tener superficie no dice que alguien la haya mirado.
+_Avoid_: revisión de seguridad (no es una revisión aparte), auditoría, pentest
+_Campo_: sin término de arte
+
+**Camino de ataque**:
+La historia que sostiene un hallazgo de seguridad, en tres partes: el atacante, lo que envía y lo que obtiene. Un hallazgo al que le falta una de las tres no bloquea ni es importante: el sistema lo baja a observación antes de leer su severidad. Queda en el documento de la tarea: ningún texto para el tracker o el playbook lo lleva, ni la afirmación, la evidencia o el lugar; solo el área y el id de la tarea.
+_Avoid_: exploit (no hace falta que esté escrito ni probado), escenario, vulnerabilidad
+_Campo_: attack path — del modelado de amenazas (threat modeling)
+
+**Cuenta de hallazgos de seguridad**:
+Cuántos hallazgos de categoría `security` tuvo una tarea. Es informativa: no entra en ninguna de las cuatro métricas de veredicto. Ni el área, ni la afirmación ni el lugar son atributo de span o etiqueta de métrica; la categoría `security` sí puede.
+_Avoid_: puntaje de seguridad, métrica de calidad
+_Campo_: sin término de arte
+
 **Revisión sombra**:
 Bajo `review_mode: single`, la revisión que cada rama recibía hasta ahora, corrida en paralelo a la revisión única de la integración, sobre la cabeza ya aprobada de cada rama, para medir qué ve de más. Nunca decide nada: no devuelve, no escala, no toca `findings`, estados ni `changes_requested`; solo deja un `ShadowRecord` en `shadow_reviews` (`ran`, `late`, `unavailable` o `skipped`, con su causa), su propia sección que ningún rol lee y su costo, que los topes no cuentan. No toma el cupo de roles de la corrida: sus plazas son `shadow_slots`, siempre una menos. En el código, `shadow_review` y `ShadowRecord` (ADR-0088).
 _Avoid_: revisión paralela (las ramas del fan-out también corren en paralelo y deciden), segunda revisión, revisión de respaldo
