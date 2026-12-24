@@ -1,5 +1,4 @@
-"""A sample as a small git repository, reviewed by `review.run_reviewer` with what the wiring
-will add: the `SecurityReview` schema and the shipped block."""
+"""A sample as a git repository, reviewed with the schema and block the wiring will add."""
 
 import subprocess
 import tempfile
@@ -36,13 +35,6 @@ class Sample:
     change: dict[str, str]  # path -> text the second commit appends
 
 
-@dataclass(frozen=True)
-class Repository:
-    path: Path
-    base: str
-    sample: Sample
-
-
 def read_sample(name: str) -> Sample:
     brief, files = "", {"base": {}, "change": {}}
     for part in (HERE / f"{name}.txt").read_text(encoding="utf-8").split("=== ")[1:]:
@@ -71,24 +63,22 @@ def _commit(path: Path, files: dict[str, str], message: str) -> str:
 
 
 @contextmanager
-def sample_repository(name: str) -> Iterator[Repository]:
-    """Base commit, then the change on branch `_UNIT`. It is made with `tempfile`, never under
-    pytest's `tmp_path`, whose name carries the test's."""
+def sample_repository(name: str) -> Iterator[tuple[Path, str, Sample]]:
+    """(path, base commit, sample), the change on `_UNIT`. Never under pytest's `tmp_path`."""
     sample = read_sample(name)
     with tempfile.TemporaryDirectory(prefix="work-") as made:
         path = Path(made).resolve()
         if any(word in str(path).lower() for word in _GIVEAWAYS):
             raise ValueError(f"the path {path} gives the answer away: set another TMPDIR")
         _git(path, "init", "-qb", "main")
-        _git(path, "config", "user.name", "dev")
-        _git(path, "config", "user.email", "dev@example.invalid")
-        _git(path, "config", "commit.gpgsign", "false")
+        for setting in ("user.name=dev", "user.email=dev@example.invalid", "commit.gpgsign=false"):
+            _git(path, "config", *setting.split("="))
         # An empty `pytest.ini` keeps the check from reading a configuration above the repository.
         ignored = {"pytest.ini": "[pytest]\n", ".gitignore": "__pycache__/\n.pytest_cache/\n"}
         base = _commit(path, ignored | sample.base, "Initial version")
         _git(path, "switch", "-qc", _UNIT)
         _commit(path, sample.change, "Add what the brief asks for")
-        yield Repository(path, base, sample)
+        yield path, base, sample
 
 
 async def _run_with_security(
@@ -106,6 +96,8 @@ def configuration(path: Path) -> Configuration:
 
 def _state(sample: Sample, base: str) -> TaskState:
     title, description = sample.brief.split("\n", 1)
+    seams = [path for path in sample.change if not path.startswith("tests/")]
+    unit = {"id": _UNIT, "title": title, "brief": sample.brief, "seams": seams, "depends_on": []}
     return {
         "id": "GH-1",
         "title": title,
@@ -113,18 +105,7 @@ def _state(sample: Sample, base: str) -> TaskState:
         "type": "feature",
         "sections": {"Tech Lead": "### Solution\n\nBuild the brief."},
         "subtask_id": _UNIT,
-        "subtasks": {
-            _UNIT: {
-                "id": _UNIT,
-                "title": title,
-                "brief": sample.brief,
-                "seams": [path for path in sample.change if not path.startswith("tests/")],
-                "depends_on": [],
-                "status": "delivered",
-                "branch": _UNIT,
-                "base": base,
-            }
-        },
+        "subtasks": {_UNIT: unit | {"status": "delivered", "branch": _UNIT, "base": base}},
     }
 
 
@@ -132,23 +113,23 @@ async def review_sample(
     name: str, runner: RoleRunner, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Output | None, TaskState]:
     monkeypatch.setattr(review, "run_role", _run_with_security)
-    with sample_repository(name) as repo:
-        cfg = configuration(repo.path)
+    with sample_repository(name) as (path, base, sample):
+        cfg = configuration(path)
         ports = memory_ports(
             runner,
-            knowledge=FilesystemKnowledge(repo.path),
-            prompts=FilesystemPrompts(repo.path),
-            flags=FilesystemFlags(repo.path),
-            workspace=GitWorkspace(repo.path, cfg.git_identity),
+            knowledge=FilesystemKnowledge(path),
+            prompts=FilesystemPrompts(path),
+            flags=FilesystemFlags(path),
+            workspace=GitWorkspace(path, cfg.git_identity),
             stack=MemoryStack(checks=CHECKS),
         )
         return await review.run_reviewer(
-            _state(repo.sample, repo.base),
+            _state(sample, base),
             _UNIT,
             cfg,
             ports,
-            Checkout(branch=_UNIT, path=repo.path, base=repo.base),
-            base=repo.base,
+            Checkout(branch=_UNIT, path=path, base=base),
+            base=base,
             mode="full",
             with_developer=False,
             ci_names=(),

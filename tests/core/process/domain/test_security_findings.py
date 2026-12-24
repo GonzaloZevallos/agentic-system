@@ -109,18 +109,10 @@ def test_the_path_reaches_the_document_and_only_the_area_is_publishable():
 
 
 def test_a_security_review_is_settled_by_every_lowering_in_order():
-    def ordinary(location: str, **more: Any) -> dict[str, Any]:
-        return {
-            "location": location,
-            "evidence": "output",
-            "severity": "blocking",
-            "scope": "subtask",
-            "category": "spec-behaviour",
-            **more,
-        }
-
+    ordinary = {"evidence": "output", "severity": "blocking", "scope": "subtask"}
+    ordinary |= {"category": "spec-behaviour", "location": "b.py:1"}
     data = {
-        "findings": [ordinary("a.py:1", landing_checks=["check"]), ordinary("b.py:1")],
+        "findings": [ordinary | {"location": "a.py:1", "landing_checks": ["check"]}, ordinary],
         "security_findings": [item(), item("secrets", gets=""), item("tenant-data", evidence="")],
     }
 
