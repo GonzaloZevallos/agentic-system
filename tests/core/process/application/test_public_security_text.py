@@ -2,7 +2,7 @@
 never its claim, evidence, location or proposed text. Seams: the functions that build each
 text, and the `review` node for the escalation it writes."""
 
-from agentic.core.process.application import landing_fix
+from agentic.core.process.application import landing_fix, merge
 from agentic.core.process.application.landing_plan import LandingContext
 from agentic.core.process.application.ports import Upstream
 from agentic.core.process.domain import landing as landing_rules
@@ -215,3 +215,26 @@ def test_the_ledger_question_keeps_the_version_and_replaces_only_the_security_cl
     assert not leaked(question)
     [(_, comment)] = ports.tracker.comments
     assert not leaked(comment)
+
+
+# --- merge: the rows accepted without a fix -------------------------------------------------
+
+
+def test_the_accepted_rows_print_one_line_per_security_area_beside_the_ordinary_ones():
+    rows = [
+        secret(),
+        ordinary(),
+        secret(claim="CLAIM-MARK two", location="LOCATION-MARK2.py:1"),
+        ordinary(location="other.py:2", claim="other claim"),
+        secret(area="sign-in", claim="CLAIM-MARK three"),
+    ]
+
+    text = merge._accepted_without_a_fix(document(*rows), "GH-7")
+
+    assert text.splitlines() == [
+        f"- {AREA_TEXT}",
+        "- `plain.py:1`: plain claim",
+        "- `other.py:2`: other claim",
+        "- security (sign-in): detail in the task document of GH-7",
+    ]
+    assert not leaked(text)
