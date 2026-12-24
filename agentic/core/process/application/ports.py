@@ -50,6 +50,7 @@ from ..domain.scratch import (
     SpaceReading,
     SweepDecision,
 )
+from ..domain.security_surface import SecurityArea
 from ..domain.size_budget import NumstatRow
 from ..domain.spec_delivery import SpecCause, SpecContract, SpecReadCause, SpecReadRefusal
 from ..domain.stage0_rotation import (
@@ -756,6 +757,11 @@ class ProductStack(Protocol):
         disjoint (`core.knowledge`), as the commit `revision` declares it. Opt-in: `False` when
         the key is absent, the merge of today byte for byte. Raises `ValueError` when the key is
         there but not a boolean."""
+        ...
+
+    def security_paths(self, revision: str) -> Mapping[SecurityArea, tuple[str, ...]]:
+        """The globs `security_paths` adds to each security area at `revision`, `{}` where the
+        key is absent. Raises `ValueError` for a declaration that cannot be read."""
         ...
 
     def risk_areas(self, revision: str) -> tuple[RiskArea, ...]:

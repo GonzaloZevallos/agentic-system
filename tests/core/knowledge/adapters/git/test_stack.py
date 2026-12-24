@@ -327,6 +327,16 @@ def test_an_invalid_risk_area_is_an_error_naming_the_key(product):
         GitStack(product).risk_areas(base)
 
 
+def test_security_paths_are_read_from_the_revision_asked(product):
+    with_key = commit_stack(
+        product, "checks:\n  tests: pytest\nsecurity_paths:\n  secrets: [ops/vault/*]\n"
+    )
+    without = commit_stack(product, "checks:\n  tests: pytest\n")
+
+    assert GitStack(product).security_paths(with_key) == {"secrets": ("ops/vault/*",)}
+    assert GitStack(product).security_paths(without) == {}
+
+
 def test_adr_naming_is_read_from_the_revision_asked(product):
     dated = commit_stack(product, "checks:\n  tests: pytest\nadr_naming: dated\n")
     absent = commit_stack(product, "checks:\n  tests: pytest\n")
@@ -727,6 +737,7 @@ READS_KNOWN = {
     "api_break_line": "an obligation: the line a pull request body must carry",
     "check_budgets": "an obligation: a time bound compared on the full run",
     "risk_areas": "an obligation: more areas of risk for the PjM to classify",
+    "security_paths": "an obligation: it only adds areas to a security review",
     "generated": "excludes paths from a size budget, never from a check",
     "verifications": "an obligation: a long run a Developer must complete",
     "check_timeouts": "qualifies an obligation: the wall a check may take",

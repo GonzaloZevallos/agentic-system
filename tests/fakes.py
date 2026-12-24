@@ -139,6 +139,7 @@ from agentic.core.process.domain.roles import PROMPTS_DIR, ROLES, Role
 from agentic.core.process.domain.rules import MergeFailure
 from agentic.core.process.domain.run_check import Verification
 from agentic.core.process.domain.scratch import OwnerKind, SpaceReading
+from agentic.core.process.domain.security_surface import SecurityArea
 from agentic.core.process.domain.size_budget import NumstatRow
 from agentic.core.process.domain.spec_brief import SPEC_BLOCKS, STANDALONE_BLOCKS, block_name_ok
 from agentic.core.process.domain.spec_delivery import SpecCause, SpecContract
@@ -679,6 +680,11 @@ class MemoryStack:
         # text makes `risk_areas` raise it as a `ValueError`, the way a broken key does.
         self.declared_risk_areas = risk_areas
         self.risk_areas_error: str | None = None
+        # GH-1585: the product's `security_paths`, none by default; `security_paths_at` overrides
+        # it for one revision and `security_paths_error` is raised as given.
+        self.declared_security_paths: Mapping[SecurityArea, tuple[str, ...]] = {}
+        self.security_paths_at: dict[str, Mapping[SecurityArea, tuple[str, ...]]] = {}
+        self.security_paths_error: Exception | None = None
         # GH-611: how the product names its ADRs, by revision (`adr_naming_at` overrides the
         # default for one), and each revision asked: a test counts the reads.
         self.declared_adr_naming = adr_naming
@@ -788,6 +794,12 @@ class MemoryStack:
     def merge_disjoint(self, revision: str) -> bool:
         # Not tracked in `revisions` either, `witness`'s own reason.
         return self.declared_merge_disjoint
+
+    def security_paths(self, revision: str) -> Mapping[SecurityArea, tuple[str, ...]]:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        if self.security_paths_error is not None:
+            raise self.security_paths_error
+        return self.security_paths_at.get(revision, self.declared_security_paths)
 
     def risk_areas(self, revision: str) -> tuple[RiskArea, ...]:
         # Not tracked in `revisions` either, `witness`'s own reason.

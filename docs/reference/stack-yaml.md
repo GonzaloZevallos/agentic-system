@@ -168,6 +168,14 @@ Generada por `scripts/docs/generate.py` desde `KEY_REFERENCE` en `agentic/core/k
 - **Qué es**: list of mappings of `id` (a kebab-case slug, never a built-in risk id), `description` (one line) and optionally `paths` (fnmatch globs, not matched yet): the areas of risk the PjM classifies against besides the built-in ones
 - **Lector**: `agentic.core.knowledge.domain.stack.risk_areas`
 
+## `security_paths`
+
+- **Presencia**: opcional
+- **Se lee como**: `dict[SecurityArea, tuple[str, ...]]`
+- **Si falta**: mapa vacío (`{}`)
+- **Qué es**: mapping of security area (`sign-in`, `permissions`, `tenant-data`, `route-or-input`, `external-content`, `secrets`, `dependencies`, `ci-permissions`) to a non-empty list of fnmatch globs (case-sensitive, `*` crosses `/`, so `*/x` misses an `x` at the root) that only add to the built-in patterns of the area; read at the task's base, so an edit governs from the next task
+- **Lector**: `agentic.core.knowledge.domain.stack.security_paths`
+
 ## `docs`
 
 - **Presencia**: opcional

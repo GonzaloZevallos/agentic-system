@@ -2,8 +2,10 @@
 `security_surface`: their rows for the findings table and their rendering for the task
 document. Pure."""
 
+from dataclasses import dataclass
 from typing import Any
 
+from . import rules
 from .security_surface import SECURITY_CATEGORY
 
 # What a finding says that its row does not carry: the area goes in as `security_area`.
@@ -21,6 +23,26 @@ def finding_rows(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         }
         for item in items
     ]
+
+
+@dataclass(frozen=True)
+class Settled:
+    """A `SecurityReview` after the system's lowering: the rows the verdict counts (ordinary,
+    then security), a line per lowering, and the security items as `lower_unattacked` left
+    them, in the order of the security rows. A line may name a row's location, so the lines are
+    as private as the items."""
+
+    rows: list[dict[str, Any]]
+    lowered: list[str]
+    items: list[dict[str, Any]]
+
+
+def settled(data: dict[str, Any]) -> Settled:
+    """The one lowering chain of the security review, over the data of a `SecurityReview`."""
+    findings, landed = rules.lower_landing_blocks(data["findings"])
+    items, unattacked = rules.lower_unattacked(data["security_findings"])
+    rows, unbacked = rules.lower_unbacked_blocks([*findings, *finding_rows(items)])
+    return Settled(rows, [*landed, *unattacked, *unbacked], items)
 
 
 _SHOWN = ("location", "claim", "evidence", "attacker", "sends", "gets")
