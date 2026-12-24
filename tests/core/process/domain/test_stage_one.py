@@ -97,6 +97,7 @@ def test_tech_plan_subtasks_are_slugs_with_seams_and_known_dependencies():
         "test_lines": 10,
         "ci_required": [],
         "ci_none_reason": "No external check.",
+        "security_surfaces": [],
         "subtasks": [
             {"id": "domain", "title": "Domain", "brief": "b", "seams": ["Dashboard.compute"]},
             {

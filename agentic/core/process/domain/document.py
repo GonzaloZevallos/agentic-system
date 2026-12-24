@@ -26,6 +26,7 @@ import yaml
 from . import size_budget, spec_delivery, tracker_items
 from .landing_order import LANE_MERGES_MAX, YieldReason, admitted_decision, instant
 from .legacy_names import rename_legacy_roles
+from .security_surface import SECURITY_AREAS
 from .task import (
     HEAD_YIELDS_MAX,
     NOT_LANE,
@@ -632,6 +633,9 @@ def from_frontmatter(data: dict[str, Any], source: object = "document") -> dict[
         state["carve_out"] = _carve_record(state["carve_out"], source)
     if "assumptions" in state:
         state["assumptions"] = _assumption_rows(state["assumptions"])
+    # A stored `null` would be dropped by `resume.state_from` and read as nothing declared.
+    if "security_surfaces" in state and state["security_surfaces"] is None:
+        state["security_surfaces"] = list(SECURITY_AREAS)
     # The document codec is the one place that reads the stored list itself: it sanitises it on
     # parse (GH-1011). Every consumer of the records goes through `task.format_issue_for`.
     if "format_issue" in state:
@@ -932,6 +936,9 @@ def render(
         # The checks and paths the plan requires (GH-371), written only when there are some.
         **({"ci_required": c} if (c := state.get("ci_required")) else {}),
         **({"required_paths": r} if (r := state.get("required_paths")) else {}),
+        # The security areas the plan declared: only an empty list is left out, so a malformed
+        # value is read back as doubt and never as nothing declared.
+        **({"security_surfaces": s} if (s := state.get("security_surfaces", [])) != [] else {}),
         # The approved API break's reason (GH-610), only when the plan recorded one.
         **({"api_break": r} if (r := state.get("api_break")) else {}),
         # The revisions of that list after a human decision (GH-538), only when there are some.
