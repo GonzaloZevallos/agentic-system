@@ -15,6 +15,7 @@ from agentic.core.process.domain.schemas import (
     TechPlan,
     Verdict,
 )
+from agentic.core.process.domain.security_surface import SECURITY_AREAS
 from agentic.core.process.domain.task import (
     SYSTEM_CATEGORIES,
     UNOFFERED_CATEGORIES,
@@ -35,6 +36,7 @@ def _plan(markdown: str, *ids: str) -> dict:
         "markdown": markdown,
         "ci_required": [],
         "ci_none_reason": "The issue requires no external check.",
+        "security_surfaces": [],
     }
 
 
@@ -629,6 +631,7 @@ def _tracker_only(files=0, cost=2.0, items=None, **more):
         "tracker_items": ITEMS if items is None else items,
         "ci_required": [],
         "ci_none_reason": "The work is on the tracker.",
+        "security_surfaces": [],
         **more,
     }
 
@@ -1252,6 +1255,7 @@ def _requiring(*paths: str) -> dict:
         **ZERO_SIZE,
         "ci_required": [],
         "ci_none_reason": "The work is on the tracker.",
+        "security_surfaces": [],
         "tracker_items": [ITEMS[0]],
         "required_paths": list(paths),
     }
@@ -2145,3 +2149,33 @@ def test_the_ux_designers_schema_is_still_the_base_draft():
     assert UX_DESIGNER.schema is schemas.DesignDraft
     assert "design_question" not in schemas.json_schema(UX_DESIGNER.schema, VOCAB)["properties"]
     assert schemas.UiDesignDraft.__mro__[1] is schemas.DesignDraft
+
+
+def _surfaced(**more: object) -> dict[str, object]:
+    base = {key: value for key, value in _plan("m", "a").items() if key != "security_surfaces"}
+    return {**base, **ZERO_SIZE, "estimated_cost_usd": 3, "estimated_files": 4, **more}
+
+
+@pytest.mark.parametrize("schema", [TechPlan, schemas.TechPlanWithAssumptions])
+def test_a_plan_without_security_surfaces_is_refused(schema):
+    with pytest.raises(ValueError, match="security_surfaces"):
+        schemas.validate(schema, _surfaced(), {})
+
+
+@pytest.mark.parametrize("schema", [TechPlan, schemas.TechPlanWithAssumptions])
+def test_a_plan_naming_an_unknown_security_area_is_refused(schema):
+    with pytest.raises(ValueError, match="security_surfaces"):
+        schemas.validate(schema, _surfaced(security_surfaces=["billing"]), {})
+
+
+@pytest.mark.parametrize("schema", [TechPlan, schemas.TechPlanWithAssumptions])
+@pytest.mark.parametrize("areas", [[], ["secrets", "ci-permissions"], list(SECURITY_AREAS)])
+def test_a_plan_declares_its_security_surfaces(schema, areas):
+    data = schemas.validate(schema, _surfaced(security_surfaces=areas), {})
+    assert data["security_surfaces"] == areas
+
+
+def test_the_security_surfaces_description_says_what_every_area_covers():
+    description = TechPlan.model_fields["security_surfaces"].description or ""
+    assert [a for a in SECURITY_AREAS if f"`{a}`" not in description] == []
+    assert "inside an existing file" in description

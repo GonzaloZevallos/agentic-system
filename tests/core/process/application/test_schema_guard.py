@@ -47,6 +47,7 @@ def test_the_guard_denies_a_mention_in_a_tracker_item_and_names_the_way_out():
         "test_lines": 0,
         "ci_required": [],
         "ci_none_reason": "The work is on the tracker.",
+        "security_surfaces": [],
         "tracker_items": [{"kind": "human", "question": "ask @bob", "recommendation": "Yes."}],
     }
     reason = RoleSchemaGuard(schemas.TechPlan, {})(plan)
