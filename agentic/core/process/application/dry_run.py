@@ -133,7 +133,7 @@ READS = {
         check_timeouts checks ci ci_covers ci_dispatch delivery_checks design docs docs_pathspecs
         footprint_admission footprint_ignore forbidden full_on_ci generated hotspots merge_disjoint
         merge_inert not_ready_exit parallel_checks performance product prototype_files
-        rerun_checks risk_areas setup stacking verifications witness"""
+        rerun_checks risk_areas security_paths setup stacking verifications witness"""
     ),
     "ExperimentFile": _names("read"),
     "Launcher": frozenset(),
