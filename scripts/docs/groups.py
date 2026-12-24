@@ -277,7 +277,7 @@ CLUSTERS: Mapping[str, str] = {
     "domain.schemas": "roles",
     "domain.scratch": "machine",
     "domain.security_findings": "roles",
-    "domain.security_surface": "state",
+    "domain.security_surface": "roles",
     "domain.signals": "state",
     "domain.size_budget": "state",
     "domain.spec_approval": "state",

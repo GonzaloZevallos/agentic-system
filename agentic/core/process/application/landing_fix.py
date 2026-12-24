@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 
 from agentic.shared.configuration import Configuration
 
-from ..domain import ci, merge_ci, plan_settlement, presubmit, rules
+from ..domain import ci, merge_ci, plan_settlement, presubmit, rules, security_surface
 from ..domain import landing as landing_rules
 from ..domain.adr_dated import Undated
 from ..domain.adr_numbers import Ambiguous, DecidedRenaming, Renaming
@@ -56,7 +56,11 @@ def _state(context: LandingContext) -> TaskState | None:
 
 def _blocking_reason(raw: TaskState) -> tuple[str, ChangeCategory]:
     rows = [row for row in rules.open_findings(raw) if row["severity"] == "blocking"]
-    lines = [f"- {row['location']}: {row['claim']}" for row in rows]
+    task_id = raw.get("id", "")
+    lines = [
+        f"- {security_surface.public_text(row, task_id) or f'{row["location"]}: {row["claim"]}'}"
+        for row in rows
+    ]
     category: ChangeCategory = rows[0]["category"] if rows else "process-suite-red"
     return "Open blocking findings:\n" + "\n".join(lines), category
 
@@ -109,9 +113,12 @@ def _reopen_and_resume(
     landing_sync.spawn_and_mark(context, context.clock or _now)
 
 
-def _reason_line(row: FindingRecord) -> str:
-    """One row of the reason. A text row names the place it points at and the corrected text
-    to apply, never its identifier; any other row reads `location: claim`, as ever."""
+def _reason_line(row: FindingRecord, task_id: str) -> str:
+    """One row of the reason. A `security` row reads its public text and nothing of its own.
+    A text row names the place it points at and the corrected text to apply, never its
+    identifier; any other row reads `location: claim`, as ever."""
+    if (public := security_surface.public_text(row, task_id)) is not None:
+        return f"- {public}"
     parts = copy_location_parts(row["location"])
     if parts is None:
         return f"- {row['location']}: {row['claim']}"
@@ -126,13 +133,14 @@ def important_reason(raw: TaskState) -> tuple[str, ChangeCategory]:
     part = rules.important_partition(raw)
     lines = ["Open important findings (final pass before merge, not a return):"]
     rows: list[FindingRecord] = []
+    task_id = raw.get("id", "")
     for unit, owned in part.owned.items():
         lines.append(f"Unit `{unit}`:")
-        lines.extend(_reason_line(row) for row in owned)
+        lines.extend(_reason_line(row, task_id) for row in owned)
         rows.extend(owned)
     if part.plan:
         lines.append("Plan:")
-        lines.extend(_reason_line(row) for row in part.plan)
+        lines.extend(_reason_line(row, task_id) for row in part.plan)
         rows.extend(part.plan)
     category: ChangeCategory = rows[0]["category"] if rows else "process-suite-red"
     return "\n".join(lines), category
@@ -278,12 +286,25 @@ def escalate_stacked(context: LandingContext) -> None:
 
 
 def _followup_body(rows: Sequence[FindingRecord], task_id: str, lineage: int) -> str:
-    lines = [f"- `{row['location']}` ({row['category']}): {row['claim']}" for row in rows]
+    lines: list[str] = []
+    for row in rows:
+        if (public := security_surface.public_text(row, task_id)) is not None:
+            lines.append(f"- {public}")
+        else:
+            lines.append(f"- `{row['location']}` ({row['category']}): {row['claim']}")
+    note: list[str] = []
+    if security_surface.has_security(rows):
+        note = [
+            f"A person must read the local task document of {task_id} first: this issue "
+            "must not be queued as it stands.",
+            "",
+        ]
     return "\n".join(
         [
             landing_rules.followup_marker(task_id, lineage),
             f"Open `important` findings outside the scope of {task_id}:",
             "",
+            *note,
             *lines,
         ]
     )
@@ -439,7 +460,7 @@ def escalate_ledger(context: LandingContext) -> None:
     if raw is None:
         return
     rows = [
-        f"{row['version']}: {row['claim']}"
+        f"{row['version']}: {security_surface.public_text(row, context.task_id) or row['claim']}"
         for row in rules.open_findings(raw)
         if row["severity"] == "blocking" and row["scope"] == "plan"
     ]
