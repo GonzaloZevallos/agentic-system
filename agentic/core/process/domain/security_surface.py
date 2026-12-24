@@ -1,7 +1,9 @@
-"""The closed vocabulary of security findings and the one text the system may publish about
-one. Pure. Imports nothing from the domain: `task` imports from here."""
+"""The closed vocabulary of security areas, the paths that reveal each one, and the one text the
+system may publish about a security finding. Pure. Imports nothing from the domain: `task`
+imports from here."""
 
 from collections.abc import Iterable, Mapping
+from types import MappingProxyType
 from typing import Final, Literal, get_args
 
 SecurityArea = Literal[
@@ -18,6 +20,68 @@ SECURITY_AREAS: tuple[SecurityArea, ...] = get_args(SecurityArea)
 # The finding category of a security row, and what prints when its area is not one of the eight.
 SECURITY_CATEGORY: Final = "security"
 UNKNOWN_AREA: Final = "unknown area"
+
+
+def _anywhere(*globs: str) -> tuple[str, ...]:
+    """Each glob at the repository root and nested: `*` crosses `/`, but `*/x` misses the root."""
+    return tuple(form for glob in globs for form in (glob, f"*/{glob}"))
+
+
+# The paths that reveal each area, in the order of `SECURITY_AREAS`, matched case-sensitively by
+# `task_path.risk_hits`. `*/roles.py`, `*/prompts/*` and `*/api/*` are left out: too broad.
+SECURITY_GLOBS: Final[Mapping[SecurityArea, tuple[str, ...]]] = MappingProxyType(
+    {
+        "sign-in": _anywhere(
+            "auth/*",
+            "auth.*",
+            "[Ll]ogin.*",
+            "login/*",
+            "oauth*",
+            "session.*",
+            "sessions.*",
+            "sessions/*",
+        ),
+        "permissions": _anywhere(
+            "permissions/*", "permissions.*", "policies/*", "rbac*", "authorization.*"
+        ),
+        "tenant-data": _anywhere("tenants/*", "tenant.*", "tenants.*", "tenancy*", "migrations/*"),
+        "route-or-input": _anywhere(
+            "routes/*",
+            "routes.*",
+            "routers/*",
+            "controllers/*",
+            "webhooks/*",
+            "pages/api/*",
+            "app/api/*",
+            "cli.py",
+        ),
+        "external-content": (*_anywhere("templates/*", "sanitize*"), "*.jinja", "*.jinja2", "*.j2"),
+        "secrets": (
+            *_anywhere(".env*", "secrets/*", "secrets.*", "credentials*"),
+            "*.pem",
+            "*.key",
+        ),
+        "dependencies": _anywhere(
+            "pyproject.toml",
+            "uv.lock",
+            "poetry.lock",
+            "requirements*.txt",
+            "package.json",
+            "package-lock.json",
+            "pnpm-lock.yaml",
+            "yarn.lock",
+            "Dockerfile*",
+            ".gitmodules",
+        ),
+        "ci-permissions": (
+            ".github/workflows/*",
+            ".github/actions/*",
+            ".github/dependabot.yml",
+            ".agentic/stack.yaml",
+            *_anywhere("action.yml"),
+        ),
+    }
+)
 
 
 def _area(row: Mapping[str, object]) -> str:
