@@ -69,21 +69,33 @@ GH_UNREACHABLE_MARKERS: tuple[str, ...] = ("error connecting to",)
 # captured stderr is cited for them, and an unrecognised stderr stays an immediate failure.
 GH_TRANSIENT_MARKERS: tuple[str, ...] = ("non-200 ok status code: 502",)
 # The HTTP status `gh` prints (GH-438), read by `http_status` and nothing else: the one place
-# that compares text from `gh` to classify. Three forms, each with its evidence.
+# that compares text from `gh` to classify. Four forms, each with its evidence.
 #   (a) The pinned gh's source, `pkg/cmd/api/api.go`: `serverError = fmt.Sprintf("HTTP %d",
 #       resp.StatusCode)` is the whole error line, printed as "gh: HTTP 502"; with a message
 #       from the response body it is "gh: <message> (HTTP %d)".
 #   (b) Captured from gh 2.100.0 on exit 1 (`gh api /repos/<owner>/<repo>/issues/0`):
 #       "gh: Not Found (HTTP 404)".
 #   (c) The GH-374 stderr cited above: "non-200 OK status code: 502 Bad Gateway body: ...".
+#       Its source (GH-1517): cli/shurcooL-graphql v0.0.4, `graphql.go`, which the mutation of
+#       `gh pr merge` goes through.
+#   (d) The bare form (GH-1517), read in the source and not captured: go-gh v2.16.0 (the one
+#       gh 2.100.0 builds with), `pkg/api/errors.go`, `HTTPError.Error()` formats
+#       "HTTP %d: %s (%s)" (status, message, URL) or "HTTP %d (%s)" with no message, and gh
+#       2.100.0 `internal/ghcmd/cmd.go`, `printError`, writes it with no prefix. It is what
+#       `gh repo view` and the GraphQL reads of `gh pr merge` print. Read only at the start of
+#       a line: elsewhere "HTTP n" may be a message quoting a status.
 # Exactly three digits, so "(HTTP 4040)" or a stray number is no status.
 _HTTP_STATUS = re.compile(
-    r"(?:\bgh: HTTP |\(HTTP |non-200 OK status code: )(\d{3})(?!\d)", re.IGNORECASE
+    r"(?:\bgh: HTTP |\(HTTP |non-200 OK status code: |^HTTP (?=\d{3}(?::| \(http)))(\d{3})(?!\d)",
+    re.IGNORECASE | re.MULTILINE,
 )
-# The statuses that are a gateway failing, not an answer to the question: retried under a
-# policy (GH-438). 503 and 504 are backed by the pinned source's `HTTP %d` form, not by a
-# captured failure; if `gh`'s wording changes the classifier does not retry, the safe side.
-GH_TRANSIENT_STATUSES: frozenset[int] = frozenset({502, 503, 504})
+# The statuses that are the server failing, not an answer to the question: retried under a
+# policy (GH-438), which reads and repeatable writes have and `_gh` calls do not. 503 and 504
+# are backed by the pinned source's `HTTP %d` form, not by a captured failure; if `gh`'s
+# wording changes the classifier does not retry, the safe side. 500 (GH-1517) is a server
+# failure, not an answer about the request; it is backed by the source's forms (a) and (d)
+# above, not by a captured failure.
+GH_TRANSIENT_STATUSES: frozenset[int] = frozenset({500, 502, 503, 504})
 # What `gh` prints when the primary rate limit is spent ("API rate limit exceeded ... (HTTP
 # 403)") or when a GraphQL call hits it ("GraphQL: API rate limit already exceeded ..."); the
 # wait for it comes from `gh api rate_limit`, never from this text. Used only in this module.
@@ -270,8 +282,8 @@ def bounded_stream(
 
 
 def http_status(stderr: str) -> int | None:
-    """The HTTP status `gh` printed in `stderr`, in one of the three forms `_HTTP_STATUS`
-    cites; `None` for any other text."""
+    """The HTTP status `gh` printed in `stderr`, in one of the forms `_HTTP_STATUS` cites;
+    `None` for any other text."""
     found = _HTTP_STATUS.search(stderr)
     return None if found is None else int(found.group(1))
 
@@ -542,8 +554,8 @@ def run_gh(
     of the last two writes exactly one line through `log` that names the call and nothing
     `gh` printed.
 
-    With no `retry` that is all (ADR-0050). With one (GH-389), a gateway error
-    (`GH_TRANSIENT_STATUSES`, 502/503/504), an unreachable GitHub, the primary rate limit and, when
+    With no `retry` that is all (ADR-0050). With one (GH-389), a server error
+    (`GH_TRANSIENT_STATUSES`, 500/502/503/504), an unreachable GitHub, the primary rate limit and, when
     `retry_timeouts` (a read), a timeout are retried up to `retry.attempts` calls: the rate
     limit waits until the reset `gh api rate_limit` states, the rest after the backoff. One
     `log` line per wait, none with stderr. What runs out ends as `TrackerTransient`,
