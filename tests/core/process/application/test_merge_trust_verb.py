@@ -300,6 +300,16 @@ def test_a_rejected_merge_on_an_open_pull_request_clears_the_record():
     assert world.doc()["merge_trust"] is None and world.doc()["auto_merge_head"] == ""
 
 
+def test_a_server_error_on_an_open_pull_request_clears_the_record_and_counts_once():
+    world = World()
+    world.ports.tracker.merge_error = "no"
+    world.ports.tracker.merge_failure = "gh_transient"
+    world.merge()
+    assert world.doc()["merge_trust"] is None and world.doc()["auto_merge_head"] == ""
+    failures = world.doc()["merge_failures"]
+    assert (failures["count"], failures["failure"]) == (1, "gh_transient")
+
+
 def test_a_cover_whose_record_cannot_be_built_runs_the_checks_as_today(monkeypatch):
     class Broken(merge_trust_cover.TrustCover):
         def record(self, ran_checks, ran_fresh):

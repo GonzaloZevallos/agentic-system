@@ -1035,8 +1035,9 @@ class Checkout:
 
 class MergeCallFailed(ValueError):
     """`Tracker.merge` failed (GH-196). `failure` is the closed class the adapter decided at
-    the step that raised, never by reading the CLI's text; `str()` is the raw error, for the
-    merge verb's log lines and nowhere else."""
+    the step that raised: the adapter alone classifies, reading of the CLI's text only the
+    HTTP status, through `http_status`, and callers never read it. `str()` is the raw error,
+    for the merge verb's log lines and nowhere else."""
 
     def __init__(self, failure: MergeFailure, message: str):
         super().__init__(message)
