@@ -138,6 +138,12 @@ checks:
 #
 # ci: [check]
 #
+# `full_on_ci`: optional. The checks whose full form CI runs, on the integrated head: a
+# non-empty list of distinct names, each declared under `checks` and under `affected_checks`.
+# It requires `ci`. Any other shape fails to load.
+#
+# full_on_ci: [tests]
+#
 # `docs`: optional. The generated half of the product's technical docs. `generate` is the
 # one-line command that rewrites every generated artifact (diagrams, reference pages);
 # `paths` are the globs it owns. With it the system adds a check named `docs` (reserved)
