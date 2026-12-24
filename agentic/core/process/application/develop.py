@@ -228,8 +228,7 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
     opened.discard("")
 
     def red() -> frozenset[str]:
-        rows = presubmit.final_results(delivery_presubmit.results or [])
-        return opened | {row["name"] for row in rows if not row["passed"]}
+        return opened | presubmit.red_names(delivery_presubmit.results or [])
 
     check_tool = (
         RunCheck(

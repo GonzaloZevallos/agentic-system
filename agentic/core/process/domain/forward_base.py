@@ -16,8 +16,9 @@ from agentic.core.process.domain.presubmit import (
 
 def green_source(row: CheckResult, stuck: frozenset[str]) -> bool:
     """Whether the final row of a check moves its G to the head: it passed, it is none of
-    timed out, truncated, not ready, a rerun or a kept row, and the check is not stuck. A plain
-    reused row, a content hit on a stored pass, is a source."""
+    timed out, truncated, not ready, a rerun or a kept row, its full form was not left to CI,
+    and the check is not stuck. A plain reused row, a content hit on a stored pass, is a
+    source."""
     return (
         row["passed"]
         and row["name"] not in stuck
@@ -27,6 +28,7 @@ def green_source(row: CheckResult, stuck: frozenset[str]) -> bool:
             or row.get("not_ready", False)
             or row.get("rerun", False)
             or "reused_from" in row
+            or "left_to_ci" in row
         )
     )
 

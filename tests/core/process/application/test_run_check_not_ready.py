@@ -9,8 +9,10 @@ import pytest
 from agentic.core.process.application.ports import CommandResult
 from agentic.core.process.application.presubmit import CheckoutPresubmit, Readiness, Reuse
 from agentic.core.process.application.run_check import RunCheck, resolved_walls
+from agentic.core.process.domain import check_results
 from agentic.core.process.domain import run_check as rules
 from agentic.core.process.domain.check_schedule import CheckPriority
+from agentic.core.process.domain.presubmit import AffectedPlan
 from agentic.core.process.domain.run_check import Outcome, Verification
 from tests.fakes import (
     FakeLoadReader,
@@ -170,3 +172,73 @@ def test_a_verification_that_was_not_retried_says_nothing_of_a_retry() -> None:
     reply = rules.render(handler.run("compare"))
     assert "retried" not in reply and "retried" not in (handler.evidence() or "")
     assert handler.calls[0].retry is None
+
+
+# A check whose full form is left to CI: the `not_ready` retry runs the affected form too.
+
+AFFECTED = "pytest --since abc"
+
+
+def listed(
+    *results: CommandResult,
+) -> tuple[RunCheck, MemoryCommands, MemoryCheckResults, str]:
+    """`tests` listed, its affected form answering `results`, on a saturated machine for the
+    first run and a quiet one after it."""
+    commands = MemoryCommands(**{AFFECTED: list(results)})
+    handler, gate, store = rig(FakeLoadReader(HIGH, HIGH, LOW, LOW), commands)
+    gate.affected = AffectedPlan(
+        "abc", {"tests": "pytest --since {base}"}, (), frozenset({"tests"})
+    )
+    gate.ports.workspace.diff_paths = ("src/a.py",)
+    return handler, commands, store, gate.ports.workspace.tree(PATH)
+
+
+@pytest.mark.parametrize(
+    ("second", "outcome", "cause"),
+    [
+        (CommandResult(0, "ok"), Outcome.PASSED, None),
+        (RED, Outcome.FAILED, "affected_red"),
+        (CommandResult(8, "nothing"), None, "script_empty"),
+        (CommandResult(9, "cannot"), None, "script_refused"),
+    ],
+    ids=["passed", "failed", "exit-8", "exit-9"],
+)
+def test_a_listed_not_ready_is_retried_on_the_affected_form_and_judged_by_the_retry(
+    second: CommandResult, outcome: Outcome | None, cause: str | None
+) -> None:
+    handler, commands, store, tree = listed(NOT_READY, second)
+    run = handler.run("tests")
+    assert [c for _, c in commands.ran] == [AFFECTED, AFFECTED]
+    assert run.outcome is outcome and run.retry is not None
+    assert run.undecided is (outcome is None)
+    assert run.form is not None and run.form["mode"] == "affected-only"
+    assert run.form.get("left_to_ci", False) is (cause is not None)
+    assert run.form["cause"] == (cause or "none")
+    # Only a pass is stored, and under the affected command: never as a pass of `pytest`.
+    stored = [(k, row["command"], row["mode"]) for k, row, _ in store.puts]
+    fingerprint = check_results.fingerprint(("uv sync",), "a" * 40, 30.0)
+    assert fingerprint is not None
+    key = check_results.check_key("shop", "tests", AFFECTED, tree, fingerprint)
+    assert stored == ([(key, AFFECTED, "affected-only")] if outcome is Outcome.PASSED else [])
+    if outcome is None:
+        reply = rules.render(run)
+        assert "passed:" not in reply and "did not pass" not in reply
+
+
+def test_a_listed_check_not_ready_twice_is_unverified_as_today() -> None:
+    handler, commands, store, _ = listed(NOT_READY, NOT_READY)
+    gate = handler.gate
+    gate.readiness = Readiness({"tests": 75}, FakeLoadReader(HIGH), CORES)
+    run = handler.run("tests")
+    assert [c for _, c in commands.ran] == [AFFECTED, AFFECTED]
+    assert run.outcome is Outcome.UNVERIFIED and not run.undecided and store.puts == []
+
+
+@pytest.mark.parametrize("code", [8, 9])
+def test_a_listed_exit_that_is_also_the_not_ready_one_decides_nothing_on_a_quiet_machine(
+    code: int,
+) -> None:
+    handler, commands, _, _ = listed(CommandResult(code, "nothing"))
+    handler.gate.readiness = Readiness({"tests": code}, FakeLoadReader(LOW), CORES)
+    run = handler.run("tests")
+    assert len(commands.ran) == 1 and run.outcome is None and run.undecided

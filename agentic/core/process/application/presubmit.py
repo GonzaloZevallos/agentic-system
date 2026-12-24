@@ -79,6 +79,29 @@ def fast_tier(declared: dict[str, str], fast: tuple[str, ...]) -> dict[str, str]
     return {name: command for name, command in declared.items() if name in fast}
 
 
+def affected_plan(
+    ports: Ports, base: str, names: Sequence[str], full_on_ci: Sequence[str] = ()
+) -> AffectedPlan | None:
+    """The `AffectedPlan` of the checks in `names` as the stack declares it at `base`, or None
+    when none of them has an affected form. `full_on_ci` names the checks whose full form CI
+    runs; the caller says which, this reads no key for it."""
+    declared = ports.stack.affected_checks(base)
+    commands = {name: command for name, command in declared.items() if name in names}
+    if not commands:
+        return None
+    return AffectedPlan(base, commands, ports.stack.affected_fallback(base), frozenset(full_on_ci))
+
+
+def _marked(planned: PlannedForm, rows: list[CheckResult]) -> list[CheckResult]:
+    """`rows` of one check, each carrying why its full form was left to CI when one was
+    dropped. Marking the same rows again changes nothing."""
+    cause = presubmit.left_to_ci_cause(planned, rows)
+    if cause is not None:
+        for row in rows:
+            row["left_to_ci"] = cause
+    return rows
+
+
 @dataclass(frozen=True)
 class Reuse:
     """What a presubmit needs to key a stored pass (ADR-0065) besides the checkout's own
@@ -143,6 +166,25 @@ class ForwardForm:
     form: PlannedForm
     base: str
     paths: tuple[str, ...] | None
+
+
+@dataclass(frozen=True)
+class SingleRun:
+    """One check run on its own under the gate's plan (`CheckoutPresubmit.run_single`): the form
+    planned, the rows it ran, and the command and mode a retry of it runs."""
+
+    planned: PlannedForm
+    rows: list[CheckResult]
+    retry_command: str
+    retry_mode: Mode | None
+
+
+def _rerun_of(name: str, command: str, forward: ForwardForm, plan: AffectedPlan) -> str:
+    """The command a retry or rerun of a check runs, the one place that chooses it for the gate
+    and `run_check`: the affected form when the full one is left to CI, `command` otherwise."""
+    if forward.form.left_to_ci:
+        return presubmit.affected_command(plan.commands[name], forward.base)
+    return command
 
 
 class CheckoutPresubmit:
@@ -558,7 +600,7 @@ class CheckoutPresubmit:
         ids: list[str] = []
         for final in presubmit.final_results(self.results or []):
             form = self.rerun_forms.get(final["name"])
-            if final["passed"] or form is None:
+            if final["passed"] or form is None or presubmit.decided_nothing(final):
                 continue
             first = [
                 r for r in self.results or [] if r["name"] == final["name"] and not r.get("rerun")
@@ -639,7 +681,9 @@ class CheckoutPresubmit:
                     ancestor, since = sources[green]
                 base = forward_base.base_for(green, ancestor, since, plan.base)
                 paths = since if green is not None and base == green else task_paths
-            form = presubmit.plan_form(name, paths, plan.fallback, plan.commands, stuck)
+            form = presubmit.plan_form(
+                name, paths, plan.fallback, plan.commands, stuck, plan.full_on_ci
+            )
             planned[name] = ForwardForm(form, base, paths)
         return planned
 
@@ -679,18 +723,60 @@ class CheckoutPresubmit:
         slices = self._slices()
 
         def run(name: str, command: str) -> list[CheckResult]:
-            workers = slices[name]
-            rows = self._planned_rows(name, command, planned[name], plan, workers, abandoned)
+            workers, forward = slices[name], planned[name]
+            rows = self._planned_rows(name, command, forward, plan, workers, abandoned)
             # A kept verdict ran nothing: no rerun of it (GH-1125).
             if "reused_from" in rows[-1]:
                 return rows
-            return self._with_rerun(name, command, rows, workers, abandoned)
+            command = _rerun_of(name, command, forward, plan)
+            return _marked(forward.form, self._with_rerun(name, command, rows, workers, abandoned))
 
         if not self.parallel:
             return [row for name, command in self.checks.items() for row in run(name, command)]
         with ThreadPoolExecutor(max_workers=max(len(self.checks), 1)) as pool:
             per_check = pool.map(lambda item: run(*item), self.checks.items())
             return [row for rows in per_check for row in rows]
+
+    def run_single(
+        self,
+        name: str,
+        command: str,
+        head: str,
+        pending: Sequence[str] | None,
+        workers: int | None,
+        abandoned: Callable[[], bool] | None = None,
+    ) -> SingleRun:
+        """One check on its own, for `run_check`: planned against the plan's own base (only the
+        delivery gate advances it) and run as the gate runs it, without the rerun of a red.
+        Without a plan, the full command once."""
+        plan = self.affected
+        if plan is None:
+            row = self._run(name, command, workers, None, abandoned)
+            return SingleRun(presubmit.UNPLANNED, [row], command, None)
+        paths = self._paths(plan, head, pending)
+        planned = presubmit.plan_form(
+            name,
+            paths,
+            plan.fallback,
+            plan.commands,
+            frozenset(self.stuck_full),
+            plan.full_on_ci,
+        )
+        forward = ForwardForm(planned, plan.base, paths)
+        rows = self._planned_rows(name, command, forward, plan, workers, abandoned)
+        mode: Mode | None = "affected-only" if planned.left_to_ci else None
+        return SingleRun(planned, rows, _rerun_of(name, command, forward, plan), mode)
+
+    def retry_single(
+        self,
+        name: str,
+        run: SingleRun,
+        workers: int | None,
+        abandoned: Callable[[], bool] | None = None,
+    ) -> CheckResult:
+        """`run` once more, never from the store; its row is marked as the first one was."""
+        row = self._execute(name, run.retry_command, workers, run.retry_mode, abandoned)
+        return _marked(run.planned, [row])[0]
 
     def _planned_rows(
         self,
@@ -706,7 +792,8 @@ class CheckoutPresubmit:
         the check stuck on this instance. The affected form is measured against the base the
         `ForwardForm` carries and, when that is not the plan's, the row says so
         (`affected_base`); an empty selection against it (`forward_base.kept_row`) is the whole
-        answer: the one kept row, with no full form after it. Reads no workspace."""
+        answer: the one kept row, with no full form after it. A check whose full form is left
+        to CI stops at the affected form, whatever it gave. Reads no workspace."""
         rows: list[CheckResult] = []
         if planned.form.mode == "affected-only":
             # `{base}` first, then `{workers}`: the order the substitution is defined in.
@@ -715,16 +802,26 @@ class CheckoutPresubmit:
             if planned.base != plan.base:
                 first["affected_base"] = planned.base
             rows.append(first)
-            if first["passed"]:
-                return rows
-            if (kept := forward_base.kept_row(first, planned.base, planned.paths)) is not None:
-                return [kept]
+            if (answer := self._affected_answer(first, planned)) is not None:
+                return answer
         full = self._run(name, command, workers, "full", abandoned)
         rows.append(full)
         stop_if_abandoned(abandoned)  # before `stuck_full`, which the retry reads
         if not full["passed"]:
             self.stuck_full.add(name)
         return rows
+
+    @staticmethod
+    def _affected_answer(first: CheckResult, planned: ForwardForm) -> list[CheckResult] | None:
+        """The rows that answer a check after its affected run, or None when the full form
+        follows."""
+        if first["passed"]:
+            return _marked(planned.form, [first])
+        if presubmit.may_keep(planned.form, first):
+            kept = forward_base.kept_row(first, planned.base, planned.paths)
+            if kept is not None:
+                return [kept]
+        return _marked(planned.form, [first]) if planned.form.left_to_ci else None
 
     def _run_once(
         self,
@@ -811,7 +908,12 @@ class CheckoutPresubmit:
             return None
         base = self.affected.base if self.affected is not None else None
         text = presubmit.checks_markdown(
-            self.head, self.results, self.witness_result, base=base, regressions=self.regressions
+            self.head,
+            self.results,
+            self.witness_result,
+            base=base,
+            regressions=self.regressions,
+            forms=self.last_forms,
         )
         lines = [presubmit.timeout_line(fact) for fact in self.timeouts()]
         notes = [note for note in (self.unstageable_note, self.docs_note) if note]
@@ -913,6 +1015,8 @@ class CheckoutPresubmit:
         if row is None or row["passed"] is not True:
             return None
         row.pop("mode", None)
+        # Why a full form was dropped is this run's plan to say, never a stored one.
+        row.pop("left_to_ci", None)
         # A reused row did not run: the share it was stored under is not this run's (GH-1075).
         row.pop("workers", None)
         if mode is not None:

@@ -136,3 +136,7 @@ Hasta entonces el dominio está listo y nada lo ejerce desde el poller.
 - El turno `conflict_lane` de `land` continúa la entrada de carril abierta con una unidad reabierta: relanza la reanudación con `landing_sync.spawn_and_mark`, sin recalcular el paso ni escribir otra entrada, y no devuelve `lane_no_sync`. El `upstream` registrado de la entrada no se reescribe; lo que master ganó después lo trae el siguiente `sync_master`.
 - El aviso `Retakes spent: ` de la forma `lane` nombra `agentic resume --issue N --from-document` (`retakes.resume_flag`). El `status` del documento y el rechazo de `_resume` sin `--from-document` no cambian.
 
+## Adenda (GH-1555): el `resume` sin bandera lee un documento reabierto
+
+Reemplaza la última frase de la adenda anterior en lo que toca a `_resume`: con el hilo terminado, un `agentic resume --issue N` sin `--from-document` ya no se rechaza si `rules.reopened_under_pr` es verdadero, que incluye un carril abierto (`lane_open`); lee el documento como con la bandera (`agentic/cli.py:_reads_document_after_end`). Con el hilo terminado y nada reabierto, el rechazo sigue igual. La bandera y el aviso `Retakes spent: ` no cambian.
+

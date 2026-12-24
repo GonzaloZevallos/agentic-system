@@ -646,6 +646,13 @@ class ProductStack(Protocol):
         product declares no tiers, which is the gate of today, byte for byte."""
         ...
 
+    def full_on_ci(self, revision: str) -> tuple[str, ...]:
+        """The checks whose full form CI runs, on the integrated head (`core.knowledge`), as the
+        commit `revision` declares them, in declared order. Empty when the product declares
+        none. Raises `ValueError` when the key is malformed, or declared by a product with no
+        `ci`."""
+        ...
+
     def rerun_checks(self, revision: str) -> dict[str, RerunForm]:
         """Check name -> its failed-tests-only form (`core.knowledge`, ADR-0066), as the
         commit `revision` declares them. Empty when the product declares none, which is the

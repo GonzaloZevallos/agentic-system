@@ -1129,3 +1129,110 @@ def test_an_ungranted_workers_command_is_a_named_error_that_says_the_scheduler()
     error = presubmit.UngrantedWorkers("pytest -n {workers}")
     assert isinstance(error, Exception) and "check scheduler" in str(error)
     assert "pytest -n {workers}" in str(error)
+
+
+# --- a full form left to CI ------------------------------------------------------------
+
+
+def undecided(name="tests", **extra):
+    return {
+        **result(name, "pytest --since abc", False, "selected nothing"),
+        "mode": "affected-only",
+        "exit_code": 8,
+        "left_to_ci": "script_empty",
+        **extra,
+    }
+
+
+def green_on_ci(cause="fallback_glob", **extra):
+    return {**result(), "mode": "affected-only", "left_to_ci": cause, **extra}
+
+
+def test_an_undecided_row_does_not_refuse_or_turn_the_gate_red():
+    rows = [undecided(), result("lint")]
+    assert presubmit.refusal(True, True, rows) is None
+    assert presubmit.gate_verdict(rows) == "green"
+    assert presubmit.red_checks(rows) == ([], 0)
+    assert presubmit.record_passed(rows) is True
+    assert presubmit.rerun_command("pytest", undecided(), None, "delivery") is None
+
+
+def test_the_names_of_red_checks_leave_out_the_undecided_and_keep_the_real_ones():
+    rows = [undecided(), result("lint", passed=False), result("types")]
+    assert presubmit.red_names(rows) == frozenset({"lint"})
+    assert presubmit.gate_verdict(rows) == "red"
+
+
+def test_an_undecided_check_has_no_outcome():
+    assert presubmit.outcomes([undecided(), result("lint")]) == {"lint": "pass"}
+
+
+def test_an_undecided_entry_is_not_passed_and_does_not_fail_the_record():
+    record = presubmit.merge_checks_record(
+        head="h",
+        master="m",
+        duration_s=1.0,
+        declared={"tests": "pytest", "lint": "ruff"},
+        results=[undecided(), result("lint")],
+        witness=None,
+    )
+    assert record["passed"] is True and "failed_step" not in record
+    assert [(e["passed"], "tail" in e) for e in record["checks"]] == [(False, False), (True, False)]
+
+
+def test_an_undecided_check_is_not_the_step_a_disagreeing_witness_failed_at():
+    record = presubmit.merge_checks_record(
+        head="h",
+        master="m",
+        duration_s=1.0,
+        declared={"tests": "pytest"},
+        results=[undecided()],
+        witness={"command": "w", "output": "/elsewhere", "passed": False},
+    )
+    assert record["failed_step"] == "witness"
+
+
+def test_the_checks_table_shows_an_undecided_row_as_left_to_ci():
+    text = presubmit.checks_markdown("abc123", [undecided()])
+    assert "| left to CI (script_empty) |" in text
+    assert "failed" not in text and "last lines" not in text
+
+
+def test_a_marked_row_says_the_full_form_was_left_to_ci_and_why():
+    forms = [
+        {
+            "check": "tests",
+            "mode": "affected-only",
+            "cause": "fallback_glob",
+            "via": "gate",
+            "left_to_ci": True,
+            "glob": "*.lock",
+            "path": "uv.lock",
+        }
+    ]
+    passed = presubmit.checks_markdown("abc123", [green_on_ci()], forms=forms)
+    assert "passed, full form left to CI (fallback_glob: `*.lock` matched `uv.lock`)" in passed
+    red = presubmit.checks_markdown("abc123", [green_on_ci("affected_red", passed=False)])
+    assert "**failed**, full form left to CI (affected_red)" in red
+    assert "`tests`, last lines" in red
+
+
+LISTED_PLAN = presubmit.AffectedPlan(
+    "abc", {"tests": "pytest --since {base}"}, (), frozenset({"tests", "lint"})
+)
+
+
+def test_the_prompt_says_ci_runs_the_full_form_of_a_listed_check():
+    checks = {"tests": "pytest", "lint": "ruff"}
+    bare = presubmit.AffectedPlan("abc", LISTED_PLAN.commands, ())
+    before = presubmit.describe_checks(checks, affected=bare)
+    told = presubmit.describe_checks(checks, affected=LISTED_PLAN)
+    assert told.startswith(before) and "CI runs the full form of `tests`" in told
+    assert "CI" not in before
+
+
+def test_the_tier_section_says_ci_runs_the_full_form_of_the_named_checks():
+    before = presubmit.tier_section(["tests"], ["lint"])
+    assert presubmit.tier_section(["tests"], ["lint"], ()) == before
+    told = presubmit.tier_section(["tests"], ["lint"], ["tests"])
+    assert told.startswith(before) and "CI runs the full form of `tests`" in told

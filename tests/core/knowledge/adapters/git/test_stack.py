@@ -175,6 +175,16 @@ def test_a_broken_delivery_checks_at_the_base_is_an_error_naming_key_and_source(
         GitStack(product).delivery_checks(base)
 
 
+def test_full_on_ci_is_read_from_the_commit_asked(product):
+    declared = (
+        'checks:\n  tests: pytest\naffected_checks:\n  tests: "pytest --base {base}"\nci: [ci-ok]\n'
+    )
+    base = commit_stack(product, declared + "full_on_ci: [tests]\n")
+    commit_stack(product, declared)
+    assert GitStack(product).full_on_ci(base) == ("tests",)
+    assert GitStack(product).full_on_ci("HEAD") == ()
+
+
 def test_merge_inert_is_read_from_the_revision_asked(product):
     with_key = commit_stack(
         product,
@@ -713,6 +723,7 @@ READS_KNOWN = {
     "rerun_checks": "a form of a check that the full run on the integrated head covers",
     "ci_covers": "re-checked at merge: the covering CI job must be green",
     "ci_dispatch": "only picks which workflow judges a head",
+    "full_on_ci": "only names checks whose full form CI, which it requires, runs on the head",
     "api_break_line": "an obligation: the line a pull request body must carry",
     "check_budgets": "an obligation: a time bound compared on the full run",
     "risk_areas": "an obligation: more areas of risk for the PjM to classify",
