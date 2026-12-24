@@ -37,7 +37,14 @@ from . import resume as resuming
 from .checkouts import SetupFailed, task_base
 from .landing_plan import LandingContext, all_entries
 from .ports import GitError, Ports
-from .presubmit import CheckoutPresubmit, fast_tier, readiness_of, reuse_of
+from .presubmit import (
+    CheckoutPresubmit,
+    fast_tier,
+    left_to_ci_lines,
+    listed_plan,
+    readiness_of,
+    reuse_of,
+)
 
 _LOG = logging.getLogger(__name__)
 
@@ -75,11 +82,13 @@ def regenerate(
     *,
     clock: Callable[[], str] = _now,
     monotonic: Callable[[], float] = time.monotonic,
+    log: Callable[[str], None],
 ) -> RegenerateOutcome:
     """Settle the conflict of `head` with `upstream` by regenerating the docs, when that is all
-    it is, and record the attempt. Raises only what a failed document write raises."""
+    it is, and record the attempt. `log` is the landing's own, for the checks whose full form
+    the gate left to CI. Raises only what a failed document write raises."""
     started = monotonic()
-    attempt = _attempt(ports, cfg, state, head, upstream, monotonic)
+    attempt = _attempt(ports, cfg, state, head, upstream, monotonic, log)
     _record(ports, state["id"], attempt, upstream, clock(), round(monotonic() - started, 1))
     return attempt.outcome
 
@@ -91,6 +100,7 @@ def _attempt(
     head: str,
     upstream: str,
     monotonic: Callable[[], float],
+    log: Callable[[str], None],
 ) -> _Attempt:
     task = state["id"]
     base = task_base(state, ports)
@@ -134,7 +144,7 @@ def _attempt(
                 return _Attempt("generate_failed", generate_s)
             # What generate wrote outside `docs.paths` never reaches a commit.
             workspace.restore_clean(path)
-            if not _green(ports, cfg, path, head, base, rules.lane_last(state)):
+            if not _green(ports, cfg, task, path, head, base, rules.lane_last(state), log):
                 return _Attempt("checks_red", generate_s, regeneration)
             workspace.push(checkout.branch, lease=head)
             pushed = True
@@ -156,15 +166,27 @@ def _owned(state: TaskState, head: str, upstream: str) -> Callable[[str], bool]:
     return lambda sha: landing.merge_owner(sha, upstream, head, entries) == "system"
 
 
-def _green(ports: Ports, cfg: Configuration, path: Path, head: str, base: str, lane: bool) -> bool:
+def _green(
+    ports: Ports,
+    cfg: Configuration,
+    task: str,
+    path: Path,
+    head: str,
+    base: str,
+    lane: bool,
+    log: Callable[[str], None],
+) -> bool:
     """The fast tier over the checkout, built as the ADR step's gate is: green only when the run
-    left results, none red or timed out, and the gate refused nothing."""
+    left results, none red or timed out, and the gate refused nothing. A listed check runs only
+    its affected form, measured against the task's base, and each one is logged (ADR-0125)."""
+    checks = fast_tier(ports.stack.checks(base), ports.stack.delivery_checks(base))
     gate = CheckoutPresubmit(
         ports,
         path,
         head,
-        fast_tier(ports.stack.checks(base), ports.stack.delivery_checks(base)),
+        checks,
         cfg.check_timeout_s,
+        affected=listed_plan(ports, base, list(checks)),
         priority=gate_priority(INTEGRATION, True, lane),
         wait_max_s=cfg.check_wait_max_s,
         witness=ports.stack.witness(base),
@@ -175,6 +197,8 @@ def _green(ports: Ports, cfg: Configuration, path: Path, head: str, base: str, l
     )
     refusal = gate()
     results = gate.results
+    for line in left_to_ci_lines(results or []):
+        log(f"agentic: land: {task}: regenerate: {line}")
     return results is not None and gate_verdict(results) == "green" and refusal is None
 
 
@@ -226,7 +250,7 @@ def regenerate_master(context: LandingContext) -> None:
     if state is None or upstream is None or rules.reviewed_unit(state) is None:
         context.log(f"agentic: land: {task}: regenerate_master: nothing to regenerate")
         return
-    outcome = regenerate(ports, context.cfg, state, head, upstream)
+    outcome = regenerate(ports, context.cfg, state, head, upstream, log=context.log)
     if outcome == "regenerated":
         try:
             path = landing_sync.landing_checkout(state, context.cfg, ports).path
