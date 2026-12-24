@@ -168,6 +168,25 @@ class ForwardForm:
     paths: tuple[str, ...] | None
 
 
+@dataclass(frozen=True)
+class SingleRun:
+    """One check run on its own under the gate's plan (`CheckoutPresubmit.run_single`): the form
+    planned, the rows it ran, and the command and mode a retry of it runs."""
+
+    planned: PlannedForm
+    rows: list[CheckResult]
+    retry_command: str
+    retry_mode: Mode | None
+
+
+def _rerun_of(name: str, command: str, forward: ForwardForm, plan: AffectedPlan) -> str:
+    """The command a retry or rerun of a check runs, the one place that chooses it for the gate
+    and `run_check`: the affected form when the full one is left to CI, `command` otherwise."""
+    if forward.form.left_to_ci:
+        return presubmit.affected_command(plan.commands[name], forward.base)
+    return command
+
+
 class CheckoutPresubmit:
     """The `Presubmit` over one Developer's checkout. One per Developer run: the
     refusals it has left carry over to the retry."""
@@ -709,9 +728,7 @@ class CheckoutPresubmit:
             # A kept verdict ran nothing: no rerun of it (GH-1125).
             if "reused_from" in rows[-1]:
                 return rows
-            if forward.form.left_to_ci:
-                # The affected form is all this gate runs of the check, its rerun included.
-                command = presubmit.affected_command(plan.commands[name], forward.base)
+            command = _rerun_of(name, command, forward, plan)
             return _marked(forward.form, self._with_rerun(name, command, rows, workers, abandoned))
 
         if not self.parallel:
@@ -719,6 +736,47 @@ class CheckoutPresubmit:
         with ThreadPoolExecutor(max_workers=max(len(self.checks), 1)) as pool:
             per_check = pool.map(lambda item: run(*item), self.checks.items())
             return [row for rows in per_check for row in rows]
+
+    def run_single(
+        self,
+        name: str,
+        command: str,
+        head: str,
+        pending: Sequence[str] | None,
+        workers: int | None,
+        abandoned: Callable[[], bool] | None = None,
+    ) -> SingleRun:
+        """One check on its own, for `run_check`: planned against the plan's own base (only the
+        delivery gate advances it) and run as the gate runs it, without the rerun of a red.
+        Without a plan, the full command once."""
+        plan = self.affected
+        if plan is None:
+            row = self._run(name, command, workers, None, abandoned)
+            return SingleRun(presubmit.UNPLANNED, [row], command, None)
+        paths = self._paths(plan, head, pending)
+        planned = presubmit.plan_form(
+            name,
+            paths,
+            plan.fallback,
+            plan.commands,
+            frozenset(self.stuck_full),
+            plan.full_on_ci,
+        )
+        forward = ForwardForm(planned, plan.base, paths)
+        rows = self._planned_rows(name, command, forward, plan, workers, abandoned)
+        mode: Mode | None = "affected-only" if planned.left_to_ci else None
+        return SingleRun(planned, rows, _rerun_of(name, command, forward, plan), mode)
+
+    def retry_single(
+        self,
+        name: str,
+        run: SingleRun,
+        workers: int | None,
+        abandoned: Callable[[], bool] | None = None,
+    ) -> CheckResult:
+        """`run` once more, never from the store; its row is marked as the first one was."""
+        row = self._execute(name, run.retry_command, workers, run.retry_mode, abandoned)
+        return _marked(run.planned, [row])[0]
 
     def _planned_rows(
         self,

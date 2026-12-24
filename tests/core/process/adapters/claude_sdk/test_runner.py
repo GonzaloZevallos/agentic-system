@@ -30,6 +30,7 @@ from claude_agent_sdk import (
 
 from agentic.core.process.adapters.claude_sdk import check_run_log
 from agentic.core.process.adapters.claude_sdk import runner as module
+from agentic.core.process.adapters.claude_sdk.check_server import run_check_tool
 from agentic.core.process.adapters.claude_sdk.hooks import DELIVERY_TOOL, GUARD_TIMEOUT_S
 from agentic.core.process.adapters.claude_sdk.runner import ClaudeSdkRunner, options_for
 from agentic.core.process.adapters.filesystem.scratch import FilesystemScratch
@@ -45,7 +46,7 @@ from agentic.core.process.application.run_check import RunCheck, resolved_walls
 from agentic.core.process.domain import reaping
 from agentic.core.process.domain.check_schedule import CheckPriority
 from agentic.core.process.domain.denials import denial_for
-from agentic.core.process.domain.presubmit import ROLE_WORKERS, role_workers_env
+from agentic.core.process.domain.presubmit import ROLE_WORKERS, AffectedPlan, role_workers_env
 from agentic.core.process.domain.roles import DEVELOPER, PJM, ROLES, TECH_LEAD_REVIEWER
 from agentic.core.process.domain.run_check import Verification
 from agentic.core.process.domain.scratch import SpaceReading
@@ -2869,3 +2870,22 @@ async def test_a_fake_presubmit_and_a_fake_tool_pass_through_unwrapped(monkeypat
     tool = FakeTool()
     await run_with(make_runner(), tmp_path, check_tool=tool)
     assert seen == [tool]
+
+
+async def test_the_bound_run_check_keeps_the_names_of_the_checks_left_to_ci(monkeypatch, tmp_path):
+    gate = real_gate(WaitingScheduler())
+    gate.affected = AffectedPlan("abc", {"tests": "pytest {base}"}, (), frozenset({"tests"}))
+    check = RunCheck(gate, verifications=VERIFICATIONS)
+    seen: list = []
+    monkeypatch.setattr(module, "check_server", lambda tool, activity=None: seen.append(tool) or {})
+
+    async def query(prompt, options):
+        yield INIT
+        yield result()
+
+    monkeypatch.setattr(module, "query", query)
+    await run_with(make_runner(), tmp_path, check_tool=check)
+    (wrapper,) = seen
+    assert wrapper is not check
+    assert wrapper.full_on_ci_names == ("tests",)
+    assert "except" in run_check_tool(wrapper).description
