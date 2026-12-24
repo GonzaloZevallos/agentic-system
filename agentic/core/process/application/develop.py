@@ -23,15 +23,21 @@ from agentic.shared.configuration import Configuration
 from ..domain import check_results as reuse_rules
 from ..domain import check_runs, coverage, presubmit, restart, rules, run_check, task
 from ..domain.gate_priority import gate_priority
-from ..domain.presubmit import AffectedPlan
 from ..domain.roles import DEVELOPER, DEVELOPER_INTEGRATOR
 from ..domain.task import INTEGRATION, TaskState
 from . import archive, ci_excerpt, ci_flakes, docs_settlement, promotion
 from .checkouts import SetupFailed, subtask_checkout_in_thread, task_base
 from .coverage_guard import InvariantCoverageGuard, checkout_view
 from .ports import GitError, Ports
-from .presubmit import CheckoutPresubmit, declared_checks, fast_tier, readiness_of, reuse_of
-from .run_check import RunCheck, resolved_walls
+from .presubmit import (
+    CheckoutPresubmit,
+    affected_plan,
+    declared_checks,
+    fast_tier,
+    readiness_of,
+    reuse_of,
+)
+from .run_check import RunCheck, hand_run_refusal, resolved_walls
 from .run_role import finish, run_role, with_context
 
 
@@ -163,18 +169,16 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
     base = task_base(state, ports)
     fast_names = ports.stack.delivery_checks(base)
     fast = fast_tier(checks, fast_names)
-    # The affected-only forms (ADR-0046), read at the task's base like every other key
-    # and measured against that same base, which only `task_base` computes. A product
-    # that declares none gets no plan: the gate of before, byte for byte. Only the checks
-    # the gate runs are in the plan: a check outside the fast tier never runs here.
-    affected_commands = {
-        name: command for name, command in ports.stack.affected_checks(base).items() if name in fast
-    }
-    plan = (
-        AffectedPlan(base, affected_commands, ports.stack.affected_fallback(base))
-        if affected_commands
-        else None
-    )
+    # The affected-only forms (ADR-0046) and the checks whose full form CI runs (ADR-0125),
+    # read at the task's base like every other key and measured against that same base, which
+    # only `task_base` computes. A product that declares no form gets no plan: the gate of
+    # before, byte for byte. The plan holds the checks the gate runs and the listed ones: a
+    # listed check outside the fast tier never runs in the gate, but `run_check` and the Bash
+    # hook need its affected form.
+    listed = ports.stack.full_on_ci(base)
+    plan = affected_plan(ports, base, [*fast, *listed], full_on_ci=listed)
+    affected_commands = plan.commands if plan is not None else {}
+    on_ci = [n for n in checks if run_check.left_to_ci_listed(n, listed, affected_commands)]
     # One priority per attempt (GH-680): the delivery gate and the `run_check` presubmit ask
     # the same, decided by the step (a live landing pass, the integration, a plain subtask).
     priority = gate_priority(subtask_id, rules.landing_pass_live(state), rules.lane_last(state))
@@ -270,22 +274,20 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
         else None
     )
 
-    def hand_run_refusal(command: str) -> str | None:
-        """The Bash hook's share of `suite_refusal`: an exact call of a declared full command."""
-        found = check_runs.match(command, checks)
-        if found is None or found.check is None:
-            return None
-        return run_check.suite_refusal(
-            found.check,
+    def refuse_hand_run(command: str) -> str | None:
+        return hand_run_refusal(
+            command,
+            checks=checks,
             delivery=tuple(fast),
             affected=affected_commands,
             verifications=verifications,
             red=red(),
             base=base,
-            stores=None,
+            full_on_ci=listed,
+            has_tool=check_tool is not None,
         )
 
-    refuse = hand_run_refusal if check_tool is not None else None
+    refuse = refuse_hand_run if check_tool is not None or on_ci else None
     # The product's own declared suppression cage (issue #38), at the task's base like
     # every other key here, never the branch's own: keyword-only through `run_role`, so
     # every other caller of it is untouched. `None`/empty is the explicit no-op, wired
@@ -362,13 +364,14 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
             checks, ports.stack.affected_checks(base), ports.stack.rerun_checks(base)
         ),
         refuse=refuse,
-        tiers=presubmit.tier_section(list(fast), [n for n in checks if n not in fast])
+        tiers=presubmit.tier_section(list(fast), [n for n in checks if n not in fast], on_ci)
         if fast_names
         else "",
         subtask=subtask_id,
         invariants=rules.invariants_markdown(state),
         branches=_branches(state),
-        checks=presubmit.describe_checks(checks),
+        # One message per prompt: the tier section says it when there is one.
+        checks=presubmit.describe_checks(checks, on_ci=() if fast_names else on_ci),
     )
     if output is not None:
         record = delivery_presubmit.markdown()
