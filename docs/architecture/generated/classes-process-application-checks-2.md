@@ -32,6 +32,7 @@ classDiagram
     class presubmit__ForwardForm["ForwardForm"]
     class presubmit__Readiness["Readiness"]
     class presubmit__Reuse["Reuse"]
+    class presubmit__SingleRun["SingleRun"]
     class run_check__RunCheck["RunCheck"]
     class schema_guard__RoleSchemaGuard["RoleSchemaGuard"]
     run_check__RunCheck o-- presubmit__CheckoutPresubmit
