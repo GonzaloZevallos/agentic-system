@@ -2218,10 +2218,27 @@ def _field_names_and_values(node: Any) -> set[str]:
     return set()
 
 
-def test_the_security_checklist_names_only_areas_and_fields_of_its_schema():
+def _shipped_security_checklist() -> str:
     shipped = Path(schemas.__file__).parent / "prompts" / "spec" / "security_review.md"
-    named = set(re.findall(r"`([^`\n]+)`", shipped.read_text(encoding="utf-8")))
-    schema = schemas.json_schema(schemas.SecurityReview, VOCAB)
+    return shipped.read_text(encoding="utf-8")
 
-    assert named - set(SECURITY_AREAS) - _field_names_and_values(schema) == set()
-    assert {"security_findings", "attacker", "sends", "gets"} <= named
+
+def _names_outside_the_security_schema(checklist: str) -> set[str]:
+    """The backticked names that are neither an area nor in the `SecurityReview` schema."""
+    named = set(re.findall(r"`([^`\n]+)`", checklist))
+    schema = schemas.json_schema(schemas.SecurityReview, VOCAB)
+    return named - set(SECURITY_AREAS) - _field_names_and_values(schema)
+
+
+def test_the_security_checklist_names_only_areas_and_fields_of_its_schema():
+    checklist = _shipped_security_checklist()
+
+    assert _names_outside_the_security_schema(checklist) == set()
+    for name in ("security_findings", "attacker", "sends", "gets"):
+        assert f"`{name}`" in checklist
+
+
+def test_a_name_the_security_review_schema_does_not_have_is_reported():
+    checklist = f"{_shipped_security_checklist()}\nFill `invented_field` too."
+
+    assert _names_outside_the_security_schema(checklist) == {"invented_field"}
