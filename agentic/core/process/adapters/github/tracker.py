@@ -60,6 +60,7 @@ from .run import (
     RateLimitLatch,
     bounded_run,
     graphql_rate_limited,
+    http_status,
     parse_rate_limit,
     print_line,
     read_rate_limit_document,
@@ -769,6 +770,17 @@ def _as_pr_create_failure(exc: ValueError, head: str) -> ValueError:
 
 def _unreadable(call: str, detail: str) -> ValueError:
     return ValueError(f"gh {call} failed: unreadable response; the write may have applied{detail}")
+
+
+def _server_error(exc: ValueError) -> bool:
+    """Whether a `gh` call without a retry policy failed because GitHub answered 500 or more
+    (GH-1517). A `TrackerCallFailed` (timeout, rate limit, unreachable) says nothing about
+    the answer, whatever its cause printed."""
+    cause = exc.__cause__
+    if isinstance(exc, TrackerCallFailed) or not isinstance(cause, subprocess.CalledProcessError):
+        return False
+    status = http_status(cause.stderr or "")
+    return status is not None and status >= 500
 
 
 class GhTracker:
@@ -1717,10 +1729,12 @@ class GhTracker:
     ) -> str:
         """With `method="merge"` only a merge commit will do: a repository that does not
         allow one raises `MergeCallFailed("no_merge_method")` and nothing is merged.
-        Raises `MergeCallFailed`, its class chosen at the step that failed: never by
-        reading `gh`'s stderr (ADR-0029), or `TrackerUnreachable` from the `repo view` read,
-        before anything could change, or `TrackerTurnRefused` when the turn of `gh pr merge`
-        was refused: `gh` never launched, so it is never `gh_unreadable`. The reference is parsed
+        Raises `MergeCallFailed`, its class chosen at the step that failed (ADR-0029): the one
+        thing read from `gh`'s stderr is the HTTP status, through `http_status`, and a server
+        error (500 or more) on either call is `gh_transient`. Neither call is retried. Also
+        raises `TrackerUnreachable` from the `repo view` read, before anything could change,
+        or `TrackerTurnRefused` when the turn of `gh pr merge` was refused: `gh` never
+        launched, so it is never `gh_unreadable`. The reference is parsed
         first, so an unreadable one reaches no `gh` call at all; `gh pr merge` gets the bare
         number and resolves the repository from `product_dir`, as `pull_request` does."""
         try:
@@ -1739,6 +1753,8 @@ class GhTracker:
         except TrackerUnreachable:
             raise  # a read, before any change: nothing merged, nothing to count
         except ValueError as exc:  # `_gh`'s own failure, or a `JSONDecodeError`
+            if _server_error(exc):
+                raise MergeCallFailed("gh_transient", str(exc)) from exc
             missing = isinstance(exc.__cause__, FileNotFoundError)
             raise MergeCallFailed(
                 "gh_unavailable" if missing else "gh_unreadable", str(exc)
@@ -1761,6 +1777,8 @@ class GhTracker:
             missing = isinstance(exc.__cause__, FileNotFoundError)
             if isinstance(exc, TrackerCallFailed):  # the merge may or may not have happened
                 raise MergeCallFailed("gh_unreadable", str(exc)) from exc
+            if _server_error(exc):
+                raise MergeCallFailed("gh_transient", str(exc)) from exc
             raise MergeCallFailed("gh_unavailable" if missing else "gh_rejected", str(exc)) from exc
         return chosen
 
