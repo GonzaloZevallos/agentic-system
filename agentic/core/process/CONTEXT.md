@@ -416,7 +416,7 @@ _Avoid_: carried (es un alcance de revisión, `ReviewScope`), reutilizado (ese e
 _Campo_: sin término de arte
 
 **Forma completa dejada a CI**:
-Lo que la Puerta de entrega hace con un chequeo de `full_on_ci` que tiene forma afectada: corre solo la afectada y nunca la completa, que queda para CI, aunque un path cambiado la fuerce (ADR-0125). La fila y el `GateForm` guardan la causa. Un pase así no mueve G. Los nombres los pasan la puerta de entrega del Developer (y del integrador) y su `run_check`, leídos en la base de la tarea; las puertas de aterrizaje todavía no.
+Lo que la Puerta de entrega hace con un chequeo de `full_on_ci` que tiene forma afectada: corre solo la afectada y nunca la completa, que queda para CI, aunque un path cambiado la fuerce (ADR-0125). La fila y el `GateForm` guardan la causa. Un pase así no mueve G. Los nombres los pasan, leídos en la base de la tarea, la puerta de entrega del Developer (y del integrador) y su `run_check`, las puertas de aterrizaje (`landing_adr._gate` y `landing_regenerate._green`), la pasada del ADR y el texto del revisor (`application/review.py`).
 En el código se llama `AffectedPlan.full_on_ci`, `PlannedForm.left_to_ci`, `left_to_ci` (campo opcional de la fila y del `GateForm`) y `left_to_ci_cause` (la única función que da la causa).
 _Avoid_: diferido (`deferred` es un timeout cubierto por CI, ADR-0064), salteado
 _Campo_: sin término de arte
