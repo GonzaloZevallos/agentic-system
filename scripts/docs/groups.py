@@ -292,6 +292,7 @@ CLUSTERS: Mapping[str, str] = {
     "domain.stage0_window": "machine",
     "domain.stall": "machine",
     "domain.suppressions": "checks",
+    "domain.surface_derivation": "checks",
     "domain.system_lessons": "playbook",
     "domain.task": "state",
     "domain.task_path": "state",

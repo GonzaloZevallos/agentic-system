@@ -2915,6 +2915,8 @@ class TaskState(TaskInput, total=False):
     # Absent in a document written before, which reads as empty.
     ci_required: list[str]
     required_paths: list[str]
+    # The security areas the plan declared; applies to every unit. Absent means nothing declared.
+    security_surfaces: list[SecurityArea]
     # The reason of the API break the plan approved (GH-610), one sanitized line; absent or empty
     # when the plan approves none. `landing.recorded_api_break` is its one reader.
     api_break: str

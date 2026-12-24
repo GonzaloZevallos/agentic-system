@@ -99,7 +99,11 @@ def test_a_security_finding_returns_a_subtask():
 # For each area: a path at the root, a nested one and a near miss that no area takes.
 HITS = {
     "sign-in": ("auth/token.py", "src/web/Login.tsx", "docs/authors.md"),
-    "permissions": ("policies/invoice.py", "app/rbac_rules.py", "agentic/core/process/domain/roles.py"),
+    "permissions": (
+        "policies/invoice.py",
+        "app/rbac_rules.py",
+        "agentic/core/process/domain/roles.py",
+    ),
     "tenant-data": ("migrations/0001_init.sql", "src/db/tenants.py", "docs/tenant-guide.md"),
     "route-or-input": ("cli.py", "src/web/routes/invoices.py", "docs/routes-overview.md"),
     "external-content": ("report.jinja", "web/templates/mail.html", "docs/template-notes.md"),

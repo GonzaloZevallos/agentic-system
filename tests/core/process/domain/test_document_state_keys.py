@@ -274,6 +274,7 @@ FIXTURES: dict[str, object] = {
     "invariants": ["Nothing is written twice."],
     "performance": [{"name": "export", "budget_s": 2.0}],
     "ci_required": ["tests"],
+    "security_surfaces": ["sign-in", "secrets"],
     "required_paths": ["docs/"],
     "api_break": "The export header changed.",
     "integration_brief": "Wire both parts.",
