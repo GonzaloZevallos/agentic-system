@@ -36,6 +36,7 @@ OK = CommandResult(0, "ok")
 EMPTY = CommandResult(8, "nothing selected")
 REFUSED = CommandResult(9, "cannot decide")
 EMPTY_WITH_ID = CommandResult(8, "FAILED a::t")
+REFUSED_WITH_ID = CommandResult(9, "FAILED a::t")
 SLOW = CommandResult(0, "slow", timed_out=True)
 
 
@@ -102,11 +103,13 @@ def test_a_listed_check_runs_only_its_affected_form(queues, expected, refused, c
     ("queues", "expected"),
     [
         ({AFFECTED: [RED], ONE_OFF: [EMPTY_WITH_ID]}, [AFFECTED, ONE_OFF]),
+        ({AFFECTED: [RED], ONE_OFF: [REFUSED_WITH_ID]}, [AFFECTED, ONE_OFF]),
         ({AFFECTED: [RED, EMPTY], ONE_OFF: [EMPTY]}, [AFFECTED, ONE_OFF, AFFECTED]),
+        ({AFFECTED: [RED, REFUSED], ONE_OFF: [REFUSED]}, [AFFECTED, ONE_OFF, AFFECTED]),
     ],
-    ids=["form", "whole-command-fallback"],
+    ids=["form-8", "form-9", "whole-command-fallback-8", "whole-command-fallback-9"],
 )
-def test_after_a_red_run_an_empty_rerun_still_refuses(queues, expected):
+def test_after_a_red_run_a_rerun_that_decided_nothing_still_refuses(queues, expected):
     commands = MemoryCommands(**queues)
     gate = build(commands, rerun_forms=FORMS)
     assert gate() is not None

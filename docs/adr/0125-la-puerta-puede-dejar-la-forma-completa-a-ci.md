@@ -37,8 +37,9 @@ dice solo `decided_nothing`: no la rechaza la puerta, no está en la lista de ro
 no mueve la cabeza verde y no hace fallar el registro. Un chequeo listado nunca queda en
 `stuck_full`. Un chequeo listado sin forma afectada se comporta como siempre.
 
-Las salidas 8 y 9 son una convención de `scripts/affected_tests.py`, no un contrato del sistema:
-en otro producto cualquier otra salida es un rojo.
+Las salidas 8 y 9 son una convención de `scripts/affected_tests.py`, no un contrato del sistema,
+pero el dominio las lee así en cualquier producto; toda otra salida distinta de cero es un rojo.
+El costo de eso está abajo.
 
 ## Relación con otros ADR
 
@@ -64,6 +65,9 @@ opcionales, así que los documentos guardados siguen cargando y no hay migració
 
 - Exigir un job de CI no prueba que ese job corra el chequeo nombrado.
 - Una falla que solo encuentra la forma completa aparece una ronda de CI después.
+- Si el script de un chequeo listado, en otro producto, usa 8 o 9 para una falla real, la puerta
+  la toma como «no decidió nada»: la entrega sale sin rechazo y solo CI la juzga. Antes de listar
+  un chequeo hay que ver que su forma afectada no use esas salidas para un rojo.
 - Un chequeo listado `not_ready` rechaza la entrega aunque CI después lo pase. Se descartó
   dejarlo a CI: la máquina cargada no dice nada del código, y dar la entrega por buena
   convertiría la carga en un pase.
