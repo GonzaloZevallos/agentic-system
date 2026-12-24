@@ -38,9 +38,6 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
 
 ```mermaid
 classDiagram
-    class schemas__PerfScenario["PerfScenario"]
-    class schemas__PlanCritique["PlanCritique"]
-    class schemas__PlanSize["PlanSize"]
     class schemas__PlatformAnswers["PlatformAnswers"]
     class schemas__PlatformAnswersWithAssumptions["PlatformAnswersWithAssumptions"]
     class schemas__Reflection["Reflection"]
@@ -51,8 +48,10 @@ classDiagram
     class schemas__StackProposal["StackProposal"]
     class schemas__Subtask["Subtask"]
     class schemas__TechAnswers["TechAnswers"]
-    schemas__PlanCritique --|> schemas__RoleOutput
-    schemas__PlanSize --|> schemas__RoleOutput
+    class schemas__TechAnswersWithAssumptions["TechAnswersWithAssumptions"]
+    class schemas__TechPlan["TechPlan"]
+    class schemas__TechPlanWithAssumptions["TechPlanWithAssumptions"]
+    class schemas__UiDesignDraft["UiDesignDraft"]
     schemas__PlatformAnswers --|> schemas__RoleOutput
     schemas__PlatformAnswersWithAssumptions --|> schemas__PlatformAnswers
     schemas__Reflection --|> schemas__RoleOutput
@@ -60,6 +59,9 @@ classDiagram
     schemas__Ruling --|> schemas__RoleOutput
     schemas__StackProposal --|> schemas__RoleOutput
     schemas__TechAnswers --|> schemas__RoleOutput
+    schemas__TechAnswersWithAssumptions --|> schemas__TechAnswers
+    schemas__TechPlan --|> schemas__RoleOutput
+    schemas__TechPlanWithAssumptions --|> schemas__TechPlan
 ```
 
 ## Relaciones con otras páginas
@@ -71,21 +73,21 @@ classDiagram
   - `schemas.Consolidation` hereda de `schemas.RoleOutput`
   - `schemas.Consultation` hereda de `schemas.RoleOutput`
   - `schemas.CopyDraft` hereda de `schemas.RoleOutput`
-- [domain: roles (parte 3)](classes-process-domain-roles-3.md)
   - `schemas.CopyReview` hereda de `schemas.RoleOutput`
-  - `schemas.DefinitionSize` hereda de `schemas.PlanSize`
+- [domain: roles (parte 3)](classes-process-domain-roles-3.md)
   - `schemas.Delivery` hereda de `schemas.RoleOutput`
   - `schemas.DesignDraft` hereda de `schemas.RoleOutput`
   - `schemas.DesignReview` hereda de `schemas.RoleOutput`
   - `schemas.Diagnosis` hereda de `schemas.RoleOutput`
-- [domain: roles (parte 4)](classes-process-domain-roles-4.md)
   - `schemas.FinalValidation` hereda de `schemas.RoleOutput`
+  - `schemas.UiDesignDraft` hereda de `schemas.DesignDraft`
+- [domain: roles (parte 4)](classes-process-domain-roles-4.md)
   - `schemas.InterviewTurn` hereda de `schemas.RoleOutput`
   - `schemas.LandingDiagnosis` hereda de `schemas.RoleOutput`
   - `schemas.PRD` hereda de `schemas.RoleOutput`
+  - `schemas.PlanCritique` hereda de `schemas.RoleOutput`
+  - `schemas.PlanSize` hereda de `schemas.RoleOutput`
   - `schemas.SolutionTurn` hereda de `schemas.InterviewTurn`
 - [domain: roles (parte 6)](classes-process-domain-roles-6.md)
-  - `schemas.TechAnswersWithAssumptions` hereda de `schemas.TechAnswers`
-  - `schemas.TechPlan` hereda de `schemas.RoleOutput`
   - `schemas.UiDesignReview` hereda de `schemas.RoleOutput`
   - `schemas.Verdict` hereda de `schemas.RoleOutput`

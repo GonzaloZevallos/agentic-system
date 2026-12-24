@@ -51,4 +51,10 @@ classDiagram
     class drawing__Resolved["Resolved"]
     class drawing__UnverifiedAsk["UnverifiedAsk"]
     class drawing__Verdicts["Verdicts"]
+    class roles__Interview["Interview"]
 ```
+
+## Relaciones con otras páginas
+
+- [domain: roles (parte 2)](classes-process-domain-roles-2.md)
+  - `roles.Interview` se asocia con `roles.Role`

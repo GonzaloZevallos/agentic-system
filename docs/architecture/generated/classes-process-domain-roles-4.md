@@ -38,9 +38,6 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
 
 ```mermaid
 classDiagram
-    class schemas__FinalDesignReview["FinalDesignReview"]
-    class schemas__FinalValidation["FinalValidation"]
-    class schemas__FinalValidationWithAssumptions["FinalValidationWithAssumptions"]
     class schemas__Finding["Finding"]
     class schemas__FitBucket["FitBucket"]
     class schemas__FitDecision["FitDecision"]
@@ -48,20 +45,24 @@ classDiagram
     class schemas__InterviewTurn["InterviewTurn"]
     class schemas__LandingDiagnosis["LandingDiagnosis"]
     class schemas__LessonDelta["LessonDelta"]
+    class schemas__NeedsOwner["NeedsOwner"]
     class schemas__PRD["PRD"]
     class schemas__Part["Part"]
     class schemas__PerfBudget["PerfBudget"]
-    schemas__FinalValidationWithAssumptions --|> schemas__FinalValidation
+    class schemas__PerfScenario["PerfScenario"]
+    class schemas__PlanCritique["PlanCritique"]
+    class schemas__PlanSize["PlanSize"]
 ```
 
 ## Relaciones con otras páginas
 
 - [domain: roles (parte 3)](classes-process-domain-roles-3.md)
+  - `schemas.DefinitionSize` hereda de `schemas.PlanSize`
   - `schemas.DefinitionTurn` hereda de `schemas.InterviewTurn`
-  - `schemas.FinalDesignReview` hereda de `schemas.DesignReview`
 - [domain: roles (parte 5)](classes-process-domain-roles-5.md)
-  - `schemas.FinalValidation` hereda de `schemas.RoleOutput`
   - `schemas.InterviewTurn` hereda de `schemas.RoleOutput`
   - `schemas.LandingDiagnosis` hereda de `schemas.RoleOutput`
   - `schemas.PRD` hereda de `schemas.RoleOutput`
+  - `schemas.PlanCritique` hereda de `schemas.RoleOutput`
+  - `schemas.PlanSize` hereda de `schemas.RoleOutput`
   - `schemas.SolutionTurn` hereda de `schemas.InterviewTurn`
