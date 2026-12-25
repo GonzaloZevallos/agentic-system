@@ -13,7 +13,11 @@ sends it a real SIGTERM from outside:
   beside a fake role that keeps a marked child and ignores the cancellation;
 - `blocked`: a node that runs a command straight on the event loop, no thread;
 - `perf`: the real `qa_performance` node (GH-385) over the real `PerfShellRunner` and
-  `FilesystemPerfLock` that `default_ports` wires, whose `measure` is the sleep.
+  `FilesystemPerfLock` that `default_ports` wires, whose `measure` is the sleep;
+- `shutdown`: the gate of `gate` at a machine shutdown (GH-1622), over a check whose first
+  start sleeps and every later one passes; the gate's answer, if it gives one, goes to a file
+  and the process stays busy. A scenario listed in `PROBES` runs with that shutdown probe in
+  place of the system's.
 
 Invoked as `python -m tests.stop_signal_child <mode> <scenario> <product> <workdir> <deadline>`.
 Mode `run` is the process under test; mode `resume` is the resume the stop must leave possible:
@@ -29,6 +33,8 @@ import json
 import os
 import subprocess
 import sys
+import time
+from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -71,6 +77,24 @@ def _ignoring_check(workdir: Path) -> str:
     )
 
 
+def _counting_check(workdir: Path) -> str:
+    """One line per start in `starts`. Only the first start sleeps; a later one passes."""
+    starts = workdir / "starts"
+    return (
+        f"echo $$ >> {starts}; if [ $(wc -l < {starts}) -eq 1 ]; "
+        f"then echo $$ > {workdir}/check.pid; exec sleep 300; fi"
+    )
+
+
+def _shutting_down() -> bool:
+    """A shutdown probe that answers as slowly as a busy system's."""
+    time.sleep(1)
+    return True
+
+
+PROBES: dict[str, Callable[[], bool]] = {"shutdown": _shutting_down}
+
+
 def _stack(scenario: str, workdir: Path, resuming: bool) -> MemoryStack:
     sleeping = _ignoring_check(workdir) if scenario == "escapes" else _pidfile_check(workdir)
     if scenario == "setup":
@@ -85,6 +109,8 @@ def _stack(scenario: str, workdir: Path, resuming: bool) -> MemoryStack:
             checks={},
             performance={"list": Scenario("list", "true", measure, 1, "rows", limits)},
         )
+    if scenario == "shutdown":
+        return MemoryStack(checks={"slow": _counting_check(workdir)})
     if scenario == "full_checks":
         return MemoryStack(checks={"fast": "true", "slow": slow}, delivery_checks=("fast",))
     return MemoryStack(checks={"slow": slow})
@@ -136,7 +162,7 @@ def _graph(ports: Ports) -> Any:
     return build_graph(ports_for, arm_for=composition._arm_for)
 
 
-async def _run_gate(ports: Ports, workdir: Path, box: dict[str, Any]) -> None:
+async def _run_gate(ports: Ports, workdir: Path, box: dict[str, Any]) -> object:
     """What a role's delivery does: the hook the SDK calls, over the real presubmit."""
     task = ports.workspace.task_checkout(TASK)
     gate = CheckoutPresubmit(
@@ -144,7 +170,7 @@ async def _run_gate(ports: Ports, workdir: Path, box: dict[str, Any]) -> None:
     )
     box["gate"] = gate
     hook = hooks._delivery_gate(None, gate)
-    await hook(cast(Any, {}), None, cast(Any, None))
+    return await hook(cast(Any, {}), None, cast(Any, None))
 
 
 def _marked_role(cfg: Configuration, workdir: Path) -> subprocess.Popen[bytes]:
@@ -168,6 +194,10 @@ async def _scenario(
 ) -> None:
     if scenario == "gate":
         await _run_gate(ports, workdir, box)
+    elif scenario == "shutdown":
+        answer = await _run_gate(ports, workdir, box)
+        (workdir / "gate.answer").write_text(repr(answer))
+        await anyio.sleep(1000)
     elif scenario == "escapes":
         role = _marked_role(cfg, workdir)
         box["role"] = role
@@ -235,7 +265,8 @@ def run(scenario: str, product: Path, workdir: Path, deadline_s: float) -> None:
             await _scenario(scenario, cfg, ports, product, workdir, box)
 
     try:
-        anyio.run(partial(cli._signal_guarded, work, stop, deadline_s=deadline_s))
+        probe = PROBES.get(scenario, cli._system_is_stopping)
+        anyio.run(partial(cli._signal_guarded, work, stop, probe, deadline_s=deadline_s))
     except SystemExit:
         gate = box.get("gate")
         report = {"flakes": gate.flakes() if gate is not None else []}
