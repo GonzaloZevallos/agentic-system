@@ -698,6 +698,7 @@ def test_the_sixth_server_error_with_an_unreadable_pull_request_keeps_the_intent
     real = world.tracker.pull_request
 
     def lost(reference):
+        pull_request_number(reference)
         if world.tracker.merge_calls:
             raise ValueError("gh pr view: HTTP 502")
         return real(reference)
@@ -715,6 +716,7 @@ def test_the_sixth_server_error_with_an_unreadable_pull_request_keeps_the_intent
 
 def test_a_server_error_that_landed_closes_the_task_as_merged(world):
     def landed(reference: str, head: str) -> str:
+        pull_request_number(reference)
         world.tracker.prs[URL] = dataclasses.replace(
             world.tracker.prs[URL], state="MERGED", merged_at="2026-10-06T00:00:00Z"
         )

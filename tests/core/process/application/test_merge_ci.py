@@ -694,6 +694,7 @@ def test_a_head_the_landing_moved_is_trusted_only_once_its_own_dispatched_record
         MASTER,
         (".github/x.yml",),
         [],
+        datetime.now(UTC),
     )
     assert facts.ci_dispatched is False
 
@@ -707,6 +708,7 @@ def test_a_head_the_landing_moved_is_trusted_only_once_its_own_dispatched_record
         MASTER,
         (".github/x.yml",),
         [],
+        datetime.now(UTC),
     )
     assert facts.ci_dispatched is True
     assert merge._merges_on_ci(
