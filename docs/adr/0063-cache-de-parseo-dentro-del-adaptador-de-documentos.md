@@ -139,7 +139,8 @@ ronda entera). Los números de ronda con el puerto en uso llegan en la parte 2.
 
 `poll._round` toma un solo `ports.live.snapshot()` al empezar, antes de `gather_closes`, y lo pasa
 como `snapshot: LiveSnapshot | None = None`, el patrón de `reads: RoundReads | None`. El snapshot
-solo elige candidatos: cada gatherer carga el documento y aplica las mismas condiciones de antes.
+solo elige candidatos: cada gatherer que carga un documento le aplica las mismas condiciones de
+antes. `poll._arm_counts` no carga ninguno: lee las asignaciones del snapshot.
 
 - **`live_ids()`** (`poll._walked`): `gather_closes`, `awaiting_merge`, `_landing_candidates`,
   `gather_resumes`, `hold_format_failures` y `rate_limit_escalations`.
@@ -147,13 +148,17 @@ solo elige candidatos: cada gatherer carga el documento y aplica las mismas cond
   mirar `closed_at`.
 - **`assignments(declaration.id)`**: `poll._arm_counts`; un documento de la cola ya cargado gana.
 - **`snapshot=None`**: cada gatherer recorre `ports.documents.ids()` como antes; es lo que pasa
-  fuera de la ronda (land, merge, resume, close). `gather_retakes` y `landing_lane._task_id_of` no
-  cambian. `cli._round_eval_set` toma su propio snapshot, porque llama a `awaiting_merge` fuera de
-  `run_once`.
+  fuera de la ronda, en `landing.py` (`evaluate_landing_order`) y en
+  `measurement/application/eval_commands.py` (`gather_resumes`). `gather_retakes` y
+  `landing_lane._task_of_issue` no cambian. `cli._round_eval_set` toma su propio snapshot, porque
+  llama a `awaiting_merge` fuera de `run_once`.
 - **Dry run.** `dry_run.READS` clasifica `LiveTasks.snapshot` como lectura; sin eso
   `read_only_ports` rechaza la primera ronda en seco.
 - **Cuándo se toma.** Un documento que otro proceso crea, reabre o retiene después se ve en la ronda
   siguiente. Uno que se cierra después es inocuo: el gatherer lo recarga y vuelve a mirar.
+- **Lo que reabre la propia ronda.** `release_fixed_holds` guarda sin `closed_at` después del
+  snapshot; anota los ids liberados en `released` y `poll._reopened` los marca vivos, sin tomar otro
+  snapshot, así que se retoman en la misma ronda.
 
 ### Lo que cambia y lo que sigue lineal
 
