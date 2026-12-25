@@ -47,6 +47,11 @@ the attempt is stalled, and when it is, reaps the attempt by its mark before any
 cancelled; only a CLI that survives the reap has its scope cancelled. The attempt then
 fails as `AttemptFailed(reason="stall")` -- never as the "interrupted" of an external
 cancellation, which stays what it was (GH-299, ADR-0057).
+
+A machine shutdown can kill a role's CLI before the run hears of its own signal (GH-1622).
+A session that broke (`AttemptFailed(reason="sdk")`) therefore waits a bounded time for the
+run's stop flag, without blocking the event loop, before it leaves as the role's failure:
+with the flag, the attempt leaves as the cancellation or as `RunStopped`.
 """
 
 from __future__ import annotations
