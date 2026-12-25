@@ -9,7 +9,8 @@ behind: no commit, a clean checkout, a released lock, the task document as it wa
 
 The `shutdown` cases (GH-1622) are a machine shutdown: a child of the run dies of a SIGTERM
 before the run gets its own, and the run's probe, slow, says the system is stopping. The run
-ends stopped, with its record marked for the shutdown.
+ends stopped, with its record marked for the shutdown, and neither a gate verdict nor a failed
+role comes of the death.
 """
 
 from __future__ import annotations
@@ -338,6 +339,24 @@ def test_a_check_killed_by_a_shutdown_before_the_run_is_signalled_is_a_stop_not_
     assert seconds < PROMPT_S
     assert not (made.workdir / "gate.answer").exists(), "the gate judged a check the stop killed"
     assert len((made.workdir / "starts").read_text().split()) == 1
+    record = json.loads((product / ".agentic" / "runs" / f"{TASK}.lock").read_text())
+    assert record["stopped_at_shutdown"] is True
+    assert _snapshot(product) == before
+
+
+def test_a_role_killed_by_a_shutdown_before_the_run_is_signalled_is_a_stop_not_a_failed_role(
+    child, product
+):
+    before = _snapshot(product)
+    made = child("shutdown_role")
+    _killed_before_the_run_hears(made, "role")
+
+    code, seconds = _stop(made)
+
+    assert code == 1
+    assert seconds < PROMPT_S
+    patch = made.workdir / "role.patch"
+    assert not patch.exists(), f"the run recorded a role the stop killed: {patch.read_text()}"
     record = json.loads((product / ".agentic" / "runs" / f"{TASK}.lock").read_text())
     assert record["stopped_at_shutdown"] is True
     assert _snapshot(product) == before

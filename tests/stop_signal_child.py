@@ -17,7 +17,11 @@ sends it a real SIGTERM from outside:
 - `shutdown`: the gate of `gate` at a machine shutdown (GH-1622), over a check whose first
   start sleeps and every later one passes; the gate's answer, if it gives one, goes to a file
   and the process stays busy. A scenario listed in `PROBES` runs with that shutdown probe in
-  place of the system's.
+  place of the system's;
+- `shutdown_role`: a role killed at a machine shutdown, through the real `run_role` and
+  `ClaudeSdkRunner`, with only the SDK's `query` replaced: it starts a process with the
+  attempt's environment and fails as the SDK does once it dies. The patch `run_role` returns,
+  if it returns one, goes to a file and the process stays busy.
 
 Invoked as `python -m tests.stop_signal_child <mode> <scenario> <product> <workdir> <deadline>`.
 Mode `run` is the process under test; mode `resume` is the resume the stop must leave possible:
@@ -34,7 +38,7 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -42,19 +46,23 @@ from typing import Any, cast
 from uuid import uuid4
 
 import anyio
+from claude_agent_sdk import ClaudeAgentOptions, Message, ProcessError
 
 from agentic import cli, composition
 from agentic.composition import default_ports
 from agentic.core.process.adapters.claude_sdk import hooks
+from agentic.core.process.adapters.claude_sdk import runner as sdk_runner
 from agentic.core.process.adapters.langgraph.graph import build_graph
 from agentic.core.process.adapters.shell import EventStopFlag
 from agentic.core.process.application.checkouts import subtask_checkout, subtask_checkout_in_thread
 from agentic.core.process.application.ports import Ports
 from agentic.core.process.application.presubmit import CheckoutPresubmit
 from agentic.core.process.application.qa_performance import qa_performance
+from agentic.core.process.application.run_role import run_role
 from agentic.core.process.domain import reaping
 from agentic.core.process.domain.check_schedule import CheckPriority
 from agentic.core.process.domain.performance import Limit, Scenario
+from agentic.core.process.domain.roles import PJM
 from agentic.shared.configuration import Configuration
 from tests.fakes import FakeCheckScheduler, MemoryStack
 
@@ -92,7 +100,24 @@ def _shutting_down() -> bool:
     return True
 
 
-PROBES: dict[str, Callable[[], bool]] = {"shutdown": _shutting_down}
+PROBES: dict[str, Callable[[], bool]] = {
+    "shutdown": _shutting_down,
+    "shutdown_role": _shutting_down,
+}
+
+
+async def _dying_query(
+    workdir: Path, prompt: str, options: ClaudeAgentOptions
+) -> AsyncIterator[Message]:
+    """The SDK session of a role whose CLI something else kills."""
+    async with await anyio.open_process(
+        ["sh", "-c", f"echo $$ > {workdir}/role.pid; exec sleep 300"],
+        env={**os.environ, **options.env},
+        start_new_session=True,
+    ) as cli_process:
+        code = await cli_process.wait()
+    raise ProcessError("Command failed", exit_code=code)
+    yield  # pragma: no cover
 
 
 def _stack(scenario: str, workdir: Path, resuming: bool) -> MemoryStack:
@@ -197,6 +222,12 @@ async def _scenario(
     elif scenario == "shutdown":
         answer = await _run_gate(ports, workdir, box)
         (workdir / "gate.answer").write_text(repr(answer))
+        await anyio.sleep(1000)
+    elif scenario == "shutdown_role":
+        sdk_runner.query = partial(_dying_query, workdir)
+        once = cfg.model_copy(update={"role_retries": 0})
+        _, patch = await run_role(_state(), PJM, once, ports, product="p", risk_areas="")
+        (workdir / "role.patch").write_text(repr(patch))
         await anyio.sleep(1000)
     elif scenario == "escapes":
         role = _marked_role(cfg, workdir)
