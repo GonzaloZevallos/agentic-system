@@ -32,6 +32,7 @@ classDiagram
     class ports__CommandResult["CommandResult"]
     class ports__Commands["Commands"]
     class ports__CommitCiReader["CommitCiReader"]
+    class ports__CpuPlacement["CpuPlacement"]
     class ports__DesignDirectionJudge["DesignDirectionJudge"]
     class ports__DesignDirectionReader["DesignDirectionReader"]
     class ports__DesignDirectionUnreadable["DesignDirectionUnreadable"]
@@ -39,10 +40,10 @@ classDiagram
     class ports__DirectionOutcome["DirectionOutcome"]
     class ports__ExperimentFile["ExperimentFile"]
     class ports__FailurePolicy["FailurePolicy"]
-    class ports__FastForwardView["FastForwardView"]
 ```
 
 ## Relaciones con otras páginas
 
 - [application: support (parte 7)](classes-process-application-support-7.md)
   - `ports.Ports` se asocia con `ports.Commands`
+  - `ports.Ports` se asocia con `ports.CpuPlacement`

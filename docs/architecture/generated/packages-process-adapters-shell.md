@@ -20,6 +20,7 @@ graph TD
     g_pkg__application["application (paquete)"]
     g_pkg__domain["domain (paquete)"]
     m_adapters__shell__commands["adapters.shell.commands"]
+    m_adapters__shell__cpu_placement["adapters.shell.cpu_placement"]
     m_adapters__shell__inhibitor["adapters.shell.inhibitor"]
     m_adapters__shell__load_reader["adapters.shell.load_reader"]
     m_adapters__shell__perf_runner["adapters.shell.perf_runner"]

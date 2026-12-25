@@ -26,6 +26,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__SchemaGuard["SchemaGuard"]
     class ports__Scratch["Scratch"]
     class ports__SentEntry["SentEntry"]
     class ports__SentMemory["SentMemory"]
@@ -39,14 +40,13 @@ classDiagram
     class ports__Stage0Users["Stage0Users"]
     class ports__StopFlag["StopFlag"]
     class ports__SystemRepo["SystemRepo"]
-    class ports__TaskDocuments["TaskDocuments"]
 ```
 
 ## Relaciones con otras páginas
 
 - [application: support (parte 10)](classes-process-application-support-10.md)
   - `ports.SystemRepo` se asocia con `ports.Tracker`
+- [application: support (parte 11)](classes-process-application-support-11.md)
+  - `run_role.GuardChain` agrega a `ports.SchemaGuard`
 - [application: support (parte 4)](classes-process-application-support-4.md)
   - `ports.SystemRepo` se asocia con `ports.Inbox`
-- [application: support (parte 7)](classes-process-application-support-7.md)
-  - `ports.Ports` se asocia con `ports.TaskDocuments`
