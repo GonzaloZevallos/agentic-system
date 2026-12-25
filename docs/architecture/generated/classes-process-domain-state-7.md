@@ -38,6 +38,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__EvaluationRef["EvaluationRef"]
     class task__Failure["Failure"]
     class task__FailurePauseEntry["FailurePauseEntry"]
     class task__FindingRecord["FindingRecord"]
@@ -52,12 +53,12 @@ classDiagram
     class task__FullChecksRecord["FullChecksRecord"]
     class task__GateRecord["GateRecord"]
     class task__HeadYield["HeadYield"]
-    class task__HungEntry["HungEntry"]
 ```
 
 ## Relaciones con otras páginas
 
 - [domain: state (parte 10)](classes-process-domain-state-10.md)
+  - `task.TaskState` se asocia con `task.EvaluationRef`
   - `task.TaskState` se asocia con `task.FullChecksRecord`
 - [domain: state (parte 5)](classes-process-domain-state-5.md)
   - `task.FullChecksJob` hereda de `task.CiLogRecord`

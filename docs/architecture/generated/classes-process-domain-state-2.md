@@ -38,6 +38,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class restart__Dropped["Dropped"]
     class rules__BlockerReport["BlockerReport"]
     class rules__CarryRemit["CarryRemit"]
     class rules__CiGate["CiGate"]
@@ -52,5 +53,4 @@ classDiagram
     class rules__LaunchCandidate["LaunchCandidate"]
     class rules__LockFacts["LockFacts"]
     class rules__MergeDecision["MergeDecision"]
-    class rules__MergeFacts["MergeFacts"]
 ```
