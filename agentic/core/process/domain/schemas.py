@@ -1224,6 +1224,21 @@ CATEGORIES: tuple[str, ...] = tuple(
 )
 
 
+class NeedsOwner(BaseModel):
+    """What only the owner can resolve. Every field has a default and no validator: a badly
+    written marker is dropped by the domain, and never costs a paid review (ADR-0016)."""
+
+    question: str = Field(default="", description="What the owner has to decide, on one line")
+    options: list[str] = Field(
+        default_factory=list, description="2 to 4 answers to choose from, each on one line"
+    )
+    cites: list[str] = Field(
+        default_factory=list,
+        description="A non-empty list, each entry copied exactly from the `Owner-citable` "
+        "block of your prompt",
+    )
+
+
 class Finding(BaseModel):
     """One thing the reviewer found, with what it saw (ADR-0016). Only a `blocking`
     finding returns the subtask; `important` and `observation` travel with an approval."""
@@ -1255,6 +1270,12 @@ class Finding(BaseModel):
         "the delivery's pull request body asks for those checks at landing. One "
         "objection per finding, never mixed with a defect the Developer can fix. An "
         "empty list when the finding needs no such evidence",
+    )
+    needs_owner: NeedsOwner | None = Field(
+        default=None,
+        description="Only on a `blocking` finding whose brief contradicts an invariant, a "
+        "forbidden path or the spec, so that only the owner can resolve it; leave it out "
+        "otherwise",
     )
 
 

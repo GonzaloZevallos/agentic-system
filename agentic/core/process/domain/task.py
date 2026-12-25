@@ -88,6 +88,10 @@ WAITING_ON_HUMAN: Status = "waiting_on_human"
 # The system's own subtask: the integrator joins the others on the task branch
 # (ADR-0011). Only when there is more than one.
 INTEGRATION = "integration"
+
+# The paths the system keeps on the machine and never stages on a delivery branch: the task
+# documents, the run records, the logs and the worktrees. Closed: the one place that names them.
+UNSTAGEABLE = (".agentic/tasks/", ".agentic/runs/", ".agentic/logs/", ".agentic/worktrees/")
 SubtaskStatus = Literal["pending", "delivered", "approved", "returned"]
 # Who returned a subtask (ADR-0040): `review`, the default every reader's `.get` falls
 # back to, including every document written before this key existed; `final_validation`
@@ -1832,6 +1836,9 @@ class FindingRecord(TypedDict):
     # `lower_landing_blocks`); the key is absent unless the list is non-empty, and
     # `rules.landing_notes` is its one reader.
     landing_checks: NotRequired[list[str]]
+    # The finding carried a verified `needs_owner` marker: only the owner can resolve it. Absent
+    # otherwise, never `False`; the question, options and cites are not copied here.
+    needs_owner: NotRequired[Literal[True]]
 
 
 def system_written(category: str) -> bool:
@@ -1925,8 +1932,8 @@ class Subtask(TypedDict, total=False):
     # existed and on a subtask with no screen of its own -- every read is
     # `.get("screens", [])`.
     screens: list[str]
-    # The security areas the unit touches and whether the security axis ran on it. Typed
-    # only: nothing writes either yet, and both are absent on older documents.
+    # The security areas the unit touches and whether the security axis ran on it, both
+    # written by its review (`application/review.py`); absent on older documents.
     security_surface: list[SecurityArea]
     security_axis: bool
     status: SubtaskStatus

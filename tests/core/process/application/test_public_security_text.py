@@ -322,7 +322,8 @@ async def test_a_security_row_that_is_settled_or_of_another_subtask_also_counts(
     assert patch["escalated"].startswith(f"{PAIR.key} ")
     assert patch["escalated"].endswith(SAFE)
     assert not leaked(patch["escalated"])
-    assert patch["subtasks"]["api"]["reason"] == REASON
+    # The unit's reason is public too (GH-1586): a security row anywhere in the task hides it.
+    assert patch["subtasks"]["api"]["reason"] == SAFE
 
 
 # --- the return limit: the text itself ------------------------------------------------------

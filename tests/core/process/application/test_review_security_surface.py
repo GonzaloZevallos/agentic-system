@@ -1,5 +1,5 @@
-"""The review stores on the unit which security areas its whole branch touches (GH-1579). The
-value is only stored: the reviewer's call and the verdict do not depend on it."""
+"""The review stores on the unit which security areas its whole branch touches (GH-1579). What
+a non-empty surface changes in the call and the verdict is `test_review_security_axis.py`'s."""
 
 import pytest
 
@@ -56,7 +56,7 @@ def state(*, web=None, **plan):
 
 
 async def run(task, workspace, verdict="approved", stack_=None):
-    runner = ScriptedRunner(tech_lead_review=[reviewed(verdict)])
+    runner = ScriptedRunner(tech_lead_review=[reviewed(verdict, security_findings=[])])
     ports = memory_ports(runner, workspace=workspace, stack=stack_)
     patch = await review(task, Configuration(product_dir=MemoryWorkspace.ROOT), ports)
     return patch, runner
@@ -120,9 +120,10 @@ async def test_a_diff_git_cannot_read_stores_every_area_and_leaves_the_verdict()
 
 
 def reviewer_call(patch, runner):
-    """What reaches the reviewer: the two prompts, the output schema and the recorded hash."""
+    """What reaches the reviewer: the message, and apart, what the security axis changes (the
+    system prompt, the output schema and the recorded hash)."""
     [call] = runner.calls
-    return call["system_prompt"], call["prompt"], call["json_schema"], patch["prompts"]
+    return call["prompt"], (call["system_prompt"], call["json_schema"], patch["prompts"])
 
 
 @pytest.mark.parametrize(
@@ -133,14 +134,19 @@ def reviewer_call(patch, runner):
     ],
     ids=["declared", "derived"],
 )
-async def test_the_reviewer_is_called_the_same_whatever_the_surface_is(plain, wide):
+async def test_a_surface_changes_the_reviewers_instructions_and_not_its_message(plain, wide):
     (plain_task, plain_path), (wide_task, wide_path) = plain, wide
 
     without = await run(plain_task, touching(plain_path))
     with_surface = await run(wide_task, touching(wide_path))
 
     assert surface(without[0]) is None and surface(with_surface[0])
-    assert reviewer_call(*with_surface) == reviewer_call(*without)
+    (message, axis), (plain_message, plain_axis) = (
+        reviewer_call(*with_surface),
+        reviewer_call(*without),
+    )
+    assert message == plain_message
+    assert all(changed != same for changed, same in zip(axis, plain_axis, strict=True))
 
 
 # No built-in glob hits this path.

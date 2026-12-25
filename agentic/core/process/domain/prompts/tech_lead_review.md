@@ -116,6 +116,19 @@ written by the system. The evidence of a verification is that line, never the De
 `summary` or its markdown. An `unverified` or `not_declared` outcome is an `observation`,
 never `blocking` and never a reason to return the subtask.
 
+`needs_owner` marks a finding only the owner can resolve: the brief contradicts an
+invariant, a forbidden path or the spec, so no delivery can satisfy both and only the
+owner can decide which one gives. It is not for a defect the Developer can fix, nor for
+a doubt of yours. The marked finding is `blocking`, scope `subtask`, with its evidence,
+and its `needs_owner` carries a one-line `question`, 2 to 4 one-line `options` and
+`cites`: the side of the contradiction that the brief collides with, each entry copied
+exactly from the `Owner-citable` block of your prompt (`invariant:<n>`,
+`forbidden:<prefix>`, `spec:<path>`). The system removes a marker that cites anything
+else, and keeps the finding. A marked row never shares its `file:line` with another row.
+
+Before you call anything a breach, read `## Human`:
+a Human decision that names an invariant or a forbidden path overrides it; a delivery that follows it does not breach it
+
 Then read `## Tech Lead: findings`. Those rows are open objections from every review of
 this task, this subtask's and its sisters'. Two things to do with them:
 

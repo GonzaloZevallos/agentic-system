@@ -39,6 +39,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__DesignDirectionRecord["DesignDirectionRecord"]
     class task__DesignItemRecord["DesignItemRecord"]
     class task__DesignOption["DesignOption"]
     class task__DesignQuestionRecord["DesignQuestionRecord"]
@@ -53,7 +54,6 @@ classDiagram
     class task__EscalationPauseEntry["EscalationPauseEntry"]
     class task__EstimateRecord["EstimateRecord"]
     class task__EstimateRevision["EstimateRevision"]
-    class task__EvaluatedPatch["EvaluatedPatch"]
     task__DrawingEscalationPatch --> task__DrawingEscalation
     task__DrawingEscalationPatch --|> task__EscalationPatch
 ```
@@ -62,7 +62,5 @@ classDiagram
 
 - [domain: state (parte 4)](classes-process-domain-state-4.md)
   - `spec_route.SpecRefusalPatch` hereda de `task.EscalationPatch`
-- [domain: state (parte 7)](classes-process-domain-state-7.md)
-  - `task.EvaluatedPatch` hereda de `task.FinishedPatch`
 - [domain: state (parte 9)](classes-process-domain-state-9.md)
   - `task.PlanHeld` se asocia con `task.EstimateRecord`

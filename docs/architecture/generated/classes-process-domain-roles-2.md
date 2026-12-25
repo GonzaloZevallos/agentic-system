@@ -39,7 +39,6 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
 
 ```mermaid
 classDiagram
-    class drawing__UnverifiedAsk["UnverifiedAsk"]
     class drawing__Verdicts["Verdicts"]
     class roles__Interview["Interview"]
     class roles__Pair["Pair"]
@@ -53,6 +52,8 @@ classDiagram
     class schemas__Consultation["Consultation"]
     class schemas__ConsultationWithAssumptions["ConsultationWithAssumptions"]
     class schemas__CopyDraft["CopyDraft"]
+    class schemas__CopyFinding["CopyFinding"]
+    class schemas__CopyReview["CopyReview"]
     roles__Interview --> roles__Role
     roles__Pair --> roles__Role
     schemas__ConsultationWithAssumptions --|> schemas__Consultation
@@ -67,3 +68,4 @@ classDiagram
   - `schemas.Consolidation` hereda de `schemas.RoleOutput`
   - `schemas.Consultation` hereda de `schemas.RoleOutput`
   - `schemas.CopyDraft` hereda de `schemas.RoleOutput`
+  - `schemas.CopyReview` hereda de `schemas.RoleOutput`

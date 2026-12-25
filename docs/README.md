@@ -122,3 +122,5 @@ documentación técnica se divide en generada y escrita
 ([ADR-0074](adr/0074-la-documentacion-tecnica-se-divide-en-generada-y-escrita-y-una-puerta-falla-si-la-generada-esta-vieja.md))
 y el generador pasa por `check.py`
 ([ADR-0076](adr/0076-la-documentacion-generada-de-agentic-system-sale-de-un-script-que-pasa-por-check-py.md)).
+La revisión técnica suma un eje de seguridad solo cuando el cambio toca una superficie de seguridad
+([ADR-0126](adr/0126-el-eje-de-seguridad-va-en-la-misma-llamada-del-revisor.md)).

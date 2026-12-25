@@ -208,6 +208,30 @@ def test_the_reviewer_is_never_offered_a_system_category():
     assert set(get_args(schemas.ReviewerCategory)) == set(schemas.CATEGORIES)
 
 
+def review_of(*findings: dict) -> dict:
+    return {"markdown": "x", "reason": "r", "findings": list(findings)}
+
+
+def test_a_finding_without_needs_owner_validates_with_none():
+    data = schemas.validate(schemas.Review, review_of(finding()), VOCAB)
+    assert data["findings"][0]["needs_owner"] is None
+
+
+@pytest.mark.parametrize("missing", ["question", "options", "cites"])
+def test_a_needs_owner_with_a_field_missing_does_not_make_the_review_invalid(missing):
+    marker = {"question": "which one?", "options": ["a", "b"], "cites": ["invariant:1"]}
+    del marker[missing]
+    data = schemas.validate(schemas.Review, review_of(finding(needs_owner=marker)), VOCAB)
+    assert data["findings"][0]["needs_owner"][missing] in ("", [])
+
+
+def test_a_needs_owner_with_a_wrong_json_type_fails_the_schema():
+    with pytest.raises(ValueError):
+        schemas.validate(
+            schemas.Review, review_of(finding(needs_owner={"options": "a or b"})), VOCAB
+        )
+
+
 def test_the_categories_offered_to_reviewers_are_unchanged_by_the_security_category():
     offered = (
         "standard-architecture",

@@ -3740,8 +3740,10 @@ def reviewed(
     category: str = "spec-behaviour",
     findings: list[dict[str, str]] | None = None,
     settled: Sequence[object] = (),
+    security_findings: list[dict[str, str]] | None = None,
 ) -> RawResult:
-    """The verdict is derived: a return is a review with a blocking finding."""
+    """The verdict is derived: a return is a review with a blocking finding. `security_findings`
+    is what a review of a change with a security surface also answers; absent by default."""
     if findings is None:
         findings = [finding(category=category, claim=reason)] if kind == "returned" else []
     return RawResult(
@@ -3750,6 +3752,7 @@ def reviewed(
             "reason": reason,
             "findings": findings,
             "settled": list(settled),
+            **({} if security_findings is None else {"security_findings": security_findings}),
         },
         cost,
         3,

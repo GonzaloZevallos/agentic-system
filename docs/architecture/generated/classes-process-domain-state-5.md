@@ -39,6 +39,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__Carried["Carried"]
     class task__CarveRecord["CarveRecord"]
     class task__ChangesRequested["ChangesRequested"]
     class task__CheckRun["CheckRun"]
@@ -53,7 +54,6 @@ classDiagram
     class task__DepartureRecord["DepartureRecord"]
     class task__DependencyState["DependencyState"]
     class task__DesignAnswerRecord["DesignAnswerRecord"]
-    class task__DesignDirectionRecord["DesignDirectionRecord"]
 ```
 
 ## Relaciones con otras páginas
