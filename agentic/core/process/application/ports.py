@@ -8,6 +8,7 @@ second product arrived and it is this repo (README.md, 8; ADR-0017).
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
@@ -15,6 +16,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from ..domain import document
 from ..domain.board import Field, FieldWrite
 from ..domain.board_schema import FieldNode, Step
 from ..domain.check_schedule import CheckPriority
@@ -390,6 +392,53 @@ class LandRecord(Protocol):
     def load(self, product: str) -> LandAttempt | None: ...
 
     def save(self, product: str, attempt: LandAttempt) -> None: ...
+
+
+@dataclass(frozen=True)
+class LiveDocument:
+    """One document of a `LiveSnapshot`. `error` is why it could not be summarized."""
+
+    task_id: str
+    summary: document.Summary
+    error: Exception | None = None
+
+
+@dataclass(frozen=True)
+class LiveSnapshot:
+    """One view of the task corpus, sorted by task id. A document that could not be
+    summarized is live and has every key; it raises only from `assignments`."""
+
+    documents: tuple[LiveDocument, ...]
+
+    def live_ids(self) -> tuple[str, ...]:
+        """The ids of the documents that are not closed."""
+        return tuple(d.task_id for d in self.documents if not d.summary.closed)
+
+    def ids_with(self, key: str) -> tuple[str, ...]:
+        """A superset of the ids whose frontmatter has `key`, by its raw name, non-empty,
+        closed documents included."""
+        return tuple(d.task_id for d in self.documents if d.summary.opaque or key in d.summary.keys)
+
+    def assignments(self, experiment_id: str) -> dict[str, dict[str, Any]]:
+        """A copy of the `assignment` of each document under `experiment_id` by task id, closed
+        ones included. Raises the failure of the first document that could not be summarized."""
+        for found in self.documents:
+            if found.error is not None:
+                raise found.error
+        return {
+            d.task_id: copy.deepcopy(dict(given))
+            for d in self.documents
+            if (given := d.summary.assignment) is not None
+            and given.get("experiment") == experiment_id
+        }
+
+
+class LiveTasks(Protocol):
+    """What a poll round asks about the whole corpus, without loading each document."""
+
+    def snapshot(self) -> LiveSnapshot:
+        """The corpus as it is now. Does not raise for a bad document."""
+        ...
 
 
 class TaskDocuments(Protocol):
@@ -3429,6 +3478,10 @@ class Ports:
     # The GitHub account's budget (GH-1085). `None` reads none, which is how every run went
     # before it existed; nothing acts on it yet.
     github_budget: GithubBudget | None = None
+    # The view of the main tasks corpus a round reads (GH-1498). `None` offers none; nothing
+    # reads it yet. Where a caller replaces only `documents` (`cli.py`, `langgraph/graph.py`,
+    # `schedule.py`) it keeps pointing at the main corpus, safe while the poller alone reads it.
+    live: LiveTasks | None = None
 
 
 class Stage0Store(Protocol):

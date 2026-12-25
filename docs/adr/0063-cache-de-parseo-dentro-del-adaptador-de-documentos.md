@@ -90,3 +90,47 @@ documento completo.
   escaneo.
 - Solo los tests que envejecen sus archivos con el reloj inyectado toman el camino de acierto;
   el resto de la suite escribe archivos frescos y sigue probando el camino de hoy.
+
+## Addendum (GH-1498): un resumen por documento para `LiveTasks`
+
+El cache de parseo no alcanza cuando el corpus supera `BUDGET`: lo que no entra se reparsea en
+cada pasada, y una ronda recorre el corpus varias veces. El puerto `LiveTasks` (`ports.py`)
+responde tres preguntas sin cargar cada documento: cuáles están vivos, cuáles tienen una clave y
+qué asignación tienen. Lo implementa `FilesystemTaskDocuments.snapshot`, al lado del cache de
+parseo: `load` e `ids` no cambian y todavía nadie en producción lee el puerto.
+
+- **Resumen.** `document.summarize` recorre el frontmatter línea por línea, con el mismo cerco
+  `_FRONTMATTER` que `document.parse`; solo el bloque `assignment` pasa por `yaml.safe_load`, y
+  si no alcanza se usa `document.parse`. El adaptador lo memoiza con la misma tupla de `fstat`
+  y la misma ventana de carrera que `load`, fuera de `BUDGET`, y lo poda junto con los ids.
+- **Vivo por defecto.** Un documento se informa cerrado solo con exactamente una línea
+  `closed_at` en la columna 0, sin continuación y con una fecha y hora. Cualquier otra forma es
+  viva. Una línea de columna 0 que el recorrido no reconoce, o un salto de línea que solo YAML
+  lee (`\x85`, U+2028, U+2029), deja el documento vivo y presente en `ids_with` de toda clave.
+  Uno que no se puede resumir, además, hace que `assignments` levante
+  su error (`snapshot` no levanta); no se memoiza, así que se vuelve a abrir en cada snapshot.
+  Equivocarse cuesta una lectura de más, nunca una tarea perdida.
+- **Costo.** Un `os.stat` por documento por snapshot (lineal en N); un documento sin cambios no
+  se vuelve a abrir. El arranque en frío es una lectura por documento; solo pasan por YAML los
+  bloques `assignment`, y un documento opaco o con un bloque que no alcanza se parsea
+  entero (el corpus medido no tiene asignaciones).
+- **Fuera de la garantía.** El recorrido no valida YAML: texto a mano en la columna 0 dentro de
+  un escalar entre comillas de varias líneas se lee como una clave. Un YAML roto fuera del bloque
+  `assignment` hoy levanta en `_arm_counts` (`poll.py`) y no levanta en `assignments`.
+  `security_surfaces: null` se cuenta como vacío aunque `from_frontmatter` lo convierte en la
+  lista completa de áreas.
+
+### Medición
+
+`uv run python -m tests.live_tasks_corpus` (`tests/live_tasks_corpus.py`): 30 documentos vivos y
+390 cerrados de ~174 KB, 73 099 452 bytes. Antes del cambio, una ronda ociosa bajo `cProfile`:
+129,20 s la primera (595 parseos) y 45,59 s la estable (210 parseos), casi todo en
+`yaml.safe_load`. Después, el mismo corpus, sin perfilador (`--compare`):
+
+| | en frío | estable |
+|---|---|---|
+| recorrida `ids()` + `load` | 25,07 s (420 parseos) | 2,17 s (35 parseos) |
+| `snapshot()` | 0,68 s (0 parseos) | 0,013 s (0 aperturas) |
+
+Los tiempos de las dos mediciones no son comparables entre sí (la primera va perfilada y es una
+ronda entera). Los números de ronda con el puerto en uso llegan en la parte 2.

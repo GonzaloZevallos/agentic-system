@@ -39,6 +39,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__HeadYield["HeadYield"]
     class task__HungEntry["HungEntry"]
     class task__InterviewStats["InterviewStats"]
     class task__LandedSlice["LandedSlice"]
@@ -53,11 +54,10 @@ classDiagram
     class task__MergeRefusalRecord["MergeRefusalRecord"]
     class task__ObjectsPause["ObjectsPause"]
     class task__OutOfBoundsLine["OutOfBoundsLine"]
-    class task__OwnerRuleElsewhere["OwnerRuleElsewhere"]
 ```
 
 ## Relaciones con otras páginas
 
-- [domain: state (parte 10)](classes-process-domain-state-10.md)
+- [domain: state (parte 11)](classes-process-domain-state-11.md)
   - `task.TaskState` se asocia con `task.InterviewStats`
   - `task.TaskState` se asocia con `task.ObjectsPause`

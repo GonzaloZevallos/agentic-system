@@ -911,6 +911,18 @@ _Campo_: sin término de arte. `blackboard`, la palabra que uno esperaría, es d
 La parte del documento que escribe un rol. Cada rol declara qué secciones lee.
 _Campo_: sin término de arte
 
+**Resumen de documento** (`Summary`):
+Lo que se lee del frontmatter de un Documento de tarea recorriendo sus líneas, sin cargar el YAML: si está cerrado, qué claves tienen valor y su asignación. Un documento es **opaco** cuando tiene una línea que el recorrido no conoce, y entonces puede tener cualquier clave.
+_Campo_: proyección — la vista de solo lectura de CQRS
+
+**Documento vivo**:
+Un Documento de tarea que no se puede dar por cerrado, sea porque no tiene `closed_at` o porque su forma no permite asegurarlo. La duda se resuelve como vivo.
+_Campo_: sin término de arte
+
+**Foto de documentos** (`LiveSnapshot`):
+El Resumen de documento de todos los documentos de tarea en un momento, del que salen los ids vivos, los ids con una clave y las asignaciones de un experimento. La entrega el puerto `LiveTasks`. Cada documento de la foto es un `LiveDocument`, esté vivo o cerrado: su id, su Resumen de documento y, si no se pudo resumir, el error.
+_Campo_: snapshot
+
 **Parada deliberada**:
 Una corrida que `agentic stop --issue N` marcó y detuvo, y solo esa (GH-616, regla del dueño de 2026-11-12). El registro de lock se conserva con la marca `stopped_deliberately`, escrita por `agentic stop` antes de cualquier señal (o, sin registro, en uno propio), y con el pid, el id de arranque y el starttime de la corrida original. Una señal que no es un apagado (SIGTERM, SIGHUP, SIGINT) no la marca: `settle_lock` deja el lock como está y el poller retoma la corrida como Corrida interrumpida. El poller nunca la retoma, y no gasta el presupuesto de retomas; se continúa con `agentic resume --issue N`. Una pausa por el límite de la cuenta y una tarea que espera al dueño tampoco se retoman, pero no por esta marca: son escalados. Un `kill -9` no es una Parada deliberada: no deja marca y se retoma.
 _Avoid_: pausa (una pausa es un escalado que espera al humano), cancelación

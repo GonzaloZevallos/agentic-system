@@ -14,6 +14,7 @@ Esta página es el índice de los diagramas de clases de `agentic.core.process.a
   - [application: reflection (parte 2)](classes-process-application-reflection-2.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
   - [application: support (parte 10)](classes-process-application-support-10.md)
+  - [application: support (parte 11)](classes-process-application-support-11.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
   - [application: support (parte 3)](classes-process-application-support-3.md)
   - [application: support (parte 4)](classes-process-application-support-4.md)

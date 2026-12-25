@@ -9,13 +9,14 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, get_args
 
 import yaml
 
+from ...application.ports import LiveDocument, LiveSnapshot
 from ...domain import document
 from ...domain.presubmit import FlakeGate
 from ...domain.task import FlakeRecord, TaskState
@@ -32,6 +33,9 @@ RACY_WINDOW_NS = 2_000_000_000
 # What reading and parsing one document on disk can raise. The reads that must survive a bad
 # document swallow these here: the application may not import `yaml`.
 _UNREADABLE = (OSError, ValueError, TypeError, KeyError, AttributeError, yaml.YAMLError)
+# A snapshot never raises: PyYAML also gives `IndexError`, on `!!int ''`, and
+# `RecursionError`, on very deep nesting.
+_UNSUMMARIZABLE = (*_UNREADABLE, IndexError, RecursionError)
 
 _Key = tuple[int, int, int, int]
 
@@ -42,6 +46,15 @@ class _Entry:
     size: int
     data: dict[str, Any]
 
+
+@dataclass(frozen=True)
+class _Memo:
+    key: _Key
+    summary: document.Summary
+
+
+# What a document that cannot be summarized reads as: live, and with every key.
+_FAILED = document.summarize("")
 
 _ATOMS = frozenset({str, int, float, bool, type(None), datetime, date})
 
@@ -65,6 +78,16 @@ def _key(info: os.stat_result) -> _Key:
     return (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
+def _read(fd: int) -> tuple[str, os.stat_result | None]:
+    """The text of the open file and its `fstat` after reading it, `None` when that fails."""
+    with open(fd, encoding="utf-8", closefd=False) as handle:
+        text = handle.read()
+    try:
+        return text, os.fstat(fd)
+    except OSError:
+        return text, None
+
+
 class FilesystemTaskDocuments:
     def __init__(
         self,
@@ -83,6 +106,8 @@ class FilesystemTaskDocuments:
         self._lock = threading.Lock()
         self._entries: dict[str, _Entry] = {}
         self._admitted = 0
+        # The summaries `snapshot` memoizes by the same stat tuple; small, so outside `BUDGET`.
+        self._summaries: dict[str, _Memo] = {}
         # `.agentic/tasks/` by default, so every existing construction site is
         # byte-identical; the stack review's own corpus is the one caller that passes
         # `.agentic/stack-reviews/` (ADR-0034). `close --all`, `eval score` and
@@ -182,12 +207,7 @@ class FilesystemTaskDocuments:
                 seen = self._entries.get(task_id)
             if seen is not None and seen.key == key:
                 return _clone(seen.data)
-            with open(fd, encoding="utf-8", closefd=False) as handle:
-                text = handle.read()
-            try:
-                second: os.stat_result | None = os.fstat(fd)
-            except OSError:
-                second = None
+            text, second = _read(fd)
         finally:
             os.close(fd)
         parsed = document.parse(text, path)
@@ -195,6 +215,55 @@ class FilesystemTaskDocuments:
             if self._fits(task_id, first.st_size):
                 self._store(task_id, seen, _Entry(key, first.st_size, _clone(parsed)))
         return parsed
+
+    def snapshot(self) -> LiveSnapshot:
+        """`LiveTasks`: one `stat` per document, and a read only of those that changed."""
+        found = (self._live_document(task_id) for task_id in self.ids())
+        return LiveSnapshot(tuple(each for each in found if each is not None))
+
+    def _live_document(self, task_id: str) -> LiveDocument | None:
+        """The document of one snapshot, `None` when it vanished or is not a regular file."""
+        path = self.path_for(task_id)
+        try:
+            info = os.stat(path)
+            if not stat.S_ISREG(info.st_mode):
+                self._drop(task_id)
+                return None
+            with self._lock:
+                memo = self._summaries.get(task_id)
+            if memo is not None and memo.key == _key(info):
+                summary: document.Summary | None = _copied(memo.summary)
+            else:
+                summary = self._summarize(task_id, path)
+        except (FileNotFoundError, NotADirectoryError):
+            self._drop(task_id)
+            return None
+        except _UNSUMMARIZABLE as error:
+            return LiveDocument(task_id, _FAILED, error)
+        if summary is None:
+            return None
+        return LiveDocument(task_id, summary)
+
+    def _summarize(self, task_id: str, path: Path) -> document.Summary | None:
+        """The caller's copy of the summary on disk, memoized under `load`'s rule. Raises what
+        `_UNSUMMARIZABLE` names; `None` when the file is no longer a regular one."""
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            first = os.fstat(fd)
+            if not stat.S_ISREG(first.st_mode):
+                self._drop(task_id)
+                return None
+            text, second = _read(fd)
+        finally:
+            os.close(fd)
+        summary = document.summarize(text)
+        if summary.needs_parse:
+            summary = _from_parse(summary, text, path)
+        given = _copied(summary)  # one that cannot be copied fails here, unmemoized
+        if second is not None and _key(second) == _key(first) and self._settled(first):
+            with self._lock:
+                self._summaries[task_id] = _Memo(_key(first), summary)
+        return given
 
     def _settled(self, info: os.stat_result) -> bool:
         """Old enough to trust the key: a ctime in the future or inside the racy window
@@ -224,14 +293,18 @@ class FilesystemTaskDocuments:
 
     def _drop(self, task_id: str) -> None:
         with self._lock:
+            self._summaries.pop(task_id, None)
             gone = self._entries.pop(task_id, None)
             if gone is not None:
                 self._admitted -= gone.size
 
     def _prune(self, listed: set[str]) -> None:
         """Forget the entries of ids `ids()` no longer lists. The drops are worked out
-        outside the lock from a snapshot, and an entry whose key moved since is kept."""
+        outside the lock from a snapshot, and an entry whose key moved since is kept. A
+        summary needs no such care, being checked by `stat` on every use."""
         with self._lock:
+            for task_id in self._summaries.keys() - listed:
+                del self._summaries[task_id]
             snapshot = {task_id: entry.key for task_id, entry in self._entries.items()}
         stale = {task_id: key for task_id, key in snapshot.items() if task_id not in listed}
         if not stale:
@@ -265,6 +338,22 @@ class FilesystemTaskDocuments:
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
         return destination
+
+
+def _copied(summary: document.Summary) -> document.Summary:
+    """`summary` with an assignment of its own. Raises `RecursionError` on one holding itself."""
+    if summary.assignment is None:
+        return summary
+    return replace(summary, assignment=_clone(summary.assignment))
+
+
+def _from_parse(summary: document.Summary, text: str, path: Path) -> document.Summary:
+    """`summary` with the assignment `document.parse` reads, for a document whose block alone
+    cannot tell it. Raises on a document that does not parse or an assignment of no mapping."""
+    given = document.parse(text, path).get("assignment")
+    if given is not None and not isinstance(given, dict):
+        raise ValueError(f"{path}: assignment is not a mapping")
+    return replace(summary, assignment=given, needs_parse=False)
 
 
 _GATES: dict[Any, FlakeGate] = {gate: gate for gate in get_args(FlakeGate)}

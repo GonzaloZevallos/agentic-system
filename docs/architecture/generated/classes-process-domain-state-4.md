@@ -39,6 +39,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class size_budget__PlanSize["PlanSize"]
     class spec_approval__ApprovalReading["ApprovalReading"]
     class spec_approval__Comment["Comment"]
     class spec_delivery__DraftReading["DraftReading"]
@@ -53,14 +54,13 @@ classDiagram
     class spec_route__SpecRefusalPatch["SpecRefusalPatch"]
     class task__ArmAssignment["ArmAssignment"]
     class task__AssumptionRow["AssumptionRow"]
-    class task__Carried["Carried"]
     spec_delivery__SpecStatePatch --> spec_delivery__SpecContract
     spec_route__SpecRefusalPatch --> spec_delivery__SpecRefusalRecord
 ```
 
 ## Relaciones con otras páginas
 
-- [domain: state (parte 10)](classes-process-domain-state-10.md)
+- [domain: state (parte 11)](classes-process-domain-state-11.md)
   - `task.TaskState` se asocia con `task.ArmAssignment`
 - [domain: state (parte 6)](classes-process-domain-state-6.md)
   - `spec_route.SpecRefusalPatch` hereda de `task.EscalationPatch`

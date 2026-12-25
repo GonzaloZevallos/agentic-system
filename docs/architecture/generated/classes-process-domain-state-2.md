@@ -39,6 +39,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class lead_time__Unreadable["Unreadable"]
     class restart__Dropped["Dropped"]
     class rules__BlockerReport["BlockerReport"]
     class rules__CarryRemit["CarryRemit"]
@@ -53,5 +54,4 @@ classDiagram
     class rules__LandWait["LandWait"]
     class rules__LaunchCandidate["LaunchCandidate"]
     class rules__LockFacts["LockFacts"]
-    class rules__MergeDecision["MergeDecision"]
 ```

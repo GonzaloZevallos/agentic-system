@@ -40,6 +40,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 ```mermaid
 classDiagram
     class carve_out__CarveOut["CarveOut"]
+    class document__Summary["Summary"]
     class drawing_answer__Classified["Classified"]
     class drawing_answer__ClassifyMismatch["ClassifyMismatch"]
     class drawing_answer__Due["Due"]
@@ -51,7 +52,6 @@ classDiagram
     class experiment__InvalidExperiment["InvalidExperiment"]
     class hold_record__HoldUnknown["HoldUnknown"]
     class hold_record__LabelEvent["LabelEvent"]
-    class hold_record__Unreadable["hold_record.Unreadable"]
+    class hold_record__Unreadable["Unreadable"]
     class lead_time__Known["Known"]
-    class lead_time__Unreadable["lead_time.Unreadable"]
 ```
