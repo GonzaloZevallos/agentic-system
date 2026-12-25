@@ -901,7 +901,8 @@ class CommandResult:
 
 class RunStopped(BaseException):
     """The run was told to stop (SIGTERM or SIGHUP) while a product command was running or
-    about to run. Not an `Exception`: nothing in between may swallow it -- the delivery gate,
+    about to run, or while a role's SDK session broke (GH-1622). Not an `Exception`: nothing
+    in between may swallow it -- the delivery gate,
     the flake rerun, the thread pools of the presubmit, the `except Exception` of a graph
     node -- the same reason `PerfInterrupted` is not one. It is never a `CommandResult`, a
     rejection, a flake or a line of the task document: the stop is not a verdict on the work."""

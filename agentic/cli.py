@@ -1439,8 +1439,8 @@ def _round(value: float | None) -> str:
 @dataclass
 class StopCause:
     """Why this invocation was stopped, one per invocation and handed down as an
-    argument (never module state): `_signal_guarded` sets `signalled` and `at_shutdown`
-    before it cancels, `_invoke` sets `crashed` when the graph itself raised, and
+    argument (never module state): `_signal_guarded` sets `signalled` and asks for
+    `at_shutdown` before it cancels, `_invoke` sets `crashed` when the graph itself raised, and
     `_locked` reads all three in its `finally` to keep the lock record (marked for the
     shutdown, or marked as crashed) or release it.
 
@@ -1478,7 +1478,8 @@ class StopCause:
         Kept marked for the shutdown, marked as crashed when the graph raised with no signal,
         and kept untouched for any other signal (SIGTERM, SIGHUP, SIGINT): the record stays
         as it is, with no mark, so the poller retakes the dead run. Only `agentic stop` marks
-        a deliberate stop (`application/stop.py`, before it signals). Released otherwise."""
+        a deliberate stop (`application/stop.py`, before it signals). Released otherwise.
+        After a signal it first runs the shutdown probe, or waits for it (`ask_shutdown`)."""
         with self.settle:
             if self.lock_settled:
                 return
@@ -1580,7 +1581,7 @@ async def _signal_guarded(
     `async with tg:` block itself: anyio wraps whatever crosses it in an
     `ExceptionGroup`, even a lone exception, which would break `main`'s bare
     `except CannotStart` and change the exit code the invariants say must not move. A
-    `RunStopped` that reaches here is the signal's cancellation seen from a command.
+    `RunStopped` that reaches here is the signal's cancellation seen from a command or a role.
 
     `shutdown_probe` is kept in `stop` (`StopCause.ask_shutdown`): the signal asks it before it
     cancels, and `_locked` asks it again, getting the same answer, when the run unwinds first.
