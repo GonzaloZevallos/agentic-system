@@ -95,6 +95,22 @@ Under this arm a new test file outside the brief's seams with no such reason lin
 reported: it is an `observation`, which this arm does not carry. A seam the plan itself
 names, broken, is reported as `blocking`, category `standard-seams`.
 
+`needs_owner` marks a finding only the owner can resolve: the brief contradicts an
+invariant, a forbidden path or the spec, so no delivery can satisfy both and only the
+owner can decide which one gives. It is not for a defect the Developer can fix, nor for
+a doubt of yours. The marked finding is `blocking`, scope `subtask`, with its evidence,
+and its `needs_owner` carries a one-line `question`, 2 to 4 one-line `options` and
+`cites`: the side of the contradiction that the brief collides with, each entry copied
+exactly from the `Owner-citable` block of your prompt (`invariant:<n>`,
+`forbidden:<prefix>`, `spec:<path>`). The system removes a marker that cites anything
+else, and keeps the finding. A marked row never shares its `file:line` with another row.
+
+Before you call anything a breach, read `## Human`:
+a Human decision that names an invariant or a forbidden path overrides it; a delivery that follows it does not breach it
+
+An invariant the Developer recorded as unsatisfiable, with its evidence, still goes to
+scope `plan`, as above: such a row carries no marker.
+
 Then read `## Tech Lead: findings`. A row whose `scope` is `plan`, or that came from
 another subtask, is a thing this branch may repeat: check whether it does, and if it
 does, it is a finding of yours, in your own words, with your own evidence. A row this

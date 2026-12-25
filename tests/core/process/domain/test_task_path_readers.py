@@ -32,6 +32,7 @@ EXEMPT: tuple[tuple[str, str, str], ...] = (
     (f"{_DOMAIN}/coverage.py", "location", "a regex match"),
     (f"{_DOMAIN}/landing.py", "item", "a file-and-line row, not state"),
     (f"{_DOMAIN}/presubmit.py", "form", "the form of a check run"),
+    (f"{_DOMAIN}/restart.py", "spec", "a spec entry"),
     (f"{_DOMAIN}/run_check.py", "form", "the form of a check run"),
     (f"{_DOMAIN}/spec_brief.py", "spec", "a spec entry"),
     (f"{_DOMAIN}/spec_delivery.py", "spec", "a spec entry"),

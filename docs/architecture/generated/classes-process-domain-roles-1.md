@@ -53,4 +53,5 @@ classDiagram
     class drawing__DepartureLike["DepartureLike"]
     class drawing__Refused["Refused"]
     class drawing__Resolved["Resolved"]
+    class drawing__UnverifiedAsk["UnverifiedAsk"]
 ```

@@ -164,6 +164,7 @@ async def run_reviewer(
         checks=presubmit.describe_checks(checks, affected=plan),
         docs_review=docs.review_text(ports.stack.docs(base)),
         landing_gate=rules.landing_gate_text(ci_names),
+        extra_input=restart.citable_block(restart.citable(state)),
         tiers=tiers,
     )
 
@@ -350,6 +351,8 @@ async def review(
     # The landing lowering is first (GH-441): a finding that asks for what only the pull
     # request's CI can give is an observation before any other rule reads its severity.
     findings, lowered, detail = security_axis.settle(output.data, surface)
+    # Only the reviewer's own findings: the system's rows are added below and carry no marker.
+    findings, dropped = restart.verified_markers(findings, restart.citable(state))
     own = findings
     if evidence is not None and evidence.head is not None:
         # After the lowering, so the system's own blocking finding, which always carries
@@ -375,6 +378,7 @@ async def review(
     )
     if refusal:
         markdown += f"\n\nPath revision refused by the system: `{refusal}`."
+    markdown += restart.dropped_lines(dropped)
     if detail:
         # The attack path lives only here, in the local task document.
         markdown += f"\n\n### Security findings\n\n{detail}"

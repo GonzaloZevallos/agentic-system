@@ -10,7 +10,7 @@ from agentic.core.process.application.ports import Checkout, GitError
 from agentic.core.process.application.review import review
 from agentic.core.process.domain import ambient_reads as ar
 from agentic.core.process.domain import design_size as ds
-from agentic.core.process.domain import rules
+from agentic.core.process.domain import restart, rules
 from agentic.core.process.domain.roles import pair_for
 from agentic.core.process.domain.task import INTEGRATION, WAITING_ON_HUMAN, apply
 from agentic.shared.configuration import Configuration
@@ -94,6 +94,7 @@ async def test_review_under_full_passes_run_role_exactly_what_it_always_did(monk
         "checks": call["checks"],
         "docs_review": call["docs_review"],
         "landing_gate": rules.NO_LANDING_GATE,
+        "extra_input": restart.citable_block(restart.citable(two_delivered())),
         "tiers": "",
     }
 
@@ -224,3 +225,61 @@ async def test_blocking_verdicts_under_single_use_the_integrations_pair_and_the_
     assert patch["escalation_class"] == "returns"
     assert patch["status"] == WAITING_ON_HUMAN
     assert patch["escalated"].startswith(f"{pair.key} hit 2 returns: ")
+
+
+async def test_the_reviewer_is_shown_the_invariants_system_paths_and_spec_it_may_cite(monkeypatch):
+    calls = spy(monkeypatch)
+    state = {**two_delivered(), "invariants": ["one"], "spec": {"path": "docs/specs/s.md"}}
+    checkout = Checkout(branch="b", path=MemoryWorkspace.ROOT, base=BASE_REF)
+    await review_module.run_reviewer(
+        state,
+        "api",
+        cfg(),
+        memory_ports(ScriptedRunner()),
+        checkout,
+        base=BASE_REF,
+        mode="full",
+        with_developer=True,
+        ci_names=(),
+    )
+    [call] = calls
+    lines = call["extra_input"].splitlines()
+    assert lines[0] == "Owner-citable (cite exactly one of these in needs_owner.cites):"
+    assert {"invariant:1", "forbidden:.agentic/tasks/", "spec:docs/specs/s.md"} <= set(lines[1:])
+
+
+def marked(*cites: str) -> dict:
+    marker = {"question": "Which?", "options": ["this", "that"], "cites": list(cites)}
+    return {**finding(category="plan-invariant"), "needs_owner": marker}
+
+
+async def returned_with(item: dict) -> dict:
+    state = {**two_delivered(), "invariants": ["one"]}
+    runner = ScriptedRunner(tech_lead_review=[reviewed("returned", findings=[item])])
+    return await review(state, cfg(), memory_ports(runner))
+
+
+async def test_a_cite_off_the_list_leaves_an_ordinary_blocker_and_the_system_line():
+    patch = await returned_with(marked("invariant:2"))
+    [row] = patch["findings"]
+    assert (row["severity"], row["status"]) == ("blocking", "open")
+    assert "needs_owner" not in row
+    assert patch["subtasks"]["api"]["status"] == "returned"
+    assert (
+        "System: 1 needs_owner cite(s) dropped (not in the owner-citable list)"
+        in patch["sections"]["Tech Lead: review api"]
+    )
+
+
+async def test_a_verified_marker_reaches_the_row_with_no_system_line():
+    patch = await returned_with(marked("invariant:1"))
+    [row] = patch["findings"]
+    assert row["needs_owner"] is True
+    assert patch["subtasks"]["api"]["status"] == "returned"
+    assert "needs_owner" not in patch["sections"]["Tech Lead: review api"]
+
+
+async def test_a_review_with_no_marker_says_nothing_about_dropped_markers():
+    patch = await returned_with(finding())
+    assert "needs_owner" not in patch["findings"][0]
+    assert "needs_owner" not in patch["sections"]["Tech Lead: review api"]
