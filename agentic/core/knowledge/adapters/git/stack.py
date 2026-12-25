@@ -19,6 +19,7 @@ from ....process.domain.docs import Docs
 from ....process.domain.performance import Scenario
 from ....process.domain.presubmit import ApiBreakLine, CiCover, CiDispatch, RerunForm
 from ....process.domain.run_check import Verification
+from ....process.domain.security_surface import SecurityArea
 from ....process.domain.suppressions import Forbidden
 from ...domain import stack
 
@@ -99,6 +100,10 @@ class GitStack:
     def delivery_checks(self, revision: str) -> tuple[str, ...]:
         declared = self._declaration(revision)
         return stack.delivery_checks(declared.known, declared.source)
+
+    def full_on_ci(self, revision: str) -> tuple[str, ...]:
+        declared = self._declaration(revision)
+        return stack.full_on_ci(declared.known, declared.source)
 
     def rerun_checks(self, revision: str) -> dict[str, RerunForm]:
         declared = self._declaration(revision)
@@ -200,6 +205,10 @@ class GitStack:
             RiskArea(area.id, area.description, area.paths)
             for area in stack.risk_areas(declared.known, declared.source)
         )
+
+    def security_paths(self, revision: str) -> Mapping[SecurityArea, tuple[str, ...]]:
+        declared = self._declaration(revision)
+        return stack.security_paths(declared.known, declared.source)
 
     def forbidden(self, revision: str) -> tuple[Forbidden, ...]:
         declared = self._declaration(revision)

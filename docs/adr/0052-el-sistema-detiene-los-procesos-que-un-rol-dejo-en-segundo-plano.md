@@ -241,6 +241,49 @@ registro del lock de ejecución se escribe de forma atómica (archivo temporal e
 `os.replace`, con el modo que daba `write_text`): un `ENOSPC` a mitad de la escritura deja el
 registro anterior o ninguno, nunca un `.lock` truncado que rompería todo `read()` posterior.
 
+## Adenda GH-1553: el barrido conserva todo lo que se podría perder
+
+Esta adenda **reemplaza el riesgo aceptado** de la adenda GH-824 de perder los archivos sin
+seguimiento y los commits solo en cabeza separada de un checkout quitado. Ahora cualquiera de
+los dos deja la tarea entera.
+
+- **Archivos sin seguimiento:** `is_clean` corre `git status --porcelain
+  --untracked-files=normal`, así `status.showUntrackedFiles=no` no puede esconderlos. Los
+  ignorados (`.venv`, artefactos) no cuentan. Los chequeos de entrega y de retoma que usan
+  `is_clean` también pasan a verlos bajo esa configuración.
+- **Commits en ninguna ref:** `head_on_a_ref` corre `git for-each-ref --contains HEAD
+  --count=1` sobre `refs/heads`, `refs/remotes` y `refs/tags`. No cuentan `refs/stash`, las
+  refs por worktree (`refs/worktree`, `refs/bisect`, `refs/rewritten`) ni las
+  `refs/agentic/*` del sistema: son temporales o desaparecen con el checkout.
+- **Exención de los descartables:** `merge-GH-N` y `slice-GH-N` están exentos solo de la
+  regla de las refs, porque su commit de merge se hace para tirarse. Sus cambios sin
+  commitear sí los retienen. Lo decide `domain/worktree_sweep.py`.
+- **Qué se registra:** se juzga la lista tomada bajo el lock, y se registra como quitado solo
+  lo que una lista posterior ya no muestra, una línea por checkout.
+
+**Riesgo aceptado nuevo:** un proceso matado entre una remoción y el registro que la sigue
+(`_record`) pierde las líneas de remoción de esa única tarea.
+
+## Adenda GH-1554: una tarea partida se barre sin preguntar a GitHub
+
+Una tarea `split` mantiene su issue abierto hasta que aterrizan todas sus partes, así que
+sus checkouts quedaban en disco aunque nadie los fuera a usar. Esto amplía la adenda GH-824,
+que solo juzgaba issues CLOSED.
+
+- **Razón `split`:** `domain/worktree_sweep.py:eligibility` responde `split`, `closed` o
+  nada a partir del estado del documento y el del issue; reemplaza a `verdict`. Las reglas
+  que retienen un checkout no cambian.
+- **Se lee del documento, dos veces:** `TaskDocuments.status` antes de decidir y otra vez
+  con el lock de la tarea tomado (`application/worktree_sweep.py:_task`). Si la tarea dejó de
+  estar `split`, se deja esa ronda, sin memo. Un documento ilegible responde `None` y decide
+  el issue: nunca termina la ronda. La línea de cada checkout quitado dice la razón leída
+  bajo el lock.
+- **Una lectura de issue fallida detiene solo las lecturas de GitHub:** tras un
+  `TrackerCallFailed` las tareas `split` que siguen en la ronda se barren igual; las demás se
+  saltan sin memo. Los 30 s y el disco lleno (`no_space`) siguen cortando la ronda.
+- **Costo:** una tarea `split` ocupa uno de los 10 lugares de la ronda, y una cerrada suma
+  una lectura local del documento bajo el lock.
+
 ## Gate result
 
 **Pasó.** `uv run pytest -m llm tests/llm/test_role_process_mark.py -v -s`, con el CLI

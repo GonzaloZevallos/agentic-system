@@ -1608,6 +1608,21 @@ class _Step(MethodRecorder):
 _REJECTED = subprocess.CalledProcessError(1, "gh", stderr="Pull request is not mergeable: secret")
 
 
+def _exit_one(stderr):
+    return subprocess.CalledProcessError(1, "gh", stderr=stderr)
+
+
+# What a server error looks like, built from the source and not captured. `repo view`: go-gh
+# v2.16.0 `pkg/api/errors.go`, `HTTPError.Error()`. `pr merge`'s mutation: cli/shurcooL-graphql
+# v0.0.4 `graphql.go`.
+_VIEW_502 = _exit_one("HTTP 502: 502 Bad Gateway (https://api.github.com/graphql)")
+_VIEW_500 = _exit_one("HTTP 500: 500 Internal Server Error (https://api.github.com/graphql)")
+_MERGE_500 = _exit_one('non-200 OK status code: 500 Internal Server Error body: ""')
+_MERGE_502 = _exit_one('non-200 OK status code: 502 Bad Gateway body: "<html>"')
+_MERGE_501 = _exit_one('non-200 OK status code: 501 Not Implemented body: ""')
+_MERGE_405 = _exit_one('non-200 OK status code: 405 Method Not Allowed body: ""')
+
+
 def ids_without_cause(run):
     """The two rejections that are not a `gh` failure: nothing was raised to chain."""
     return run.repo_view_stdout == "[]" or run.allowed["mergeCommitAllowed"] is False
@@ -1623,6 +1638,12 @@ def ids_without_cause(run):
         (_Step(allowed=(False, False, False)), "no_merge_method"),
         (_Step(("pr", "merge"), _REJECTED), "gh_rejected"),
         (_Step(("pr", "merge"), FileNotFoundError("gh")), "gh_unavailable"),
+        (_Step(("repo", "view"), _VIEW_500), "gh_transient"),
+        (_Step(("pr", "merge"), _MERGE_500), "gh_transient"),
+        (_Step(("repo", "view"), _VIEW_502), "gh_transient"),
+        (_Step(("pr", "merge"), _MERGE_502), "gh_transient"),
+        (_Step(("pr", "merge"), _MERGE_501), "gh_transient"),
+        (_Step(("pr", "merge"), _MERGE_405), "gh_rejected"),
     ],
     ids=[
         "repo_view_gh_missing",
@@ -1632,6 +1653,12 @@ def ids_without_cause(run):
         "no_method",
         "pr_merge_rejected",
         "pr_merge_gh_missing",
+        "repo_view_500",
+        "pr_merge_500",
+        "repo_view_502",
+        "pr_merge_502",
+        "pr_merge_501",
+        "pr_merge_405",
     ],
 )
 def test_merge_raises_only_merge_call_failed_with_the_class_of_the_step_that_failed(run, failure):
@@ -1649,6 +1676,21 @@ def test_merge_call_failed_carries_the_raw_error_as_its_message_never_as_its_cla
         GhTracker(Path("/p"), run).merge(PR_URL, "abc123")
     assert raised.value.failure == "gh_rejected"
     assert str(raised.value) == "gh pr merge failed: Pull request is not mergeable: secret"
+
+
+@pytest.mark.parametrize(
+    ("step", "error", "merges"),
+    [(("repo", "view"), _VIEW_502, 0), (("pr", "merge"), _MERGE_502, 1)],
+    ids=["repo_view", "pr_merge"],
+)
+def test_merge_on_a_server_error_sends_the_merge_at_most_once(step, error, merges):
+    run = _Step(step, error)
+    retry = GhRetry(max_wait_s=900, sleep=lambda s: None)
+    with pytest.raises(MergeCallFailed) as raised:
+        GhTracker(Path("/p"), run, retry=retry).merge(PR_URL, "abc123")
+    assert raised.value.failure == "gh_transient"
+    assert sum(call[1:3] == ["pr", "merge"] for call in run.calls) == merges
+    assert sum(tuple(call[1:3]) == step for call in run.calls) == 1
 
 
 # -- list_pull_requests -------------------------------------------------------------------
@@ -2241,6 +2283,26 @@ def test_merge_pr_merge_unreachable_is_gh_unreadable_never_gh_rejected():
     assert raised.value.failure == "gh_unreadable"
     assert type(raised.value) is MergeCallFailed
     assert isinstance(raised.value.__cause__, TrackerUnreachable)
+
+
+@pytest.mark.parametrize("step", [("repo", "view"), ("pr", "merge")])
+@pytest.mark.parametrize(
+    "error",
+    [
+        subprocess.TimeoutExpired("gh", 60, stderr="HTTP 502: (https://api.github.com/graphql)"),
+        _exit_one(f"{_UNREACHABLE}\nHTTP 502: (https://api.github.com/graphql)"),
+        _exit_one("gh: API rate limit exceeded for user ID 1. (HTTP 503)"),
+    ],
+    ids=["timed_out", "unreachable", "rate_limited"],
+)
+def test_merge_never_reads_a_transport_failure_as_a_server_error(step, error):
+    run = _Step(step, error)
+    with pytest.raises((MergeCallFailed, TrackerUnreachable)) as raised:
+        GhTracker(Path("/p"), run, log=lambda line: None).merge(PR_URL, "abc123")
+    if isinstance(raised.value, MergeCallFailed):
+        assert raised.value.failure == "gh_unreadable"
+    else:  # an unreachable `repo view` propagates unwrapped, as before
+        assert step == ("repo", "view")
 
 
 def test_changed_files_reads_the_count_gh_reports_for_the_pull_request():

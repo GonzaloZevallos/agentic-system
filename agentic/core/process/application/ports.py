@@ -50,6 +50,7 @@ from ..domain.scratch import (
     SpaceReading,
     SweepDecision,
 )
+from ..domain.security_surface import SecurityArea
 from ..domain.size_budget import NumstatRow
 from ..domain.spec_delivery import SpecCause, SpecContract, SpecReadCause, SpecReadRefusal
 from ..domain.stage0_rotation import (
@@ -421,6 +422,11 @@ class TaskDocuments(Protocol):
         archived run's flakes are not here (ADR-0078), so the count is a lower bound."""
         ...
 
+    def status(self, task_id: str) -> str | None:
+        """The status of the task's document. None when the document is missing, unreadable
+        or unparseable, or when the status is not a string."""
+        ...
+
     def load(self, task_id: str) -> dict | None:
         """The document as its frontmatter and sections say, raw: what the system records
         beyond the state (plugins, system commit) comes along. None when there is none."""
@@ -641,6 +647,13 @@ class ProductStack(Protocol):
         product declares no tiers, which is the gate of today, byte for byte."""
         ...
 
+    def full_on_ci(self, revision: str) -> tuple[str, ...]:
+        """The checks whose full form CI runs, on the integrated head (`core.knowledge`), as the
+        commit `revision` declares them, in declared order. Empty when the product declares
+        none. Raises `ValueError` when the key is malformed, or declared by a product with no
+        `ci`."""
+        ...
+
     def rerun_checks(self, revision: str) -> dict[str, RerunForm]:
         """Check name -> its failed-tests-only form (`core.knowledge`, ADR-0066), as the
         commit `revision` declares them. Empty when the product declares none, which is the
@@ -744,6 +757,11 @@ class ProductStack(Protocol):
         disjoint (`core.knowledge`), as the commit `revision` declares it. Opt-in: `False` when
         the key is absent, the merge of today byte for byte. Raises `ValueError` when the key is
         there but not a boolean."""
+        ...
+
+    def security_paths(self, revision: str) -> Mapping[SecurityArea, tuple[str, ...]]:
+        """The globs `security_paths` adds to each security area at `revision`, `{}` where the
+        key is absent. Raises `ValueError` for a declaration that cannot be read."""
         ...
 
     def risk_areas(self, revision: str) -> tuple[RiskArea, ...]:
@@ -1023,8 +1041,9 @@ class Checkout:
 
 class MergeCallFailed(ValueError):
     """`Tracker.merge` failed (GH-196). `failure` is the closed class the adapter decided at
-    the step that raised, never by reading the CLI's text; `str()` is the raw error, for the
-    merge verb's log lines and nowhere else."""
+    the step that raised: the adapter alone classifies, reading of the CLI's text only the
+    HTTP status, through `http_status`, and callers never read it. `str()` is the raw error,
+    for the merge verb's log lines and nowhere else."""
 
     def __init__(self, failure: MergeFailure, message: str):
         super().__init__(message)
@@ -1371,7 +1390,19 @@ class Workspace(Protocol):
         ...
 
     def is_clean(self, path: Path) -> bool:
-        """No uncommitted change, tracked or untracked, under the checkout at `path`."""
+        """No uncommitted change, tracked or untracked, under the checkout at `path`. Ignored
+        files do not count. Untracked files count whatever `status.showUntrackedFiles` says.
+        Raises `GitError` when git cannot answer."""
+        ...
+
+    def head_on_a_ref(self, path: Path) -> bool:
+        """Whether the HEAD of the checkout at `path` is contained in a branch, a
+        remote-tracking branch or a tag (`refs/heads`, `refs/remotes`, `refs/tags`).
+        `refs/stash`, the per-worktree refs (`refs/worktree`, `refs/bisect`,
+        `refs/rewritten`) and the system's `refs/agentic/*` do not count: they are temporary
+        or disappear with the checkout, so they do not protect a commit. Raises `GitError`
+        when git cannot answer, a timeout included, or the checkout's `.git` is not a regular
+        file."""
         ...
 
     def differs_outside(self, path: Path, verified: str, head: str, excluded: str) -> bool:

@@ -112,16 +112,16 @@ READS = {
         pull_request_body
         pull_requests_on queue queue_entries timestamped_comments watched_branch_ci"""
     ),
-    "TaskDocuments": _names("flakes_since ids ids_touched_since load path_for text"),
+    "TaskDocuments": _names("flakes_since ids ids_touched_since load path_for status text"),
     "Workspace": _names(
         """added_adrs added_lines adr_first_date ancestry base_of branch_head branches
         changed_lines changed_paths checkout_names checkout_path commit_date commit_messages
         dependency_state differs_outside fast_forward_view fetched_upstream first_parent_commits
-        first_parent_since full_head full_sha gain_paths git_version head introduced_paths
-        is_ancestor is_checkout is_clean is_committed is_ignored merge_head merge_in_progress
-        merge_resolution numstat owned_drift paths_naming remote_dispatch_refs remote_refs
-        repository_at setup_tree show touched_paths tree tree_changes tree_names upstream
-        worktrees"""
+        first_parent_since full_head full_sha gain_paths git_version head head_on_a_ref
+        introduced_paths is_ancestor is_checkout is_clean is_committed is_ignored merge_head
+        merge_in_progress merge_resolution numstat owned_drift paths_naming remote_dispatch_refs
+        remote_refs repository_at setup_tree show touched_paths tree tree_changes tree_names
+        upstream worktrees"""
     ),
     "RunLock": _names("read refusal"),
     "RunRegistry": _names("exempt_attempts exempt_waits land_waits launch_attempts live spend"),
@@ -131,9 +131,9 @@ READS = {
     "ProductStack": _names(
         """adr_naming affected_checks affected_fallback api_break_line check_budgets
         check_timeouts checks ci ci_covers ci_dispatch delivery_checks design docs docs_pathspecs
-        footprint_admission footprint_ignore forbidden generated hotspots merge_disjoint merge_inert
-        not_ready_exit parallel_checks performance product prototype_files rerun_checks
-        risk_areas setup stacking verifications witness"""
+        footprint_admission footprint_ignore forbidden full_on_ci generated hotspots merge_disjoint
+        merge_inert not_ready_exit parallel_checks performance product prototype_files
+        rerun_checks risk_areas security_paths setup stacking verifications witness"""
     ),
     "ExperimentFile": _names("read"),
     "Launcher": frozenset(),

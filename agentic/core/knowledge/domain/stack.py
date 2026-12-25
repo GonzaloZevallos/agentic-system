@@ -104,6 +104,11 @@ local suite and the second escalates. The
 accessor returns a `CiDispatch` or, absent, `None`. Both values are validated here, and the workflow
 name is later handed to `gh workflow run`, so it can never be a path.
 
+**`full_on_ci`**: optional. A non-empty list of distinct, non-blank check names: the checks whose
+full form CI runs, on the integrated head. Each name must be declared under `checks` and under
+`affected_checks`, and the key requires `ci`. Absent it reads as `()`. Present and empty, or any
+shape that is not that, fails at load.
+
 **`api_break_line`**: optional (GH-610). A mapping of exactly `prefix`, `check` and `step`, all
 non-empty strings, `prefix` ending in `:`: the line (`Breaking-API:`) a pull request body must
 carry for the task's approved API break, the CI check that fails without it and the name of the
@@ -168,6 +173,14 @@ kebab-case slug, unique in the list and never one of the six built-in ids (`BUIL
 globs, parsed and returned and matched by nothing yet. Absent it reads as `()`. Present and empty,
 or any invalid shape, fails at load, so the Puerta de arranque refuses it before anything is spent.
 
+**`security_paths`**: optional (GH-1585). A non-empty mapping from a security area id
+(`process/domain/security_surface.py`) to a non-empty list of fnmatch globs the product adds to
+that area's built-in ones, for the security surface the review derives. Globs only add: no value
+removes or replaces a built-in pattern. Matching is case-sensitive, `*` crosses `/`, and `*/x`
+misses an `x` at the root. The key is read at the task's base, so an edit governs from the next
+task. Absent it reads as `{}`. An unknown area, an empty list or an unusable glob fails at load;
+at review a key that cannot be read counts as every area.
+
 **`docs`**: optional. A mapping of `generate`, the one-line command that rewrites every generated
 doc artifact, and `paths`, the non-empty list of globs it owns. With it the system adds one check,
 `docs`, last in `checks` (and in `delivery_checks` when that is declared): it runs `generate`,
@@ -206,7 +219,13 @@ from typing import Any, Literal, Protocol, TypeGuard
 
 from agentic.core.process.domain import master_gain
 from agentic.core.process.domain import performance as perf
-from agentic.core.process.domain.design import Capture, Design
+from agentic.core.process.domain.design import (
+    Capture,
+    Design,
+    Visual,
+    VisualScreen,
+    VisualSize,
+)
 from agentic.core.process.domain.docs import Docs
 from agentic.core.process.domain.master_gain import footprint_glob_refusal as footprint_glob_refusal
 from agentic.core.process.domain.presubmit import (
@@ -218,7 +237,9 @@ from agentic.core.process.domain.presubmit import (
 )
 from agentic.core.process.domain.presubmit import FlakeGate as FlakeGate
 from agentic.core.process.domain.run_check import Verification
+from agentic.core.process.domain.security_surface import SECURITY_AREAS, SecurityArea
 from agentic.core.process.domain.suppressions import Forbidden
+from agentic.core.process.domain.task_path import usable_glob
 
 from . import stack_checks
 
@@ -244,10 +265,12 @@ KEYS = (
     "rerun_checks",
     "ci_covers",
     "ci_dispatch",
+    "full_on_ci",
     "api_break_line",
     "check_budgets",
     "merge_inert",
     "risk_areas",
+    "security_paths",
     "docs",
     "generated",
     "verifications",
@@ -290,8 +313,23 @@ BASE_TOKEN = "{base}"
 EMPTY_DECLARATION = "is declared empty; leave the key out to declare none"
 # Every sub-key `design` may declare (ADR-0040): the same "unknown is a typo" rule,
 # one level down.
-DESIGN_KEYS = ("prototype", "entry", "sample_app", "compare", "captures")
+DESIGN_KEYS = ("prototype", "entry", "sample_app", "compare", "captures", "visual")
 CAPTURE_KEYS = ("image", "screen", "paths")
+# Every sub-key of `design.visual`, of one of its sizes and of one of its screens (GH-1527).
+# All are required but those in the optional tuple.
+VISUAL_KEYS = (
+    "paths",
+    "sizes",
+    "themes",
+    "capture",
+    "criteria",
+    "examples",
+    "screens",
+    "harness",
+)
+VISUAL_OPTIONAL_KEYS = ("calibration",)
+VISUAL_SIZE_KEYS = ("name", "width", "height")
+VISUAL_SCREEN_KEYS = ("screen", "paths", "states")
 # The name is a label value in Prometheus and a variable in the dashboard: a slug keeps
 # one product from arriving under two spellings and keeps the panels' regexes honest.
 # Every sub-key one `performance` scenario declares, and the two of each limit (GH-318).
@@ -628,23 +666,27 @@ def stacking(data: object, source: object) -> bool:
     return value
 
 
-def _footprint_globs(declared: dict[str, Any], source: object, key: str) -> tuple[str, ...]:
+def _footprint_globs(
+    declared: dict[str, Any], source: object, key: str, label: str | None = None
+) -> tuple[str, ...]:
     """The globs under `key`, in file order, stripped and kept as declared. Absent is `()`;
     present, a non-empty list of non-blank strings (`[]` and `null` are `EMPTY_DECLARATION`),
-    each through `footprint_glob_refusal`, none repeated exactly."""
+    each through `footprint_glob_refusal`, none repeated exactly. `label` is the name the
+    messages give the key, when `key` alone does not say where it is."""
+    name = label or key
     if key not in declared:
         return ()
     found = _declared_nonempty(declared, source, key)
     if not isinstance(found, list) or not all(
         isinstance(glob, str) and glob.strip() for glob in found
     ):
-        raise ValueError(f"{source}: expected `{key}` to be a list of non-blank glob strings")
+        raise ValueError(f"{source}: expected `{name}` to be a list of non-blank glob strings")
     globs = tuple(glob.strip() for glob in found)
     for position, glob in enumerate(globs):
         if glob in globs[:position]:
-            raise ValueError(f"{source}: {glob!r} under `{key}` is declared twice")
+            raise ValueError(f"{source}: {glob!r} under `{name}` is declared twice")
         if reason := footprint_glob_refusal(glob):
-            raise ValueError(f"{source}: {glob!r} under `{key}` is refused: {reason}")
+            raise ValueError(f"{source}: {glob!r} under `{name}` is refused: {reason}")
     return globs
 
 
@@ -784,6 +826,38 @@ def _risk_area(entry: object, source: object) -> DeclaredRiskArea:
             raise ValueError(f"{where} needs every glob under `paths` to be a non-empty string")
         paths = tuple(glob.strip() for glob in globs)
     return DeclaredRiskArea(identifier, description.strip(), paths)
+
+
+def security_paths(data: object, source: object) -> dict[SecurityArea, tuple[str, ...]]:
+    """The globs the product adds to each security area, in file order. Absent is `{}`.
+    Present, a non-empty mapping of area id to a non-empty list of usable globs; any other
+    shape fails at load naming `security_paths`, the offending entry and the valid areas."""
+    declared = _declared(data, source)
+    if "security_paths" not in declared:
+        return {}
+    found = _declared_nonempty(declared, source, "security_paths")
+    areas = f"the areas are {', '.join(SECURITY_AREAS)}"
+    if not isinstance(found, dict):
+        raise ValueError(
+            f"{source}: expected `security_paths` to be a mapping of area to globs; {areas}"
+        )
+    paths: dict[SecurityArea, tuple[str, ...]] = {}
+    for name, globs in found.items():
+        where = f"{source}: {name!r} under `security_paths`"
+        area = next((known for known in SECURITY_AREAS if known == name), None)
+        if area is None:
+            raise ValueError(f"{where} is not a security area; {areas}")
+        if not isinstance(globs, list) or not globs:
+            raise ValueError(f"{where} needs a non-empty list of globs; {areas}")
+        kept: list[str] = []
+        for glob in globs:
+            if not isinstance(glob, str) or not glob.strip():
+                raise ValueError(f"{where} has {glob!r}, not a non-blank string; {areas}")
+            if not usable_glob(glob.strip()):
+                raise ValueError(f"{where} has {glob!r}, not a usable glob; {areas}")
+            kept.append(glob.strip())
+        paths[area] = tuple(kept)
+    return paths
 
 
 def affected_checks(data: object, source: object) -> dict[str, str]:
@@ -960,6 +1034,23 @@ def ci_dispatch(data: object, source: object) -> CiDispatch | None:
     if not ci(data, source):
         raise ValueError(f"{source}: `ci_dispatch` requires `ci`: it judges what `ci` reads")
     return CiDispatch(workflow=workflow, sha_input=found["sha_input"].strip())
+
+
+def full_on_ci(data: object, source: object) -> tuple[str, ...]:
+    """The checks whose full form CI runs, on the integrated head, stripped and in the file's
+    order. Absent is `()`. Present, every shape `stack_checks.parse_full_on_ci` refuses fails at
+    load. Unlike `delivery_checks` it never adds `docs`: only the declared names come back."""
+    declared = _declared(data, source)
+    if "full_on_ci" not in declared:
+        return ()
+    found = _declared_nonempty(declared, source, "full_on_ci")
+    return stack_checks.parse_full_on_ci(
+        found,
+        source,
+        _known_checks(data, source),
+        affected_checks(data, source),
+        ci_declared=bool(ci(data, source)),
+    )
 
 
 def api_break_line(data: object, source: object) -> ApiBreakLine | None:
@@ -1238,6 +1329,7 @@ def design(data: object, source: object) -> Design | None:
         sample_app=_design_command(found, source, "sample_app"),
         compare=_design_command(found, source, "compare"),
         captures=_captures(found, source),
+        visual=_visual(found, source),
     )
 
 
@@ -1301,14 +1393,18 @@ def _capture(entry: object, source: object, where: str) -> Capture:
 
 
 def _capture_image(image: str, source: object, where: str) -> str:
-    what = f"the `image` of {where} under `captures`"
-    if image.endswith("/") or "\\" in image:
+    return _file_path(image, source, f"the `image` of {where} under `captures`")
+
+
+def _file_path(path: str, source: object, what: str) -> str:
+    """`path` normalised, refused unless it names a file of the repo: text only."""
+    if path.endswith("/") or "\\" in path:
         raise ValueError(
-            f"{source}: expected {what} to be a file path with `/` separators, got {image!r}"
+            f"{source}: expected {what} to be a file path with `/` separators, got {path!r}"
         )
-    normal = _repo_relative(image, source, what)
+    normal = _repo_relative(path, source, what)
     if normal == ".":
-        raise ValueError(f"{source}: expected {what} to name a file, got {image!r}")
+        raise ValueError(f"{source}: expected {what} to name a file, got {path!r}")
     return normal
 
 
@@ -1318,6 +1414,145 @@ def _repo_relative(path: str, source: object, what: str) -> str:
     if posixpath.isabs(normal) or normal == ".." or normal.startswith("../"):
         raise ValueError(f"{source}: expected {what} relative to the repo root, got {path!r}")
     return normal
+
+
+def _visual(found: dict[str, Any], source: object) -> Visual | None:
+    """The optional `visual` under `design` (GH-1527): how the product's screens are looked
+    at. Textual only, like `captures`: no file is ever checked to exist. Every refusal is a
+    `ValueError` naming the source and the full location of the value."""
+    if "visual" not in found:
+        return None
+    where = "design.visual"
+    block = _exact_keys(found["visual"], source, where, VISUAL_KEYS, VISUAL_OPTIONAL_KEYS)
+    sizes = tuple(
+        _visual_size(entry, source, f"{where}.sizes[{index}]")
+        for index, entry in enumerate(_visual_list(block, source, where, "sizes"))
+    )
+    themes = tuple(
+        _visual_slug(theme, source, f"{where}.themes[{index}]")
+        for index, theme in enumerate(_visual_list(block, source, where, "themes"))
+    )
+    screens = tuple(
+        _visual_screen(entry, source, f"{where}.screens[{index}]")
+        for index, entry in enumerate(_visual_list(block, source, where, "screens"))
+    )
+    _unrepeated([size.name for size in sizes], source, f"{where}.sizes", ".name")
+    _unrepeated(themes, source, f"{where}.themes")
+    _unrepeated([screen.screen for screen in screens], source, f"{where}.screens", ".screen")
+    calibration = (
+        _visual_file(block["calibration"], source, f"{where}.calibration")
+        if "calibration" in block
+        else None
+    )
+    return Visual(
+        paths=_visual_globs(block, source, where, "paths"),
+        sizes=sizes,
+        themes=themes,
+        capture=_visual_text(block["capture"], source, f"{where}.capture"),
+        criteria=_visual_file(block["criteria"], source, f"{where}.criteria"),
+        examples=_visual_file(block["examples"], source, f"{where}.examples"),
+        screens=screens,
+        harness=_visual_globs(block, source, where, "harness"),
+        calibration=calibration,
+    )
+
+
+def _exact_keys(
+    value: object,
+    source: object,
+    where: str,
+    required: tuple[str, ...],
+    optional: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """`value` as a mapping that holds every `required` key and no key outside `required` and
+    `optional`."""
+    if not isinstance(value, dict):
+        raise ValueError(f"{source}: expected `{where}`, a mapping")
+    known = (*required, *optional)
+    if unknown := [key for key in value if key not in known]:
+        named = ", ".join(f"`{where}.{key}`" for key in sorted(map(str, unknown)))
+        raise ValueError(f"{source}: unknown key(s) {named}; expected {known}")
+    if missing := [key for key in required if key not in value]:
+        named = ", ".join(f"`{where}.{key}`" for key in missing)
+        raise ValueError(f"{source}: missing key(s) {named}")
+    return value
+
+
+def _visual_list(block: dict[str, Any], source: object, where: str, key: str) -> list[object]:
+    value = block[key]
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"{source}: expected `{where}.{key}`, a non-empty list")
+    return value
+
+
+def _visual_size(entry: object, source: object, where: str) -> VisualSize:
+    size = _exact_keys(entry, source, where, VISUAL_SIZE_KEYS)
+    return VisualSize(
+        name=_visual_slug(size["name"], source, f"{where}.name"),
+        width=_visual_dimension(size["width"], source, f"{where}.width"),
+        height=_visual_dimension(size["height"], source, f"{where}.height"),
+    )
+
+
+def _visual_screen(entry: object, source: object, where: str) -> VisualScreen:
+    screen = _exact_keys(entry, source, where, VISUAL_SCREEN_KEYS)
+    states = tuple(
+        _visual_slug(state, source, f"{where}.states[{index}]")
+        for index, state in enumerate(_visual_list(screen, source, where, "states"))
+    )
+    _unrepeated(states, source, f"{where}.states")
+    return VisualScreen(
+        screen=_visual_slug(screen["screen"], source, f"{where}.screen"),
+        paths=_visual_globs(screen, source, where, "paths"),
+        states=states,
+    )
+
+
+def _visual_globs(block: dict[str, Any], source: object, where: str, key: str) -> tuple[str, ...]:
+    """The globs under `key`, as `_footprint_globs` reads them. An empty list is refused here
+    first, since that key is required, and so is a trailing `/`: `master_gain.matches` would
+    match no file inside the directory."""
+    _visual_list(block, source, where, key)
+    label = f"{where}.{key}"
+    globs = _footprint_globs(block, source, key, label)
+    for glob in globs:
+        if glob.endswith("/"):
+            raise ValueError(
+                f"{source}: {glob!r} under `{label}` ends in `/` and matches no file inside "
+                f"the directory; write {glob.rstrip('/') + '/**'!r}"
+            )
+    return globs
+
+
+def _visual_slug(value: object, source: object, where: str) -> str:
+    if not isinstance(value, str) or not SLUG.fullmatch(value):
+        raise ValueError(
+            f"{source}: expected `{where}` to be a slug (lowercase letters, digits and "
+            f"dashes), got {value!r}"
+        )
+    return value
+
+
+def _unrepeated(slugs: Sequence[str], source: object, where: str, key: str = "") -> None:
+    for index, slug in enumerate(slugs):
+        if slug in slugs[:index]:
+            raise ValueError(f"{source}: `{where}[{index}]{key}` repeats {slug!r}")
+
+
+def _visual_dimension(value: object, source: object, where: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+        raise ValueError(f"{source}: expected `{where}`, an integer above 0, got {value!r}")
+    return value
+
+
+def _visual_text(value: object, source: object, where: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{source}: expected `{where}`, a non-blank string")
+    return value.strip()
+
+
+def _visual_file(value: object, source: object, where: str) -> str:
+    return _file_path(_visual_text(value, source, where), source, f"`{where}`")
 
 
 def performance(data: object, source: object) -> dict[str, perf.Scenario]:
@@ -1637,8 +1872,10 @@ KEY_REFERENCE: tuple[KeyReference, ...] = (
         design,
         DESIGN_KEYS,
         Disabled(),
-        "mapping of `prototype`, `entry`, `sample_app`, `compare` and `captures`: the static "
-        "prototype and its approved captures",
+        "mapping of `prototype`, `entry`, `sample_app`, `compare`, `captures` and `visual`: the "
+        "static prototype, its approved captures and how its screens are looked at. The globs "
+        "of `visual` match segment by segment (`*` does not cross `/`), unlike "
+        "`captures[].paths`; a bare directory matches only that exact path, so use `<dir>/**`",
     ),
     KeyReference(
         "ci",
@@ -1689,6 +1926,14 @@ KEY_REFERENCE: tuple[KeyReference, ...] = (
         "([ADR-0080](../adr/0080-un-producto-con-ci-corre-su-nivel-completo-solo-en-github.md))",
     ),
     KeyReference(
+        "full_on_ci",
+        full_on_ci,
+        (),
+        Computed(),
+        "list of check names: the checks whose full form CI runs, on the integrated head. Each "
+        "is declared under `checks` and `affected_checks`; requires `ci`",
+    ),
+    KeyReference(
         "api_break_line",
         api_break_line,
         API_BREAK_KEYS,
@@ -1719,6 +1964,16 @@ KEY_REFERENCE: tuple[KeyReference, ...] = (
         "list of mappings of `id` (a kebab-case slug, never a built-in risk id), `description` "
         "(one line) and optionally `paths` (fnmatch globs, not matched yet): the areas of risk "
         "the PjM classifies against besides the built-in ones",
+    ),
+    KeyReference(
+        "security_paths",
+        security_paths,
+        (),
+        Computed(),
+        "mapping of security area (`" + "`, `".join(SECURITY_AREAS) + "`) to a non-empty list "
+        "of fnmatch globs (case-sensitive, `*` crosses `/`, so `*/x` misses an `x` at the root) "
+        "that only add to the built-in patterns of the area; read at the task's base, so an edit "
+        "governs from the next task",
     ),
     KeyReference(
         "docs",

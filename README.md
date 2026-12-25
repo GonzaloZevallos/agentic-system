@@ -241,11 +241,12 @@ El validador **reporta** cada devolución a PjM, y cuentan para el límite.
 
 - El conteo es **por par de roles**, no global. El par es quien devuelve y quien recibe,
   no solo validador→pensador: QA→PM y QA→Tech Lead también son pares (ADR-0009).
-- Límite: **2 devoluciones** por par. También corta antes si detecta el mismo patrón
-  repetido (mismo motivo entre los mismos roles).
+- Límite: **2 devoluciones** por par. La revisión de una unidad corta antes si devuelve lo mismo
+  que su pasada anterior: nada saldado y ningún par (archivo, categoría) nuevo. Escala aunque
+  queden devoluciones (`restart.repeated_return`, ADR-0123).
 - Cada devolución queda en el historial con su par, su **categoría de devolución**, de una
-  lista cerrada, y el motivo en texto (ADR-0016). La categoría es lo que hace computable
-  "el mismo motivo"; el corte anticipado todavía no está construido.
+  lista cerrada, y el motivo en texto (ADR-0016). "Lo mismo" se computa con la categoría y el
+  archivo de cada hallazgo, nunca con el texto.
 - Acción al cortar el par Tech Lead→Developer de una subtarea nunca aprobada, sin pull
   request y devuelta solo por la revisión: **reinicio limpio**, una sola vez. El sistema
   archiva el intento y arranca un Developer nuevo, sin sesión, desde la base de la subtarea
@@ -1363,7 +1364,9 @@ checkpoint; toma como decisión todos los comentarios del issue posteriores al �
 juntos, y sin decisión sale con 1 si hay preguntas pendientes o un par llegó a su límite.
 Antes de gastar muestra la tarea, dónde se frenó, el motivo, lo gastado por fase, el tope, la
 decisión entera, qué reanuda, las sesiones y los worktrees, y pide confirmación. `--from-document` es el rescate: siembra el estado desde el documento,
-cruzado con git, como si `escalate` acabara de correr. `agentic run` se niega a arrancar
+cruzado con git, como si `escalate` acabara de correr. Sin la bandera, `resume` hace lo mismo si no
+hay checkpoint, o si el hilo terminó y después el documento reabrió una etapa debajo del pull request
+(GH-1555). `agentic run` se niega a arrancar
 sobre una tarea con estado salvo `--fresh`, que ya no reusa las ramas donde estaban
 (ADR-0011, adenda sexta): antes de soltar el checkpoint, `_run` archiva lo que dejó la
 corrida anterior, primera sentencia dentro del lock. Si `agentic/<tarea>` sigue viva,

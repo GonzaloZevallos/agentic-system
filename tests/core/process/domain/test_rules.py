@@ -33,6 +33,7 @@ from agentic.core.process.domain.roles import (
     PJM,
     PRODUCT_ANALYST_BUG,
     TECH_LEAD_EPHEMERAL,
+    pair_for,
 )
 from agentic.core.process.domain.schemas import FitDecision, TaskType
 from agentic.core.process.domain.scratch import INODE_FLOOR, SpaceReading
@@ -60,7 +61,8 @@ def test_record_return_adds_one_to_that_pair_only():
 
 def test_limit_reached_names_the_pair_the_limit_and_the_reason():
     assert (
-        rules.limit_reached(PAIR, 2, "still no metrics") == f"{KEY} hit 2 returns: still no metrics"
+        rules.limit_reached(PAIR, 2, "still no metrics", rows=())
+        == f"{KEY} hit 2 returns: still no metrics"
     )
 
 
@@ -392,7 +394,7 @@ def test_resume_target_sends_a_ui_feature_back_to_ux_designer_after_a_lead_hits_
         "runs": [run("Product Analyst"), run("PM"), run("UX Designer"), run("UX Lead")],
         "change_history": [rules.change_entry(PAIR_UX_LEAD, rules.PRD_RETURN, "dead end")],
         "changes_requested": {PAIR_UX_LEAD.key: 2},
-        **rules.escalation("returns", rules.limit_reached(PAIR_UX_LEAD, 2, "dead end")),
+        **rules.escalation("returns", rules.limit_reached(PAIR_UX_LEAD, 2, "dead end", rows=())),
     }
     resumed = task.apply(state, rules.resumed(state, None, at=_STAMP))
     assert resumed["changes_requested"][PAIR_UX_LEAD.key] == 0
@@ -797,7 +799,7 @@ def test_the_status_before_the_escalation_is_derived_from_the_definition_runs():
     approved = {"runs": [run("Product Analyst"), run("PM")]}
     assert rules.resumed_status(approved) == "definition_ready"
     # The last return, at the limit, is not counted, but the reason says it happened.
-    at_limit = {**approved, "escalated": rules.limit_reached(PAIR, 2, "gap")}
+    at_limit = {**approved, "escalated": rules.limit_reached(PAIR, 2, "gap", rows=())}
     assert rules.resumed_status(at_limit) == "returned"
     # The same, with the class a fresh escalation now carries alongside the text.
     assert rules.resumed_status({**at_limit, "escalation_class": "returns"}) == "returned"
@@ -6550,3 +6552,133 @@ def test_silent_limit_reset_is_the_stated_reset_of_a_silent_account_limit_pause_
 )
 def test_limit_paused_until_is_the_silent_reset_only_while_it_is_ahead(state, now, expected):
     assert rules.limit_paused_until(state, now) == expected
+
+
+# --- a repeated return (GH-1489) ------------------------------------------------------------
+
+
+def test_change_entry_writes_the_review_pass_only_above_one():
+    pair = pair_for("api")
+    assert "version" not in rules.change_entry(pair, "spec-behaviour", "r", version=1)
+    assert rules.change_entry(pair, "spec-behaviour", "r", version=2)["version"] == 2
+
+
+@pytest.mark.parametrize("unit", ["api", INTEGRATION])
+def test_return_repeated_names_each_key_once_and_resolves_to_its_pair(unit):
+    pair = pair_for(unit)
+    keys = [("x.py", "spec-behaviour"), ("y.py", "spec-scope"), ("x.py", "spec-behaviour")]
+    reason = f"{pair.key} hit 2 returns: quoted"
+
+    text = rules.return_repeated(pair, keys, reason)
+
+    assert text == (
+        f"{pair.key} returned the same findings again: x.py (spec-behaviour), "
+        f"y.py (spec-scope). {reason}"
+    )
+    assert rules.returns_pair({"escalated": text, "escalation_class": "returns"}) == pair.key
+    limit = rules.limit_reached(pair, 2, "it returned the same findings again: x", rows=())
+    assert rules.pair_at_limit(limit) == pair.key
+
+
+def _reviewed_once(location: str) -> Any:
+    """`api` reviewed once, holding a row another verifier numbered 3; `ui` never reviewed."""
+    row = {
+        "subtask": "api",
+        "version": 3,
+        "location": location,
+        "claim": "c",
+        "severity": "blocking",
+        "scope": "plan",
+        "category": "spec-behaviour",
+        "status": "open",
+    }
+    return {
+        "subtasks": {"api": {"id": "api"}, "ui": {"id": "ui"}},
+        "runs": [{"role": "Tech Lead", "section": "Tech Lead: review api", "version": 1}],
+        "findings": [row],
+    }
+
+
+@pytest.mark.parametrize("location", ["QA Performance", "full_checks:tests"])
+def test_a_decision_writes_the_repeat_floor_from_each_units_review_runs(location):
+    patch = rules.resumed(_reviewed_once(location), "go on", at=_STAMP)
+    assert patch["repeat_floor"] == {"api": 1}
+
+
+def test_a_resume_writes_no_repeat_floor_without_a_decision_or_a_review():
+    assert "repeat_floor" not in rules.resumed(_reviewed_once("x.py:1"), "  ", at=_STAMP)
+    unreviewed: Any = {"subtasks": {"api": {"id": "api"}}}
+    assert "repeat_floor" not in rules.resumed(unreviewed, "go on", at=_STAMP)
+
+
+def attacked(severity="blocking", **path):
+    """A security finding as `SecurityReview` yields it, with a complete attack path."""
+    return {
+        "location": "app/secret_route.py:7",
+        "claim": "the export skips the owner filter",
+        "evidence": "$ curl\n200 OK",
+        "severity": severity,
+        "scope": "subtask",
+        "area": "permissions",
+        "attacker": "a signed-in stranger",
+        "sends": "another tenant's id",
+        "gets": "their invoices",
+        **path,
+    }
+
+
+@pytest.mark.parametrize("severity", ["blocking", "important", "observation"])
+@pytest.mark.parametrize("blank", ["", "  \n "])
+@pytest.mark.parametrize("name", ["attacker", "sends", "gets"])
+def test_a_finding_without_an_attack_path_is_at_most_an_observation(name, blank, severity):
+    item = attacked(severity, **{name: blank})
+    before = dict(item)
+
+    (settled,), lines = rules.lower_unattacked([item])
+
+    assert item == before
+    if severity == "observation":
+        assert settled == before
+        assert lines == []
+    else:
+        assert settled == {**before, "severity": "observation", "reported_severity": severity}
+        assert lines == [
+            f"security (permissions) {severity} lowered to observation: no attack path ({name})"
+        ]
+
+
+@pytest.mark.parametrize("severity", ["blocking", "important", "observation"])
+def test_a_complete_attack_path_is_left_untouched(severity):
+    item = attacked(severity)
+
+    assert rules.lower_unattacked([item]) == ([item], [])
+
+
+def test_lowering_for_a_missing_path_keeps_what_the_reviewer_first_said():
+    item = attacked("important", reported_severity="blocking", sends="")
+
+    (settled,), _ = rules.lower_unattacked([item])
+
+    assert settled["severity"] == "observation"
+    assert settled["reported_severity"] == "blocking"
+
+
+def test_a_lowered_line_names_every_blank_field_and_no_private_detail():
+    item = attacked(attacker="", gets=" ")
+
+    _, lines = rules.lower_unattacked([item])
+
+    assert lines == [
+        "security (permissions) blocking lowered to observation: no attack path (attacker, gets)"
+    ]
+    for private in ("location", "claim", "evidence", "sends"):
+        assert item[private] not in lines[0]
+
+
+def test_a_finding_record_keeps_the_security_area_and_adds_none_of_its_own():
+    secured = {**found(), "category": "security", "security_area": "secrets"}
+
+    with_area, without = rules.finding_records("api", 1, [secured, found()])
+
+    assert with_area["security_area"] == "secrets"
+    assert "security_area" not in without

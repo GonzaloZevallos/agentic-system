@@ -32,9 +32,9 @@ devuelve la entrega como cualquier otro bloqueante.
 5. **Planeado, todavía no construido** (las partes siguientes suman sus addenda):
    - **Escalado inmediato:** un bloqueante del dueño va al dueño sin esperar el límite de
      devoluciones.
-   - **Repetición:** la pasada anterior del mismo par e intento, por encima de `repeat_floor`,
-     devolvió, no se saldó nada y no apareció ninguna clave (archivo, categoría) nueva. Menos filas
-     nunca es una repetición.
+
+   La regla de repetición que este encargo preveía ya está construida (GH-1489, ADR-0123) y no
+   mira la marca: una fila marcada que se repite escala como cualquier otro bloqueante.
 
 **Punto abierto para la parte que escale.** El fold conserva la severidad y el estado del primer
 registro, así que una fila que primero se levantó como `important`, o como observación descartada, y

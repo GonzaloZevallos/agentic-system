@@ -112,6 +112,15 @@ def test_restart_patch_writes_every_key_in_one_patch():
     assert patch["sections"] == {"Restart a": "the brief"}
 
 
+def test_restart_drops_the_axis_key_with_the_attempt_and_keeps_the_surface():
+    state = _state(security_axis=True, security_surface=["secrets"])
+
+    fresh = restart.restart_patch(state, "a", PAIR, "b", "h")["subtasks"]["a"]
+
+    assert "security_axis" not in fresh
+    assert fresh["security_surface"] == ["secrets"]
+
+
 def test_restart_closes_the_open_rows_of_the_subtask_and_forgets_its_session():
     state = _state()
     state["findings"] = [_finding(version=2), _finding("b", location="y.py:2", version=2)]
@@ -539,3 +548,84 @@ def test_the_system_lines_say_what_was_dropped_and_nothing_when_nothing_was(
     dropped: tuple[int, int], text: str
 ) -> None:
     assert restart.dropped_lines(restart.Dropped(*dropped)) == text
+
+
+# --- repeated_return (GH-1489) ------------------------------------------------------------
+
+
+def _history(*versions: int, **more: Any) -> Any:
+    return [
+        {**rules.change_entry(PAIR, "spec-behaviour", "r", version=v), **more} for v in versions
+    ]
+
+
+def _repeats(**over: Any) -> bool:
+    """Pass 2 raising what pass 1 returned, unless `over` says otherwise."""
+    facts: dict[str, Any] = {
+        "before": [_finding()],
+        "after": [_finding(version=2)],
+        "review_settled": False,
+        "history": _history(1),
+        "pair": PAIR,
+        "attempt": 1,
+        "floor": 0,
+        "version": 2,
+    }
+    return restart.repeated_return(**{**facts, **over})
+
+
+def test_the_same_findings_returned_again_repeat():
+    assert _repeats() is True
+
+
+def test_a_reworded_claim_on_the_same_file_and_category_still_repeats():
+    reworded = _finding(version=2, location="x.py:9", claim="said otherwise", reason="new")
+    assert _repeats(after=[reworded]) is True
+
+
+def test_three_rows_down_to_one_through_settled_is_progress():
+    before = [_finding(), _finding(location="y.py:1"), _finding(location="z.py:1")]
+    assert _repeats(before=before, review_settled=True) is False
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        {"after": [_finding(location="y.py:1")]},
+        {"after": [_finding(category="spec-scope")]},
+        {"after": [_finding(), _finding(location="y.py:1")]},
+        {"system": [_finding(location="y.py:1")]},
+        {"after": [], "system": [_finding()]},
+    ],
+)
+def test_a_new_key_or_no_row_of_the_reviewer_does_not_repeat(rows):
+    assert _repeats(**rows) is False
+
+
+def test_a_system_row_on_a_known_key_does_not_break_the_repeat():
+    assert _repeats(system=[_finding(version=2)]) is True
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"history": []},
+        {"history": _history(1, attempt=2)},
+        {"history": _history(1, pair=pair_for("b").key)},
+        {"history": _history(1, by="landing")},
+        {"version": 3},
+        {"floor": 1},
+    ],
+)
+def test_only_the_previous_pass_above_the_floor_counts(over):
+    assert _repeats(**over) is False
+
+
+def test_an_entry_of_the_same_later_attempt_counts():
+    assert _repeats(history=_history(1, attempt=2), attempt=2) is True
+
+
+def test_an_entry_without_version_stands_for_pass_one_only():
+    bare = [{"pair": PAIR.key, "category": "spec-behaviour", "reason": "r"}]
+    assert _repeats(history=bare, version=2) is True
+    assert _repeats(history=bare, version=3) is False

@@ -139,8 +139,9 @@ from agentic.core.process.domain.roles import PROMPTS_DIR, ROLES, Role
 from agentic.core.process.domain.rules import MergeFailure
 from agentic.core.process.domain.run_check import Verification
 from agentic.core.process.domain.scratch import OwnerKind, SpaceReading
+from agentic.core.process.domain.security_surface import SecurityArea
 from agentic.core.process.domain.size_budget import NumstatRow
-from agentic.core.process.domain.spec_brief import DRAFT_BLOCK, SPEC_BLOCKS, block_name_ok
+from agentic.core.process.domain.spec_brief import SPEC_BLOCKS, STANDALONE_BLOCKS, block_name_ok
 from agentic.core.process.domain.spec_delivery import SpecCause, SpecContract
 from agentic.core.process.domain.stall import ChildActivity
 from agentic.core.process.domain.suppressions import Forbidden
@@ -313,6 +314,14 @@ class MemoryDocuments:
                 found[task_id] = list(raw)
         return found
 
+    def status(self, task_id: str) -> str | None:
+        """Over `load`, so a double whose `load` raises answers None as the adapter does."""
+        try:
+            status = (self.load(task_id) or {}).get("status")
+        except (OSError, ValueError):
+            return None
+        return status if isinstance(status, str) else None
+
     def load(self, task_id: str) -> dict[str, object] | None:
         mine = [s for s in self.saved if s["id"] == task_id]
         if not mine:
@@ -464,7 +473,9 @@ class MemoryPrompts:
         self.overrides = overrides
         self.blocks: dict[str, str | OSError | ValueError] = {} if blocks is None else blocks
         self._shipped = (
-            frozenset({*SPEC_BLOCKS.values(), DRAFT_BLOCK}) if blocks is None else frozenset()
+            frozenset({*SPEC_BLOCKS.values(), *STANDALONE_BLOCKS})
+            if blocks is None
+            else frozenset()
         )
         self.block_calls: list[str] = []
         self._read: dict[str, tuple[str, Path] | OSError | UnicodeDecodeError] = {}
@@ -579,6 +590,7 @@ class MemoryStack:
         affected_fallback: tuple[str, ...] = (),
         performance: dict[str, Scenario] | None = None,
         delivery_checks: tuple[str, ...] = (),
+        full_on_ci: tuple[str, ...] = (),
         rerun_checks: dict[str, RerunForm] | None = None,
         merge_inert: tuple[str, ...] = (),
         check_budgets: dict[str, float] | None = None,
@@ -636,6 +648,8 @@ class MemoryStack:
         self.declared_affected_fallback = affected_fallback
         # Empty is a product with no tiers: every delivery runs all of `checks`.
         self.declared_delivery_checks = delivery_checks
+        # Empty is a product that declares no `full_on_ci`.
+        self.declared_full_on_ci = full_on_ci
         # Empty is a product with no failed-tests-only form (ADR-0066), the gate of today.
         self.declared_rerun_checks = {} if rerun_checks is None else rerun_checks
         # Empty is a product with no `ci_covers` (GH-453): nothing is ever deferred. A test
@@ -666,6 +680,11 @@ class MemoryStack:
         # text makes `risk_areas` raise it as a `ValueError`, the way a broken key does.
         self.declared_risk_areas = risk_areas
         self.risk_areas_error: str | None = None
+        # GH-1585: the product's `security_paths`, none by default; `security_paths_at` overrides
+        # it for one revision and `security_paths_error` is raised as given.
+        self.declared_security_paths: Mapping[SecurityArea, tuple[str, ...]] = {}
+        self.security_paths_at: dict[str, Mapping[SecurityArea, tuple[str, ...]]] = {}
+        self.security_paths_error: Exception | None = None
         # GH-611: how the product names its ADRs, by revision (`adr_naming_at` overrides the
         # default for one), and each revision asked: a test counts the reads.
         self.declared_adr_naming = adr_naming
@@ -711,6 +730,10 @@ class MemoryStack:
     def delivery_checks(self, revision: str) -> tuple[str, ...]:
         # Not tracked in `revisions` either, `witness`'s own reason.
         return self.declared_delivery_checks
+
+    def full_on_ci(self, revision: str) -> tuple[str, ...]:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        return self.declared_full_on_ci
 
     def rerun_checks(self, revision: str) -> dict[str, RerunForm]:
         # Not tracked in `revisions` either, `witness`'s own reason.
@@ -771,6 +794,12 @@ class MemoryStack:
     def merge_disjoint(self, revision: str) -> bool:
         # Not tracked in `revisions` either, `witness`'s own reason.
         return self.declared_merge_disjoint
+
+    def security_paths(self, revision: str) -> Mapping[SecurityArea, tuple[str, ...]]:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        if self.security_paths_error is not None:
+            raise self.security_paths_error
+        return self.security_paths_at.get(revision, self.declared_security_paths)
 
     def risk_areas(self, revision: str) -> tuple[RiskArea, ...]:
         # Not tracked in `revisions` either, `witness`'s own reason.
@@ -1011,6 +1040,8 @@ class MemoryWorkspace:
         self.uncommitted: set[Path] = set()
         # Paths with no `.git` (`is_checkout` is True for every other one, GH-824).
         self.not_checkouts: set[Path] = set()
+        # Paths whose HEAD is on no ref (`head_on_a_ref` is True for every other one).
+        self.off_refs: set[Path] = set()
         # ADR-0065: the tree a checkout holds (scripted per path; `tree:<path>` otherwise),
         # the setup-tree records `record_setup_tree` made and each call in order.
         self.trees: dict[Path, str] = {}
@@ -1382,6 +1413,9 @@ class MemoryWorkspace:
 
     def is_committed(self, path: Path) -> bool:
         return path not in self.uncommitted
+
+    def head_on_a_ref(self, path: Path) -> bool:
+        return path not in self.off_refs
 
     def merge(
         self, path: Path, branch: str, message: str | None = None
@@ -3569,6 +3603,7 @@ def planned(
             "test_lines": test_lines,
             "ci_required": [],
             "ci_none_reason": "The issue requires no external check.",
+            "security_surfaces": [],
             **({"tracker_items": [dict(i) for i in tracker_items]} if tracker_items else {}),
         },
         cost,
@@ -3599,6 +3634,7 @@ def planned_tracker_only(
             "test_lines": 0,
             "ci_required": [],
             "ci_none_reason": "The work is on the tracker.",
+            "security_surfaces": [],
             "tracker_items": [dict(i) for i in items],
         },
         cost,
@@ -3661,6 +3697,7 @@ def planned_parts(
             "test_lines": test_lines,
             "ci_required": [],
             "ci_none_reason": "The issue requires no external check.",
+            "security_surfaces": [],
         },
         cost,
         2,
@@ -3700,8 +3737,10 @@ def reviewed(
     category: str = "spec-behaviour",
     findings: list[dict[str, str]] | None = None,
     settled: Sequence[object] = (),
+    security_findings: list[dict[str, str]] | None = None,
 ) -> RawResult:
-    """The verdict is derived: a return is a review with a blocking finding."""
+    """The verdict is derived: a return is a review with a blocking finding. `security_findings`
+    is what a review of a change with a security surface also answers; absent by default."""
     if findings is None:
         findings = [finding(category=category, claim=reason)] if kind == "returned" else []
     return RawResult(
@@ -3710,6 +3749,7 @@ def reviewed(
             "reason": reason,
             "findings": findings,
             "settled": list(settled),
+            **({} if security_findings is None else {"security_findings": security_findings}),
         },
         cost,
         3,

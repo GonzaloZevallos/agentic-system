@@ -31,6 +31,7 @@ graph TD
     m_application__presubmit["application.presubmit"]
     m_application__run_check["application.run_check"]
     m_application__schema_guard["application.schema_guard"]
+    m_application__security_axis["application.security_axis"]
     m_application__verifiers["application.verifiers"]
     m_application__full_checks --> g_application__checks__1
     m_application__full_checks --> g_application__definition
@@ -53,6 +54,9 @@ graph TD
     m_application__run_check --> g_pkg__domain
     m_application__run_check --> m_application__presubmit
     m_application__schema_guard --> g_pkg__domain
+    m_application__security_axis --> g_application__support
+    m_application__security_axis --> g_pkg__agentic__shared
+    m_application__security_axis --> g_pkg__domain
     m_application__verifiers --> g_application__definition
     m_application__verifiers --> g_application__support
     m_application__verifiers --> g_pkg__agentic__shared

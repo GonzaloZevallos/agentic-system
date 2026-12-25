@@ -106,6 +106,7 @@ async def test_a_plan_with_no_subtasks_heading_is_repaired_not_retried(cfg):
             "test_lines": 10,
             "ci_required": [],
             "ci_none_reason": "The issue requires no external check.",
+            "security_surfaces": [],
         },
         0.2,
         1,

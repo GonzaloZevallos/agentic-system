@@ -115,14 +115,26 @@ paso del presupuesto, y el lazo imprime una sola línea al empezar la espera. La
 `tests/test_poll_inventory.py`): perderlo cuesta una ronda limitada.
 
 Al final de cada ronda, `poll.run_once` corre el barrido de worktrees (GH-824): borra los
-checkouts bajo `.agentic/worktrees` de las tareas cuyo issue está CLOSED, nunca las ramas. Corre
+checkouts bajo `.agentic/worktrees` de las tareas cuyo documento dice `split` o cuyo issue está
+CLOSED, nunca las ramas. Lo decide
+`agentic/core/process/domain/worktree_sweep.py:eligibility`; una tarea `split` se toma por
+`TaskDocuments.status`, sin ninguna llamada a `gh`, y ese estado se vuelve a leer con el lock de
+la tarea tomado (`agentic/core/process/application/worktree_sweep.py:_task`). Deja
+la tarea entera si alguno de sus checkouts tiene cambios sin commitear o archivos sin seguimiento
+no ignorados, si su estado no se puede leer o si su HEAD no está en ninguna ref (de esta última
+regla están exentos `merge-GH-N` y `slice-GH-N`). Qué retiene un checkout lo decide
+`agentic/core/process/domain/worktree_sweep.py:checkout_fate`. La lista tomada bajo el lock de la
+tarea la juzga `agentic/core/process/application/worktree_sweep.py:_judge`, y
+`agentic/core/process/application/worktree_sweep.py:_record` escribe una línea en stderr por cada
+checkout que quitó. Corre
 después de `execute` y antes de `board_sync.mirror`, fuera de `registry.exclusive()`, y solo si la
 ronda no está retenida, no es dry run y hay un `worktree_sweep.SweepCarry`: el lazo de
 `cli._poll` crea uno como local y lo pasa en cada ronda, y `_dry_round` no pasa ninguno. El carry
 guarda la memoria del barrido y `held_said`; reiniciar el poller los pierde. La función
-`poll._sweep_busy` arma el conjunto de tareas que el barrido deja para la ronda siguiente: las
-corridas vivas de este producto (`registry.live()` fresco) y la tarea de toda acción de la ronda,
-cierres incluidos. Una ronda retenida con carry dice una sola vez por proceso
+`agentic/core/process/application/worktree_sweep.py:busy_tasks` arma el conjunto de tareas que el
+barrido deja para la ronda siguiente: las corridas vivas de este producto (`registry.live()`
+fresco) y la tarea de toda acción de la ronda, cierres incluidos. Una ronda retenida con carry
+dice una sola vez por proceso
 `agentic: poll: worktrees: not swept while held`.
 
 Justo después del barrido y antes de `board_sync.mirror` (GH-1296), también fuera de

@@ -35,6 +35,7 @@ from . import (
     presubmit,
     restart,
     retakes,
+    security_surface,
     size_budget,
     stacking,
     task_path,
@@ -143,6 +144,7 @@ from .task import UNSTAGEABLE as UNSTAGEABLE
 # them through `rules`, like any other rule.
 on_return_limit = restart.on_return_limit
 remaining_changes = restart.remaining_changes
+repeated_return = restart.repeated_return
 ESCALATION_PROMPTS = escalation_prompts.ESCALATION_PROMPTS
 
 # The category the system stamps on PM's returns of the PRD (ADR-0016).
@@ -182,17 +184,20 @@ def record_return(state: TaskState, pair: Pair, *, category: str | None = None) 
 
 
 def change_entry(
-    pair: Pair, category: ChangeCategory, reason: str, attempt: int = 1
+    pair: Pair, category: ChangeCategory, reason: str, attempt: int = 1, version: int = 1
 ) -> ChangesRequested:
     """One entry of the return history: who returned, in which category, and the reason,
     so README §3's "same motive between the same roles" is computable. `attempt` (GH-593) is
-    written only above 1, on a return of a restarted attempt (`restart.attempt`). A `category` no
+    written only above 1, on a return of a restarted attempt (`restart.attempt`). `version`
+    (GH-1489), the review pass that returned, is written only above 1 too. A `category` no
     finding can return a subtask with (`task.returns`) is a `ValueError`."""
     if not returns(category):
         raise ValueError(f"a {category!r} finding returns no subtask: it has no change entry")
     entry: ChangesRequested = {"pair": pair.key, "category": category, "reason": reason}
     if attempt > 1:
         entry["attempt"] = attempt
+    if version > 1:
+        entry["version"] = version
     return entry
 
 
@@ -254,6 +259,36 @@ def lower_landing_blocks(
                 "verified at landing"
             )
             item = {**item, "reported_severity": item["severity"], "severity": "observation"}
+        settled.append(item)
+    return settled, lowered
+
+
+_ATTACK_PATH = ("attacker", "sends", "gets")
+
+
+def lower_unattacked(
+    items: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """The security findings with every one that lacks an attack path made an `observation`
+    when it was `blocking` or `important`, and a line for each. A blank or all-spaces
+    `attacker`, `sends` or `gets` is a missing path; `reported_severity` keeps what the
+    reviewer said, and one already there is kept. The lines are built from the area, the
+    severity and the field names alone, never from the finding's detail. It runs on the
+    `security_findings` items, before their conversion to rows, which drops the path, and
+    before `lower_unbacked_blocks`."""
+    settled, lowered = [], []
+    for item in items:
+        blank = [name for name in _ATTACK_PATH if not item[name].strip()]
+        if blank and item["severity"] != "observation":
+            lowered.append(
+                f"security ({item['area']}) {item['severity']} lowered to observation: "
+                f"no attack path ({', '.join(blank)})"
+            )
+            item = {
+                **item,
+                "reported_severity": item.get("reported_severity", item["severity"]),
+                "severity": "observation",
+            }
         settled.append(item)
     return settled, lowered
 
@@ -351,6 +386,8 @@ def _record(subtask_id: str, version: int, item: dict[str, Any]) -> FindingRecor
     }
     if "reported_severity" in item:
         record["reported_severity"] = item["reported_severity"]
+    if "security_area" in item:
+        record["security_area"] = item["security_area"]
     if item.get("landing_checks"):
         record["landing_checks"] = list(item["landing_checks"])
     if item.get("needs_owner") is not None:
@@ -1385,10 +1422,39 @@ def setup_unprepared(
     }
 
 
-def limit_reached(pair: Pair, limit: int, reason: str) -> str:
+def limit_reached(
+    pair: Pair, limit: int, reason: str, *, rows: Iterable[Mapping[str, object]]
+) -> str:
     """The escalation text when `pair` used up its returns: the pair, the limit and the
-    verifier's reason, written for the human."""
-    return f"{pair.key} hit {limit} returns: {reason}"
+    verifier's reason, written for the human.
+
+    The text is public. `rows` is the task's raw `findings`: with a `security` row among
+    them, at any status, severity or subtask, the areas stand in for `reason`, which may
+    quote it."""
+    return f"{pair.key} hit {limit} returns: {security_surface.security_reason(rows) or reason}"
+
+
+def return_repeated(
+    pair: Pair,
+    keys: Sequence[tuple[str, str]],
+    reason: str,
+    *,
+    rows: Sequence[Mapping[str, object]] = (),
+    task_id: str = "",
+) -> str:
+    """The escalation text when `pair` returned the same findings again (GH-1489): the pair,
+    each repeated `(file, category)` once, in order, and the verifier's reason.
+
+    A `security` key never prints its file: after the others comes the public text of each
+    `security` row in `rows`, once. `reason` is not sanitised here: the caller passes one
+    that is safe to publish."""
+    security = security_surface.SECURITY_CATEGORY
+    named = [f"{file} ({kind})" for file, kind in dict.fromkeys(keys) if kind != security]
+    shown = [security_surface.public_text(row, task_id) for row in rows]
+    if not any(shown) and any(kind == security for _, kind in keys):
+        shown = [security_surface.public_text({"category": security}, task_id)]
+    named += dict.fromkeys(text for text in shown if text is not None)
+    return f"{pair.key} returned the same findings again: {', '.join(named)}. {reason}"
 
 
 # The motive of a failed attempt (issue #66; `docs/product/role-failures.md`): "the
@@ -1618,12 +1684,13 @@ def motive(text: str, reason: FailureReason) -> str:
     return _elide(normalized)
 
 
-_LIMIT_REACHED = re.compile(r"^(.+?) hit \d+ returns: ")
+_LIMIT_REACHED = re.compile(r"^(.+?) (?:hit \d+ returns|returned the same findings again): ")
 
 
 def pair_at_limit(reason: str | None) -> str | None:
-    """The key of the pair whose limit an escalation reason reports, the one whose
-    counter the human's answer resets (README.md, 3); None for any other escalation.
+    """The key of the pair whose limit an escalation reason reports (`limit_reached`), or that
+    returned the same findings again (`return_repeated`, GH-1489): the one whose counter the
+    human's answer resets (README.md, 3); None for any other escalation.
 
     Parses the text; kept as the fallback `returns_pair` uses for a document written
     before `escalation_class` existed (ADR-0003, addendum)."""
@@ -3334,7 +3401,9 @@ def full_checks_return(
         patch["changes_requested"] = record_return(state, pair)
         patch["change_history"] = [change_entry(pair, "process-suite-red", reason)]
     else:
-        said = limit_reached(pair, limit, f"{reason} {repeat}" if repeat else reason)
+        # `rows=()`: code built this reason from check names, a short sha and `repeat`, never
+        # from a reviewer's text.
+        said = limit_reached(pair, limit, f"{reason} {repeat}" if repeat else reason, rows=())
         stopped = logged({**escalation("returns", said)}, at=at)
         patch = {**patch, **stopped, "status": WAITING_ON_HUMAN}
     return patch
@@ -3558,7 +3627,8 @@ def combined_return(state: TaskState, patches: Mapping[Verifier, TaskState]) -> 
     With several returners the target is returned by the first (`returned_by`) with the others
     in `returned_with`, its `reason` each returner's own prefixed by the verifier's name. Any
     escalating patch escalates the whole, with the class of the first one and a text that
-    carries every returner's reason; the others' deltas are kept, a pair that returned without
+    carries every returner's reason, or the security areas in place of each when the task has a
+    `security` row; the others' deltas are kept, a pair that returned without
     reaching its limit keeps its increment. `pending_close_docs` is whatever `final_validation`
     left, and any return clears it."""
     ordered = [(name, patches[name]) for name in VERIFIER_ORDER if name in patches]
@@ -3590,12 +3660,16 @@ def combined_return(state: TaskState, patches: Mapping[Verifier, TaskState]) -> 
         alone = merged["subtasks"][target].copy()
         del alone["returned_with"]
         merged["subtasks"] = {**merged["subtasks"], target: alone}
+    # Public, unlike the units' reasons. The rows of `state` and the ones this set just raised.
+    areas = security_surface.security_reason(
+        [*state.get("findings", []), *merged.get("findings", [])]
+    )
     for name, patch in ordered:
         if not (text := patch.get("escalated")):
             continue
         for other, _, entry, _ in returns:
-            reason = entry.get("reason", "")
-            if other != name and reason not in text:
+            reason = areas or entry.get("reason", "")
+            if other != name and (areas or reason not in text):
                 text = f"{text}\n\n{other}: {reason}"
         merged |= escalation(
             patch.get("escalation_class") or "failure", text, spec=state.get("spec")
@@ -4002,6 +4076,14 @@ def resumed(
     decided = bool(decision and decision.strip())
     if decided:
         patch["sections"] = {HUMAN: human_section(state, reason, decision or "")}
+        # The decision buys one more pass (GH-1489): no return so far is the previous one of a
+        # repeat. Counted in review runs, not finding versions, which other verifiers number.
+        if floor := {
+            unit: passes
+            for unit in state.get("subtasks", {})
+            if (passes := next_version(state, review_section(unit)) - 1)
+        }:
+            patch["repeat_floor"] = floor
     pending = list(state.get("tracker_human", []))
     if not pending:
         patch["tracker_human"] = []
@@ -6751,11 +6833,15 @@ MERGE_ATTEMPTS_MAX = 3
 # round would call `gh pr merge` again.
 MERGE_CALLS_MAX = 3
 
-MergeFailure = Literal["no_merge_method", "gh_unavailable", "gh_unreadable", "gh_rejected"]
+MergeFailure = Literal[
+    "no_merge_method", "gh_unavailable", "gh_unreadable", "gh_rejected", "gh_transient"
+]
 """Why a `Tracker.merge` call failed, a closed set decided where the error is raised (the
-adapter, never by reading `gh`'s stderr): `no_merge_method` the repository allows none,
-`gh_unavailable` the CLI is not installed, `gh_unreadable` its answer about the
-repository's settings could not be read, `gh_rejected` `gh pr merge` itself failed."""
+adapter, which reads nothing of `gh`'s text but the HTTP status): `no_merge_method` the
+repository allows none, `gh_unavailable` the CLI is not installed, `gh_unreadable` its
+answer about the repository's settings could not be read, or the call gave no answer (a
+timeout, the rate limit, no connection), `gh_rejected` `gh pr merge` itself failed,
+`gh_transient` GitHub answered either call with a server error (500 or more)."""
 
 # A class that repeating cannot change costs one call, not `MERGE_CALLS_MAX`.
 TERMINAL_MERGE_FAILURES: frozenset[MergeFailure] = frozenset({"no_merge_method"})
@@ -6770,6 +6856,10 @@ MERGE_FAILURE_ADVICE: dict[MergeFailure, str] = {
     ),
     "gh_unavailable": "`gh` is not installed where the poller runs.",
     "gh_unreadable": "`gh` could not read the repository's merge settings.",
+    "gh_transient": (
+        "GitHub answered with a server error, so the code is not at fault; the approved "
+        "pull request can be merged by hand."
+    ),
 }
 
 # For a document whose stored class is missing or invalid.

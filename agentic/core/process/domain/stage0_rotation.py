@@ -47,6 +47,10 @@ CandidateCause = Literal["clone", "uv", "smoke_timeout", "disk", "control_red"]
 smoke test ran out of time, the disk was full, or the control smoke on the known-good stage
 was red too (so the candidate is not the one to blame)."""
 
+PruneSource = Literal["proc", "stage0"]
+"""Which source a skipped prune could not read: `proc`, the process scan; `stage0`, the
+rotation root's own state (the switch record, the stage list, `current` or a naive mtime)."""
+
 _PIN = re.compile(r"[0-9a-fA-F]{7,40}")
 _STAGE_NAME = re.compile(r"[0-9a-f]{40}")
 _POLLER_BEAT_FACTOR = 2
@@ -164,6 +168,12 @@ def unavailable_line(cause: CandidateCause) -> str:
     """The line a rotation that keeps `current` because a candidate was unavailable prints. The
     cause is a value of the closed `CandidateCause`, never text a child or an exception wrote."""
     return f"keep: unavailable ({cause})"
+
+
+def prune_unreadable_line(source: PruneSource) -> str:
+    """The line a rotation prints when it skips the prune. The source is a value of the closed
+    `PruneSource`, never text an exception wrote."""
+    return f"prune: unreadable ({source})"
 
 
 def partial_name(sha: str) -> str:

@@ -28,6 +28,44 @@ class Capture:
 
 
 @dataclass(frozen=True)
+class VisualSize:
+    """One size the screens are looked at: a slug and its width and height, both above 0."""
+
+    name: str
+    width: int
+    height: int
+
+
+@dataclass(frozen=True)
+class VisualScreen:
+    """One screen of the visual declaration: its slug, the globs of the files that draw it,
+    relative to the repo root, and the slugs of its states."""
+
+    screen: str
+    paths: tuple[str, ...]
+    states: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Visual:
+    """The optional `design.visual` block (GH-1527): how the product's screens are looked at.
+    `paths` are the globs of the UI files and `harness` those of what takes the pictures, both
+    matched by `master_gain.matches`; `capture` is the command that takes them; `criteria`,
+    `examples` and `calibration` are files of the repo, normalised. `visual.due` reads it and
+    nothing calls `due` yet."""
+
+    paths: tuple[str, ...]
+    sizes: tuple[VisualSize, ...]
+    themes: tuple[str, ...]
+    capture: str
+    criteria: str
+    examples: str
+    screens: tuple[VisualScreen, ...]
+    harness: tuple[str, ...]
+    calibration: str | None = None
+
+
+@dataclass(frozen=True)
 class Design:
     """The product's design block, once `core.knowledge.domain.stack.design` has
     validated it. `prototype` is the directory of static screens, `entry` the screen
@@ -37,7 +75,8 @@ class Design:
     captures, `()` when the block declares none. `files` is the listing of the prototype at
     the task's base: the repo-relative paths of every file under `prototype`, sorted, read by
     the application (`ProductStack.prototype_files`) and handed in as data -- this module never
-    reads a filesystem. `()` means not listed, never an empty prototype."""
+    reads a filesystem. `()` means not listed, never an empty prototype. `visual` is the
+    declaration of how the screens are looked at, `None` when the block has none."""
 
     prototype: str
     entry: str
@@ -45,6 +84,7 @@ class Design:
     compare: str | None
     captures: tuple[Capture, ...] = ()
     files: tuple[str, ...] = ()
+    visual: Visual | None = None
 
 
 PROTOTYPE_FILES_MAX = 2000

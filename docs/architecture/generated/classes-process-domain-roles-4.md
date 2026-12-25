@@ -6,6 +6,7 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
   - [domain: checks (parte 2)](classes-process-domain-checks-2.md)
   - [domain: checks (parte 3)](classes-process-domain-checks-3.md)
   - [domain: checks (parte 4)](classes-process-domain-checks-4.md)
+  - [domain: checks (parte 5)](classes-process-domain-checks-5.md)
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
@@ -52,6 +53,7 @@ classDiagram
     class schemas__PerfScenario["PerfScenario"]
     class schemas__PlanCritique["PlanCritique"]
     class schemas__PlanSize["PlanSize"]
+    class schemas__PlatformAnswers["PlatformAnswers"]
 ```
 
 ## Relaciones con otras páginas
@@ -65,4 +67,6 @@ classDiagram
   - `schemas.PRD` hereda de `schemas.RoleOutput`
   - `schemas.PlanCritique` hereda de `schemas.RoleOutput`
   - `schemas.PlanSize` hereda de `schemas.RoleOutput`
+  - `schemas.PlatformAnswersWithAssumptions` hereda de `schemas.PlatformAnswers`
+  - `schemas.PlatformAnswers` hereda de `schemas.RoleOutput`
   - `schemas.SolutionTurn` hereda de `schemas.InterviewTurn`

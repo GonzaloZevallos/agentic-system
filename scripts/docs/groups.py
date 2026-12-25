@@ -69,6 +69,7 @@ ESCALATION_TITLE = "Escalado y reanudación"
 # fails the generator by name, with the line to paste; there is no default cluster (ADR-0076).
 CLUSTERS: Mapping[str, str] = {
     "application.adr_collision": "checks",
+    "application.adr_commit": "checks",
     "application.api_break": "checks",
     "application.archive": "lifecycle",
     "application.base_workflows": "definition",
@@ -163,6 +164,7 @@ CLUSTERS: Mapping[str, str] = {
     "application.schedule": "lifecycle",
     "application.schema_guard": "checks",
     "application.scratch_sweep": "reflection",
+    "application.security_axis": "checks",
     "application.shadow_review": "build",
     "application.spec_draft": "definition",
     "application.spec_guard": "support",
@@ -275,6 +277,8 @@ CLUSTERS: Mapping[str, str] = {
     "domain.schema_guard": "roles",
     "domain.schemas": "roles",
     "domain.scratch": "machine",
+    "domain.security_findings": "roles",
+    "domain.security_surface": "roles",
     "domain.signals": "state",
     "domain.size_budget": "state",
     "domain.spec_approval": "state",
@@ -290,6 +294,7 @@ CLUSTERS: Mapping[str, str] = {
     "domain.stage0_window": "machine",
     "domain.stall": "machine",
     "domain.suppressions": "checks",
+    "domain.surface_derivation": "checks",
     "domain.system_lessons": "playbook",
     "domain.task": "state",
     "domain.task_path": "state",
@@ -298,6 +303,7 @@ CLUSTERS: Mapping[str, str] = {
     "domain.tracker_items": "roles",
     "domain.tracker_refs": "state",
     "domain.turn_notice": "roles",
+    "domain.visual": "checks",
     "domain.worktree_sweep": "state",
 }
 

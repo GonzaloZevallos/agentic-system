@@ -1477,3 +1477,14 @@ async def test_a_second_report_for_another_head_saves_a_read_without_tests_and_n
     assert SAME not in two["sections"]["Full checks"]
     assert two["full_checks"]["passed"] is False and two["full_checks"]["version"] == 2
     assert one["full_checks"] == baseline["full_checks"]
+
+
+async def test_the_local_fallback_runs_the_full_command_of_a_listed_check():
+    # `full_on_ci` leaves a full form to CI only where a caller passes the names (ADR-0125):
+    # `full_checks` never does, so without CI it runs the declared command whole.
+    stack = MemoryStack(
+        checks=CHECKS, affected_checks={"tests": "affected {base}"}, full_on_ci=("tests",)
+    )
+    ports = memory_ports(stack=stack, commands=MemoryCommands())
+    await run(state_of(), ports)
+    assert [command for _, command in ports.commands.ran] == ["pytest", "ruff check ."]

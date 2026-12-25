@@ -50,6 +50,7 @@ from . import spec_guard
 from .checkouts import task_base
 from .escalate import ESCALATED, NEEDS_HUMAN
 from .ports import GitError, IssueComment, Launcher, Ports, Upstream
+from .registration import ResumeStart
 from .run_role import task_cap
 
 LIVE_STEPS: frozenset[LandingStepKind] = frozenset(
@@ -1008,7 +1009,7 @@ class LandingContext:
     argv0: str = "agentic"
     role_span: RoleSpanOpener | None = None
     # Waits for the resume just spawned to register (GH-270); `None` waits for nothing.
-    await_resume: Callable[[str], bool] | None = None
+    await_resume: Callable[[str], ResumeStart] | None = None
     # The clock the entry was written with (GH-297); `None`: the executor reads the time.
     clock: Callable[[], str] | None = None
     # The step is a conflict lane's (GH-1347): the executors that rewrite the last entry write to

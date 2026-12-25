@@ -36,9 +36,11 @@ from .drawing import departure_key, normalize_drawing
 from .performance import UNIT_SUFFIX, Limit, Unit, VolumeUnit
 from .pull_request import api_break_reason, is_reject_reason
 from .refusal import OutputRefusal, RefusalRule
+from .security_surface import SecurityArea
 from .task import (
     INTEGRATION,
     SYSTEM_CATEGORIES,
+    UNOFFERED_CATEGORIES,
     CopyCategory,
     DiagnosisVerdict,
     FindingCategory,
@@ -1042,6 +1044,16 @@ class TechPlan(RoleOutput):
         "`Breaking-API:` line in the pull request body. An empty string when the task breaks "
         "no API",
     )
+    security_surfaces: list[SecurityArea] = Field(
+        description="The security areas the whole task touches; an empty list means none. "
+        "`sign-in`: authentication and sessions. `permissions`: who may do what. "
+        "`tenant-data`: keeping one customer's data apart from another's. `route-or-input`: "
+        "endpoints and the input they accept. `external-content`: content from outside that "
+        "is read, rendered or given to a model. `secrets`: keys, tokens and how they are "
+        "handled. `dependencies`: third-party packages and their versions. `ci-permissions`: "
+        "what CI workflows may do. Declare a new input added inside an existing file: the "
+        "system also adds areas from the changed paths, and those cannot show this case"
+    )
 
     drawing_departures: list[DrawingDeparture] = Field(
         default_factory=list,
@@ -1188,8 +1200,8 @@ class Delivery(RoleOutput):
 
 
 # What the reviewer is offered (GH-1075): every `FindingCategory` but the ones only the system
-# writes. A closed literal of its own so the schema's enum lists exactly these; a test pins it to
-# `CATEGORIES`.
+# writes and the ones no role is offered yet. A closed literal of its own so the schema's enum
+# lists exactly these; a test pins it to `CATEGORIES`.
 ReviewerCategory = Literal[
     "standard-architecture",
     "standard-typing-silenced",
@@ -1206,7 +1218,9 @@ ReviewerCategory = Literal[
     "integration-crosscut",
 ]
 CATEGORIES: tuple[str, ...] = tuple(
-    category for category in get_args(FindingCategory) if category not in SYSTEM_CATEGORIES
+    category
+    for category in get_args(FindingCategory)
+    if category not in SYSTEM_CATEGORIES | UNOFFERED_CATEGORIES
 )
 
 
@@ -1317,6 +1331,49 @@ class Review(RoleOutput):
                 "system never versions them on a delivery branch, so no diff could touch them"
             )
         return self
+
+
+class SecurityFinding(BaseModel):
+    """One security finding with its attack path. Not a `Finding`: it has no category nor
+    landing checks, and its detail stays private to the task document."""
+
+    location: str = Field(description="`file:line`, or the file when it is the whole file")
+    claim: str = Field(description="What is wrong, one sentence")
+    evidence: str = Field(
+        description="The command you ran and its output, or the line of the code or the "
+        "standard you cite. Empty only on an `observation`"
+    )
+    severity: Severity = Field(
+        description="`blocking`: the Developer must fix it before the subtask is done. "
+        "`important`: should be fixed, does not block. `observation`: a remark, or an "
+        "objection you could not reproduce"
+    )
+    scope: FindingScope = Field(
+        description="`subtask` when it can be fixed on the branch under review; `plan` when "
+        "it needs a change to the plan or to another subtask's branch; `outside` is work the "
+        "task did not do or the issue did not ask for"
+    )
+    area: SecurityArea = Field(description="The area of the security checklist it falls in")
+    attacker: str = Field(
+        description="Who attacks. Blank when you cannot state it: the finding is then "
+        "lowered to an observation"
+    )
+    sends: str = Field(
+        description="What the attacker sends. Blank when you cannot state it: the finding is "
+        "then lowered to an observation"
+    )
+    gets: str = Field(
+        description="What the attacker gets. Blank when you cannot state it: the finding is "
+        "then lowered to an observation"
+    )
+
+
+class SecurityReview(Review):
+    """A review of a change that touches a security surface."""
+
+    security_findings: list[SecurityFinding] = Field(
+        description="Every security finding, most severe first. Empty when there is none"
+    )
 
 
 class LandingDiagnosis(RoleOutput):

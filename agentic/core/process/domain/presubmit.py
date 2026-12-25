@@ -16,7 +16,7 @@ import posixpath
 import re
 import shlex
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
@@ -128,6 +128,9 @@ class CheckResult(TypedDict):
     # How many workers the command ran with (GH-1075). Absent when nothing recorded it, which
     # reads as unknown, never as 1: `workers_of` is its one reader.
     workers: NotRequired[int]
+    # On a row of a check whose full form was left to CI, why: set by the system only when a
+    # full form was dropped (`left_to_ci_cause`), never by the model and never stored.
+    left_to_ci: NotRequired[ModeCause]
 
 
 class TimeoutFact(TypedDict):
@@ -244,10 +247,13 @@ def deferred_verdict(
 
 
 def record_passed(rows: Sequence[Mapping[str, object]]) -> bool:
-    """The `passed` of a record (GH-453), the one builder of it: every row passed or is
-    `deferred`. A deferred row is not a failure here, and is never a pass either: it stays
-    `passed: false` on its own entry. With no deferred row it is `all(row["passed"])`."""
-    return all(bool(row.get("passed")) or bool(row.get("deferred")) for row in rows)
+    """The `passed` of a record (GH-453), the one builder of it: every row passed, is
+    `deferred` or decided nothing (`decided_nothing`). Neither of the last two is a failure
+    here, and neither is a pass: each stays `passed: false` on its own entry. With none of
+    them it is `all(row["passed"])`."""
+    return all(
+        bool(row.get("passed")) or bool(row.get("deferred")) or decided_nothing(row) for row in rows
+    )
 
 
 def flake_verdict(first: CheckResult, rerun: CheckResult | None) -> FlakeVerdict:
@@ -349,6 +355,8 @@ def rerun_command(
     no gate is treated apart."""
     if first["passed"] or first.get("timed_out", False) or first.get("rerun", False):
         return None
+    if decided_nothing(first):
+        return None
     # A machine too loaded to say is not a red a rerun may turn into a flake (GH-451).
     if first.get("not_ready", False):
         return None
@@ -388,13 +396,16 @@ def outcomes(rows: Sequence[CheckResult]) -> dict[str, FlakeVerdict]:
     """The verdict of each check in `rows`, in first-seen order: a check whose last row is
     its rerun is judged by `flake_verdict(the row before it, the rerun)`; every other check
     by its last row alone. The only reader that turns rows into `pass | flake | fail`, so
-    the Markdown, the record and the signal cannot disagree (ADR-0066)."""
+    the Markdown, the record and the signal cannot disagree (ADR-0066). A check that decided
+    nothing has no verdict, so a name in `rows` may be missing here."""
     grouped: dict[str, list[CheckResult]] = {}
     for row in rows:
         grouped.setdefault(row["name"], []).append(row)
     verdicts: dict[str, FlakeVerdict] = {}
     for name, group in grouped.items():
         last = group[-1]
+        if decided_nothing(last):
+            continue
         if last.get("rerun", False) and len(group) > 1:
             verdicts[name] = flake_verdict(group[-2], last)
         else:
@@ -410,6 +421,9 @@ class AffectedPlan:
     base: str
     commands: Mapping[str, str]
     fallback: tuple[str, ...]
+    # The checks whose full form CI runs, so a gate runs only their affected one. Empty is the
+    # gate of before.
+    full_on_ci: frozenset[str] = frozenset()
 
 
 class WitnessResult(TypedDict):
@@ -436,7 +450,7 @@ def refusal(
         return NO_COMMIT
     if not clean:
         return UNCOMMITTED
-    failed = [r for r in results if not r["passed"]]
+    failed = [r for r in results if not r["passed"] and not decided_nothing(r)]
     parts: list[str] = []
     if failed:
         parts.append("the product's checks fail on your head; fix them, commit, and deliver again.")
@@ -600,6 +614,8 @@ class GateForm(TypedDict):
     via: Via
     glob: NotRequired[str]
     path: NotRequired[str]
+    # True when the full form was not run and CI is left to run it; absent otherwise.
+    left_to_ci: NotRequired[bool]
 
 
 @dataclass(frozen=True)
@@ -610,6 +626,8 @@ class PlannedForm:
     cause: ModeCause
     glob: str | None
     path: str | None
+    # This check's full form belongs to CI: the gate runs only the affected one.
+    left_to_ci: bool = False
 
 
 # What a gate with no affected plan ran: every check full, because the product declares no
@@ -629,11 +647,32 @@ def plan_form(
     fallback: Sequence[str],
     commands: Mapping[str, str],
     stuck: frozenset[str],
+    full_on_ci: frozenset[str] = frozenset(),
 ) -> PlannedForm:
     """Which form one check runs and why, the first rule that applies: the changed paths are
     unknown (`None`, the lookup failed) or empty; a path matches a fallback glob, or the stack
     file; the check has no affected form; the check already failed in full on this instance.
-    Globs match the whole POSIX path, so `*` crosses `/`: that errs toward running full."""
+    Globs match the whole POSIX path, so `*` crosses `/`: that errs toward running full.
+
+    A check in `full_on_ci` that has an affected form always runs it, with the cause, glob and
+    path the rules above give and `left_to_ci` set; it is never stuck."""
+    forced = _forced_full(changed_paths, fallback)
+    if check in commands and check in full_on_ci:
+        chosen = forced or PlannedForm("full", "none", None, None)
+        return replace(chosen, mode="affected-only", left_to_ci=True)
+    if forced is not None:
+        return forced
+    if check not in commands:
+        return PlannedForm("full", "no_affected_form", None, None)
+    if check in stuck:
+        return PlannedForm("full", "stuck_full", None, None)
+    return PlannedForm("affected-only", "none", None, None)
+
+
+def _forced_full(
+    changed_paths: Sequence[str] | None, fallback: Sequence[str]
+) -> PlannedForm | None:
+    """Why the change itself forces the full form, whatever the check; None when it does not."""
     if not changed_paths:
         return PlannedForm("full", "paths_unknown", None, None)
     for glob in fallback:
@@ -643,11 +682,7 @@ def plan_form(
     for path in changed_paths:
         if fnmatchcase(path, STACK_FILE):
             return PlannedForm("full", "stack_file", STACK_FILE, path)
-    if check not in commands:
-        return PlannedForm("full", "no_affected_form", None, None)
-    if check in stuck:
-        return PlannedForm("full", "stuck_full", None, None)
-    return PlannedForm("affected-only", "none", None, None)
+    return None
 
 
 def check_modes(
@@ -655,7 +690,9 @@ def check_modes(
 ) -> dict[str, Mode]:
     """Which form each check runs: `plan_form`'s mode, with no check stuck."""
     return {
-        name: plan_form(name, changed_paths, plan.fallback, plan.commands, frozenset()).mode
+        name: plan_form(
+            name, changed_paths, plan.fallback, plan.commands, frozenset(), plan.full_on_ci
+        ).mode
         for name in names
     }
 
@@ -668,7 +705,9 @@ def settle_form(planned: PlannedForm, rows: Sequence[CheckResult], via: Via) -> 
     always `affected_red`). A rerun row never sets the cause. With no affected row the plan
     stands. A kept row (`reused_from`, GH-1125) settles it first: mode `affected-only`, cause
     `kept_green`. In the exit-8 case both rows are present, the exit-8 row first and then the
-    kept row, so the kept row decides. The only writer of a `ModeCause`."""
+    kept row, so the kept row decides. When the full form was left to CI (`left_to_ci_cause`),
+    no full run followed: mode `affected-only`, that cause and `left_to_ci`, with the plan's
+    glob and path when the plan's cause wins. The only writer of a `GateForm`'s cause."""
     if any(
         r.get("mode") == "affected-only" and not r.get("rerun", False) and "reused_from" in r
         for r in rows
@@ -679,24 +718,71 @@ def settle_form(planned: PlannedForm, rows: Sequence[CheckResult], via: Via) -> 
             "cause": "kept_green",
             "via": via,
         }
-    affected = next(
-        (r for r in rows if r.get("mode") == "affected-only" and not r.get("rerun", False)), None
-    )
+    affected = _affected_row(rows)
     form: GateForm = {
         "check": rows[0]["name"] if rows else "",
         "mode": planned.mode,
         "cause": planned.cause,
         "via": via,
     }
+    if (cause := left_to_ci_cause(planned, rows)) is not None:
+        form = {**form, "mode": "affected-only", "cause": cause, "left_to_ci": True}
+        return _with_place(form, planned) if cause == planned.cause else form
     if affected is None:
-        if planned.glob is not None:
-            form["glob"] = planned.glob
-        if planned.path is not None:
-            form["path"] = planned.path[:FORM_PATH_MAX]
-        return form
+        return _with_place(form, planned)
     if affected["passed"]:
         return {**form, "mode": "affected-only", "cause": "none"}
     return {**form, "mode": "full", "cause": _affected_cause(affected)}
+
+
+def _affected_row(rows: Sequence[CheckResult]) -> CheckResult | None:
+    """The first affected row that is not a rerun: the one that says why a full form is due."""
+    return next(
+        (r for r in rows if r.get("mode") == "affected-only" and not r.get("rerun", False)), None
+    )
+
+
+def _with_place(form: GateForm, planned: PlannedForm) -> GateForm:
+    """`form` with the plan's glob and path, when the plan has them."""
+    if planned.glob is not None:
+        form["glob"] = planned.glob
+    if planned.path is not None:
+        form["path"] = planned.path[:FORM_PATH_MAX]
+    return form
+
+
+def left_to_ci_cause(planned: PlannedForm, rows: Sequence[CheckResult]) -> ModeCause | None:
+    """Why the full form of a check was left to CI, or None when none was dropped: the one
+    source of the cause the rows and the `GateForm` carry. The plan's cause wins; with none,
+    the affected row says, and a passed one dropped nothing."""
+    if not planned.left_to_ci:
+        return None
+    if planned.cause != "none":
+        return planned.cause
+    affected = _affected_row(rows)
+    if affected is None or affected["passed"]:
+        return None
+    return _affected_cause(affected)
+
+
+def decided_nothing(row: Mapping[str, object]) -> bool:
+    """Whether a row neither passed nor failed: its full form is left to CI and the affected
+    form selected nothing or could not decide (`AFFECTED_EMPTY_EXIT`, `AFFECTED_REFUSED_EXIT`).
+    A rerun row never does: after a red run only a green rerun clears the check. A timed-out or
+    `not_ready` row is not this either. Every reader of a not-passed row asks here."""
+    return (
+        "left_to_ci" in row
+        and not any(row.get(key) for key in ("passed", "timed_out", "rerun", "not_ready"))
+        and row.get("exit_code") in (AFFECTED_EMPTY_EXIT, AFFECTED_REFUSED_EXIT)
+    )
+
+
+def may_keep(planned: PlannedForm, row: CheckResult) -> bool:
+    """Whether the kept verdict of an empty selection may stand in for this run. A check left
+    to CI keeps it only when the plan forced nothing and the machine was ready."""
+    if not planned.left_to_ci:
+        return True
+    return planned.cause == "none" and not row.get("not_ready", False)
 
 
 def _affected_cause(affected: CheckResult) -> ModeCause:
@@ -727,6 +813,13 @@ def final_results(rows: Sequence[CheckResult]) -> list[CheckResult]:
     for row in rows:
         last[row["name"]] = row
     return list(last.values())
+
+
+def red_names(rows: Sequence[CheckResult]) -> frozenset[str]:
+    """The names of the checks whose final row is red; one that decided nothing is not."""
+    return frozenset(
+        row["name"] for row in final_results(rows) if not row["passed"] and not decided_nothing(row)
+    )
 
 
 def ran(row: CheckResult) -> bool:
@@ -873,6 +966,7 @@ def checks_markdown(
     *,
     base: str | None = None,
     regressions: Sequence[str] = (),
+    forms: Sequence[GateForm] = (),
 ) -> str:
     """The checks as the Developer's section opens with them: written by the system, so
     the reviewer reads what ran, not what the Developer says ran (ADR-0016, addendum).
@@ -887,7 +981,11 @@ def checks_markdown(
     carries a `mode`; `base` names what that selection was measured against.
 
     `regressions`, when the last look found some, are listed after the checks: a delivery
-    the gate let through after its refusals still shows what it leaves over the cap."""
+    the gate let through after its refusals still shows what it leaves over the cap.
+
+    A row whose full form was left to CI says so with its cause, and with the glob and path
+    its form in `forms` has; one that decided nothing reads `left to CI`, never `failed`."""
+    placed = {form["check"]: form for form in forms}
     moded = any("mode" in r for r in results)
     if moded:
         header = "| Check | Command | Mode | Result | Seconds |\n|---|---|---|---|---|\n"
@@ -908,6 +1006,8 @@ def checks_markdown(
             outcome += f" (kept from {r['reused_from'][:SHA_SHOWN]})"
         if "affected_base" in r:
             outcome += f" against {r['affected_base'][:SHA_SHOWN]}"
+        if "left_to_ci" in r:
+            outcome = _on_ci_outcome(outcome, r, placed.get(r["name"]))
         cells = [f"`{r['name']}`", f"`{r['command']}`"]
         if moded:
             cells.append(r.get("mode", "-"))
@@ -948,28 +1048,57 @@ def checks_markdown(
             "passes and the flake is recorded (ADR-0066)."
         )
     for r in results:
-        if not r["passed"]:
+        if not r["passed"] and not decided_nothing(r):
             parts.append(f"`{r['name']}`, last lines:\n\n```text\n{tail(r['output'])}\n```")
     return "\n\n".join(parts)
 
 
-def describe_checks(checks: Mapping[str, str], *, affected: AffectedPlan | None = None) -> str:
+def _on_ci_outcome(outcome: str, row: CheckResult, form: GateForm | None) -> str:
+    """The result cell of a row whose full form was left to CI."""
+    why: str = row["left_to_ci"]
+    if form is not None and "glob" in form:
+        path = form.get("path", "").replace("|", "\\|")
+        why += f": `{form['glob']}` matched `{path}`"
+    if decided_nothing(row):
+        return f"left to CI ({why})"
+    return f"{outcome}, full form left to CI ({why})"
+
+
+def _ci_message(names: Sequence[str]) -> str:
+    """What a role is told about the checks whose full form CI runs, true of a check inside
+    and outside the delivery tier."""
+    listed = ", ".join(f"`{name}`" for name in names)
+    return (
+        f"CI runs the full form of {listed}: this run uses only the affected-only form, and "
+        "nobody runs the full one by hand."
+    )
+
+
+def describe_checks(
+    checks: Mapping[str, str],
+    *,
+    affected: AffectedPlan | None = None,
+    on_ci: Sequence[str] = (),
+) -> str:
     """The declared checks as a prompt lists them. With an `affected` plan, each check
     that has an affected form also lists it, the base already in it, and the text says
-    such a row is not evidence for the whole suite."""
-    if affected is None:
-        return "\n".join(f"- `{name}`: `{command}`" for name, command in checks.items())
+    such a row is not evidence for the whole suite. It names once the checks whose full form
+    CI runs: `on_ci`, or else those of `affected.full_on_ci`."""
     lines: list[str] = []
     for name, command in checks.items():
         lines.append(f"- `{name}`: `{command}`")
-        if name in affected.commands:
+        if affected is not None and name in affected.commands:
             form = affected_command(affected.commands[name], affected.base)
             lines.append(f"  - affected-only form: `{form}`")
-    lines.append(
-        f"An `affected-only` row selected against `{affected.base}` (the whole branch, "
-        "`task_base..head`, not the increment under review) is not evidence for the whole "
-        "suite; the full suite runs at merge (ADR-0045)."
-    )
+    if affected is not None:
+        lines.append(
+            f"An `affected-only` row selected against `{affected.base}` (the whole branch, "
+            "`task_base..head`, not the increment under review) is not evidence for the whole "
+            "suite; the full suite runs at merge (ADR-0045)."
+        )
+        on_ci = on_ci or [n for n in checks if n in affected.commands and n in affected.full_on_ci]
+    if on_ci:
+        lines.append(_ci_message(on_ci))
     return "\n".join(lines)
 
 
@@ -1012,7 +1141,8 @@ def merge_checks_record(
     missing result is a failure, and a witness that disagrees makes the checks prove
     nothing either; a worktree, a merge or a setup step that failed (`failed_step` says
     which) never passed. `setup_failure` is the failing setup step's name and what it
-    said. The tails are the only text taken from a command: sanitized and capped here,
+    said. A check that decided nothing is `passed: false` with no tail and does not fail the
+    record. The tails are the only text taken from a command: sanitized and capped here,
     displayed and never parsed. `row_master`, when given, is the master the checks ran on:
     each entry then carries it as `master`; without it the entries are as they always were."""
     # A check decides by its last row: a flake's first row is red and its rerun green.
@@ -1031,7 +1161,7 @@ def merge_checks_record(
     entries: list[dict[str, object]] = []
     for name in declared:
         found = by_name.get(name)
-        if found is None:
+        if found is None or decided_nothing(found):
             entries.append({"name": name, "passed": False})
         elif found["passed"]:
             entry: dict[str, object] = {"name": name, "passed": True}
@@ -1108,7 +1238,7 @@ def red_checks(results: Sequence[CheckResult]) -> tuple[list[RedCheck], int]:
     for row in results:
         name = row["name"]
         last_passed[name] = row["passed"]
-        if not row["passed"]:
+        if not row["passed"] and not decided_nothing(row):
             first.setdefault(name, len(first))
             last_failing[name] = row
     names = sorted(first, key=lambda name: (last_passed[name], first[name]))
@@ -1135,7 +1265,7 @@ def gate_verdict(results: Sequence[CheckResult]) -> Literal["green", "red", "tim
     check's last row failed without timing out, else `timed_out` when some check's last row
     timed out, else `green`. A real red beats a timeout. The one place a timeout is told from a
     failure, from the row's `timed_out` field and never from its output."""
-    last = final_results(results)
+    last = [row for row in final_results(results) if not decided_nothing(row)]
     if any(not row["passed"] and not row.get("timed_out", False) for row in last):
         return "red"
     if any(row.get("timed_out", False) and not row["passed"] for row in last):
@@ -1195,7 +1325,7 @@ def timeout_line(fact: TimeoutFact) -> str:
 def _derived_step(declared: Mapping[str, str], results: Sequence[CheckResult] | None) -> FailedStep:
     if not declared:
         return "no_checks"
-    if results is None or not all(result["passed"] for result in final_results(results)):
+    if results is None or red_names(results):
         return "checks"
     return "witness"
 
@@ -1346,11 +1476,12 @@ def row_masters(record: Mapping[str, object]) -> tuple[str, ...]:
     return tuple(seen)
 
 
-def tier_section(fast: Sequence[str], rest: Sequence[str]) -> str:
+def tier_section(fast: Sequence[str], rest: Sequence[str], on_ci: Sequence[str] = ()) -> str:
     """The section `develop` appends to a Developer's prompt for a product that declares
     tiers (GH-358): the delivery gate runs only `fast`, the rest -- and `fast` without
     affected forms -- runs once on the integrated head. Written by the system, never by the
-    shared template, so a product without tiers renders today's text. `rest` may be empty."""
+    shared template, so a product without tiers renders today's text. `rest` may be empty.
+    `on_ci` names the checks whose full form CI runs."""
     fast_names = ", ".join(fast)
     if rest:
         later = (
@@ -1359,7 +1490,7 @@ def tier_section(fast: Sequence[str], rest: Sequence[str]) -> str:
         )
     else:
         later = f"`{fast_names}` without affected forms run once on the integrated head"
-    return (
+    section = (
         "### Delivery checks\n\n"
         f"This product runs two tiers. The delivery gate runs only `{fast_names}`. "
         f"The full suite runs once per task: {later}, before the pull request opens. "
@@ -1367,3 +1498,4 @@ def tier_section(fast: Sequence[str], rest: Sequence[str]) -> str:
         "the integrated tree is yours. This supersedes the sentence above saying "
         "that every check runs at delivery."
     )
+    return f"{section} {_ci_message(on_ci)}" if on_ci else section
