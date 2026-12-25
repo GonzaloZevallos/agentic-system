@@ -33,8 +33,9 @@ RACY_WINDOW_NS = 2_000_000_000
 # What reading and parsing one document on disk can raise. The reads that must survive a bad
 # document swallow these here: the application may not import `yaml`.
 _UNREADABLE = (OSError, ValueError, TypeError, KeyError, AttributeError, yaml.YAMLError)
-# A snapshot never raises: PyYAML also gives `IndexError`, on `!!int ''`.
-_UNSUMMARIZABLE = (*_UNREADABLE, IndexError)
+# A snapshot never raises: PyYAML also gives `IndexError`, on `!!int ''`, and
+# `RecursionError`, on very deep nesting.
+_UNSUMMARIZABLE = (*_UNREADABLE, IndexError, RecursionError)
 
 _Key = tuple[int, int, int, int]
 
@@ -247,7 +248,7 @@ class FilesystemTaskDocuments:
 
     def _summarize(self, task_id: str, path: Path) -> document.Summary | None:
         """The summary read from disk, memoized under the rule `load` caches by. Raises what
-        `_UNREADABLE` names; `None` when the file is no longer a regular one."""
+        `_UNSUMMARIZABLE` names; `None` when the file is no longer a regular one."""
         fd = os.open(path, os.O_RDONLY)
         try:
             first = os.fstat(fd)

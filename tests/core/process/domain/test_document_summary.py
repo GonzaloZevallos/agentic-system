@@ -22,7 +22,7 @@ HOSTILE = [
     "\n---\n",
     "a long value " * 30,
     "# not a comment\n- not an item",
-    "separators   and \x85 and \r here",
+    "separators \u2028 and \x85 and \r here",
 ]
 
 
@@ -161,9 +161,9 @@ def test_a_recognised_empty_leaves_the_key_out(empty):
     assert "flags" not in document.summarize(_doc(f"flags:{empty}", "", "# c")).keys
 
 
-@pytest.mark.parametrize("brk", ["\x85", " ", " "])
+@pytest.mark.parametrize("brk", ["\x85", "\u2028", "\u2029"])
 def test_a_line_break_only_yaml_reads_makes_the_document_opaque(brk):
-    summary = document.summarize(_doc(f"closed_at: 2026-10-01T00:00:00Z{brk}flags: x"))
+    summary = document.summarize(_doc("closed_at: 2026-10-01T00:00:00Z", f"t: a{brk}flags: x"))
 
     assert summary.opaque
     assert not summary.closed
@@ -213,6 +213,7 @@ def test_the_assignment_block_is_read_alone_whatever_follows_is_broken():
         ["assignment: {experiment: e}", "assignment: null"],
         ["assignment:", "  at: 2026-13-45"],
         ["assignment: !!int ''"],
+        ["assignment: " + "[" * 5_000],
     ],
 )
 def test_an_assignment_the_block_cannot_tell_needs_a_parse(lines):

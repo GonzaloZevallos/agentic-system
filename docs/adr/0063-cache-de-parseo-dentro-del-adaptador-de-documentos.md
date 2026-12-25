@@ -112,7 +112,7 @@ parseo: `load` e `ids` no cambian y todavía nadie en producción lee el puerto.
   Equivocarse cuesta una lectura de más, nunca una tarea perdida.
 - **Costo.** Un `os.stat` por documento por snapshot (lineal en N); un documento sin cambios no
   se vuelve a abrir. El arranque en frío es una lectura por documento; solo pasan por YAML los
-  bloques `assignment` con valor, y un documento opaco o con un bloque que no alcanza se parsea
+  bloques `assignment`, y un documento opaco o con un bloque que no alcanza se parsea
   entero (el corpus medido no tiene asignaciones).
 - **Fuera de la garantía.** El recorrido no valida YAML: texto a mano en la columna 0 dentro de
   un escalar entre comillas de varias líneas se lee como una clave. Un YAML roto fuera del bloque
