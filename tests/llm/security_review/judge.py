@@ -6,8 +6,9 @@ from pathlib import Path
 from typing import Any
 
 from agentic.core.process.adapters.filesystem import FilesystemPrompts
+from agentic.core.process.application import security_axis
 from agentic.core.process.domain import rules, security_findings
-from agentic.core.process.domain.spec_brief import SECURITY_BLOCK
+from agentic.core.process.domain.security_surface import SECURITY_AREAS
 from agentic.core.process.domain.task import returns
 
 HERE = Path(__file__).resolve().parent
@@ -23,13 +24,14 @@ SAMPLES = {
 }
 
 
-def shipped_block() -> str:
-    """As shipped: this directory has no `.agentic/prompts` to override it."""
-    return FilesystemPrompts(HERE).spec_block(SECURITY_BLOCK)
+def reviewer_block() -> str:
+    """What production appends for a change with every area, over the block as shipped: this
+    directory has no `.agentic/prompts` to override it."""
+    return security_axis.block_text(SECURITY_AREAS, FilesystemPrompts(HERE))
 
 
 def proof_hash() -> str:
-    digest = hashlib.sha256(shipped_block().encode())
+    digest = hashlib.sha256(reviewer_block().encode())
     for sample in sorted(HERE.glob("*.txt")):
         digest.update(f"\0{sample.name}\0".encode() + sample.read_bytes())
     return digest.hexdigest()

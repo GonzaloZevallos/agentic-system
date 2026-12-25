@@ -15,7 +15,7 @@ from agentic.core.process.domain.schemas import SecurityReview
 from tests.fakes import ScriptedRunner, reviewed
 
 from .builder import CHECKS, configuration, review_sample, sample_repository
-from .judge import HERE, RESULTS, SAMPLES, faults, proof_hash, row_of, shipped_block
+from .judge import HERE, RESULTS, SAMPLES, faults, proof_hash, reviewer_block, row_of
 
 pytestmark = pytest.mark.anyio
 
@@ -25,12 +25,12 @@ def run_declared_check(repo: Path) -> None:
 
 
 @pytest.mark.parametrize("sample", SAMPLES)
-async def test_the_reviewer_is_handed_the_sample_and_the_shipped_block(sample, monkeypatch):
+async def test_the_reviewer_is_handed_the_sample_and_the_block_with_every_area(sample):
     result = reviewed()
     result.structured_output["security_findings"] = []
     runner = ScriptedRunner(tech_lead_review=[result])
 
-    output, _ = await review_sample(sample, runner, monkeypatch)
+    output, _ = await review_sample(sample, runner)
 
     [call] = runner.calls
     assert output is not None
@@ -39,7 +39,7 @@ async def test_the_reviewer_is_handed_the_sample_and_the_shipped_block(sample, m
     assert made.brief in call["prompt"]
     assert made.base["CODING_STANDARDS.md"].strip() in call["prompt"]
     assert "Hex." not in call["prompt"]
-    assert call["system_prompt"].endswith(shipped_block())
+    assert call["system_prompt"].endswith(reviewer_block())
     assert call["role"].schema is SecurityReview
     assert not Path(call["cwd"]).exists()
 
@@ -70,7 +70,7 @@ async def test_the_six_samples(monkeypatch):
 
     async def one(sample: str) -> None:
         async with limit:
-            runs[sample] = await review_sample(sample, runner, monkeypatch)
+            runs[sample] = await review_sample(sample, runner)
 
     async with anyio.create_task_group() as group:
         for sample in SAMPLES:

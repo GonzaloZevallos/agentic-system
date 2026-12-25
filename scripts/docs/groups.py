@@ -164,6 +164,7 @@ CLUSTERS: Mapping[str, str] = {
     "application.schedule": "lifecycle",
     "application.schema_guard": "checks",
     "application.scratch_sweep": "reflection",
+    "application.security_axis": "checks",
     "application.shadow_review": "build",
     "application.spec_draft": "definition",
     "application.spec_guard": "support",

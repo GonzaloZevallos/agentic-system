@@ -94,6 +94,7 @@ async def test_review_under_full_passes_run_role_exactly_what_it_always_did(monk
         "checks": call["checks"],
         "docs_review": call["docs_review"],
         "landing_gate": rules.NO_LANDING_GATE,
+        "tiers": "",
     }
 
 

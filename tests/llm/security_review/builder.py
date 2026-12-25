@@ -1,27 +1,25 @@
-"""A sample as a git repository, reviewed with the schema and block the wiring will add."""
+"""A sample as a git repository, reviewed as the node reviews a change with every security
+area."""
 
 import subprocess
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
-
-import pytest
 
 from agentic.core.knowledge.adapters.filesystem import FilesystemFlags, FilesystemKnowledge
 from agentic.core.process.adapters.filesystem import FilesystemPrompts
 from agentic.core.process.adapters.git import GitWorkspace
 from agentic.core.process.application import review
 from agentic.core.process.application.ports import Checkout, RoleRunner
-from agentic.core.process.application.run_role import Output, run_role
-from agentic.core.process.domain.schemas import SecurityReview
+from agentic.core.process.application.run_role import Output
+from agentic.core.process.domain.security_surface import SECURITY_AREAS
 from agentic.core.process.domain.task import TaskState
 from agentic.shared.configuration import Configuration
 from tests.fakes import MemoryStack, memory_ports
 
-from .judge import HERE, SAMPLES, shipped_block
+from .judge import HERE, SAMPLES
 
 CHECKS = {"tests": "python -m pytest"}
 _UNIT = "feature"
@@ -81,13 +79,6 @@ def sample_repository(name: str) -> Iterator[tuple[Path, str, Sample]]:
         yield path, base, sample
 
 
-async def _run_with_security(
-    state: TaskState, role: Any, cfg: Configuration, ports: Any, **kwargs: Any
-) -> tuple[Output | None, TaskState]:
-    role = replace(role, schema=SecurityReview)
-    return await run_role(state, role, cfg, ports, tiers=shipped_block(), **kwargs)
-
-
 def configuration(path: Path) -> Configuration:
     cfg = Configuration(product_dir=path, role_retries=0, max_budget_usd=3)
     assert cfg.verifier_model == Configuration.model_fields["verifier_model"].default
@@ -109,10 +100,8 @@ def _state(sample: Sample, base: str) -> TaskState:
     }
 
 
-async def review_sample(
-    name: str, runner: RoleRunner, monkeypatch: pytest.MonkeyPatch
-) -> tuple[Output | None, TaskState]:
-    monkeypatch.setattr(review, "run_role", _run_with_security)
+async def review_sample(name: str, runner: RoleRunner) -> tuple[Output | None, TaskState]:
+    """Every sample gets every area, never only the one it is meant to prove."""
     with sample_repository(name) as (path, base, sample):
         cfg = configuration(path)
         ports = memory_ports(
@@ -133,4 +122,5 @@ async def review_sample(
             mode="full",
             with_developer=False,
             ci_names=(),
+            surface=SECURITY_AREAS,
         )
