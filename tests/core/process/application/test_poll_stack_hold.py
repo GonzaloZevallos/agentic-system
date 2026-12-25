@@ -321,9 +321,9 @@ def _launch_round(tmp_path, monkeypatch, *, without_hold: bool):
     dependents: list[dict[int, int]] = []
     arm_counts, order = _ARM_COUNTS, _DEPENDENTS
 
-    def counted(*args: Any) -> dict[str, int]:
-        counts.append(dict(arm_counts(*args)))
-        return arm_counts(*args)
+    def counted(*args: Any, **kwargs: Any) -> dict[str, int]:
+        counts.append(dict(arm_counts(*args, **kwargs)))
+        return arm_counts(*args, **kwargs)
 
     def ordered(edges: Any) -> dict[int, int]:
         dependents.append(dict(order(edges)))

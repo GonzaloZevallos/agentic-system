@@ -128,6 +128,7 @@ from .ports import (
     LaunchAttempt,
     Launcher,
     ListMayBeCut,
+    LiveSnapshot,
     LockRecord,
     OpenPullRequests,
     Ports,
@@ -376,7 +377,25 @@ class CiRound:
             return ports.tracker.ci_report(reference)
 
 
-def gather_closes(ports: Ports, pulls: PullRound | None = None) -> list[int]:
+def _walked(ports: Ports, snapshot: LiveSnapshot | None) -> Sequence[str]:
+    """The ids a gatherer that skips closed documents loads (GH-1499): the snapshot's live ones,
+    or every id without one. It only narrows: each document is judged once loaded."""
+    return ports.documents.ids() if snapshot is None else snapshot.live_ids()
+
+
+def _reopened(snapshot: LiveSnapshot, task_ids: Collection[str]) -> LiveSnapshot:
+    """`snapshot` with `task_ids` live: documents this round saved after taking it, and the save
+    drops `closed_at`."""
+    documents = tuple(
+        replace(d, summary=replace(d.summary, closed=False)) if d.task_id in task_ids else d
+        for d in snapshot.documents
+    )
+    return replace(snapshot, documents=documents)
+
+
+def gather_closes(
+    ports: Ports, pulls: PullRound | None = None, *, snapshot: LiveSnapshot | None = None
+) -> list[int]:
     """Every task whose pull request already merged and whose document has not
     recorded a closure yet (`agentic close`'s own candidates, read the same facts
     `cli._close_all` already does): closed once, since the next round no longer finds
@@ -385,7 +404,7 @@ def gather_closes(ports: Ports, pulls: PullRound | None = None) -> list[int]:
     under `closes`; the memo then keeps only the references seen here."""
     closes: list[int] = []
     seen: list[str] = []
-    for task_id in ports.documents.ids():
+    for task_id in _walked(ports, snapshot):
         number = ports.inbox.issue_of(task_id)
         if number is None:
             continue
@@ -1224,11 +1243,11 @@ def _adr_collision(
         return None
 
 
-def awaiting_merge(ports: Ports) -> bool:
+def awaiting_merge(ports: Ports, *, snapshot: LiveSnapshot | None = None) -> bool:
     """Whether any task has a pull request and no closure: the one cheap read, on exactly
     what `gather_merges` itself filters on, that decides if the round needs the upstream
     sha at all (a fetch). Whether such a task may merge is `rules.auto_merge_decision`'s."""
-    for task_id in ports.documents.ids():
+    for task_id in _walked(ports, snapshot):
         raw = ports.documents.load(task_id) or {}
         if raw.get("pull_request") and not raw.get("closed_at"):
             return True
@@ -1470,7 +1489,12 @@ LandingCandidate = tuple[str, int, TaskState, bool]
 
 
 def _landing_candidates(
-    ports: Ports, skip: frozenset[int], busy: frozenset[str], lock: OrderLock
+    ports: Ports,
+    skip: frozenset[int],
+    busy: frozenset[str],
+    lock: OrderLock,
+    *,
+    snapshot: LiveSnapshot | None = None,
 ) -> list[LandingCandidate]:
     """The landing-order members, ordered, as `(task_id, number, raw, assessable)` (GH-1333):
     every task with an issue outside `skip`, no `closed_at` and a pull request, each judged once
@@ -1479,7 +1503,7 @@ def _landing_candidates(
     round reads a lock or a document for the order, shared by `gather_merges` (which batches the
     CI over the assessable ones) and `evaluate_landing_order`."""
     out: list[LandingCandidate] = []
-    for task_id in ports.documents.ids():
+    for task_id in _walked(ports, snapshot):
         number = ports.inbox.issue_of(task_id)
         if number is None or number in skip:
             continue
@@ -1512,6 +1536,7 @@ def evaluate_landing_order(
     ci_round: CiRound | None = None,
     available: int = 0,
     drawing: DrawingCarry | None = None,
+    snapshot: LiveSnapshot | None = None,
 ) -> LandingRound:
     """The first phase (GH-588): `assess_merge` over every task with a pull request and no
     `closed_at`, and the head of the landing order over them (`landing_order.advance`, the one
@@ -1537,7 +1562,7 @@ def evaluate_landing_order(
     the default 0 is the round as it was."""
     now = now or datetime.now(UTC)
     if candidates is None:
-        candidates = _landing_candidates(ports, skip, busy, lock)
+        candidates = _landing_candidates(ports, skip, busy, lock, snapshot=snapshot)
     entries: list[OrderEntry] = []
     members: list[landing_order.Member] = []
 
@@ -2064,6 +2089,7 @@ def gather_merges(
     pulls: PullRound | None = None,
     drawing: DrawingCarry | None = None,
     conflict_lanes: ConflictLanes | None = None,
+    snapshot: LiveSnapshot | None = None,
 ) -> list[int]:
     """Every delivered, unclosed task `rules.auto_merge_decision` finds worth a merge
     child -- `merge` or `run_checks` -- and a line appended to `lines` for each one it
@@ -2115,7 +2141,7 @@ def gather_merges(
     found: list[int] = []
     # GH-1333: the members are judged once, and the CI of the assessable ones is read in one
     # batch: a local of this round, so no later round is served from it.
-    candidates = _landing_candidates(ports, skip, busy, lock)
+    candidates = _landing_candidates(ports, skip, busy, lock, snapshot=snapshot)
     declared: dict[str, tuple[str, ...]] = {}
     ci_round = CiRound.read(
         ports,
@@ -2146,6 +2172,7 @@ def gather_merges(
         ci_round=ci_round,
         available=conflict_lanes.available if conflict_lanes is not None else 0,
         drawing=drawing,
+        snapshot=snapshot,
     )
     lane_members: list[conflict_lane_round.LaneMember] = []
     lane_steps: dict[int, LandingStep] = {}
@@ -2600,6 +2627,7 @@ def gather_resumes(
     skip: frozenset[int] = frozenset(),
     format_rules: dict[int, FormatCarried] | None = None,
     labels: Mapping[int, tuple[str, ...] | None] | None = None,
+    snapshot: LiveSnapshot | None = None,
 ) -> list[rules.ResumeCandidate]:
     """Every paused task `rules.auto_resumable` finds eligible, with the `since`/
     `prior`/`limit` `rules.next_attempt_at` needs, and the `chase_prior`/`ceiling_spent`
@@ -2611,7 +2639,7 @@ def gather_resumes(
     is no wait to measure `since` from. An issue in `skip` (GH-899: a stacked child the round
     holds) is not evaluated and its comments are not read."""
     resumes: list[rules.ResumeCandidate] = []
-    for task_id in ports.documents.ids():
+    for task_id in _walked(ports, snapshot):
         number = ports.inbox.issue_of(task_id)
         if number is None or number in skip:
             continue
@@ -2792,6 +2820,8 @@ def hold_format_failures(
     lock: RunLock,
     busy: Collection[str],
     labels: Mapping[int, tuple[str, ...] | None] | None = None,
+    *,
+    snapshot: LiveSnapshot | None = None,
 ) -> list[str]:
     """The hold step of the format retakes (GH-1019), a sibling of `escalate_persisted_limits`:
     for every paused task whose format retakes are spent and has no hold, `_write_format_hold`;
@@ -2799,7 +2829,7 @@ def hold_format_failures(
     for a task with a free writer (`stack_hold.free_writer`: no live run, no live lock), and the
     caller never calls it in a dry round. A task with `noted_at` costs no call."""
     out: list[str] = []
-    for task_id in ports.documents.ids():
+    for task_id in _walked(ports, snapshot):
         number = ports.inbox.issue_of(task_id)
         if number is None:
             continue
@@ -2825,6 +2855,8 @@ def rate_limit_escalations(
     now: datetime,
     at_work: Callable[[str], bool],
     out: list[str],
+    *,
+    snapshot: LiveSnapshot | None = None,
 ) -> None:
     """GitHub's rate-limit pause after 12 h (GH-989), read from the documents alone: a round
     with nothing owed makes no tracker call. For each task not at work: when
@@ -2835,7 +2867,7 @@ def rate_limit_escalations(
     verbs: a failure is recorded in `tracker_failures` and the round goes on, and
     `rate_limit_noticed_at` is stamped only when both landed, so a failed one is retried by the
     next round and a comment that landed is never posted twice."""
-    for task_id in ports.documents.ids():
+    for task_id in _walked(ports, snapshot):
         if ports.inbox.issue_of(task_id) is None or at_work(task_id):
             continue
         raw = ports.documents.load(task_id) or {}
@@ -3565,15 +3597,28 @@ def _arm_counts(
     registry: RunRegistry,
     product: str,
     queued: Mapping[int, TaskState | None],
+    *,
+    snapshot: LiveSnapshot | None = None,
 ) -> dict[str, int]:
     """Tasks per arm name, each counted once: the documents under this experiment's id (the
     queue's own were loaded already) and the launch records with an arm whose issue has no
     document yet."""
     counts: dict[str, int] = {}
     loaded = {ports.inbox.task_id(n): doc for n, doc in queued.items() if doc is not None}
-    for task_id in ports.documents.ids():
-        doc = loaded[task_id] if task_id in loaded else ports.documents.load(task_id)
-        given = (doc or {}).get("assignment")
+    if snapshot is None:
+        found = (
+            loaded[task_id] if task_id in loaded else ports.documents.load(task_id)
+            for task_id in ports.documents.ids()
+        )
+        assignments = [(doc or {}).get("assignment") for doc in found]
+    else:
+        assignments = [doc.get("assignment") for doc in loaded.values()]
+        assignments += [
+            given
+            for task_id, given in snapshot.assignments(declaration.id).items()
+            if task_id not in loaded
+        ]
+    for given in assignments:
         if given is not None and given.get("experiment") == declaration.id:
             counts[given["arm"]] = counts.get(given["arm"], 0) + 1
     for number, doc in queued.items():
@@ -4930,7 +4975,9 @@ def _round(
 
     if _asked(stop):
         return cut()
-    closes = gather_closes(ports, pulls)
+    # GH-1499: the round's one snapshot; it narrows which documents the gatherers load.
+    snapshot = ports.live.snapshot() if ports.live is not None else None
+    closes = gather_closes(ports, pulls, snapshot=snapshot)
     if _asked(stop):
         return cut()
     dry_skipped = [f"dry-run: skipped {name}" for name in DRY_RUN_SKIPPED] if dry_run else []
@@ -5046,13 +5093,18 @@ def _round(
         # the task is retaken in this same round; outside `registry.exclusive()`, and the reads
         # of the step all happen before it takes a task's lock.
         live_tasks = {r.task_id for r in registry.live() if r.product == mine}
+        released: list[str] = []
         release_lines = release_fixed_holds(
             ports,
             lock,
             lambda task_id: stack_hold.free_writer(task_id, live_tasks, lock),
             format_release_carry if format_release_carry is not None else FormatReleaseCarry(),
             skip=stack_held | at_work,
+            snapshot=snapshot,
+            released=released,
         )
+        if snapshot is not None:
+            snapshot = _reopened(snapshot, released)
     if _asked(stop):
         return cut()
     resumes = gather_resumes(
@@ -5061,6 +5113,7 @@ def _round(
         skip=stack_held | at_work,
         format_rules=format_rules,
         labels=None if starts_nothing or dry_run or refs_note else _labels_of(open_refs),
+        snapshot=snapshot,
     )
     crash_retakes: dict[int, CrashRetake] = {}
     spent_notices: dict[int, RetakesSpent] = {}
@@ -5092,6 +5145,7 @@ def _round(
             lock,
             {r.task_id for r in registry.live() if r.product == mine},
             None if starts_nothing or refs_note else _labels_of(open_refs),
+            snapshot=snapshot,
         )
     if not starts_nothing and not dry_run:
         # GH-989: the GitHub limit's 12 h persist and notice, from the documents alone; a task
@@ -5103,6 +5157,7 @@ def _round(
             now,
             lambda task_id: task_id in working or lock.refusal(task_id) is not None,
             human_lines,
+            snapshot=snapshot,
         )
     ranks = gather_closeness(ports, [*retakes, *crash_retakes, *(r.issue for r in resumes)])
     # Outside the lock, and only with pacing on: pacing off reads and writes nothing.
@@ -5172,7 +5227,9 @@ def _round(
         experiment_notes: list[str] = []
         declaration = _declared_experiment(cfg, ports, experiment_notes)
         arm_counts = (
-            _arm_counts(declaration, ports, registry, product, queued_all) if declaration else {}
+            _arm_counts(declaration, ports, registry, product, queued_all, snapshot=snapshot)
+            if declaration
+            else {}
         )
         # GH-1238: built here, after every tracker write of the round, and used by the three
         # gatherers below; it ends with the round.
@@ -5217,7 +5274,7 @@ def _round(
             drawing_carry.memo = drawing_memo.prune(
                 drawing_memo.next_round(drawing_carry.memo), upstream().sha
             )
-        if awaiting_merge(ports):
+        if awaiting_merge(ports, snapshot=snapshot):
             merges = gather_merges(
                 ports,
                 eval_set,
@@ -5247,6 +5304,7 @@ def _round(
                 pulls=pulls,
                 drawing=drawing_carry,
                 conflict_lanes=lane_round,
+                snapshot=snapshot,
             )
             _spend_lane_budget(ports, lane_round, spent_notices, now)
         if _asked(stop):
