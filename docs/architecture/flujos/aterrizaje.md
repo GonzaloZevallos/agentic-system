@@ -50,6 +50,9 @@ sequenceDiagram
    `agentic/core/process/domain/rules.py:auto_merge_decision` si mergear. Cuando dice que no,
    el motivo es uno de los rechazos de la tabla del ADR-0048: CI sin terminar o roto,
    hallazgos abiertos, cabeza no revisada, master movido, intentos agotados.
+   Una espera tras un 5xx de GitHub al mergear (GH-1518,
+   `agentic/core/process/domain/rules.py:merge_delay_left`) no es un rechazo sino un `wait` de la
+   decisión: no empieza ningún aterrizaje.
    Uno de ellos es `open_escalation` (GH-784): una pausa de tracker, `owner_decision_unbuilt` o un
    `Escalated:` vivo (`agentic/core/process/application/merge.py:escalation_hold`). Es del humano:
    el aterrizaje no hace nada y el poller imprime `left to the human: open_escalation`.

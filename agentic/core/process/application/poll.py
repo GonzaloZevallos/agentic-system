@@ -21,6 +21,7 @@ decides in `rules.interrupted_run`."""
 from __future__ import annotations
 
 import functools
+import math
 import sys
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -431,7 +432,7 @@ def gather_closes(
 
 
 def _recorded(raw: TaskState, key: str) -> dict[str, object]:
-    """A record the merge verb wrote (`merge_checks`, `merge_attempts`, `merge_failures`),
+    """A record the merge verb wrote (`merge_checks`, `merge_attempts`),
     read with `.get`: absent on every document that never saw one, and anything that is not
     a mapping reads as absent too. `merge_checks` also holds `checks` (default `[]`) and
     `failed_step` (default None) since GH-212, read with `.get` and absent on older ones."""
@@ -448,22 +449,20 @@ def _merge_facts(
     current_master: str | None,
     *,
     comments: Sequence[IssueComment] | None,
+    now: datetime | None,
     eval_set_unread: rules.EvalSetUnread | None = None,
 ) -> rules.MergeFacts:
     """What the poller can know about a delivered task before any worktree exists, every
     fact off the product checkout's own document, the tracker and the upstream sha --
     never the pull request's copy of the document. `touched_paths` stays `None`: the diff
-    is the verb's to read, in its worktree."""
+    is the verb's to read, in its worktree. `now` dates the transient merge delay and has no
+    default (GH-1518); `None` reads no delay, for a caller that decides no merge."""
     unit = rules.reviewed_unit(raw)
     pr_head = pull_request.head_oid if pull_request is not None else None
     checks = _recorded(raw, "merge_checks")
     attempts = _recorded(raw, "merge_attempts")
-    failures = _recorded(raw, "merge_failures")
     passed = checks.get("passed")
     count = attempts.get("count")
-    failed_count = failures.get("count")
-    failed_here = failures.get("head") == pr_head
-    failure = failures.get("failure")
     step = checks.get("failed_step")
     partition = rules.important_partition(raw)
     perf_convened, perf_verdict, perf_head = rules.perf_merge_facts(raw)
@@ -507,8 +506,7 @@ def _merge_facts(
         checks_passed=passed if isinstance(passed, bool) else None,
         current_master=current_master,
         followups_filed=raw.get("followups_filed") is True,
-        merge_failures=failed_count if isinstance(failed_count, int) and failed_here else 0,
-        merge_failure=failure if failed_here and failure in get_args(rules.MergeFailure) else None,
+        **rules.merge_failure_facts(raw.get("merge_failures"), pr_head, now),
         failed_step=(
             step
             if checks.get("head") == pr_head and step in get_args(presubmit.FailedStep)
@@ -791,6 +789,15 @@ def ci_wait_line(
     return f"agentic: poll: auto-merge #{number} -> waiting: ci {what} ({bound})"
 
 
+def merge_retry_line(number: int, left_s: float) -> str:
+    """The poller's line for a pending transient merge delay (GH-1518)."""
+    seconds = math.ceil(left_s)
+    return (
+        f"agentic: poll: auto-merge #{number} -> waiting: merge retry after gh_transient "
+        f"({seconds}s left)"
+    )
+
+
 ConflictSource = Literal["github", "probe", "recorded"]
 
 
@@ -981,6 +988,7 @@ def assess_merge(
     # `not_ready`, or one the document alone answers, costs no read.
     from .merge import thread_needed
 
+    now = now or datetime.now(UTC)
     facts = _merge_facts(
         task_id,
         raw,
@@ -989,6 +997,7 @@ def assess_merge(
         number,
         current_master,
         comments=_thread(ports, task_id, number, threads) if thread_needed(raw) else [],
+        now=now,
         eval_set_unread=eval_set_unread,
     )
     # GH-492: the base reading of the conflict is GitHub's and the one git recorded for this
@@ -1060,7 +1069,7 @@ def assess_merge(
         # probe (an escalated child's record is cleared even when nothing was read); the expiry
         # facts are filled only in a turn where a head was read missing. `landing_step` reads them,
         # the decision does not.
-        clock, facts = _unfetchable_clock(raw, facts, now or datetime.now(UTC))
+        clock, facts = _unfetchable_clock(raw, facts, now)
     unread = False
     source: ConflictSource | None = None
     if (
@@ -1082,7 +1091,8 @@ def assess_merge(
         facts = replace(facts, conflicts=conflicts)
         decision = rules.auto_merge_decision(gated(facts))
     report = None
-    if gate.names and decision.kind != "refuse":
+    if gate.names and decision.kind != "refuse" and rules.merge_delay_left(facts) is None:
+        # A pending merge delay (GH-1518) waits whatever the CI says, so nothing is read.
         # Every refusal ahead of the CI's is ruled out: only now is the report read.
         if ci_round is not None:
             report = ci_round.report(ports, str(reference))
@@ -2148,7 +2158,10 @@ def gather_merges(
         [
             str(raw["pull_request"])
             for _, _, raw, assessable in candidates
-            if assessable and _gated_by_ci(ports, raw, declared)
+            if assessable
+            # GH-1518: a pending merge delay waits whatever the CI says, so it is not batched.
+            and rules.recorded_delay_left(raw.get("merge_failures"), now) is None
+            and _gated_by_ci(ports, raw, declared)
         ],
     )
     round_ = evaluate_landing_order(
@@ -2304,7 +2317,12 @@ def gather_merges(
             head = pull_request.head_oid if pull_request is not None else None
             out.append(f"agentic: poll: auto-merge #{number} -> conflict unread ({head})")
         if decision.kind == "wait":
-            out.append(ci_wait_line(number, facts, report))
+            left = rules.merge_delay_left(facts)
+            out.append(
+                ci_wait_line(number, facts, report)
+                if left is None
+                else merge_retry_line(number, left)
+            )
         elif decision.kind == "refuse":
             line = f"agentic: poll: auto-merge #{number} -> left to the human: {decision.reason}"
             if decision.reason == "eval_set_unreadable" and facts.eval_set_unread is not None:

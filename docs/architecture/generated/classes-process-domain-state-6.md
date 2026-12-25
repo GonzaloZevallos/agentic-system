@@ -39,6 +39,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__DesignAnswerRecord["DesignAnswerRecord"]
     class task__DesignDirectionRecord["DesignDirectionRecord"]
     class task__DesignItemRecord["DesignItemRecord"]
     class task__DesignOption["DesignOption"]
@@ -53,7 +54,6 @@ classDiagram
     class task__EscalationPatch["EscalationPatch"]
     class task__EscalationPauseEntry["EscalationPauseEntry"]
     class task__EstimateRecord["EstimateRecord"]
-    class task__EstimateRevision["EstimateRevision"]
     task__DrawingEscalationPatch --> task__DrawingEscalation
     task__DrawingEscalationPatch --|> task__EscalationPatch
 ```

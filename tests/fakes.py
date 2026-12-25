@@ -2081,6 +2081,7 @@ class MemoryTracker:
         self.merge_method = "squash"
         self.merge_error: str | None = None
         self.merge_failure: MergeFailure | None = None
+        self.merge_sent = True  # GH-1518: `False` is the adapter's `repo view` 5xx
         self.events: list[str] = []
         # GH-203: `open_pull_request` raises `ValueError` (`gh`'s own failure shape) for its
         # first N calls, and `comment` raises it for as many as it is told to.
@@ -2179,7 +2180,9 @@ class MemoryTracker:
         self.merge_methods.append(method)
         if self.merge_error is not None:
             if self.merge_failure is not None:
-                raise MergeCallFailed(self.merge_failure, self.merge_error)
+                raise MergeCallFailed(
+                    self.merge_failure, self.merge_error, merge_sent=self.merge_sent
+                )
             raise ValueError(self.merge_error)
         return self.merge_method
 

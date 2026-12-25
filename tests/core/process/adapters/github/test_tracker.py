@@ -1629,21 +1629,21 @@ def ids_without_cause(run):
 
 
 @pytest.mark.parametrize(
-    ("run", "failure"),
+    ("run", "failure", "merge_sent"),
     [
-        (_Step(("repo", "view"), FileNotFoundError("gh")), "gh_unavailable"),
-        (_Step(("repo", "view"), _REJECTED), "gh_unreadable"),
-        (_Step(repo_view_stdout="not json"), "gh_unreadable"),
-        (_Step(repo_view_stdout="[]"), "gh_unreadable"),
-        (_Step(allowed=(False, False, False)), "no_merge_method"),
-        (_Step(("pr", "merge"), _REJECTED), "gh_rejected"),
-        (_Step(("pr", "merge"), FileNotFoundError("gh")), "gh_unavailable"),
-        (_Step(("repo", "view"), _VIEW_500), "gh_transient"),
-        (_Step(("pr", "merge"), _MERGE_500), "gh_transient"),
-        (_Step(("repo", "view"), _VIEW_502), "gh_transient"),
-        (_Step(("pr", "merge"), _MERGE_502), "gh_transient"),
-        (_Step(("pr", "merge"), _MERGE_501), "gh_transient"),
-        (_Step(("pr", "merge"), _MERGE_405), "gh_rejected"),
+        (_Step(("repo", "view"), FileNotFoundError("gh")), "gh_unavailable", True),
+        (_Step(("repo", "view"), _REJECTED), "gh_unreadable", True),
+        (_Step(repo_view_stdout="not json"), "gh_unreadable", True),
+        (_Step(repo_view_stdout="[]"), "gh_unreadable", True),
+        (_Step(allowed=(False, False, False)), "no_merge_method", True),
+        (_Step(("pr", "merge"), _REJECTED), "gh_rejected", True),
+        (_Step(("pr", "merge"), FileNotFoundError("gh")), "gh_unavailable", True),
+        (_Step(("repo", "view"), _VIEW_500), "gh_transient", False),
+        (_Step(("pr", "merge"), _MERGE_500), "gh_transient", True),
+        (_Step(("repo", "view"), _VIEW_502), "gh_transient", False),
+        (_Step(("pr", "merge"), _MERGE_502), "gh_transient", True),
+        (_Step(("pr", "merge"), _MERGE_501), "gh_transient", True),
+        (_Step(("pr", "merge"), _MERGE_405), "gh_rejected", True),
     ],
     ids=[
         "repo_view_gh_missing",
@@ -1661,10 +1661,13 @@ def ids_without_cause(run):
         "pr_merge_405",
     ],
 )
-def test_merge_raises_only_merge_call_failed_with_the_class_of_the_step_that_failed(run, failure):
+def test_merge_raises_only_merge_call_failed_with_the_class_of_the_step_that_failed(
+    run, failure, merge_sent
+):
     with pytest.raises(MergeCallFailed) as raised:
         GhTracker(Path("/p"), run).merge(PR_URL, "abc123")
     assert raised.value.failure == failure
+    assert raised.value.merge_sent is merge_sent
     assert type(raised.value) is MergeCallFailed
     assert isinstance(raised.value, ValueError)
     assert raised.value.__cause__ is not None or ids_without_cause(run)
@@ -1689,6 +1692,7 @@ def test_merge_on_a_server_error_sends_the_merge_at_most_once(step, error, merge
     with pytest.raises(MergeCallFailed) as raised:
         GhTracker(Path("/p"), run, retry=retry).merge(PR_URL, "abc123")
     assert raised.value.failure == "gh_transient"
+    assert raised.value.merge_sent is bool(merges)
     assert sum(call[1:3] == ["pr", "merge"] for call in run.calls) == merges
     assert sum(tuple(call[1:3]) == step for call in run.calls) == 1
 

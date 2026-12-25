@@ -39,6 +39,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__RestartSettledRow["RestartSettledRow"]
     class task__Restoration["Restoration"]
     class task__ResumedPauseEntry["ResumedPauseEntry"]
     class task__ReviewScopeRecord["ReviewScopeRecord"]
@@ -53,7 +54,6 @@ classDiagram
     class task__StackUnfetchable["StackUnfetchable"]
     class task__StallRecord["StallRecord"]
     class task__Subtask["Subtask"]
-    class task__TaskInput["TaskInput"]
 ```
 
 ## Relaciones con otras páginas
@@ -62,4 +62,3 @@ classDiagram
   - `stacking.ParentLink` se asocia con `task.StackParent`
 - [domain: state (parte 11)](classes-process-domain-state-11.md)
   - `task.Subtask` se asocia con `task_path.PromoteRequest`
-  - `task.TaskState` hereda de `task.TaskInput`

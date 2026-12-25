@@ -1731,7 +1731,8 @@ class GhTracker:
         allow one raises `MergeCallFailed("no_merge_method")` and nothing is merged.
         Raises `MergeCallFailed`, its class chosen at the step that failed (ADR-0029): the one
         thing read from `gh`'s stderr is the HTTP status, through `http_status`, and a server
-        error (500 or more) on either call is `gh_transient`. Neither call is retried. Also
+        error (500 or more) on either call is `gh_transient`; only the `repo view` one carries
+        `merge_sent=False`. Neither call is retried. Also
         raises `TrackerUnreachable` from the `repo view` read, before anything could change,
         or `TrackerTurnRefused` when the turn of `gh pr merge` was refused: `gh` never
         launched, so it is never `gh_unreadable`. The reference is parsed
@@ -1754,7 +1755,7 @@ class GhTracker:
             raise  # a read, before any change: nothing merged, nothing to count
         except ValueError as exc:  # `_gh`'s own failure, or a `JSONDecodeError`
             if _server_error(exc):
-                raise MergeCallFailed("gh_transient", str(exc)) from exc
+                raise MergeCallFailed("gh_transient", str(exc), merge_sent=False) from exc
             missing = isinstance(exc.__cause__, FileNotFoundError)
             raise MergeCallFailed(
                 "gh_unavailable" if missing else "gh_unreadable", str(exc)

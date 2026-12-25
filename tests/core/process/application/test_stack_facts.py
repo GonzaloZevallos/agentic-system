@@ -198,7 +198,7 @@ def test_a_tracker_failure_is_unknown_and_asked_once(error):
 def _poller_facts(raw: dict[str, Any]) -> Any:
     from agentic.core.process.application import poll
 
-    return poll._merge_facts("GH-9", raw, None, None, 9, None, comments=None)
+    return poll._merge_facts("GH-9", raw, None, None, 9, None, comments=None, now=None)
 
 
 def test_the_poller_builds_the_unread_facts_of_the_record_and_none_without_it():

@@ -39,6 +39,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__GateRecord["GateRecord"]
     class task__HeadYield["HeadYield"]
     class task__HungEntry["HungEntry"]
     class task__InterviewStats["InterviewStats"]
@@ -53,7 +54,6 @@ classDiagram
     class task__MergeOutcome["MergeOutcome"]
     class task__MergeRefusalRecord["MergeRefusalRecord"]
     class task__ObjectsPause["ObjectsPause"]
-    class task__OutOfBoundsLine["OutOfBoundsLine"]
 ```
 
 ## Relaciones con otras páginas
