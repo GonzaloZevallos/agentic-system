@@ -6846,6 +6846,84 @@ timeout, the rate limit, no connection), `gh_rejected` `gh pr merge` itself fail
 # A class that repeating cannot change costs one call, not `MERGE_CALLS_MAX`.
 TERMINAL_MERGE_FAILURES: frozenset[MergeFailure] = frozenset({"no_merge_method"})
 
+# A class that says nothing about the pull request (GH-1518) spends none of `MERGE_CALLS_MAX`:
+# it has its own counter, spaced by `transient_merge_delay` and bounded by `MERGE_TRANSIENT_MAX`.
+UNCOUNTED_MERGE_FAILURES: frozenset[MergeFailure] = frozenset({"gh_transient"})
+MERGE_TRANSIENT_MAX = 6
+
+
+def transient_merge_delay(transients: int) -> int:
+    """Seconds between the last recorded transient and the next merge call: 60 doubled once
+    per transient, capped at 1800. The exponent is capped too, past which the cap decides."""
+    return min(60 * (1 << min(transients, 5)), 1800)
+
+
+def _stored_count(value: object) -> int:
+    return value if isinstance(value, int) and value >= 0 else 0
+
+
+def merge_failure_record(
+    old: object, head: str, failure: MergeFailure, at: datetime
+) -> dict[str, object]:
+    """The only writer of the document's `merge_failures` record: `old` with the failed merge
+    call of `head` at `at` added. The tables alone choose the counter: an uncounted class adds
+    one to `transient` and stamps `transient_at`, keeping `count`; a terminal one spends
+    `count`, any other adds one to it, both keeping `transient` and `transient_at`. A new head
+    resets both counters and keeps `transient_at`. A key with no value is left out."""
+    record = dict(old) if isinstance(old, Mapping) else {}
+    same_head = record.get("head") == head
+    count = _stored_count(record.get("count")) if same_head else 0
+    stored_transient = record.pop("transient", None)
+    transient = _stored_count(stored_transient) if same_head else 0
+    if failure in UNCOUNTED_MERGE_FAILURES:
+        transient += 1
+        record["transient_at"] = at.isoformat()
+    elif failure in TERMINAL_MERGE_FAILURES:
+        count = MERGE_CALLS_MAX
+    else:
+        count += 1
+    record.update(head=head, count=count, failure=failure)
+    if transient:
+        record["transient"] = transient
+    return record
+
+
+class MergeFailureFacts(TypedDict):
+    """The `MergeFacts` fields read off a `merge_failures` record."""
+
+    merge_failures: int
+    merge_failure: MergeFailure | None
+    merge_transient: int
+    merge_transient_since_s: float | None
+
+
+def merge_failure_facts(
+    record: object, pr_head: str | None, now: datetime | None
+) -> MergeFailureFacts:
+    """The only reader of the `merge_failures` record. The counters and the class count only
+    for `pr_head`; the seconds since `transient_at` are read whatever the head, so a new one
+    does not end the delay. No `now`, or an absent or unparseable `transient_at`, is no age
+    (no delay); an instant without a timezone reads as UTC."""
+    stored: Mapping[str, object] = record if isinstance(record, Mapping) else {}
+    mine = stored.get("head") == pr_head
+    failure = next((f for f in get_args(MergeFailure) if f == stored.get("failure")), None)
+    anchor = stored.get("transient_at")
+    since: float | None = None
+    if now is not None and isinstance(anchor, str):
+        try:
+            then = datetime.fromisoformat(anchor)
+        except ValueError:
+            pass
+        else:
+            since = (now - (then if then.tzinfo else then.replace(tzinfo=UTC))).total_seconds()
+    return {
+        "merge_failures": _stored_count(stored.get("count")) if mine else 0,
+        "merge_failure": failure if mine else None,
+        "merge_transient": _stored_count(stored.get("transient")) if mine else 0,
+        "merge_transient_since_s": since,
+    }
+
+
 MERGE_FAILURE_ADVICE: dict[MergeFailure, str] = {
     "gh_rejected": (
         "GitHub refused the merge; check branch protection, required reviews and the "
@@ -7108,7 +7186,10 @@ class MergeFacts:
     before any worktree exists, the verb after); `current_master` is `None` when the
     upstream sha could not be read. `merge_failures` counts the failed merge calls on this
     head and `merge_failure` is the last one's class, which only the refusal comment reads
-    (GH-196). The `ci_*` facts (GH-216) are read only when `ci_required`, the check names
+    (GH-196). `merge_transient` (GH-1518) counts the uncounted ones on this head and
+    `merge_transient_since_s` is the seconds since the last of them on any head (None: none);
+    all four come from `merge_failure_facts`. The `ci_*` facts
+    (GH-216) are read only when `ci_required`, the check names
     the product declares as its merge gate, is not empty: `ci_head` is the commit the CI
     report was read for, `ci_verdict` its classification (`ci.ci_state`), `ci_unreadable`
     the closed cause when it could not be read, `ci_fresh` whether it ran on a tree holding
@@ -7187,6 +7268,8 @@ class MergeFacts:
     thread_unread: bool = False
     merge_failures: int = 0
     merge_failure: MergeFailure | None = None
+    merge_transient: int = 0
+    merge_transient_since_s: float | None = None
     ci_required: tuple[str, ...] = ()
     ci_head: str | None = None
     ci_verdict: ci.CiVerdict | None = None
@@ -7393,8 +7476,9 @@ class MergeDecision:
     """`merge`: call `Tracker.merge`. `run_checks`: the recorded checks do not cover this
     head on this master and attempts remain. `ci_run` (GH-463): the same for a product that
     declares `ci:`, where the answer is one fresh GitHub run of the head on the current master
-    and never a local check. `wait`: the CI is not decidable yet; nothing
-    is refused, counted or written, and the next round asks again. `refuse`: leave it,
+    and never a local check. `wait`: the CI is not decidable yet, or a transient merge delay is
+    pending (`merge_delay_left` tells them apart); nothing is refused, counted or written, and
+    the next round asks again. `refuse`: leave it,
     `reason` says why."""
 
     kind: Literal["merge", "run_checks", "ci_run", "wait", "refuse"]
@@ -7598,6 +7682,19 @@ def _drawing_covers(facts: MergeFacts) -> bool:
     return drawing_settles(record, facts.close_docs, facts.pr_head, facts.drawing_screens_due)
 
 
+def merge_transient_spent(facts: MergeFacts) -> bool:
+    """Whether this head spent its `MERGE_TRANSIENT_MAX` transient merge failures."""
+    return facts.merge_transient >= MERGE_TRANSIENT_MAX
+
+
+def merge_delay_left(facts: MergeFacts) -> float | None:
+    """The seconds left of the transient merge delay, or None when nothing is pending."""
+    if facts.merge_transient_since_s is None:
+        return None
+    left = transient_merge_delay(facts.merge_transient) - facts.merge_transient_since_s
+    return left if left > 0 else None
+
+
 def auto_merge_decision(facts: MergeFacts) -> MergeDecision:
     """The one place the conditions of an automatic merge live (GH-178, ADR-0045); no
     adapter, CLI or poller re-derives any of them. Checked in this order and refused at the
@@ -7609,7 +7706,8 @@ def auto_merge_decision(facts: MergeFacts) -> MergeDecision:
     `open_findings`, `eval_set_unreadable`, `eval_set`, `stacking.refusal` (only when `stack` is
     not `None`: `stack_parent_unmerged`, `stack_restack_due` or `stack_base_orphaned`, GH-855; a
     task that is not stacked is decided as it always was), `merge_conflict` (only when
-    `conflicts is True`; unread or clean change nothing), `merge_failed`, then, only when the
+    `conflicts is True`; unread or clean change nothing), `merge_failed` (either bound spent),
+    a `wait` while a transient merge delay is pending (GH-1518), then, only when the
     product declares its CI or the plan requires checks (`ci_required`): `ci_unreadable`, a `wait`
     for a head that is not the reviewed one, `ci_failed` and
     `ci_missing` -- or, when GitHub reads the head as conflicting and no required check has a
@@ -7629,8 +7727,9 @@ def auto_merge_decision(facts: MergeFacts) -> MergeDecision:
     fact, so nothing is run for a pull request that is refused anyway, and a run is asked
     for only when the recorded one does not cover this head on this master. `attempts`
     bounds those runs per head (`MERGE_ATTEMPTS_MAX`), here and nowhere else; `merge_failures`
-    bounds the failed merge calls per head (`MERGE_CALLS_MAX`), here and nowhere else, ahead
-    of the checks so a spent head is not sent back to run them when master moves. The class
+    bounds the failed merge calls per head (`MERGE_CALLS_MAX`) and `merge_transient` the
+    transient ones (`MERGE_TRANSIENT_MAX`), here and nowhere else, ahead of the checks so a
+    spent head is not sent back to run them when master moves. The class
     of the last failure (`merge_failure`) is never read."""
     if facts.status != "ready_for_review":
         return MergeDecision("refuse", "not_ready")
@@ -7675,8 +7774,10 @@ def auto_merge_decision(facts: MergeFacts) -> MergeDecision:
         return MergeDecision("refuse", stacked)
     if facts.conflicts is True:
         return MergeDecision("refuse", "merge_conflict")
-    if facts.merge_failures >= MERGE_CALLS_MAX:
+    if facts.merge_failures >= MERGE_CALLS_MAX or merge_transient_spent(facts):
         return MergeDecision("refuse", "merge_failed")
+    if merge_delay_left(facts) is not None:
+        return MergeDecision("wait", None)
     if facts.ci_required:
         gate = _ci_gate(facts)
         if gate is not None and gate.kind != "merge":
