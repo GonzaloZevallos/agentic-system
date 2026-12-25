@@ -142,6 +142,7 @@ async def run_reviewer(
         checks=presubmit.describe_checks(checks, affected=plan),
         docs_review=docs.review_text(ports.stack.docs(base)),
         landing_gate=rules.landing_gate_text(ci_names),
+        extra_input=restart.citable_block(restart.citable(state)),
     )
 
 
@@ -316,6 +317,8 @@ async def review(
     # request's CI can give is an observation before any other rule reads its severity.
     findings, landed = rules.lower_landing_blocks(output.data["findings"])
     findings, unbacked = rules.lower_unbacked_blocks(findings)
+    # Only the reviewer's own findings: the system's rows are added below and carry no marker.
+    findings, dropped = restart.verified_markers(findings, restart.citable(state))
     lowered = [*landed, *unbacked]
     own = findings
     if evidence is not None and evidence.head is not None:
@@ -342,6 +345,7 @@ async def review(
     )
     if refusal:
         markdown += f"\n\nPath revision refused by the system: `{refusal}`."
+    markdown += restart.dropped_lines(dropped)
     patch = apply(patch, {"sections": {section: markdown}, **revised})
     # Appended, never folded: a sister branch is reviewing at the same time and cannot
     # see this. Whoever builds the next prompt resolves the table (issue #42).

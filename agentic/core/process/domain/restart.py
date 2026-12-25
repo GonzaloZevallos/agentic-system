@@ -10,11 +10,12 @@ place that decides which of the three happens (`on_return_limit`), the one condi
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from .roles import Pair, developer_section, pair_for
 from .task import (
     INTEGRATION,
+    UNSTAGEABLE,
     ChangesRequested,
     FindingRecord,
     RestartSettledRow,
@@ -26,6 +27,8 @@ from .task import (
 RESTARTS_MAX = 1
 
 ReturnLimit = Literal["count", "restart", "escalate"]
+
+OWNER_CITABLE_HEADING = "Owner-citable (cite exactly one of these in needs_owner.cites):"
 
 # The keys of a subtask a restart drops: everything the archived attempt's review and returns
 # wrote. What identifies the subtask (id, title, brief, seams, depends_on, screens, branch, base)
@@ -200,3 +203,83 @@ def restarted_fresh(subtask: Mapping[str, Any]) -> bool:
     """Whether the subtask's current attempt was born from a restart and has not delivered yet:
     the Developer it starts is built from the `Restart <subtask>` section alone."""
     return bool(subtask.get("attempt", 1) > 1 and subtask.get("status") == "pending")
+
+
+class Dropped(NamedTuple):
+    """How many `needs_owner` markers `verified_markers` removed, and why."""
+
+    cites: int
+    malformed: int
+
+
+def citable(state: TaskState) -> list[str]:
+    """What a `needs_owner` marker may cite (GH-1487): the plan's invariants, numbered as
+    `rules.invariants_markdown` numbers them, the system's own paths and the delivery's spec.
+    The one list both the reviewer's block and the verification read."""
+    spec = state.get("spec")
+    return [
+        *(f"invariant:{n}" for n, _ in enumerate(state.get("invariants", []), 1)),
+        *(f"forbidden:{prefix}" for prefix in UNSTAGEABLE),
+        *([f"spec:{spec['path']}"] if spec else []),
+    ]
+
+
+def citable_block(entries: Sequence[str]) -> str:
+    """The block of the review's prompt: the heading and one entry per line, bare, so that an
+    entry is copied as it is compared."""
+    return "\n".join([OWNER_CITABLE_HEADING, *entries])
+
+
+def owner_cites_ok(cites: Sequence[str], citable: Sequence[str]) -> bool:
+    """Whether there is a cite and each one is character for character on the list."""
+    return bool(cites) and all(cite in citable for cite in cites)
+
+
+def _one_line(text: str) -> bool:
+    return bool(text.strip()) and text.splitlines() == [text]
+
+
+def _well_formed(severity: str, marker: Mapping[str, Any]) -> bool:
+    options = marker["options"]
+    return (
+        severity == "blocking"
+        and _one_line(marker["question"])
+        and 2 <= len(options) <= 4
+        and all(_one_line(option) for option in options)
+    )
+
+
+def verified_markers(
+    findings: Sequence[dict[str, Any]], citable: Sequence[str]
+) -> tuple[list[dict[str, Any]], Dropped]:
+    """`findings`, already lowered, with each `needs_owner` that does not hold up set to `None`;
+    the finding itself stays as it was. A marker is counted once: as malformed (or on a finding
+    that does not block) before its cites are looked at."""
+    kept: list[dict[str, Any]] = []
+    cites = malformed = 0
+    for item in findings:
+        marker = item.get("needs_owner")
+        if marker is None:
+            kept.append(item)
+        elif not _well_formed(item["severity"], marker):
+            malformed += 1
+            kept.append({**item, "needs_owner": None})
+        elif not owner_cites_ok(marker["cites"], citable):
+            cites += 1
+            kept.append({**item, "needs_owner": None})
+        else:
+            kept.append(item)
+    return kept, Dropped(cites, malformed)
+
+
+def dropped_lines(dropped: Dropped) -> str:
+    """The System lines of the review's section, each led by its blank line; empty when nothing
+    was dropped."""
+    lines = (
+        (dropped.cites, "needs_owner cite(s) dropped (not in the owner-citable list)"),
+        (
+            dropped.malformed,
+            "needs_owner marker(s) dropped (malformed, or the finding is not blocking)",
+        ),
+    )
+    return "".join(f"\n\nSystem: {n} {what}" for n, what in lines if n)
