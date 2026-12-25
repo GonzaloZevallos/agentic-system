@@ -34,12 +34,13 @@ from agentic.core.process.adapters.claude_sdk.check_server import run_check_tool
 from agentic.core.process.adapters.claude_sdk.hooks import DELIVERY_TOOL, GUARD_TIMEOUT_S
 from agentic.core.process.adapters.claude_sdk.runner import ClaudeSdkRunner, options_for
 from agentic.core.process.adapters.filesystem.scratch import FilesystemScratch
-from agentic.core.process.adapters.shell import ShellReaper
+from agentic.core.process.adapters.shell import EventStopFlag, ShellReaper
 from agentic.core.process.application.ports import (
     AttemptFailed,
     CheckAbandoned,
     CheckRequest,
     Grant,
+    RunStopped,
 )
 from agentic.core.process.application.presubmit import CheckoutPresubmit, Reuse
 from agentic.core.process.application.run_check import RunCheck, resolved_walls
@@ -2889,3 +2890,108 @@ async def test_the_bound_run_check_keeps_the_names_of_the_checks_left_to_ci(monk
     assert wrapper is not check
     assert wrapper.full_on_ci_names == ("tests",)
     assert "except" in run_check_tool(wrapper).description
+
+
+def _broken_sdk(monkeypatch):
+    async def query(prompt, options):
+        raise RuntimeError("Command failed with exit code 143")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(module, "query", query)
+
+
+def _wait_bounds(monkeypatch, *, arrival: float = 60.0, cancel: float = 60.0) -> None:
+    monkeypatch.setattr(module, "STOP_ARRIVAL_S", arrival)
+    monkeypatch.setattr(module, "STOP_CANCEL_S", cancel)
+
+
+async def test_an_sdk_failure_followed_by_the_stop_flag_is_a_stop(monkeypatch, tmp_path):
+    # GH-1622: a shutdown can kill the CLI before the run hears of its own signal.
+    _broken_sdk(monkeypatch)
+    _wait_bounds(monkeypatch, cancel=0.05)
+    flag = EventStopFlag()
+
+    async def signalled_later() -> None:
+        await anyio.sleep(0.1)
+        flag.set()
+
+    stopped = False
+    with anyio.fail_after(10):
+        async with anyio.create_task_group() as group:
+            group.start_soon(signalled_later)
+            try:
+                await run_once(make_runner(stop_flag=flag), tmp_path)
+            except RunStopped:
+                stopped = True
+    assert stopped
+
+
+async def _sdk_failure(runner: ClaudeSdkRunner, tmp_path, *, within_s: float = 10) -> AttemptFailed:
+    with anyio.fail_after(within_s), pytest.raises(AttemptFailed) as info:
+        await run_once(runner, tmp_path)
+    return info.value
+
+
+def _facts(failure: AttemptFailed) -> tuple[str, dict[str, object]]:
+    return str(failure), vars(failure)
+
+
+async def test_an_sdk_failure_with_a_flag_that_never_arrives_is_todays_failure(
+    monkeypatch, tmp_path
+):
+    _broken_sdk(monkeypatch)
+    today = await _sdk_failure(make_runner(), tmp_path)
+    _wait_bounds(monkeypatch, arrival=0.1)
+
+    waited = await _sdk_failure(make_runner(stop_flag=EventStopFlag()), tmp_path)
+
+    assert waited.reason == "sdk"
+    assert _facts(waited) == _facts(today)
+
+
+async def test_with_no_stop_flag_an_sdk_failure_waits_for_nothing(monkeypatch, tmp_path):
+    _broken_sdk(monkeypatch)
+    _wait_bounds(monkeypatch)
+
+    assert (await _sdk_failure(make_runner(), tmp_path)).reason == "sdk"
+
+
+async def test_a_failure_of_another_reason_waits_for_no_stop_flag(monkeypatch, tmp_path):
+    fake_query(monkeypatch, [result(subtype="error_max_turns", is_error=True)])
+    _wait_bounds(monkeypatch)
+
+    failure = await _sdk_failure(make_runner(stop_flag=EventStopFlag()), tmp_path)
+
+    assert failure.reason == "max_turns"
+
+
+@pytest.mark.parametrize("signalled", [False, True], ids=["for the flag", "for the cancellation"])
+async def test_a_cancellation_during_the_stop_wait_leaves_as_a_cancellation_and_the_loop_runs(
+    monkeypatch, tmp_path, signalled
+):
+    _broken_sdk(monkeypatch)
+    _wait_bounds(monkeypatch)
+    flag = EventStopFlag()
+    if signalled:
+        flag.set()
+    ticks: list[float] = []
+    left: list[BaseException] = []
+
+    async def other_work(run: anyio.CancelScope) -> None:
+        for _ in range(5):
+            await anyio.sleep(0.02)
+            ticks.append(time.monotonic())
+        run.cancel()
+
+    with anyio.fail_after(10):
+        async with anyio.create_task_group() as group:
+            with anyio.CancelScope() as run:
+                group.start_soon(other_work, run)
+                try:
+                    await run_once(make_runner(stop_flag=flag), tmp_path)
+                except BaseException as exc:
+                    left.append(exc)
+                    raise
+
+    assert len(ticks) == 5
+    assert [type(exc) for exc in left] == [anyio.get_cancelled_exc_class()]
