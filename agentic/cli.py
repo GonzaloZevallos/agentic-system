@@ -2049,7 +2049,7 @@ async def _poll(
                 on_wait = wait if waiting(wait, turn) else None
                 if stage0 is not None:
                     if not _reexec(
-                        cfg, stage0, lock, hold, execve, executable, interval_s, told, on_wait, stop
+                        cfg, stage0, lock, hold, execve, executable, interval_s, told, stop, on_wait
                     ):
                         return  # a live holder took the lock while this process was away
                 inherited = _reap_inherited(inherited, proc)
@@ -2351,8 +2351,8 @@ def _reexec(
     argv0: str,
     interval_s: float,
     told: set[Path],
-    wait: RateWait | None = None,
     stop: Callable[[], bool] | None = None,
+    wait: RateWait | None = None,
 ) -> bool:
     """The re-exec check at the start of a round (GH-736): when `current` names a stage this
     process is not running from (or it was started through the `current` link), replace it
