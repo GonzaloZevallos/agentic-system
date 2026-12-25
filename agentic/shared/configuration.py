@@ -423,6 +423,12 @@ def arm_input(cfg: Configuration) -> dict[str, str]:
     return {key: str(getattr(cfg, key)) for key in ARM_SWITCHES}
 
 
+def with_review_mode(cfg: Configuration, mode: ReviewMode) -> Configuration:
+    """`cfg` as a review that resolved `mode` ran it, for the record of what ran. Here because
+    only this module names a switch."""
+    return cfg.model_copy(update={"review_mode": mode})
+
+
 def experiment_snapshot(cfg: Configuration, reviewer_model: str) -> dict[str, str]:
     """The `experiment` state/frontmatter value (`TaskState.experiment`,
     `document.render`): `{}` when every `ARM_SWITCHES` switch is at its default, so a

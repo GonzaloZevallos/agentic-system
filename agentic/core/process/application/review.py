@@ -36,7 +36,12 @@ from typing import Any
 
 import anyio
 
-from agentic.shared.configuration import Configuration, ReviewMode, experiment_snapshot
+from agentic.shared.configuration import (
+    Configuration,
+    ReviewMode,
+    experiment_snapshot,
+    with_review_mode,
+)
 
 from ..domain import (
     ambient_reads,
@@ -553,8 +558,8 @@ def _experiment(cfg: Configuration, subtask_id: str, mode: ReviewMode) -> dict[s
     """The `experiment` record of a review run in `mode`, with the model of the role that runs
     in it. Only the role's slug and kind are read; its tools come from the checks."""
     reviewer = reviewer_for({}, subtask_id, mode=mode)
-    ran = cfg.model_copy(update={"review_mode": mode})
-    return experiment_snapshot(ran, cfg.model_for(reviewer.slug, reviewer.kind))
+    model = cfg.model_for(reviewer.slug, reviewer.kind)
+    return experiment_snapshot(with_review_mode(cfg, mode), model)
 
 
 def _timeout_rows(
