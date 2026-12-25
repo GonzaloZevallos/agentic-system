@@ -41,6 +41,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 classDiagram
     class rules__MergeDecision["MergeDecision"]
     class rules__MergeFacts["MergeFacts"]
+    class rules__MergeFailureFacts["MergeFailureFacts"]
     class rules__PollAction["PollAction"]
     class rules__PollPlan["PollPlan"]
     class rules__PushPlan["PushPlan"]
@@ -53,5 +54,4 @@ classDiagram
     class rules__SpentSplit["SpentSplit"]
     class size_budget__ActualSize["ActualSize"]
     class size_budget__Divergence["Divergence"]
-    class size_budget__NumstatRow["NumstatRow"]
 ```

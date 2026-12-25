@@ -876,3 +876,30 @@ la clase».
   borra el registro `merge_trust`, hasta que una parte posterior de GH-1490 lo trate.
 
 No se agrega ni se mueve ninguna métrica, etiqueta, span ni prompt.
+
+## Adenda (2026-12-25): un 5xx no gasta el presupuesto de merge, espera y reintenta (GH-1518)
+
+Corrige las viñetas «Cuenta» y «Efecto en un pull request `OPEN`» de la adenda GH-1517.
+
+- **Dos contadores.** El registro `merge_failures` (`domain/rules.py:merge_failure_record`, el
+  único que lo escribe) suma en `count` las clases contadas y en la clave opcional `transient`
+  las de `UNCOUNTED_MERGE_FAILURES` (`gh_transient`), con la fecha en la opcional `transient_at`.
+  `merge_failure_facts` es el único lector. Un registro viejo se lee sin transitorios ni espera,
+  y un `gh_transient` ya sumado en `count` sigue contado para ese head.
+- **Espera.** `transient_merge_delay` da 120, 240, 480, 960 y 1800 s (tope). Nadie duerme:
+  mientras `merge_delay_left` no es `None`, `auto_merge_decision` contesta `wait`, el poller no
+  lee el CI (`application/poll.py:assess_merge`, `merge_retry_line`) y el verbo devuelve
+  `stopped`/`transient_wait`. Un head nuevo pone `transient` en cero y conserva la espera.
+- **Cota.** A los `MERGE_TRANSIENT_MAX` (6) transitorios del mismo head la decisión es
+  `merge_failed`, con un solo comentario y sin séptima llamada.
+- **Efecto en un pull request `OPEN`.** Si el merge no se mandó (`merge_sent=False`, el
+  `repo view`), `application/merge.py:_after_failure` no vuelve a leer el PR: borra
+  `auto_merge_head` y repone el `merge_trust` anterior. Si se mandó, borra solo
+  `auto_merge_head` y el registro `merge_trust` queda, como tras `gh_unreadable`. Un PR `MERGED`
+  cierra la tarea; una lectura que falla deja la intención.
+- **Lo que sí cuenta.** Los chequeos o el CI que se repiten porque el master se movió durante la
+  caída siguen contando para sus propios topes (`MergeFacts.attempts`).
+- **Límites conocidos.** `_withdraw` todavía puede borrar un registro de confianza anterior tras
+  otras clases; la cota gastada usa el camino de aterrizaje de `merge_failed` hasta la parte 3
+  de GH-1490; los merges de rebanadas (`application/landing_slice.py`) y del playbook
+  (`application/playbook_land.py`) no esperan entre llamadas.

@@ -39,6 +39,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__EstimateRevision["EstimateRevision"]
     class task__EvaluatedPatch["EvaluatedPatch"]
     class task__EvaluationRef["EvaluationRef"]
     class task__Failure["Failure"]
@@ -53,7 +54,6 @@ classDiagram
     class task__FullChecksJob["FullChecksJob"]
     class task__FullChecksRead["FullChecksRead"]
     class task__FullChecksRecord["FullChecksRecord"]
-    class task__GateRecord["GateRecord"]
     task__EvaluatedPatch --|> task__FinishedPatch
 ```
 
