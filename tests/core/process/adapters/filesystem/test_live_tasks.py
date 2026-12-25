@@ -180,6 +180,7 @@ def _not_utf8(root: Path) -> None:
         (_not_utf8, UnicodeDecodeError),
         (_tag_over_nothing, IndexError),
         (lambda root: _by_hand(root, "GH-1", "assignment: " + "[" * 5_000), RecursionError),
+        (lambda root: _by_hand(root, "GH-1", "assignment: &a {self: *a}"), RecursionError),
     ],
 )
 def test_a_document_that_cannot_be_summarized_is_in_every_answer(tmp_path, make, error):

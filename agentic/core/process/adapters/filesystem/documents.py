@@ -232,7 +232,7 @@ class FilesystemTaskDocuments:
             with self._lock:
                 memo = self._summaries.get(task_id)
             if memo is not None and memo.key == _key(info):
-                summary: document.Summary | None = memo.summary
+                summary: document.Summary | None = _copied(memo.summary)
             else:
                 summary = self._summarize(task_id, path)
         except (FileNotFoundError, NotADirectoryError):
@@ -242,12 +242,10 @@ class FilesystemTaskDocuments:
             return LiveDocument(task_id, _FAILED, error)
         if summary is None:
             return None
-        if summary.assignment is not None:
-            summary = replace(summary, assignment=_clone(summary.assignment))
         return LiveDocument(task_id, summary)
 
     def _summarize(self, task_id: str, path: Path) -> document.Summary | None:
-        """The summary read from disk, memoized under the rule `load` caches by. Raises what
+        """The caller's copy of the summary on disk, memoized under `load`'s rule. Raises what
         `_UNSUMMARIZABLE` names; `None` when the file is no longer a regular one."""
         fd = os.open(path, os.O_RDONLY)
         try:
@@ -261,10 +259,11 @@ class FilesystemTaskDocuments:
         summary = document.summarize(text)
         if summary.needs_parse:
             summary = _from_parse(summary, text, path)
+        given = _copied(summary)  # one that cannot be copied fails here, unmemoized
         if second is not None and _key(second) == _key(first) and self._settled(first):
             with self._lock:
                 self._summaries[task_id] = _Memo(_key(first), summary)
-        return summary
+        return given
 
     def _settled(self, info: os.stat_result) -> bool:
         """Old enough to trust the key: a ctime in the future or inside the racy window
@@ -339,6 +338,13 @@ class FilesystemTaskDocuments:
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
         return destination
+
+
+def _copied(summary: document.Summary) -> document.Summary:
+    """`summary` with an assignment of its own. Raises `RecursionError` on one holding itself."""
+    if summary.assignment is None:
+        return summary
+    return replace(summary, assignment=_clone(summary.assignment))
 
 
 def _from_parse(summary: document.Summary, text: str, path: Path) -> document.Summary:
