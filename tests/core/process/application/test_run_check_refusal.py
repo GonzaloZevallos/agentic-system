@@ -3,10 +3,12 @@ addendum 2026-11-25, GH-1070): `RunCheck.run` over fake ports."""
 
 from pathlib import Path
 
+import pytest
+
 from agentic.core.process.application.presubmit import CheckoutPresubmit, Reuse
-from agentic.core.process.application.run_check import RunCheck
+from agentic.core.process.application.run_check import RunCheck, hand_run_refusal
 from agentic.core.process.domain.check_schedule import CheckPriority
-from agentic.core.process.domain.run_check import Verification
+from agentic.core.process.domain.run_check import Verification, suite_refusal
 from tests.fakes import (
     FakeCheckScheduler,
     MemoryCheckResults,
@@ -120,3 +122,53 @@ def test_with_the_default_inputs_every_name_runs_as_it_always_did():
     assert plain.run("tests").passed and plain.run("lint").passed
     assert [command for _, command in commands.ran] == ["pytest", "ruff"]
     assert len(store.puts) == 2
+
+
+def by_hand(command: str, *, has_tool: bool, red: frozenset[str] = frozenset()) -> str | None:
+    return hand_run_refusal(
+        command,
+        checks=CHECKS,
+        delivery=("tests", "lint"),
+        affected=AFFECTED,
+        verifications={},
+        red=red,
+        base="abc",
+        full_on_ci=("tests",),
+        has_tool=has_tool,
+    )
+
+
+@pytest.mark.parametrize("has_tool", [True, False])
+def test_the_full_command_of_a_listed_check_run_by_hand_is_refused_even_when_red(has_tool):
+    text = by_hand("pytest", has_tool=has_tool, red=frozenset({"tests"}))
+    assert text is not None and "CI" in text and "pytest --affected abc -n 1" in text
+    assert ("run_check" in text) is has_tool
+
+
+def test_without_a_tool_only_a_listed_check_is_refused_and_with_one_as_today():
+    assert by_hand("ruff", has_tool=False) is None
+    assert by_hand("playwright", has_tool=True) is None
+    today = suite_refusal(
+        "lint",
+        delivery=("tests", "lint"),
+        affected={"lint": "ruff {base}"},
+        verifications=(),
+        red=(),
+        base="abc",
+        stores=None,
+    )
+    assert today == hand_run_refusal(
+        "ruff",
+        checks=CHECKS,
+        delivery=("tests", "lint"),
+        affected={"lint": "ruff {base}"},
+        verifications={},
+        red=(),
+        base="abc",
+        has_tool=True,
+    )
+
+
+@pytest.mark.parametrize("command", ["pytest tests/test_a.py", "echo pytest", "cargo test"])
+def test_a_command_that_is_not_exactly_a_declared_one_is_not_refused(command):
+    assert by_hand(command, has_tool=True) is None

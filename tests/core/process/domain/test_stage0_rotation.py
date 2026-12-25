@@ -16,12 +16,14 @@ from agentic.core.process.domain.stage0_rotation import (
     CiState,
     Heartbeat,
     Keep,
+    PruneSource,
     Target,
     Unreadable,
     WindowEntry,
     expected_pollers,
     partial_name,
     prunable,
+    prune_unreadable_line,
     reexec_due,
     rollback_due,
     target,
@@ -456,3 +458,8 @@ def test_purity_check_rejects_impure_sources(source: str) -> None:
 @pytest.mark.parametrize("cause", get_args(CandidateCause))
 def test_the_keep_line_of_an_unavailable_candidate_names_its_cause(cause: CandidateCause) -> None:
     assert unavailable_line(cause) == f"keep: unavailable ({cause})"
+
+
+@pytest.mark.parametrize("source", get_args(PruneSource))
+def test_the_line_of_a_skipped_prune_names_its_source(source: PruneSource) -> None:
+    assert prune_unreadable_line(source) == f"prune: unreadable ({source})"

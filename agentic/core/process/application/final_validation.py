@@ -560,9 +560,10 @@ def _verdict_patch(
             rules.change_entry(PAIR_PM_TECH_LEAD, "spec-behaviour", data["reason"])
         ]
     else:
-        patch |= rules.escalation(
-            "returns", rules.limit_reached(PAIR_PM_TECH_LEAD, limit, data["reason"])
+        said = rules.limit_reached(
+            PAIR_PM_TECH_LEAD, limit, data["reason"], rows=state.get("findings", [])
         )
+        patch |= rules.escalation("returns", said)
         patch = rules.logged(patch, at=at)
         patch["status"] = WAITING_ON_HUMAN
     return patch

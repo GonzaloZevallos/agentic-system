@@ -18,6 +18,8 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, cast, get_args
 
@@ -26,6 +28,7 @@ import yaml
 from . import size_budget, spec_delivery, tracker_items
 from .landing_order import LANE_MERGES_MAX, YieldReason, admitted_decision, instant
 from .legacy_names import rename_legacy_roles
+from .security_surface import SECURITY_AREAS
 from .task import (
     HEAD_YIELDS_MAX,
     NOT_LANE,
@@ -632,6 +635,9 @@ def from_frontmatter(data: dict[str, Any], source: object = "document") -> dict[
         state["carve_out"] = _carve_record(state["carve_out"], source)
     if "assumptions" in state:
         state["assumptions"] = _assumption_rows(state["assumptions"])
+    # A stored `null` would be dropped by `resume.state_from` and read as nothing declared.
+    if "security_surfaces" in state and state["security_surfaces"] is None:
+        state["security_surfaces"] = list(SECURITY_AREAS)
     # The document codec is the one place that reads the stored list itself: it sanitises it on
     # parse (GH-1011). Every consumer of the records goes through `task.format_issue_for`.
     if "format_issue" in state:
@@ -932,6 +938,9 @@ def render(
         # The checks and paths the plan requires (GH-371), written only when there are some.
         **({"ci_required": c} if (c := state.get("ci_required")) else {}),
         **({"required_paths": r} if (r := state.get("required_paths")) else {}),
+        # The security areas the plan declared: only an empty list is left out, so a malformed
+        # value is read back as doubt and never as nothing declared.
+        **({"security_surfaces": s} if (s := state.get("security_surfaces", [])) != [] else {}),
         # The approved API break's reason (GH-610), only when the plan recorded one.
         **({"api_break": r} if (r := state.get("api_break")) else {}),
         # The revisions of that list after a human decision (GH-538), only when there are some.
@@ -1210,6 +1219,122 @@ def _is_continuation(line: str) -> bool:
     `failures` (no top-level frontmatter key starts with `-`, so this reads unambiguously
     as a continuation, never as the next key)."""
     return line[:1] in (" ", "\t") or line.startswith("-")
+
+
+_PLAIN_KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):(?:[ \t]+(.*))?$")
+_DATE_TIME = re.compile(r"\d{4}-\d{2}-\d{2}[T ]")
+_EMPTY_VALUES = frozenset({"", "null", "~", "''", '""', "[]", "{}"})
+# Line breaks to PyYAML that the scan, which splits on `\n`, would read past.
+_OTHER_BREAKS = re.compile("[\x85\u2028\u2029]")
+
+
+@dataclass(frozen=True)
+class Summary:
+    """What `summarize` reads from a frontmatter without loading it. `keys` are the raw
+    frontmatter names with a non-empty value. An `opaque` document holds a line the scan does
+    not know, so it may have any key. `needs_parse` says only `parse` can tell the assignment."""
+
+    closed: bool
+    opaque: bool
+    keys: frozenset[str]
+    assignment: Mapping[str, Any] | None
+    needs_parse: bool
+
+
+@dataclass(frozen=True)
+class _Block:
+    """One column-0 key: its line number, the line after its block, the value written on its
+    own line and whether later lines continue it."""
+
+    start: int
+    end: int
+    value: str
+    continued: bool
+
+
+def summarize(raw: str) -> Summary:
+    """`raw`'s frontmatter scanned by lines. Every shape the scan does not know errs towards
+    a live document that has the key. One known exception: `security_surfaces: null` is read
+    as empty, though `from_frontmatter` turns it into the full area list."""
+    match = _FRONTMATTER.match(raw)
+    if match is None:
+        return Summary(False, True, frozenset(), None, True)
+    lines = match.group(1).split("\n")
+    blocks, opaque = _blocks(lines)
+    opaque = opaque or _OTHER_BREAKS.search(match.group(1)) is not None
+    keys = frozenset(
+        key
+        for key, found in blocks.items()
+        if any(b.continued or b.value not in _EMPTY_VALUES for b in found)
+    )
+    closed = not opaque and _is_closed(blocks.get("closed_at", []))
+    assignment, needs_parse = _assignment(lines, blocks.get("assignment", []))
+    return Summary(closed, opaque, keys, assignment, needs_parse or opaque)
+
+
+def _blocks(lines: list[str]) -> tuple[dict[str, list[_Block]], bool]:
+    """The blocks of every plain column-0 key, and whether some column-0 line is none of a
+    key, a comment, a blank or a continuation."""
+    found: dict[str, list[_Block]] = {}
+    opaque = False
+    for start, line in enumerate(lines):
+        if _is_filler(line) or _is_continuation(line):
+            continue
+        match = _PLAIN_KEY.match(line)
+        if match is None:
+            opaque = True
+            continue
+        end = _block_end(lines, start)
+        continued = any(not _is_filler(later) for later in lines[start + 1 : end])
+        value = (match.group(2) or "").strip()
+        found.setdefault(match.group(1), []).append(_Block(start, end, value, continued))
+    return found, opaque
+
+
+def _is_filler(line: str) -> bool:
+    """A blank line or a column-0 comment: neither starts nor continues a value."""
+    return not line.strip() or line.startswith("#")
+
+
+def _block_end(lines: list[str], start: int) -> int:
+    """The next column-0 line after `start` that is not blank, a comment or a continuation."""
+    end = start + 1
+    while end < len(lines) and (_is_filler(lines[end]) or _is_continuation(lines[end])):
+        end += 1
+    return end
+
+
+def _is_closed(found: list[_Block]) -> bool:
+    """Exactly one `closed_at`, on one line, holding an ISO date-time, bare or quoted."""
+    if len(found) != 1 or found[0].continued:
+        return False
+    value = found[0].value
+    if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
+        value = value[1:-1]
+    if not _DATE_TIME.match(value):
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _assignment(lines: list[str], found: list[_Block]) -> tuple[Mapping[str, Any] | None, bool]:
+    """The `assignment` mapping from its block alone, and whether that was not enough."""
+    if not found:
+        return None, False
+    if len(found) > 1:
+        return None, True
+    try:
+        loaded = yaml.safe_load("\n".join(lines[found[0].start : found[0].end]))
+    except (yaml.YAMLError, ValueError, TypeError, LookupError, AttributeError, RecursionError):
+        # PyYAML also raises these: a tag over a value it cannot read, or very deep nesting.
+        return None, True
+    value = loaded.get("assignment") if isinstance(loaded, dict) else loaded
+    if value is None:
+        return None, False
+    return (value, False) if isinstance(value, dict) else (None, True)
 
 
 def _flow_line(key: str, value: Mapping[str, Any] | list[Any] | tuple[Any, ...]) -> str:

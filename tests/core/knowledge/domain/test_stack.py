@@ -14,6 +14,7 @@ from agentic.core.process.domain.design import (
 )
 from agentic.core.process.domain.docs import Docs
 from agentic.core.process.domain.presubmit import FAILED_IDS_TOKEN
+from agentic.core.process.domain.security_surface import SECURITY_AREAS
 from agentic.core.process.domain.suppressions import Forbidden
 
 
@@ -1682,9 +1683,9 @@ def test_every_key_that_names_a_check_is_validated_by_the_one_function(monkeypat
     seen = []
     real = stack_checks.require_declared
 
-    def spy(name, key, known, source):
+    def spy(name, key, known, source, **kwargs):
         seen.append(key)
-        return real(name, key, known, source)
+        return real(name, key, known, source, **kwargs)
 
     monkeypatch.setattr(stack_checks, "require_declared", spy)
     data = verification_data(
@@ -1692,8 +1693,11 @@ def test_every_key_that_names_a_check_is_validated_by_the_one_function(monkeypat
         check_budgets={"tests": 5},
         affected_checks={"tests": "pytest --base {base}"},
         rerun_checks={"tests": {"command": "pytest --lf", "test_id": r"(\S+)"}},
+        ci=["ci-ok"],
+        full_on_ci=["tests"],
     )
     stack.delivery_checks(data, "x")
+    stack.full_on_ci(data, "x")
     stack.check_budgets(data, "x")
     stack.affected_checks(data, "x")
     stack.rerun_checks(data, "x")
@@ -1701,12 +1705,123 @@ def test_every_key_that_names_a_check_is_validated_by_the_one_function(monkeypat
     stack.not_ready_exit(data, "x")
     assert set(seen) == {
         "delivery_checks",
+        "full_on_ci",
         "check_budgets",
         "affected_checks",
         "rerun_checks",
         "check_timeouts",
         "not_ready_exit",
     }
+
+
+# --- require_declared and full_on_ci -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "section"),
+    [({}, "checks"), ({"section": "affected_checks"}, "affected_checks")],
+    ids=["default", "affected_checks"],
+)
+def test_require_declared_names_the_section_the_name_is_missing_from(kwargs, section):
+    from agentic.core.knowledge.domain import stack_checks
+
+    with pytest.raises(ValueError) as refusal:
+        stack_checks.require_declared("e2e", "full_on_ci", ["tests", "lint"], "x", **kwargs)
+    assert str(refusal.value) == (
+        f"x: 'e2e' under `full_on_ci` is not a check declared under `{section}`; "
+        "expected one of tests, lint"
+    )
+
+
+def full_data(**more):
+    return {
+        "checks": {"tests": "pytest", "web-tests": "vitest"},
+        "affected_checks": {
+            "tests": "pytest --base {base}",
+            "web-tests": "vitest --since {base}",
+        },
+        "ci": ["ci-ok"],
+        **more,
+    }
+
+
+def test_full_on_ci_comes_back_stripped_and_in_declared_order():
+    data = full_data(full_on_ci=[" web-tests ", "tests"])
+    assert stack.full_on_ci(data, "x") == ("web-tests", "tests")
+
+
+def test_without_full_on_ci_no_check_is_named():
+    assert stack.full_on_ci({"checks": {"tests": "pytest"}}, "x") == ()
+
+
+@pytest.mark.parametrize(
+    ("changes", "drop", "says"),
+    [
+        ({"full_on_ci": []}, (), "`full_on_ci` is declared empty"),
+        ({"full_on_ci": None}, (), "`full_on_ci` is declared empty"),
+        ({"full_on_ci": "web-tests"}, (), "expected `full_on_ci`, a list of check names"),
+        ({"full_on_ci": {"web-tests": 1}}, (), "expected `full_on_ci`, a list of check names"),
+        ({"full_on_ci": ["  "]}, (), "expected non-blank check names under `full_on_ci`"),
+        ({"full_on_ci": [3]}, (), "expected non-blank check names under `full_on_ci`"),
+        ({}, ("ci",), "`full_on_ci` requires `ci`"),
+        ({}, ("affected_checks",), "`full_on_ci` requires `affected_checks`"),
+        (
+            {"full_on_ci": ["ghost"]},
+            ("affected_checks",),
+            "`full_on_ci` requires `affected_checks`",
+        ),
+        (
+            {"full_on_ci": ["web-tests", " web-tests "]},
+            (),
+            "'web-tests' is declared twice under `full_on_ci`",
+        ),
+        (
+            {"full_on_ci": ["ghost"]},
+            (),
+            "'ghost' under `full_on_ci` is not a check declared under `checks`",
+        ),
+        (
+            {"affected_checks": {"tests": "pytest --base {base}"}},
+            (),
+            "'web-tests' under `full_on_ci` is not a check declared under `affected_checks`",
+        ),
+        (
+            {"affected_checks": {"web-tests": "vitest"}},
+            (),
+            "under `affected_checks` has no {base} token",
+        ),
+    ],
+    ids=[
+        "empty-list",
+        "no-value",
+        "string",
+        "mapping",
+        "blank",
+        "not-a-string",
+        "no-ci",
+        "no-affected_checks",
+        "no-affected_checks-wins-over-an-unknown-name",
+        "duplicate",
+        "not-under-checks",
+        "not-under-affected_checks",
+        "malformed-affected_checks",
+    ],
+)
+def test_a_broken_full_on_ci_fails_at_load(changes, drop, says):
+    data = full_data(**{"full_on_ci": ["web-tests"], **changes})
+    for key in drop:
+        del data[key]
+    with pytest.raises(ValueError) as refusal:
+        stack.full_on_ci(data, "the-source")
+    assert str(refusal.value).startswith("the-source: ")
+    assert says in str(refusal.value)
+
+
+def test_full_on_ci_never_adds_the_docs_check():
+    data = full_data(
+        full_on_ci=["web-tests"], docs={"generate": "make docs", "paths": ["docs/gen/**"]}
+    )
+    assert stack.full_on_ci(data, "x") == ("web-tests",)
 
 
 # --- ci_dispatch (GH-462) ------------------------------------------------------------------
@@ -1896,6 +2011,60 @@ def test_a_risk_area_error_names_the_offending_entry():
 def test_risk_areas_is_a_key_the_stack_knows_and_documents():
     assert "risk_areas" in stack.KEYS
     assert [ref.name for ref in stack.KEY_REFERENCE] == list(stack.KEYS)
+
+
+def test_a_product_that_declares_no_security_paths_adds_no_glob():
+    assert stack.security_paths({"checks": {"tests": "pytest"}}, "x") == {}
+
+
+def test_security_paths_keep_the_file_order_with_each_glob_stripped():
+    data = {"security_paths": {"tenant-data": [" src/billing/* "], "sign-in": ["a/*", "b/*"]}}
+
+    found = stack.security_paths(data, "x")
+
+    assert list(found.items()) == [
+        ("tenant-data", ("src/billing/*",)),
+        ("sign-in", ("a/*", "b/*")),
+    ]
+
+
+def test_security_paths_is_a_key_the_stack_knows():
+    assert "security_paths" in stack.KEYS
+
+
+def test_security_paths_present_but_empty_is_refused():
+    for value in (None, {}):
+        with pytest.raises(ValueError, match=r"stack.yaml: `security_paths`"):
+            stack.security_paths({"security_paths": value}, "stack.yaml")
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        (["src/*"], r"expected `security_paths` to be a mapping"),
+        ({"billing": ["src/*"]}, r"'billing' under `security_paths` is not a security area"),
+        ({"secrets": []}, r"'secrets' under `security_paths` needs a non-empty list"),
+        ({"secrets": "ops/*"}, r"'secrets' under `security_paths` needs a non-empty list"),
+        ({"secrets": [3]}, r"'secrets' under `security_paths` has 3, not a non-blank string"),
+        ({"secrets": [" "]}, r"'secrets' under `security_paths` has ' ', not a non-blank string"),
+        ({"secrets": ["a[b"]}, r"'secrets' under `security_paths` has 'a\[b', not a usable glob"),
+    ],
+    ids=[
+        "not-a-mapping",
+        "unknown-area",
+        "empty-list",
+        "not-a-list",
+        "not-a-string",
+        "blank",
+        "bad",
+    ],
+)
+def test_a_wrong_security_paths_is_refused_naming_the_entry_and_the_areas(value, message):
+    with pytest.raises(ValueError, match=rf"stack.yaml: .*{message}") as refused:
+        stack.security_paths({"security_paths": value}, "stack.yaml")
+
+    for area in SECURITY_AREAS:
+        assert area in str(refused.value)
 
 
 def api_break_data(entry=None):

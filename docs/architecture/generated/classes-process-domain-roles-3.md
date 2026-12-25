@@ -6,6 +6,7 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
   - [domain: checks (parte 2)](classes-process-domain-checks-2.md)
   - [domain: checks (parte 3)](classes-process-domain-checks-3.md)
   - [domain: checks (parte 4)](classes-process-domain-checks-4.md)
+  - [domain: checks (parte 5)](classes-process-domain-checks-5.md)
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
@@ -38,8 +39,6 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
 
 ```mermaid
 classDiagram
-    class schemas__CopyFinding["CopyFinding"]
-    class schemas__CopyReview["CopyReview"]
     class schemas__CritiqueFinding["CritiqueFinding"]
     class schemas__DefinitionSize["DefinitionSize"]
     class schemas__DefinitionTurn["DefinitionTurn"]
@@ -52,20 +51,24 @@ classDiagram
     class schemas__Diagnosis["Diagnosis"]
     class schemas__DrawingCheck["DrawingCheck"]
     class schemas__DrawingDeparture["DrawingDeparture"]
+    class schemas__FinalDesignReview["FinalDesignReview"]
+    class schemas__FinalValidation["FinalValidation"]
+    class schemas__FinalValidationWithAssumptions["FinalValidationWithAssumptions"]
+    schemas__FinalDesignReview --|> schemas__DesignReview
+    schemas__FinalValidationWithAssumptions --|> schemas__FinalValidation
 ```
 
 ## Relaciones con otras páginas
 
 - [domain: roles (parte 4)](classes-process-domain-roles-4.md)
-  - `schemas.DefinitionTurn` hereda de `schemas.InterviewTurn`
-  - `schemas.FinalDesignReview` hereda de `schemas.DesignReview`
-- [domain: roles (parte 5)](classes-process-domain-roles-5.md)
-  - `schemas.CopyReview` hereda de `schemas.RoleOutput`
   - `schemas.DefinitionSize` hereda de `schemas.PlanSize`
+  - `schemas.DefinitionTurn` hereda de `schemas.InterviewTurn`
+- [domain: roles (parte 5)](classes-process-domain-roles-5.md)
   - `schemas.Delivery` hereda de `schemas.RoleOutput`
   - `schemas.DesignDraft` hereda de `schemas.RoleOutput`
   - `schemas.DesignReview` hereda de `schemas.RoleOutput`
   - `schemas.Diagnosis` hereda de `schemas.RoleOutput`
-- [domain: roles (parte 6)](classes-process-domain-roles-6.md)
+  - `schemas.FinalValidation` hereda de `schemas.RoleOutput`
   - `schemas.UiDesignDraft` hereda de `schemas.DesignDraft`
+- [domain: roles (parte 6)](classes-process-domain-roles-6.md)
   - `schemas.UiDesignItem` hereda de `schemas.DesignItem`

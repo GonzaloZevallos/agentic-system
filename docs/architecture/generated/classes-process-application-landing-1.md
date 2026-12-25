@@ -14,6 +14,7 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
   - [application: reflection (parte 2)](classes-process-application-reflection-2.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
   - [application: support (parte 10)](classes-process-application-support-10.md)
+  - [application: support (parte 11)](classes-process-application-support-11.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
   - [application: support (parte 3)](classes-process-application-support-3.md)
   - [application: support (parte 4)](classes-process-application-support-4.md)
@@ -34,11 +35,12 @@ classDiagram
     class landing_plan__LandingContext["LandingContext"]
     class landing_plan__Release["Release"]
     class landing_plan__RoleRun["RoleRun"]
+    class landing_sync__Carried["Carried"]
 ```
 
 ## Relaciones con otras páginas
 
-- [application: support (parte 6)](classes-process-application-support-6.md)
-  - `landing_plan.LandingContext` se asocia con `ports.Ports`
-- [application: support (parte 9)](classes-process-application-support-9.md)
+- [application: support (parte 10)](classes-process-application-support-10.md)
   - `landing_plan.LandingContext` se asocia con `ports.Upstream`
+- [application: support (parte 7)](classes-process-application-support-7.md)
+  - `landing_plan.LandingContext` se asocia con `ports.Ports`

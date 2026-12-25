@@ -6,6 +6,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
   - [domain: checks (parte 2)](classes-process-domain-checks-2.md)
   - [domain: checks (parte 3)](classes-process-domain-checks-3.md)
   - [domain: checks (parte 4)](classes-process-domain-checks-4.md)
+  - [domain: checks (parte 5)](classes-process-domain-checks-5.md)
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
@@ -38,6 +39,8 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__Restoration["Restoration"]
+    class task__ResumedPauseEntry["ResumedPauseEntry"]
     class task__ReviewScopeRecord["ReviewScopeRecord"]
     class task__RoleRun["RoleRun"]
     class task__SettledRow["SettledRow"]
@@ -51,9 +54,6 @@ classDiagram
     class task__StallRecord["StallRecord"]
     class task__Subtask["Subtask"]
     class task__TaskInput["TaskInput"]
-    class task__TaskState["TaskState"]
-    class task__TrackerActionDone["TrackerActionDone"]
-    task__TaskState --|> task__TaskInput
 ```
 
 ## Relaciones con otras páginas
@@ -62,15 +62,4 @@ classDiagram
   - `stacking.ParentLink` se asocia con `task.StackParent`
 - [domain: state (parte 11)](classes-process-domain-state-11.md)
   - `task.Subtask` se asocia con `task_path.PromoteRequest`
-  - `task.TaskState` se asocia con `task_path.Promotion`
-- [domain: state (parte 4)](classes-process-domain-state-4.md)
-  - `task.TaskState` se asocia con `task.ArmAssignment`
-- [domain: state (parte 6)](classes-process-domain-state-6.md)
-  - `task.TaskState` se asocia con `task.EvaluationRef`
-- [domain: state (parte 7)](classes-process-domain-state-7.md)
-  - `task.TaskState` se asocia con `task.FullChecksRecord`
-- [domain: state (parte 8)](classes-process-domain-state-8.md)
-  - `task.TaskState` se asocia con `task.InterviewStats`
-  - `task.TaskState` se asocia con `task.ObjectsPause`
-- [domain: state (parte 9)](classes-process-domain-state-9.md)
-  - `task.TaskState` se asocia con `task.PlanRoute`
+  - `task.TaskState` hereda de `task.TaskInput`

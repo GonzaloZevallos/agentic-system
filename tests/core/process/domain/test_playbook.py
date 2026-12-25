@@ -13,6 +13,7 @@ from agentic.core.process.domain.playbook import (
     HELPFUL_CAP,
     KEEP_CONFIDENCE,
     KEEP_MIN_TASKS,
+    LESSON_CATEGORIES,
     PLAYBOOK_MAX_CHARS,
     PLAYBOOK_MAX_ITEMS,
     PLAYBOOK_ROLES,
@@ -51,9 +52,9 @@ from agentic.core.process.domain.playbook import (
     section,
     shared_term,
 )
-from agentic.core.process.domain.task import FindingCategory
+from agentic.core.process.domain.task import UNOFFERED_CATEGORIES, FindingCategory
 
-CATEGORIES = get_args(FindingCategory)
+CATEGORIES = tuple(c for c in get_args(FindingCategory) if c not in UNOFFERED_CATEGORIES)
 PLANNER = {"plan-calibration", "integration-crosscut"}
 TASK_TYPES = ("feature", "bug", "platform_enhancement")
 LESSON = "Run the whole suite before delivering, never only the file you touched."
@@ -178,6 +179,12 @@ def test_accountable_reads_a_review_return_through_the_table(
     subtask = "integration" if integration else "s1"
     expected = expected_slug("review", task_type, category, "integration" if integration else "")
     assert accountable(entry(category, subtask), task_type) == expected
+
+
+def test_the_security_category_is_neither_a_lesson_category_nor_accountable():
+    assert "security" not in LESSON_CATEGORIES
+    assert "security" not in {key[2] for key in ACCOUNTABLE}
+    assert "process-check-timeout" in LESSON_CATEGORIES
 
 
 def test_every_accountable_slug_is_a_role():

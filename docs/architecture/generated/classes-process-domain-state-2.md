@@ -6,6 +6,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
   - [domain: checks (parte 2)](classes-process-domain-checks-2.md)
   - [domain: checks (parte 3)](classes-process-domain-checks-3.md)
   - [domain: checks (parte 4)](classes-process-domain-checks-4.md)
+  - [domain: checks (parte 5)](classes-process-domain-checks-5.md)
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
@@ -38,6 +39,8 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class lead_time__Unreadable["Unreadable"]
+    class restart__Dropped["Dropped"]
     class rules__BlockerReport["BlockerReport"]
     class rules__CarryRemit["CarryRemit"]
     class rules__CiGate["CiGate"]
@@ -51,6 +54,4 @@ classDiagram
     class rules__LandWait["LandWait"]
     class rules__LaunchCandidate["LaunchCandidate"]
     class rules__LockFacts["LockFacts"]
-    class rules__MergeDecision["MergeDecision"]
-    class rules__MergeFacts["MergeFacts"]
 ```

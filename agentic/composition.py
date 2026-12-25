@@ -810,6 +810,11 @@ def _ports(
     )
     # GH-1205: the origin read, over the same checkout, exists where the notifier does too.
     origin = None if notifier is None else GitRepoOrigin(cfg.product_dir)
+    documents = FilesystemTaskDocuments(
+        cfg.product_dir,
+        system_version=telemetry.system_version,
+        system_baseline=telemetry.system_baseline,
+    )
     return Ports(
         # The roles get the configuration the run decided, never the one the human's
         # shell carries: the `AGENTIC_*` of this process are unset for them, which only
@@ -826,11 +831,9 @@ def _ports(
             scratch=scratch,
             free_space=free_space,
         ),
-        documents=FilesystemTaskDocuments(
-            cfg.product_dir,
-            system_version=telemetry.system_version,
-            system_baseline=telemetry.system_baseline,
-        ),
+        documents=documents,
+        # The same instance: one adapter answers both.
+        live=documents,
         knowledge=FilesystemKnowledge(cfg.product_dir),
         prompts=FilesystemPrompts(cfg.product_dir),
         flags=FilesystemFlags(cfg.product_dir),

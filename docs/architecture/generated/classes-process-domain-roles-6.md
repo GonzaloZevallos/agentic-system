@@ -6,6 +6,7 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
   - [domain: checks (parte 2)](classes-process-domain-checks-2.md)
   - [domain: checks (parte 3)](classes-process-domain-checks-3.md)
   - [domain: checks (parte 4)](classes-process-domain-checks-4.md)
+  - [domain: checks (parte 5)](classes-process-domain-checks-5.md)
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
@@ -38,13 +39,12 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
 
 ```mermaid
 classDiagram
-    class schemas__TechPlanWithAssumptions["TechPlanWithAssumptions"]
-    class schemas__UiDesignDraft["UiDesignDraft"]
     class schemas__UiDesignItem["UiDesignItem"]
     class schemas__UiDesignReview["UiDesignReview"]
     class schemas__UiFinalDesignReview["UiFinalDesignReview"]
     class schemas__Verdict["Verdict"]
     class schemas__VerdictWithSpecDraft["VerdictWithSpecDraft"]
+    class security_findings__Settled["Settled"]
     class stack_signals__Signals["Signals"]
     class tracker_items__CommentItem["CommentItem"]
     class tracker_items__HumanItem["HumanItem"]
@@ -56,9 +56,7 @@ classDiagram
 ## Relaciones con otras páginas
 
 - [domain: roles (parte 3)](classes-process-domain-roles-3.md)
-  - `schemas.UiDesignDraft` hereda de `schemas.DesignDraft`
   - `schemas.UiDesignItem` hereda de `schemas.DesignItem`
 - [domain: roles (parte 5)](classes-process-domain-roles-5.md)
-  - `schemas.TechPlanWithAssumptions` hereda de `schemas.TechPlan`
   - `schemas.UiDesignReview` hereda de `schemas.RoleOutput`
   - `schemas.Verdict` hereda de `schemas.RoleOutput`

@@ -120,6 +120,14 @@ sequenceDiagram
    que ya no es la aprobada, o que no se puede leer, escribe la fila `spec-scope` y escala
    `spec_changed` o `spec_unreadable` antes de `rules.system_approves`, del push especulativo y de
    todo revisor, sin mover ningún contador.
+   Si la rama toca una superficie de seguridad
+   (`agentic/core/process/application/review.py:_security_surface`), la misma llamada del revisor
+   lleva además el eje de seguridad (`agentic/core/process/application/security_axis.py`,
+   ADR-0126): el bloque con las áreas tocadas y el esquema `SecurityReview`, y nunca la revisión
+   `light`. Un hallazgo sin camino de ataque completo no bloquea
+   (`agentic/core/process/domain/security_findings.py:settled`), el detalle queda en la sección de
+   la revisión del documento de tarea, y la unidad guarda `security_axis`. Sin superficie, la
+   llamada es la de siempre.
 6. **Integración y entrega.** Antes de despachar a un Developer, `integrate` llama a
    `agentic/core/process/application/spec_guard.py:cut` bajo una spec: re-registra `commit` como la
    base de la rama o la rechaza. Luego `integrate` une las ramas de las subtareas; `owner_rules` y el pase

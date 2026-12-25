@@ -6,6 +6,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
   - [domain: checks (parte 2)](classes-process-domain-checks-2.md)
   - [domain: checks (parte 3)](classes-process-domain-checks-3.md)
   - [domain: checks (parte 4)](classes-process-domain-checks-4.md)
+  - [domain: checks (parte 5)](classes-process-domain-checks-5.md)
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
@@ -38,6 +39,8 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__Carried["Carried"]
+    class task__CarveRecord["CarveRecord"]
     class task__ChangesRequested["ChangesRequested"]
     class task__CheckRun["CheckRun"]
     class task__CiCancelRerun["CiCancelRerun"]
@@ -51,8 +54,6 @@ classDiagram
     class task__DepartureRecord["DepartureRecord"]
     class task__DependencyState["DependencyState"]
     class task__DesignAnswerRecord["DesignAnswerRecord"]
-    class task__DesignDirectionRecord["DesignDirectionRecord"]
-    class task__DesignItemRecord["DesignItemRecord"]
 ```
 
 ## Relaciones con otras páginas

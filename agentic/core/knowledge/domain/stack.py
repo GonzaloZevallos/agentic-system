@@ -104,6 +104,11 @@ local suite and the second escalates. The
 accessor returns a `CiDispatch` or, absent, `None`. Both values are validated here, and the workflow
 name is later handed to `gh workflow run`, so it can never be a path.
 
+**`full_on_ci`**: optional. A non-empty list of distinct, non-blank check names: the checks whose
+full form CI runs, on the integrated head. Each name must be declared under `checks` and under
+`affected_checks`, and the key requires `ci`. Absent it reads as `()`. Present and empty, or any
+shape that is not that, fails at load.
+
 **`api_break_line`**: optional (GH-610). A mapping of exactly `prefix`, `check` and `step`, all
 non-empty strings, `prefix` ending in `:`: the line (`Breaking-API:`) a pull request body must
 carry for the task's approved API break, the CI check that fails without it and the name of the
@@ -168,6 +173,14 @@ kebab-case slug, unique in the list and never one of the six built-in ids (`BUIL
 globs, parsed and returned and matched by nothing yet. Absent it reads as `()`. Present and empty,
 or any invalid shape, fails at load, so the Puerta de arranque refuses it before anything is spent.
 
+**`security_paths`**: optional (GH-1585). A non-empty mapping from a security area id
+(`process/domain/security_surface.py`) to a non-empty list of fnmatch globs the product adds to
+that area's built-in ones, for the security surface the review derives. Globs only add: no value
+removes or replaces a built-in pattern. Matching is case-sensitive, `*` crosses `/`, and `*/x`
+misses an `x` at the root. The key is read at the task's base, so an edit governs from the next
+task. Absent it reads as `{}`. An unknown area, an empty list or an unusable glob fails at load;
+at review a key that cannot be read counts as every area.
+
 **`docs`**: optional. A mapping of `generate`, the one-line command that rewrites every generated
 doc artifact, and `paths`, the non-empty list of globs it owns. With it the system adds one check,
 `docs`, last in `checks` (and in `delivery_checks` when that is declared): it runs `generate`,
@@ -224,7 +237,9 @@ from agentic.core.process.domain.presubmit import (
 )
 from agentic.core.process.domain.presubmit import FlakeGate as FlakeGate
 from agentic.core.process.domain.run_check import Verification
+from agentic.core.process.domain.security_surface import SECURITY_AREAS, SecurityArea
 from agentic.core.process.domain.suppressions import Forbidden
+from agentic.core.process.domain.task_path import usable_glob
 
 from . import stack_checks
 
@@ -250,10 +265,12 @@ KEYS = (
     "rerun_checks",
     "ci_covers",
     "ci_dispatch",
+    "full_on_ci",
     "api_break_line",
     "check_budgets",
     "merge_inert",
     "risk_areas",
+    "security_paths",
     "docs",
     "generated",
     "verifications",
@@ -811,6 +828,38 @@ def _risk_area(entry: object, source: object) -> DeclaredRiskArea:
     return DeclaredRiskArea(identifier, description.strip(), paths)
 
 
+def security_paths(data: object, source: object) -> dict[SecurityArea, tuple[str, ...]]:
+    """The globs the product adds to each security area, in file order. Absent is `{}`.
+    Present, a non-empty mapping of area id to a non-empty list of usable globs; any other
+    shape fails at load naming `security_paths`, the offending entry and the valid areas."""
+    declared = _declared(data, source)
+    if "security_paths" not in declared:
+        return {}
+    found = _declared_nonempty(declared, source, "security_paths")
+    areas = f"the areas are {', '.join(SECURITY_AREAS)}"
+    if not isinstance(found, dict):
+        raise ValueError(
+            f"{source}: expected `security_paths` to be a mapping of area to globs; {areas}"
+        )
+    paths: dict[SecurityArea, tuple[str, ...]] = {}
+    for name, globs in found.items():
+        where = f"{source}: {name!r} under `security_paths`"
+        area = next((known for known in SECURITY_AREAS if known == name), None)
+        if area is None:
+            raise ValueError(f"{where} is not a security area; {areas}")
+        if not isinstance(globs, list) or not globs:
+            raise ValueError(f"{where} needs a non-empty list of globs; {areas}")
+        kept: list[str] = []
+        for glob in globs:
+            if not isinstance(glob, str) or not glob.strip():
+                raise ValueError(f"{where} has {glob!r}, not a non-blank string; {areas}")
+            if not usable_glob(glob.strip()):
+                raise ValueError(f"{where} has {glob!r}, not a usable glob; {areas}")
+            kept.append(glob.strip())
+        paths[area] = tuple(kept)
+    return paths
+
+
 def affected_checks(data: object, source: object) -> dict[str, str]:
     """Check name -> its affected-only command, in the file's order (ADR-0046).
 
@@ -985,6 +1034,23 @@ def ci_dispatch(data: object, source: object) -> CiDispatch | None:
     if not ci(data, source):
         raise ValueError(f"{source}: `ci_dispatch` requires `ci`: it judges what `ci` reads")
     return CiDispatch(workflow=workflow, sha_input=found["sha_input"].strip())
+
+
+def full_on_ci(data: object, source: object) -> tuple[str, ...]:
+    """The checks whose full form CI runs, on the integrated head, stripped and in the file's
+    order. Absent is `()`. Present, every shape `stack_checks.parse_full_on_ci` refuses fails at
+    load. Unlike `delivery_checks` it never adds `docs`: only the declared names come back."""
+    declared = _declared(data, source)
+    if "full_on_ci" not in declared:
+        return ()
+    found = _declared_nonempty(declared, source, "full_on_ci")
+    return stack_checks.parse_full_on_ci(
+        found,
+        source,
+        _known_checks(data, source),
+        affected_checks(data, source),
+        ci_declared=bool(ci(data, source)),
+    )
 
 
 def api_break_line(data: object, source: object) -> ApiBreakLine | None:
@@ -1860,6 +1926,14 @@ KEY_REFERENCE: tuple[KeyReference, ...] = (
         "([ADR-0080](../adr/0080-un-producto-con-ci-corre-su-nivel-completo-solo-en-github.md))",
     ),
     KeyReference(
+        "full_on_ci",
+        full_on_ci,
+        (),
+        Computed(),
+        "list of check names: the checks whose full form CI runs, on the integrated head. Each "
+        "is declared under `checks` and `affected_checks`; requires `ci`",
+    ),
+    KeyReference(
         "api_break_line",
         api_break_line,
         API_BREAK_KEYS,
@@ -1890,6 +1964,16 @@ KEY_REFERENCE: tuple[KeyReference, ...] = (
         "list of mappings of `id` (a kebab-case slug, never a built-in risk id), `description` "
         "(one line) and optionally `paths` (fnmatch globs, not matched yet): the areas of risk "
         "the PjM classifies against besides the built-in ones",
+    ),
+    KeyReference(
+        "security_paths",
+        security_paths,
+        (),
+        Computed(),
+        "mapping of security area (`" + "`, `".join(SECURITY_AREAS) + "`) to a non-empty list "
+        "of fnmatch globs (case-sensitive, `*` crosses `/`, so `*/x` misses an `x` at the root) "
+        "that only add to the built-in patterns of the area; read at the task's base, so an edit "
+        "governs from the next task",
     ),
     KeyReference(
         "docs",

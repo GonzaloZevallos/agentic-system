@@ -6,6 +6,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
   - [domain: checks (parte 2)](classes-process-domain-checks-2.md)
   - [domain: checks (parte 3)](classes-process-domain-checks-3.md)
   - [domain: checks (parte 4)](classes-process-domain-checks-4.md)
+  - [domain: checks (parte 5)](classes-process-domain-checks-5.md)
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
@@ -39,6 +40,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 ```mermaid
 classDiagram
     class carve_out__CarveOut["CarveOut"]
+    class document__Summary["Summary"]
     class drawing_answer__Classified["Classified"]
     class drawing_answer__ClassifyMismatch["ClassifyMismatch"]
     class drawing_answer__Due["Due"]
@@ -50,7 +52,6 @@ classDiagram
     class experiment__InvalidExperiment["InvalidExperiment"]
     class hold_record__HoldUnknown["HoldUnknown"]
     class hold_record__LabelEvent["LabelEvent"]
-    class hold_record__Unreadable["hold_record.Unreadable"]
+    class hold_record__Unreadable["Unreadable"]
     class lead_time__Known["Known"]
-    class lead_time__Unreadable["lead_time.Unreadable"]
 ```

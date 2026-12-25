@@ -31,6 +31,7 @@ from ..domain import (
     merge_trust,
     presubmit,
     rules,
+    security_surface,
 )
 from ..domain import landing as landing_rules
 from ..domain.adr_dated import Undated
@@ -1502,7 +1503,7 @@ def _merge(
         )
     if record is not None and (trust_line := merge_trust.relied_on_line(record)) is not None:
         text += "\n\n" + trust_line
-    if accepted := _accepted_without_a_fix(ports.documents.load(task_id) or {}):
+    if accepted := _accepted_without_a_fix(ports.documents.load(task_id) or {}, task_id):
         text += "\n\nAccepted without a fix:\n" + accepted
     _note(task_id, text, ports)
     return _merged(task_id, MergeResult("merged", method=method), ports, log, clock, sleep)
@@ -1580,13 +1581,17 @@ def _record_failure(task_id: str, failure: TrackerFailure, ports: Ports) -> None
     ports.documents.record_closure(task_id, {"tracker_failures": rows})
 
 
-def _accepted_without_a_fix(document: TaskState) -> str:
+def _accepted_without_a_fix(document: TaskState, task_id: str) -> str:
     """The task's own `important` rows (`rules.important_partition`'s `owned` and `plan`)
     still open at the merge, one line each, a row owned by several units once; empty when
-    there are none (the comment then has no such section)."""
+    there are none (the comment then has no such section). `security` rows read their public
+    text, so those of one area share one line."""
     part = rules.important_partition(document)
-    rows: dict[tuple[str, str], str] = {}
+    rows: dict[tuple[str, ...], str] = {}
     for row in [*(r for owned in part.owned.values() for r in owned), *part.plan]:
+        if (public := security_surface.public_text(row, task_id)) is not None:
+            rows.setdefault((public,), f"- {public}")
+            continue
         rows.setdefault((row["location"], row["claim"]), f"- `{row['location']}`: {row['claim']}")
     return "\n".join(rows.values())
 

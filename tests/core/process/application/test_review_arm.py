@@ -199,3 +199,32 @@ async def test_a_product_with_docs_reviews_with_the_docs_rules_and_one_without_d
     plain = ScriptedRunner(tech_lead_review=[reviewed("approved")])
     await review(state, cfg, memory_ports(plain))
     assert "docs/architecture" not in plain.calls[0]["system_prompt"]
+
+
+async def test_the_reviewer_is_told_ci_runs_the_full_form_of_a_listed_check():
+    state, workspace, stack = _with_stack(
+        checks={"tests": "pytest", "lint": "ruff check ."},
+        affected_checks={"tests": "pytest --since {base}"},
+        full_on_ci=("tests",),
+    )
+    cfg = Configuration(product_dir=MemoryWorkspace.ROOT)
+    runner = ScriptedRunner(tech_lead_review=[reviewed("approved")])
+    await review(state, cfg, memory_ports(runner, workspace=workspace, stack=stack))
+    call = runner.calls[0]
+    assert "CI runs the full form of `tests`:" in call["system_prompt"]
+    assert "CI runs the full form of `lint`" not in call["system_prompt"]
+    # Only the text changes: what the reviewer may run is what it was.
+    assert "Bash(pytest --since:*)" in call["role"].allowed
+    assert "Bash(pytest:*)" in call["role"].allowed
+
+
+async def test_a_listed_check_with_no_affected_form_leaves_the_reviewer_as_before():
+    from agentic.core.process.domain import presubmit
+
+    state, workspace, stack = _with_stack(checks={"tests": "pytest"}, full_on_ci=("tests",))
+    cfg = Configuration(product_dir=MemoryWorkspace.ROOT)
+    runner = ScriptedRunner(tech_lead_review=[reviewed("approved")])
+    await review(state, cfg, memory_ports(runner, workspace=workspace, stack=stack))
+    prompt = runner.calls[0]["system_prompt"]
+    assert presubmit.describe_checks({"tests": "pytest"}) in prompt
+    assert "CI runs the full form of" not in prompt

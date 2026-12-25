@@ -6,6 +6,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
   - [domain: checks (parte 2)](classes-process-domain-checks-2.md)
   - [domain: checks (parte 3)](classes-process-domain-checks-3.md)
   - [domain: checks (parte 4)](classes-process-domain-checks-4.md)
+  - [domain: checks (parte 5)](classes-process-domain-checks-5.md)
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
@@ -38,6 +39,8 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__HeadYield["HeadYield"]
+    class task__HungEntry["HungEntry"]
     class task__InterviewStats["InterviewStats"]
     class task__LandedSlice["LandedSlice"]
     class task__LandedSliceRef["LandedSliceRef"]
@@ -51,12 +54,10 @@ classDiagram
     class task__MergeRefusalRecord["MergeRefusalRecord"]
     class task__ObjectsPause["ObjectsPause"]
     class task__OutOfBoundsLine["OutOfBoundsLine"]
-    class task__OwnerRuleElsewhere["OwnerRuleElsewhere"]
-    class task__PartRecord["PartRecord"]
 ```
 
 ## Relaciones con otras páginas
 
-- [domain: state (parte 10)](classes-process-domain-state-10.md)
+- [domain: state (parte 11)](classes-process-domain-state-11.md)
   - `task.TaskState` se asocia con `task.InterviewStats`
   - `task.TaskState` se asocia con `task.ObjectsPause`

@@ -35,6 +35,7 @@ from . import (
     presubmit,
     restart,
     retakes,
+    security_surface,
     size_budget,
     stacking,
     task_path,
@@ -136,6 +137,9 @@ from .task import (
     timeout_rows,
 )
 
+# Defined in `task`, which `restart` can import; re-exported, callers ask for it through `rules`.
+from .task import UNSTAGEABLE as UNSTAGEABLE
+
 # The return-limit decision and the count it reads live in `restart` (GH-593); every caller asks
 # them through `rules`, like any other rule.
 on_return_limit = restart.on_return_limit
@@ -145,10 +149,6 @@ ESCALATION_PROMPTS = escalation_prompts.ESCALATION_PROMPTS
 
 # The category the system stamps on PM's returns of the PRD (ADR-0016).
 PRD_RETURN: ChangeCategory = "definition"
-
-# The paths the system keeps on the machine and never stages on a delivery branch: the task
-# documents, the run records, the logs and the worktrees. Closed: the one place that names them.
-UNSTAGEABLE = (".agentic/tasks/", ".agentic/runs/", ".agentic/logs/", ".agentic/worktrees/")
 
 
 def unstageable(relative: str) -> bool:
@@ -263,6 +263,36 @@ def lower_landing_blocks(
     return settled, lowered
 
 
+_ATTACK_PATH = ("attacker", "sends", "gets")
+
+
+def lower_unattacked(
+    items: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """The security findings with every one that lacks an attack path made an `observation`
+    when it was `blocking` or `important`, and a line for each. A blank or all-spaces
+    `attacker`, `sends` or `gets` is a missing path; `reported_severity` keeps what the
+    reviewer said, and one already there is kept. The lines are built from the area, the
+    severity and the field names alone, never from the finding's detail. It runs on the
+    `security_findings` items, before their conversion to rows, which drops the path, and
+    before `lower_unbacked_blocks`."""
+    settled, lowered = [], []
+    for item in items:
+        blank = [name for name in _ATTACK_PATH if not item[name].strip()]
+        if blank and item["severity"] != "observation":
+            lowered.append(
+                f"security ({item['area']}) {item['severity']} lowered to observation: "
+                f"no attack path ({', '.join(blank)})"
+            )
+            item = {
+                **item,
+                "reported_severity": item.get("reported_severity", item["severity"]),
+                "severity": "observation",
+            }
+        settled.append(item)
+    return settled, lowered
+
+
 NO_LANDING_GATE = "none: this product declares no CI"
 
 
@@ -336,7 +366,8 @@ def finding_records(
     evidence is either the reviewer's own hunch or a `blocking` the system lowered for
     having none, and neither is something to hand the next role as a live objection.
     Everything else enters `open`; only a reviewer saying so closes it. `reported_severity`
-    is written only when the system lowered the severity, never otherwise."""
+    is written only when the system lowered the severity, never otherwise. `needs_owner` is
+    written for a finding that carries a marker: the caller has already verified it."""
     return [_record(subtask_id, version, item) for item in findings]
 
 
@@ -355,8 +386,12 @@ def _record(subtask_id: str, version: int, item: dict[str, Any]) -> FindingRecor
     }
     if "reported_severity" in item:
         record["reported_severity"] = item["reported_severity"]
+    if "security_area" in item:
+        record["security_area"] = item["security_area"]
     if item.get("landing_checks"):
         record["landing_checks"] = list(item["landing_checks"])
+    if item.get("needs_owner") is not None:
+        record["needs_owner"] = True
     return record
 
 
@@ -420,7 +455,10 @@ def findings_rows(state: TaskState) -> list[FindingRecord]:
 
     A row only a clean restart closed (`restart_settled`, GH-593) reads `dismissed`, never
     `fixed`: the attempt was thrown away, nobody fixed anything, and the findings report
-    must not credit a fix."""
+    must not credit a fix.
+
+    `needs_owner` is on a row that reads `open` when a record of its key that nothing closed
+    or discarded carries it, and on no other row."""
     # A reviewer's word never closes a `full_checks:` row: only `full_checks_settles` does.
     settled = {
         norm
@@ -455,29 +493,43 @@ def findings_rows(state: TaskState) -> list[FindingRecord]:
         )
         return record["subtask"] in bars and record["version"] < bars[record["subtask"]]
 
+    def closed_by_word(record: FindingRecord, key: tuple[str, str]) -> bool:
+        """A reviewer, an approval or a check closed this record."""
+        return (
+            _covered(record, key, approved)
+            or qa_settles(record, qa_approved)
+            or full_checks_settles(record, green)
+            or (key in plan_settled and record["version"] < plan_settled[key])
+        )
+
     def closed(row: FindingRecord, key: tuple[str, str]) -> FindingStatus:
         """`fixed` when a reviewer, an approval or a check closed the row, `dismissed` when the
         only thing that closed it is a restart discarding its subtask's attempt, `open` else."""
         if _norm(row["location"]) in settled:
             return "fixed"
         records = open_records[key]
-        by_word = [
-            _covered(record, key, approved)
-            or qa_settles(record, qa_approved)
-            or full_checks_settles(record, green)
-            or (key in plan_settled and record["version"] < plan_settled[key])
-            for record in records
-        ]
+        by_word = [closed_by_word(record, key) for record in records]
         if not all(word or discarded(record) for word, record in zip(by_word, records)):
             return "open"
         return "fixed" if any(by_word) else "dismissed"
 
-    return [
-        {**row, "status": status}
-        if row["status"] == "open" and (status := closed(row, key)) != "open"
-        else row
-        for key, row in rows.items()
-    ]
+    def folded(key: tuple[str, str], row: FindingRecord) -> FindingRecord:
+        if row["status"] == "open" and (status := closed(row, key)) != "open":
+            row = {**row, "status": status}
+        live = open_records[key] if row["status"] == "open" else []
+        return _marked(row, (r for r in live if not (closed_by_word(r, key) or discarded(r))))
+
+    return [folded(key, row) for key, row in rows.items()]
+
+
+def _marked(row: FindingRecord, live: Iterable[FindingRecord]) -> FindingRecord:
+    """`row` with `needs_owner` exactly when one of its `live` records has it: its base is
+    the first record, which may be one that no longer counts."""
+    out = row.copy()
+    out.pop("needs_owner", None)
+    if any("needs_owner" in record for record in live):
+        out["needs_owner"] = True
+    return out
 
 
 def qa_approved_version(state: TaskState) -> int:
@@ -1370,17 +1422,39 @@ def setup_unprepared(
     }
 
 
-def limit_reached(pair: Pair, limit: int, reason: str) -> str:
+def limit_reached(
+    pair: Pair, limit: int, reason: str, *, rows: Iterable[Mapping[str, object]]
+) -> str:
     """The escalation text when `pair` used up its returns: the pair, the limit and the
-    verifier's reason, written for the human."""
-    return f"{pair.key} hit {limit} returns: {reason}"
+    verifier's reason, written for the human.
+
+    The text is public. `rows` is the task's raw `findings`: with a `security` row among
+    them, at any status, severity or subtask, the areas stand in for `reason`, which may
+    quote it."""
+    return f"{pair.key} hit {limit} returns: {security_surface.security_reason(rows) or reason}"
 
 
-def return_repeated(pair: Pair, keys: Sequence[tuple[str, str]], reason: str) -> str:
+def return_repeated(
+    pair: Pair,
+    keys: Sequence[tuple[str, str]],
+    reason: str,
+    *,
+    rows: Sequence[Mapping[str, object]] = (),
+    task_id: str = "",
+) -> str:
     """The escalation text when `pair` returned the same findings again (GH-1489): the pair,
-    each repeated `(file, category)` once, in order, and the verifier's reason."""
-    named = ", ".join(f"{file} ({category})" for file, category in dict.fromkeys(keys))
-    return f"{pair.key} returned the same findings again: {named}. {reason}"
+    each repeated `(file, category)` once, in order, and the verifier's reason.
+
+    A `security` key never prints its file: after the others comes the public text of each
+    `security` row in `rows`, once. `reason` is not sanitised here: the caller passes one
+    that is safe to publish."""
+    security = security_surface.SECURITY_CATEGORY
+    named = [f"{file} ({kind})" for file, kind in dict.fromkeys(keys) if kind != security]
+    shown = [security_surface.public_text(row, task_id) for row in rows]
+    if not any(shown) and any(kind == security for _, kind in keys):
+        shown = [security_surface.public_text({"category": security}, task_id)]
+    named += dict.fromkeys(text for text in shown if text is not None)
+    return f"{pair.key} returned the same findings again: {', '.join(named)}. {reason}"
 
 
 # The motive of a failed attempt (issue #66; `docs/product/role-failures.md`): "the
@@ -3327,7 +3401,9 @@ def full_checks_return(
         patch["changes_requested"] = record_return(state, pair)
         patch["change_history"] = [change_entry(pair, "process-suite-red", reason)]
     else:
-        said = limit_reached(pair, limit, f"{reason} {repeat}" if repeat else reason)
+        # `rows=()`: code built this reason from check names, a short sha and `repeat`, never
+        # from a reviewer's text.
+        said = limit_reached(pair, limit, f"{reason} {repeat}" if repeat else reason, rows=())
         stopped = logged({**escalation("returns", said)}, at=at)
         patch = {**patch, **stopped, "status": WAITING_ON_HUMAN}
     return patch
@@ -3551,7 +3627,8 @@ def combined_return(state: TaskState, patches: Mapping[Verifier, TaskState]) -> 
     With several returners the target is returned by the first (`returned_by`) with the others
     in `returned_with`, its `reason` each returner's own prefixed by the verifier's name. Any
     escalating patch escalates the whole, with the class of the first one and a text that
-    carries every returner's reason; the others' deltas are kept, a pair that returned without
+    carries every returner's reason, or the security areas in place of each when the task has a
+    `security` row; the others' deltas are kept, a pair that returned without
     reaching its limit keeps its increment. `pending_close_docs` is whatever `final_validation`
     left, and any return clears it."""
     ordered = [(name, patches[name]) for name in VERIFIER_ORDER if name in patches]
@@ -3583,12 +3660,16 @@ def combined_return(state: TaskState, patches: Mapping[Verifier, TaskState]) -> 
         alone = merged["subtasks"][target].copy()
         del alone["returned_with"]
         merged["subtasks"] = {**merged["subtasks"], target: alone}
+    # Public, unlike the units' reasons. The rows of `state` and the ones this set just raised.
+    areas = security_surface.security_reason(
+        [*state.get("findings", []), *merged.get("findings", [])]
+    )
     for name, patch in ordered:
         if not (text := patch.get("escalated")):
             continue
         for other, _, entry, _ in returns:
-            reason = entry.get("reason", "")
-            if other != name and reason not in text:
+            reason = areas or entry.get("reason", "")
+            if other != name and (areas or reason not in text):
                 text = f"{text}\n\n{other}: {reason}"
         merged |= escalation(
             patch.get("escalation_class") or "failure", text, spec=state.get("spec")
@@ -6752,11 +6833,15 @@ MERGE_ATTEMPTS_MAX = 3
 # round would call `gh pr merge` again.
 MERGE_CALLS_MAX = 3
 
-MergeFailure = Literal["no_merge_method", "gh_unavailable", "gh_unreadable", "gh_rejected"]
+MergeFailure = Literal[
+    "no_merge_method", "gh_unavailable", "gh_unreadable", "gh_rejected", "gh_transient"
+]
 """Why a `Tracker.merge` call failed, a closed set decided where the error is raised (the
-adapter, never by reading `gh`'s stderr): `no_merge_method` the repository allows none,
-`gh_unavailable` the CLI is not installed, `gh_unreadable` its answer about the
-repository's settings could not be read, `gh_rejected` `gh pr merge` itself failed."""
+adapter, which reads nothing of `gh`'s text but the HTTP status): `no_merge_method` the
+repository allows none, `gh_unavailable` the CLI is not installed, `gh_unreadable` its
+answer about the repository's settings could not be read, or the call gave no answer (a
+timeout, the rate limit, no connection), `gh_rejected` `gh pr merge` itself failed,
+`gh_transient` GitHub answered either call with a server error (500 or more)."""
 
 # A class that repeating cannot change costs one call, not `MERGE_CALLS_MAX`.
 TERMINAL_MERGE_FAILURES: frozenset[MergeFailure] = frozenset({"no_merge_method"})
@@ -6771,6 +6856,10 @@ MERGE_FAILURE_ADVICE: dict[MergeFailure, str] = {
     ),
     "gh_unavailable": "`gh` is not installed where the poller runs.",
     "gh_unreadable": "`gh` could not read the repository's merge settings.",
+    "gh_transient": (
+        "GitHub answered with a server error, so the code is not at fault; the approved "
+        "pull request can be merged by hand."
+    ),
 }
 
 # For a document whose stored class is missing or invalid.

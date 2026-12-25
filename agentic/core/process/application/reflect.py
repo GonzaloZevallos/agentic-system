@@ -29,7 +29,7 @@ from agentic.shared.configuration import Configuration
 
 from ..domain import playbook as pb
 from ..domain import playbook_candidates as pc
-from ..domain import rules
+from ..domain import rules, security_surface
 from ..domain.document import HUMAN
 from ..domain.returns import is_return
 from ..domain.roles import PM_FINAL, REFLECTOR, prompt_hash
@@ -101,7 +101,13 @@ def facts(
     """Every fact of the closed document `pb.ACCOUNTABLE` can attribute, from structured
     fields alone, never from prose: returns of any pair, findings (`open` or `fixed`, scope
     `subtask` or `plan`: a `dismissed` or `outside` one is neither here nor a `Backing`),
-    a lead's design remarks, and the human's `### Decision N` blocks above `decisions`."""
+    a lead's design remarks, and the human's `### Decision N` blocks above `decisions`.
+
+    A document with a security row, at any status or subtask, has none (GH-1581): a lesson
+    ends in the playbook, which is committed, and the whole task is left out because a
+    review text or a human decision may quote the finding."""
+    if security_surface.has_security(document.get("findings") or []):
+        return []
     task_type = str(document.get("type") or "")
     found: list[Fact] = []
     if "return" in sources:

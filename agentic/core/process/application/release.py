@@ -24,10 +24,9 @@ from typing import Literal
 from ..domain import reaping
 from ..domain.reaping import ReapedProcess
 from ..domain.task import WorktreeReleaseLapse
+from ..domain.worktree_sweep import SCRATCH_PREFIXES
 from .ports import GitError, Ports
 
-# The scratch checkouts a merge and a landing slice make beside a task's worktrees (GH-178).
-SCRATCH_PREFIXES = ("merge", "slice")
 # The one pause before the one retry `release_after_merge` makes of a `GitError` (a lock held
 # for a moment by another git process).
 RELEASE_RETRY_PAUSE_S = 2.0

@@ -52,6 +52,7 @@ from .presubmit import (
 from .reaping import ReapedProcess
 from .refusal import OutputRefusal as OutputRefusal
 from .refusal import RefusalRule as RefusalRule
+from .security_surface import SecurityArea
 from .size_budget import ActualSize, PlanSize
 from .spec_delivery import SpecContract, SpecDraftRecord, SpecRefusalRecord
 from .stall import LastEvent
@@ -87,6 +88,10 @@ WAITING_ON_HUMAN: Status = "waiting_on_human"
 # The system's own subtask: the integrator joins the others on the task branch
 # (ADR-0011). Only when there is more than one.
 INTEGRATION = "integration"
+
+# The paths the system keeps on the machine and never stages on a delivery branch: the task
+# documents, the run records, the logs and the worktrees. Closed: the one place that names them.
+UNSTAGEABLE = (".agentic/tasks/", ".agentic/runs/", ".agentic/logs/", ".agentic/worktrees/")
 SubtaskStatus = Literal["pending", "delivered", "approved", "returned"]
 # Who returned a subtask (ADR-0040): `review`, the default every reader's `.get` falls
 # back to, including every document written before this key existed; `final_validation`
@@ -118,11 +123,15 @@ FindingCategory = Literal[
     "plan-calibration",
     "plan-invariant",
     "integration-crosscut",
+    "security",
 ]
 # The categories only the system writes (GH-1075): a check that timed out with no failing test is
 # an observation about the machine, not a defect of the branch. No role is offered one, none
 # returns a subtask, and `timeout_rows` is the only place that creates a row with one.
 SYSTEM_CATEGORIES: frozenset[str] = frozenset({"process-check-timeout"})
+# Not the same as a system category, which never returns a subtask: an unoffered one does, but
+# no role is offered it yet.
+UNOFFERED_CATEGORIES: frozenset[str] = frozenset({"security"})
 # What a text finding is about (the Tech Writer's review): `copy-unwritten` is a person-facing
 # text in the diff that Tech Writer never wrote, `copy-criteria-written` one it wrote that
 # breaks the product's writing criteria, `copy-criteria-changed` one the Developer changed
@@ -1818,6 +1827,8 @@ class FindingRecord(TypedDict):
     status: FindingStatus
     # The corrected text a copy row proposes (`domain.copy`); absent on every other row.
     proposed: NotRequired[str]
+    # A `security` row's area (`security_surface`); absent on every other row.
+    security_area: NotRequired[SecurityArea]
     # What the reviewer reported when the system lowered it (`lower_unbacked_blocks`); the key
     # is absent on a finding the system did not lower.
     reported_severity: NotRequired[Severity]
@@ -1825,6 +1836,9 @@ class FindingRecord(TypedDict):
     # `lower_landing_blocks`); the key is absent unless the list is non-empty, and
     # `rules.landing_notes` is its one reader.
     landing_checks: NotRequired[list[str]]
+    # The finding carried a verified `needs_owner` marker: only the owner can resolve it. Absent
+    # otherwise, never `False`; the question, options and cites are not copied here.
+    needs_owner: NotRequired[Literal[True]]
 
 
 def system_written(category: str) -> bool:
@@ -1918,6 +1932,10 @@ class Subtask(TypedDict, total=False):
     # existed and on a subtask with no screen of its own -- every read is
     # `.get("screens", [])`.
     screens: list[str]
+    # The security areas the unit touches and whether the security axis ran on it, both
+    # written by its review (`application/review.py`); absent on older documents.
+    security_surface: list[SecurityArea]
+    security_axis: bool
     status: SubtaskStatus
     branch: str
     # Commit the branch started from: the first review diffs from it.
@@ -2904,6 +2922,8 @@ class TaskState(TaskInput, total=False):
     # Absent in a document written before, which reads as empty.
     ci_required: list[str]
     required_paths: list[str]
+    # The security areas the plan declared; applies to every unit. Absent means nothing declared.
+    security_surfaces: list[SecurityArea]
     # The reason of the API break the plan approved (GH-610), one sanitized line; absent or empty
     # when the plan approves none. `landing.recorded_api_break` is its one reader.
     api_break: str

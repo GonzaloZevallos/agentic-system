@@ -4355,18 +4355,6 @@ def _record_conflicts(
     )
 
 
-def _sweep_busy(
-    ports: Ports, registry: RunRegistry, actions: Sequence[rules.PollAction]
-) -> frozenset[str]:
-    """The tasks the worktree sweep leaves alone this round (GH-824), as `GH-N`: this product's
-    registered runs, read fresh after `execute`, and the issue of every action of the round,
-    a close included. A land is registered before it takes the task's lock and a child just
-    spawned may not hold it yet, so the lock alone is not enough."""
-    product = ports.stack.product()
-    running = {r.task_id for r in registry.live() if r.product == product}
-    return frozenset(running | {ports.inbox.task_id(a.issue) for a in actions})
-
-
 def _exempt_candidates(
     product: str,
     key: str,
@@ -5539,7 +5527,7 @@ def _round(
                 lock,
                 sweep_carry.memory,
                 time.monotonic,
-                busy=_sweep_busy(ports, registry, plan.actions),
+                busy=worktree_sweep.busy_tasks(ports, registry, [a.issue for a in plan.actions]),
             )
             notes += sweep_lines
         elif not sweep_carry.held_said:

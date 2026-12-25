@@ -36,7 +36,7 @@ import yaml
 from dotenv import load_dotenv
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
-from langgraph.types import Command
+from langgraph.types import Command, StateSnapshot
 from pydantic import ValidationError
 
 from . import composition
@@ -142,7 +142,11 @@ from .core.process.application.preflight import (
     refuse_its_own_checkout,
     unfixed_stage0,
 )
-from .core.process.application.registration import REGISTER_WAIT_S, await_registration
+from .core.process.application.registration import (
+    REGISTER_WAIT_S,
+    ResumeStart,
+    await_registration,
+)
 from .core.process.application.restore import restore_task
 from .core.process.application.run_role import load_prompt
 from .core.process.application.stack_review import stack_review as run_stack_review
@@ -1724,7 +1728,14 @@ def _child_argv() -> list[str]:
 
 
 def _spawn_detached(argv: list[str], log_path: str) -> int:
-    """The default `Spawner`: a new process image (`Popen`, never a fork -- forking
+    """The default `Spawner`: `_spawn_child`'s child, by its pid alone."""
+    return _spawn_child(argv, log_path).pid
+
+
+def _spawn_child(
+    argv: list[str], log_path: str, extra_env: Mapping[str, str] | None = None
+) -> subprocess.Popen[bytes]:
+    """A new process image (`Popen`, never a fork -- forking
     after `setsid` would still hold this terminal's fds, and forking after
     `telemetry.configure` would carry its background export threads into a run that
     then says nothing about them), detached from this session (`start_new_session`),
@@ -1739,8 +1750,9 @@ def _spawn_detached(argv: list[str], log_path: str) -> int:
     checked before the `open`): a poller's own child failing every round must not leak
     one empty log file per round forever, but a log path a previous, successful
     invocation already wrote into is never this call's file to delete. The `env` this
-    builds does not otherwise change: this product's own child inherits it whole."""
-    env = {**os.environ, ENV_PREFIX + "LOG_FILE": log_path}
+    builds does not otherwise change beyond `extra_env`: this product's own child inherits it
+    whole."""
+    env = {**os.environ, **(extra_env or {}), ENV_PREFIX + "LOG_FILE": log_path}
     existed = os.path.exists(log_path)
     try:
         with open(log_path, "ab", buffering=0) as log:
@@ -1756,7 +1768,7 @@ def _spawn_detached(argv: list[str], log_path: str) -> int:
         if not existed and os.path.exists(log_path):
             os.unlink(log_path)
         raise
-    return process.pid
+    return process
 
 
 class SpawnLauncher:
@@ -2720,6 +2732,22 @@ async def _record_tracker_failures(
         await app.aupdate_state(config, {"tracker_failures": failures}, as_node=as_node)
 
 
+def _reads_document_after_end(task_id: str, snapshot: StateSnapshot, ports: Ports) -> bool:
+    """Whether a thread that ended is resumed from the document, because a pull-request task had
+    its stage reopened under it since (`rules.reopened_under_pr`, GH-1555): the checkpoint stayed
+    at its end and only the document says there is work. Says so when it is."""
+    if snapshot.next:
+        return False
+    raw = ports.documents.load(task_id)
+    if raw is None or not rules.reopened_under_pr(resuming.state_from(raw)):
+        return False
+    print(
+        f"{task_id}: its run had ended ({snapshot.values.get('status', 'open')}) and its "
+        "document was reopened under its pull request: resuming from the document"
+    )
+    return True
+
+
 async def _resume(
     task_id: str,
     cfg: Configuration,
@@ -2747,7 +2775,11 @@ async def _resume(
         app = graph.compile(checkpointer=saver)
         snapshot = await app.aget_state(config)
         try:
-            if from_document or not snapshot.values:
+            if (
+                from_document
+                or not snapshot.values
+                or _reads_document_after_end(task_id, snapshot, ports)
+            ):
                 seeded = resuming.seed_increment(task_id, cfg, ports)
                 r = resuming.prepare(
                     task_id,
@@ -3293,29 +3325,71 @@ async def _restore(task_id: str, archive_prefix: str, cfg: Configuration, ports:
     print(f"agentic: restore: {task_id} -> restored from {archive_prefix}: {outcome}", flush=True)
 
 
-def _resume_spawner(cfg: Configuration) -> Callable[[int], int | None]:
-    """How a landing step that reopened the technical stage resumes the task: a detached
-    `agentic resume --issue N --from-document` child, since the run that delivered ended
-    and its thread holds nothing to resume."""
-    launcher = SpawnLauncher(cfg)
-    executable = _self_executable()
+_RESUME_REASON_MAX = 300
 
-    def spawn(number: int) -> int | None:
-        return launcher.spawn(
-            [
-                executable,
-                "resume",
-                "--issue",
-                str(number),
-                "--from-document",
-                "--yes",
-                "--detach",
-                "--product-dir",
-                str(cfg.product_dir),
-            ]
+
+def _last_line(path: str) -> str:
+    """The last non-empty line of the file at `path`, cut at `_RESUME_REASON_MAX` characters;
+    empty when it has none or cannot be read."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return lines[-1][:_RESUME_REASON_MAX] if lines else ""
+
+
+class _LandResume:
+    """The resume a landing step that reopened the technical stage spawns: a detached
+    `agentic resume --issue N --from-document` child, since the run that delivered ended and
+    its thread holds nothing to resume. No `--detach`: `_spawn_child` already detaches, and a
+    second level would leave this process holding the pid of a parent that ends at once. The
+    `Popen` is kept, so the death of the child is seen (GH-1555). The child runs unbuffered:
+    the reason it did not start is read as the last line of its log, and a buffered summary
+    on stdout would reach the file after the refusal on stderr."""
+
+    def __init__(self, cfg: Configuration) -> None:
+        self._cfg = cfg
+        self._executable = _self_executable()
+        self._child: subprocess.Popen[bytes] | None = None
+        self._log_path = ""
+
+    def spawn(self, number: int) -> int:
+        argv = [
+            self._executable,
+            "resume",
+            "--issue",
+            str(number),
+            "--from-document",
+            "--yes",
+            "--product-dir",
+            str(self._cfg.product_dir),
+        ]
+        self._log_path = _mint_log_path(self._cfg, _poll_child_label(argv))
+        self._child = _spawn_child(argv, self._log_path, {"PYTHONUNBUFFERED": "1"})
+        return self._child.pid
+
+    def await_start(self, registry: RunRegistry, product: str, task_id: str) -> ResumeStart:
+        """Waits for the `role` entry of the resume just spawned, in this product: the land's
+        own entry stays registered through the wait, and no registry lock is held. An exit
+        code 0 counts as registered: a resume that only settles can end between two looks."""
+        child = self._child
+        assert child is not None  # asked only after `spawn` answered a pid
+        registered = await_registration(
+            registry,
+            task_id,
+            REGISTER_WAIT_S,
+            time.sleep,
+            kind="role",
+            product=product,
+            gone=lambda: child.poll() is not None,
         )
-
-    return spawn
+        code = child.poll()
+        if registered or code == 0:
+            return ResumeStart("registered")
+        if code is None:
+            return ResumeStart("pending", f"pid {child.pid}, log {self._log_path}")
+        return ResumeStart("exited", _last_line(self._log_path) or f"exit code {code}")
 
 
 async def _land(
@@ -3346,18 +3420,7 @@ async def _land_step(
 ) -> None:
     lock = _lock_for(cfg)
     registry = _registry_for(cfg)
-
-    def await_resume(resumed: str) -> bool:
-        """Waits for the `role` entry of the resume this land spawned, in this product: this
-        land's own entry stays registered through the wait, and no registry lock is held."""
-        return await_registration(
-            registry,
-            resumed,
-            REGISTER_WAIT_S,
-            time.sleep,
-            kind="role",
-            product=product_name(ports),
-        )
+    resumer = _LandResume(cfg)
 
     with _registered(registry, product_name(ports), task_id, run_kind):
         upstream = ports.workspace.upstream()
@@ -3375,12 +3438,12 @@ async def _land_step(
                 upstream,
                 _upstream_eval_set(ports, upstream),
                 lambda line: print(line, flush=True),
-                resume=_resume_spawner(cfg),
+                resume=resumer.spawn,
                 launcher=SpawnLauncher(cfg),
                 argv0=_self_executable(),
                 role_span=lambda role: telemetry.role_span(role.name, role.slug, product, arm=arm),
                 run_kind=run_kind,
-                await_resume=await_resume,
+                await_resume=partial(resumer.await_start, registry, product),
                 turn=turn,
             )
         except LockHeld as exc:

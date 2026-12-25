@@ -107,6 +107,7 @@ class World:
         self.state = {"id": "GH-5", "status": "ready_for_review", "subtasks": {}}
         self.ports.documents.save(self.state)
         self.path = self.workspace.task_checkout("GH-5").path
+        self.lines: list[str] = []
 
     def run(self, ticks: Ticks | None = None) -> RegenerateOutcome:
         return regenerate(
@@ -117,6 +118,7 @@ class World:
             UPSTREAM,
             clock=lambda: AT,
             monotonic=ticks or Ticks(0.0, 1.0, 2.26, 7.04),
+            log=self.lines.append,
         )
 
     def document(self) -> dict:
@@ -349,7 +351,9 @@ def test_a_failed_save_raises_after_the_push(world: World) -> None:
     ports = dataclasses.replace(world.ports, documents=refusing)
 
     with pytest.raises(OSError):
-        regenerate(ports, world.cfg, world.state, HEAD, UPSTREAM, clock=lambda: AT)
+        regenerate(
+            ports, world.cfg, world.state, HEAD, UPSTREAM, clock=lambda: AT, log=world.lines.append
+        )
 
     assert world.workspace.pushes == [(BRANCH, HEAD)]
 
@@ -590,3 +594,102 @@ def test_a_fresh_docs_only_conflict_is_regenerated_through_land_and_the_verdict_
     )
     assert not isinstance(again, Abandoned)
     assert again.decision.reason != "head_not_reviewed"
+
+
+# ---- a listed check's full form is left to CI (ADR-0125, GH-1565) -------------------------
+
+
+def _listed(tmp_path: Path, **stack: object) -> World:
+    declared = {
+        "checks": {"tests": "pytest", "lint": "ruff"},
+        "affected_checks": {"tests": "affected tests"},
+        "full_on_ci": ("tests",),
+    }
+    return World(tmp_path, **(declared | stack))
+
+
+def _commands(world: World) -> list[str]:
+    return [command for _, command in world.commands.ran if command != DOCS.generate]
+
+
+def test_a_listed_check_runs_affected_only_and_the_others_as_today(tmp_path: Path) -> None:
+    world = _listed(tmp_path)
+    world.workspace.diff_paths = ("app/code.py",)
+
+    assert world.run() == "regenerated"
+
+    assert _commands(world) == ["affected tests", "ruff"]
+    assert world.lines == []  # a plain green affected run dropped nothing
+
+
+def test_a_red_affected_run_is_retried_affected_and_logged_with_its_cause(tmp_path: Path) -> None:
+    world = _listed(tmp_path)
+    world.workspace.diff_paths = ("app/code.py",)
+    world.commands.queues["affected tests"] = [CommandResult(1, "FAILED a")] * 5
+
+    assert world.run() == "checks_red"
+
+    assert "pytest" not in _commands(world)
+    [logged] = world.lines
+    assert logged.startswith("agentic: land: GH-5: regenerate: check tests: affected form failed")
+    assert "(affected_red)" in logged
+
+
+@pytest.mark.parametrize("exit_code", [8, 9])
+def test_an_undecided_affected_run_does_not_fail_the_regeneration(
+    tmp_path: Path, exit_code: int
+) -> None:
+    world = _listed(tmp_path)
+    world.commands.queues["affected tests"] = [CommandResult(exit_code, "none")] * 5
+
+    assert world.run() == "regenerated"
+
+    assert "pytest" not in _commands(world)
+    [logged] = world.lines
+    assert "affected form decided nothing" in logged
+    assert "failed" not in logged and "passed" not in logged
+
+
+def test_a_forced_green_affected_run_logs_its_cause(tmp_path: Path) -> None:
+    world = _listed(tmp_path, affected_fallback=("*",))
+    world.workspace.diff_paths = ("app/code.py",)
+
+    assert world.run() == "regenerated"
+
+    [logged] = world.lines
+    assert "check tests: affected form passed" in logged and "(fallback_glob)" in logged
+
+
+@pytest.mark.parametrize("full_on_ci", [(), ("lint",)], ids=["absent", "no affected form"])
+def test_with_nothing_listed_the_regeneration_gate_is_as_before(
+    tmp_path: Path, full_on_ci: tuple[str, ...]
+) -> None:
+    world = _listed(tmp_path, full_on_ci=full_on_ci, affected_fallback=("*",))
+
+    assert world.run() == "regenerated"
+
+    assert _commands(world) == ["pytest", "ruff"]
+    assert world.lines == []
+
+
+def test_regenerate_master_logs_through_the_landings_log(tmp_path: Path) -> None:
+    world, context, _ = _step_world(tmp_path)
+    world.ports = dataclasses.replace(
+        world.ports,
+        stack=MemoryStack(
+            docs=DOCS,
+            checks={"tests": "pytest"},
+            affected_checks={"tests": "affected tests"},
+            full_on_ci=("tests",),
+        ),
+    )
+    world.commands.queues["affected tests"] = [CommandResult(9, "cannot say")] * 5
+    lines: list[str] = []
+    context = dataclasses.replace(context, ports=world.ports, log=lines.append)
+
+    landing_regenerate.regenerate_master(context)
+
+    assert any(
+        line.startswith("agentic: land: GH-5: regenerate: check tests: ") for line in lines
+    ), lines
+    assert "pytest" not in _commands(world)

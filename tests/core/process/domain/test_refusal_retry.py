@@ -49,6 +49,13 @@ def test_a_direction_cite_refusal_says_how_to_cite_or_mark_the_item_other():
     )
 
 
+def test_a_marked_question_without_a_check_is_told_which_entry_to_add():
+    assert FIX["visible_without_drawing_check"] == (
+        "Add to `drawing_checks` one entry with `subject: question` and `ref: Q<n>` for each "
+        "question the detail names."
+    )
+
+
 def test_output_missing_says_the_work_is_committed():
     assert FIX["output_missing"] == OUTPUT_MISSING_FIX
 

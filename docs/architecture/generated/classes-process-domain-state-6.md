@@ -6,6 +6,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
   - [domain: checks (parte 2)](classes-process-domain-checks-2.md)
   - [domain: checks (parte 3)](classes-process-domain-checks-3.md)
   - [domain: checks (parte 4)](classes-process-domain-checks-4.md)
+  - [domain: checks (parte 5)](classes-process-domain-checks-5.md)
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
@@ -38,6 +39,8 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__DesignDirectionRecord["DesignDirectionRecord"]
+    class task__DesignItemRecord["DesignItemRecord"]
     class task__DesignOption["DesignOption"]
     class task__DesignQuestionRecord["DesignQuestionRecord"]
     class task__DesignQuestionTombstone["DesignQuestionTombstone"]
@@ -51,19 +54,13 @@ classDiagram
     class task__EscalationPauseEntry["EscalationPauseEntry"]
     class task__EstimateRecord["EstimateRecord"]
     class task__EstimateRevision["EstimateRevision"]
-    class task__EvaluatedPatch["EvaluatedPatch"]
-    class task__EvaluationRef["EvaluationRef"]
     task__DrawingEscalationPatch --> task__DrawingEscalation
     task__DrawingEscalationPatch --|> task__EscalationPatch
 ```
 
 ## Relaciones con otras páginas
 
-- [domain: state (parte 10)](classes-process-domain-state-10.md)
-  - `task.TaskState` se asocia con `task.EvaluationRef`
 - [domain: state (parte 4)](classes-process-domain-state-4.md)
   - `spec_route.SpecRefusalPatch` hereda de `task.EscalationPatch`
-- [domain: state (parte 7)](classes-process-domain-state-7.md)
-  - `task.EvaluatedPatch` hereda de `task.FinishedPatch`
 - [domain: state (parte 9)](classes-process-domain-state-9.md)
   - `task.PlanHeld` se asocia con `task.EstimateRecord`

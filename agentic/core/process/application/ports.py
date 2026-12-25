@@ -8,6 +8,7 @@ second product arrived and it is this repo (README.md, 8; ADR-0017).
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
@@ -15,6 +16,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from ..domain import document
 from ..domain.board import Field, FieldWrite
 from ..domain.board_schema import FieldNode, Step
 from ..domain.check_schedule import CheckPriority
@@ -50,6 +52,7 @@ from ..domain.scratch import (
     SpaceReading,
     SweepDecision,
 )
+from ..domain.security_surface import SecurityArea
 from ..domain.size_budget import NumstatRow
 from ..domain.spec_delivery import SpecCause, SpecContract, SpecReadCause, SpecReadRefusal
 from ..domain.stage0_rotation import (
@@ -391,6 +394,53 @@ class LandRecord(Protocol):
     def save(self, product: str, attempt: LandAttempt) -> None: ...
 
 
+@dataclass(frozen=True)
+class LiveDocument:
+    """One document of a `LiveSnapshot`. `error` is why it could not be summarized."""
+
+    task_id: str
+    summary: document.Summary
+    error: Exception | None = None
+
+
+@dataclass(frozen=True)
+class LiveSnapshot:
+    """One view of the task corpus, sorted by task id. A document that could not be
+    summarized is live and has every key; it raises only from `assignments`."""
+
+    documents: tuple[LiveDocument, ...]
+
+    def live_ids(self) -> tuple[str, ...]:
+        """The ids of the documents that are not closed."""
+        return tuple(d.task_id for d in self.documents if not d.summary.closed)
+
+    def ids_with(self, key: str) -> tuple[str, ...]:
+        """A superset of the ids whose frontmatter has `key`, by its raw name, non-empty,
+        closed documents included."""
+        return tuple(d.task_id for d in self.documents if d.summary.opaque or key in d.summary.keys)
+
+    def assignments(self, experiment_id: str) -> dict[str, dict[str, Any]]:
+        """A copy of the `assignment` of each document under `experiment_id` by task id, closed
+        ones included. Raises the failure of the first document that could not be summarized."""
+        for found in self.documents:
+            if found.error is not None:
+                raise found.error
+        return {
+            d.task_id: copy.deepcopy(dict(given))
+            for d in self.documents
+            if (given := d.summary.assignment) is not None
+            and given.get("experiment") == experiment_id
+        }
+
+
+class LiveTasks(Protocol):
+    """What a poll round asks about the whole corpus, without loading each document."""
+
+    def snapshot(self) -> LiveSnapshot:
+        """The corpus as it is now. Does not raise for a bad document."""
+        ...
+
+
 class TaskDocuments(Protocol):
     """The single per-task document (ADR-0001), stored in the product repo."""
 
@@ -419,6 +469,11 @@ class TaskDocuments(Protocol):
         (GH-464). A document that cannot be read, or whose `flakes` is not a list of records,
         contributes nothing, and so does a task without flakes. Only what is on disk now: an
         archived run's flakes are not here (ADR-0078), so the count is a lower bound."""
+        ...
+
+    def status(self, task_id: str) -> str | None:
+        """The status of the task's document. None when the document is missing, unreadable
+        or unparseable, or when the status is not a string."""
         ...
 
     def load(self, task_id: str) -> dict | None:
@@ -641,6 +696,13 @@ class ProductStack(Protocol):
         product declares no tiers, which is the gate of today, byte for byte."""
         ...
 
+    def full_on_ci(self, revision: str) -> tuple[str, ...]:
+        """The checks whose full form CI runs, on the integrated head (`core.knowledge`), as the
+        commit `revision` declares them, in declared order. Empty when the product declares
+        none. Raises `ValueError` when the key is malformed, or declared by a product with no
+        `ci`."""
+        ...
+
     def rerun_checks(self, revision: str) -> dict[str, RerunForm]:
         """Check name -> its failed-tests-only form (`core.knowledge`, ADR-0066), as the
         commit `revision` declares them. Empty when the product declares none, which is the
@@ -744,6 +806,11 @@ class ProductStack(Protocol):
         disjoint (`core.knowledge`), as the commit `revision` declares it. Opt-in: `False` when
         the key is absent, the merge of today byte for byte. Raises `ValueError` when the key is
         there but not a boolean."""
+        ...
+
+    def security_paths(self, revision: str) -> Mapping[SecurityArea, tuple[str, ...]]:
+        """The globs `security_paths` adds to each security area at `revision`, `{}` where the
+        key is absent. Raises `ValueError` for a declaration that cannot be read."""
         ...
 
     def risk_areas(self, revision: str) -> tuple[RiskArea, ...]:
@@ -1023,8 +1090,9 @@ class Checkout:
 
 class MergeCallFailed(ValueError):
     """`Tracker.merge` failed (GH-196). `failure` is the closed class the adapter decided at
-    the step that raised, never by reading the CLI's text; `str()` is the raw error, for the
-    merge verb's log lines and nowhere else."""
+    the step that raised: the adapter alone classifies, reading of the CLI's text only the
+    HTTP status, through `http_status`, and callers never read it. `str()` is the raw error,
+    for the merge verb's log lines and nowhere else."""
 
     def __init__(self, failure: MergeFailure, message: str):
         super().__init__(message)
@@ -1371,7 +1439,19 @@ class Workspace(Protocol):
         ...
 
     def is_clean(self, path: Path) -> bool:
-        """No uncommitted change, tracked or untracked, under the checkout at `path`."""
+        """No uncommitted change, tracked or untracked, under the checkout at `path`. Ignored
+        files do not count. Untracked files count whatever `status.showUntrackedFiles` says.
+        Raises `GitError` when git cannot answer."""
+        ...
+
+    def head_on_a_ref(self, path: Path) -> bool:
+        """Whether the HEAD of the checkout at `path` is contained in a branch, a
+        remote-tracking branch or a tag (`refs/heads`, `refs/remotes`, `refs/tags`).
+        `refs/stash`, the per-worktree refs (`refs/worktree`, `refs/bisect`,
+        `refs/rewritten`) and the system's `refs/agentic/*` do not count: they are temporary
+        or disappear with the checkout, so they do not protect a commit. Raises `GitError`
+        when git cannot answer, a timeout included, or the checkout's `.git` is not a regular
+        file."""
         ...
 
     def differs_outside(self, path: Path, verified: str, head: str, excluded: str) -> bool:
@@ -3398,6 +3478,10 @@ class Ports:
     # The GitHub account's budget (GH-1085). `None` reads none, which is how every run went
     # before it existed; nothing acts on it yet.
     github_budget: GithubBudget | None = None
+    # The view of the main tasks corpus a round reads (GH-1498). `None` offers none; nothing
+    # reads it yet. Where a caller replaces only `documents` (`cli.py`, `langgraph/graph.py`,
+    # `schedule.py`) it keeps pointing at the main corpus, safe while the poller alone reads it.
+    live: LiveTasks | None = None
 
 
 class Stage0Store(Protocol):
