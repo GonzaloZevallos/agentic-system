@@ -329,8 +329,8 @@ UNCOVERED: dict[str, Uncovered] = {
     "Activity": Uncovered((_NOTIFIER_STAND_IN,), _INLINE_UNIMPLEMENTED),
     "LiveTasks": Uncovered(
         (("agentic/core/process/adapters/filesystem/documents.py", "FilesystemTaskDocuments"),),
-        "no fake implements it yet: nothing reads the port, and the real adapter is its only "
-        "implementation",
+        "no fake implements it yet: the poll round reads the port, and the real adapter is its "
+        "only implementation",
     ),
     "IssueReadCache": Uncovered(
         (("agentic/core/process/adapters/filesystem/issue_cache.py", "FilesystemIssueReadCache"),),

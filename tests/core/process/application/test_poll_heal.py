@@ -34,7 +34,7 @@ UNHEALED = "agentic: poll: checkout objects unhealed ({})"
 @pytest.fixture(autouse=True)
 def _awaiting(monkeypatch):
     """Every round asks for the upstream, as a round with a delivered task awaiting merge does."""
-    monkeypatch.setattr(poll, "awaiting_merge", lambda ports: True)
+    monkeypatch.setattr(poll, "awaiting_merge", lambda ports, **_: True)
 
 
 def _go(tmp_path, ports, carry, *, dry_run=False):
@@ -156,7 +156,7 @@ def test_a_round_without_a_carry_never_heals(tmp_path):
 
 
 def test_a_round_that_never_read_the_upstream_is_not_failing(tmp_path, monkeypatch):
-    monkeypatch.setattr(poll, "awaiting_merge", lambda ports: False)
+    monkeypatch.setattr(poll, "awaiting_merge", lambda ports, **_: False)
     ports = memory_ports()
     ports.workspace.upstream_answer = FAILED
     carry = poll.HealCarry(due=False)
@@ -168,7 +168,7 @@ def test_a_round_that_never_read_the_upstream_is_not_failing(tmp_path, monkeypat
 def test_a_failed_read_of_the_sweeps_own_upstream_raises_due(tmp_path, monkeypatch):
     """The sweep's upstream read is the only one of a round that judges a split part: its failure
     is the round's, though the round itself never asked for the upstream."""
-    monkeypatch.setattr(poll, "awaiting_merge", lambda ports: False)
+    monkeypatch.setattr(poll, "awaiting_merge", lambda ports, **_: False)
     monkeypatch.setattr(
         poll.split_sweep, "sweep", lambda ports, queued, *, verdict, report_failures: [verdict(7)]
     )

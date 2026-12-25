@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 
 from ..domain import format_retakes, rules
 from ..domain.task import apply
-from .ports import IssueState, LockHeld, Ports, RunLock
+from .ports import IssueState, LiveSnapshot, LockHeld, Ports, RunLock
 
 COMMAND = "format_release"
 _ISSUE_NUMBER = re.compile(r"/issues/(\d+)")
@@ -46,20 +46,26 @@ def release_fixed_holds(
     free_writer: Callable[[str], bool],
     carry: FormatReleaseCarry,
     skip: Collection[int] = frozenset(),
+    *,
+    snapshot: LiveSnapshot | None = None,
+    released: list[str] | None = None,
 ) -> list[str]:
     """The lines of the holds released this round, and of the fixes that merged but do not run
     yet. Visits only a task with a hold that has `noted_at` and `issue_url`, whose issue is not
     in `skip`, that `free_writer` accepts (poll hands in `stack_hold.free_writer` closed over the
     task ids with a live run and `lock`: only `poll` imports `stack_hold`), and whose pair is not
     spent in `carry`. The issue is read once per URL and the commit once per sha in the round,
-    never kept after it."""
+    never kept after it. With a `snapshot` (GH-1499) only the documents that may have a
+    `format_hold` are loaded, closed ones included. The id of each hold released is appended to
+    `released`."""
     reads = ports.format_fixes
     if reads is None:
         return []
     out: list[str] = []
     issues: dict[str, IssueState | None] = {}
     contained: dict[str, bool | None] = {}
-    for task_id in ports.documents.ids():
+    ids = ports.documents.ids() if snapshot is None else snapshot.ids_with("format_hold")
+    for task_id in ids:
         number = ports.inbox.issue_of(task_id)
         if number is None or number in skip:
             continue
@@ -91,6 +97,8 @@ def release_fixed_holds(
             continue
         if _write_release(ports, lock, task_id, url, at, commit, carry, number, out):
             out.append(f"agentic: poll: #{number} format hold released ({hold['rule']})")
+            if released is not None:
+                released.append(task_id)
     return out
 
 

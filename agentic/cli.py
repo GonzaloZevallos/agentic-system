@@ -3163,8 +3163,10 @@ def _upstream_eval_set(ports: Ports, upstream: Upstream) -> frozenset[int] | Non
 
 def _round_eval_set(ports: Ports, upstream: Upstream) -> frozenset[int] | None:
     """What one poll round hands `poll.run_once`: read from the round's `upstream` only when
-    some delivered task awaits a merge at all, the empty set otherwise, which nothing reads."""
-    if not pollmod.awaiting_merge(ports):
+    some delivered task awaits a merge at all, the empty set otherwise, which nothing reads. It
+    takes its own snapshot (GH-1499): the poll loop calls it outside `run_once`."""
+    snapshot = ports.live.snapshot() if ports.live is not None else None
+    if not pollmod.awaiting_merge(ports, snapshot=snapshot):
         return frozenset()
     return _upstream_eval_set(ports, upstream)
 

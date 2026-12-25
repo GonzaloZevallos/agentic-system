@@ -173,9 +173,8 @@ def main(live: int = 30, closed: int = 390, *, rounds: bool = True) -> None:
         _compare(root)
         if not rounds:
             return
-        ports = memory_ports(
-            tracker=MemoryTracker(), documents=FilesystemTaskDocuments(root, clock=aged)
-        )
+        documents = FilesystemTaskDocuments(root, clock=aged)
+        ports = memory_ports(tracker=MemoryTracker(), documents=documents, live=documents)
         ports.workspace.upstream_answer = Upstream("HEAD", None, None)
         registry, launcher = MemoryRunRegistry(), FakeLauncher()
         for label in ("first idle round", "steady idle round"):
