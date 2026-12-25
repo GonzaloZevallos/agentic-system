@@ -136,6 +136,7 @@ READS = {
         rerun_checks risk_areas security_paths setup stacking verifications witness"""
     ),
     "ExperimentFile": _names("read"),
+    "LiveTasks": _names("snapshot"),
     "Launcher": frozenset(),
     # GH-1134: `stored` is a `load` of the store: no claim, no put, no `gh` call.
     "GithubBudget": _names("stored"),
@@ -239,6 +240,7 @@ _LABELS = {
     "scratch": "Scratch",
     "free_space": "FreeSpace",
     "github_budget": "GithubBudget",
+    "live": "LiveTasks",
 }
 
 
