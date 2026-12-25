@@ -48,6 +48,7 @@ def release_fixed_holds(
     skip: Collection[int] = frozenset(),
     *,
     snapshot: LiveSnapshot | None = None,
+    released: list[str] | None = None,
 ) -> list[str]:
     """The lines of the holds released this round, and of the fixes that merged but do not run
     yet. Visits only a task with a hold that has `noted_at` and `issue_url`, whose issue is not
@@ -55,7 +56,8 @@ def release_fixed_holds(
     task ids with a live run and `lock`: only `poll` imports `stack_hold`), and whose pair is not
     spent in `carry`. The issue is read once per URL and the commit once per sha in the round,
     never kept after it. With a `snapshot` (GH-1499) only the documents that may have a
-    `format_hold` are loaded, closed ones included."""
+    `format_hold` are loaded, closed ones included. The id of each hold released is appended to
+    `released`."""
     reads = ports.format_fixes
     if reads is None:
         return []
@@ -95,6 +97,8 @@ def release_fixed_holds(
             continue
         if _write_release(ports, lock, task_id, url, at, commit, carry, number, out):
             out.append(f"agentic: poll: #{number} format hold released ({hold['rule']})")
+            if released is not None:
+                released.append(task_id)
     return out
 
 

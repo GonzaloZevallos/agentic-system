@@ -73,15 +73,17 @@ def test_a_dry_round_takes_the_snapshot_without_being_refused(tmp_path):
     assert log.refused == []
 
 
-def test_a_closed_task_whose_hold_the_round_releases_is_retaken_the_next_round(tmp_path):
+@pytest.mark.parametrize("live", [False, True], ids=["walk", "snapshot"])
+def test_a_closed_task_whose_hold_the_round_releases_is_retaken_in_that_round(tmp_path, live):
     # The release rewrites the document without `closed_at`, after the round's snapshot.
-    ports = round_ports(tmp_path, numbers=(6,))
+    ports = round_ports(tmp_path, numbers=(6,), live=live)
 
-    first, _ = round_over(tmp_path, ports)
-    second, _ = round_over(tmp_path, ports)
+    lines, _ = round_over(tmp_path, ports)
 
-    assert first == ["agentic: poll: #6 format hold released (schema_invalid)"]
-    assert second == ["agentic: poll: resume #6 -> pid 4242"]
+    assert lines == [
+        "agentic: poll: #6 format hold released (schema_invalid)",
+        "agentic: poll: resume #6 -> pid 4242",
+    ]
 
 
 LIVE_IDS = 3
@@ -143,14 +145,20 @@ def test_an_idle_round_costs_the_same_at_n_and_5n_closed(tmp_path, monkeypatch, 
     assert live_costs[0] == live_costs[1]
 
 
-def test_the_cli_eval_set_read_parses_no_closed_document(tmp_path):
-    build(tmp_path, live=LIVE_IDS, closed=8, size=2_000)
-    documents = FilesystemTaskDocuments(tmp_path, clock=aged)
-    ports = memory_ports(documents=documents, live=documents)
+def test_the_cli_eval_set_read_costs_the_same_at_n_and_5n_closed(tmp_path):
+    live_costs = []
+    for closed in (8, 40):
+        root = tmp_path / str(closed)
+        build(root, live=LIVE_IDS, closed=closed, size=2_000)
+        documents = FilesystemTaskDocuments(root, clock=aged)
+        ports = memory_ports(documents=documents, live=documents)
 
-    for expected in (1, 0):  # cold, then warm
-        with counting() as counts:
-            assert cli._round_eval_set(ports, Upstream("HEAD", None, None)) == frozenset()
+        for expected in (1, 0):  # cold, then warm
+            with counting() as counts:
+                assert cli._round_eval_set(ports, Upstream("HEAD", None, None)) == frozenset()
 
-        opens, parses, _, _ = _split(counts, 8)
-        assert (opens, parses) == ([expected] * 8, 0)
+            opens, parses, live_opens, live_parses = _split(counts, closed)
+            assert (opens, parses) == ([expected] * closed, 0)
+            live_costs.append((sorted(live_opens), sorted(live_parses)))
+
+    assert live_costs[:2] == live_costs[2:]

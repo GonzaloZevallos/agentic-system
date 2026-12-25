@@ -383,6 +383,16 @@ def _walked(ports: Ports, snapshot: LiveSnapshot | None) -> Sequence[str]:
     return ports.documents.ids() if snapshot is None else snapshot.live_ids()
 
 
+def _reopened(snapshot: LiveSnapshot, task_ids: Collection[str]) -> LiveSnapshot:
+    """`snapshot` with `task_ids` live: documents this round saved after taking it, and the save
+    drops `closed_at`."""
+    documents = tuple(
+        replace(d, summary=replace(d.summary, closed=False)) if d.task_id in task_ids else d
+        for d in snapshot.documents
+    )
+    return replace(snapshot, documents=documents)
+
+
 def gather_closes(
     ports: Ports, pulls: PullRound | None = None, *, snapshot: LiveSnapshot | None = None
 ) -> list[int]:
@@ -5083,6 +5093,7 @@ def _round(
         # the task is retaken in this same round; outside `registry.exclusive()`, and the reads
         # of the step all happen before it takes a task's lock.
         live_tasks = {r.task_id for r in registry.live() if r.product == mine}
+        released: list[str] = []
         release_lines = release_fixed_holds(
             ports,
             lock,
@@ -5090,7 +5101,10 @@ def _round(
             format_release_carry if format_release_carry is not None else FormatReleaseCarry(),
             skip=stack_held | at_work,
             snapshot=snapshot,
+            released=released,
         )
+        if snapshot is not None:
+            snapshot = _reopened(snapshot, released)
     if _asked(stop):
         return cut()
     resumes = gather_resumes(
