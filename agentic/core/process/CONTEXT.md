@@ -910,12 +910,12 @@ _Campo_: sin término de arte
 Lo que se lee del frontmatter de un Documento de tarea recorriendo sus líneas, sin cargar el YAML: si está cerrado, qué claves tienen valor y su asignación. Un documento es **opaco** cuando tiene una línea que el recorrido no conoce, y entonces puede tener cualquier clave.
 _Campo_: proyección — la vista de solo lectura de CQRS
 
-**Documento vivo** (`LiveDocument`):
+**Documento vivo**:
 Un Documento de tarea que no se puede dar por cerrado, sea porque no tiene `closed_at` o porque su forma no permite asegurarlo. La duda se resuelve como vivo.
 _Campo_: sin término de arte
 
 **Foto de documentos** (`LiveSnapshot`):
-El Resumen de documento de todos los documentos de tarea en un momento, del que salen los ids vivos, los ids con una clave y las asignaciones de un experimento. La entrega el puerto `LiveTasks`.
+El Resumen de documento de todos los documentos de tarea en un momento, del que salen los ids vivos, los ids con una clave y las asignaciones de un experimento. La entrega el puerto `LiveTasks`. Cada documento de la foto es un `LiveDocument`, esté vivo o cerrado: su id, su Resumen de documento y, si no se pudo resumir, el error.
 _Campo_: snapshot
 
 **Parada deliberada**:
