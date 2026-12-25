@@ -164,6 +164,7 @@ INVENTORY: list[tuple[str, str, str]] = [
     ("run_once.heal_carry", "harmless_loss", "the loop's carry, handed in by `_poll`"),
     ("run_once.drawing_carry", "harmless_loss", "the loop's memo, handed in by `_poll`"),
     ("run_once.budget_carry", "harmless_loss", "the loop's carry, handed in by `_poll`"),
+    ("run_once.stop", "rebuilt_each_round", "the stop flag of this process, unset at start"),
     # the function-local caches of poll.py
     ("poll.read_version", "rebuilt_each_round", "functools.cache built inside one round"),
     ("poll.tray", "rebuilt_each_round", "functools.cache built inside one round"),

@@ -66,6 +66,14 @@ pausadas, aterrizar y mergear pull requests, cerrar) y lo decide en
 `agentic/core/process/domain/rules.py:poll_plan`. El poller no corre ningún rol: lanza
 procesos hijos con `agentic/cli.py:SpawnLauncher`, y cada hijo es una invocación de la CLI.
 
+**El corte.** Con SIGTERM, SIGHUP o SIGINT, el handler de `_signal_guarded` (`agentic/cli.py`) llama
+primero a `_StopRequest.ask`, que solo pone un booleano, sin locks. Lo leen entre fases `_poll` y
+`_reexec` (`agentic/cli.py`) y `run_once`, `_round` y `execute`
+(`agentic/core/process/application/poll.py`). La acción en curso termina y no empieza ningún hijo
+nuevo, `reflect` incluido. Límites: no promete salir antes de los 90 s de `systemd`. Una sola acción con
+GitHub colgado o esperando su turno de escritura (`FilesystemWriteGate.take`), o un heal que ya está
+corriendo, puede pasarlos.
+
 `agentic poll --product-dir <dir> --dry-run --once` es la ronda de prueba (GH-622): lee todo y
 no escribe nada. `--once` solo se acepta junto con `--dry-run`, y `--dry-run` se rechaza con
 `--detach` (salida 2). En ese modo `_poll` no toma el lock por producto, no crea un

@@ -3177,3 +3177,30 @@ def test_a_github_rate_limit_pause_keeps_its_candidate_reset_plus_the_product_of
     (candidate,) = poll.gather_resumes(ports, stated + timedelta(minutes=1))
     assert candidate.reason == "github_rate_limit"
     assert candidate.resets_at == stated + rate_limit.reset_offset(ports.stack.product())
+
+
+@pytest.mark.parametrize("stop_in", ["release_fixed_holds", "gather_launches"])
+def test_a_cut_round_says_a_release_already_made_exactly_once(tmp_path, monkeypatch, stop_in):
+    asked: list[bool] = []
+
+    def release(*args, **kwargs):
+        if stop_in == "release_fixed_holds":
+            asked.append(True)
+        return ["released GH-1"]
+
+    def launches(*args, **kwargs):
+        asked.append(True)
+        return []
+
+    monkeypatch.setattr(poll, "release_fixed_holds", release)
+    monkeypatch.setattr(poll, "gather_launches", launches)
+    lines = _round(
+        _cfg(tmp_path),
+        memory_ports(),
+        MemoryRunRegistry(),
+        FakeLauncher(),
+        ESCALATED_AT,
+        stop=lambda: bool(asked),
+    )
+    assert lines.count("released GH-1") == 1
+    assert lines[-1] == "agentic: poll: stopped before execute"
