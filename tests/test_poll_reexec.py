@@ -634,3 +634,40 @@ def test_the_adr_of_the_re_exec_exists_once_with_its_known_risks():
     found = [path for path in adrs.iterdir() if path.name.endswith(f"-{slug}.md")]
     assert len(found) == 1
     assert "## Riesgos conocidos" in found[0].read_text()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("stopped", [True, False])
+async def test_a_stop_during_the_flush_keeps_the_poller_off_the_next_stage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: bool
+) -> None:
+    root = tmp_path / "stage0"
+    stage = make_stage(root)
+    (root / "current").symlink_to(stage)
+    monkeypatch.setattr(stage0_paths, "DEFAULT_ROOT", root)
+    log = Log()
+    asked: list[bool] = []
+    flush = cli._flush_before_exec
+
+    def stopping_flush() -> None:
+        flush()
+        if stopped:
+            asked.append(True)
+
+    monkeypatch.setattr(cli, "_flush_before_exec", stopping_flush)
+    with pytest.raises(anyio.get_cancelled_exc_class() if stopped else Execd):
+        await run_poll(
+            tmp_path,
+            log,
+            BeatsDouble(log),
+            sleeper(log, [anyio.get_cancelled_exc_class()()]),
+            lock=LockDouble(log),
+            stage0=StoreDouble(SHA),
+            execve=execve_double(log),
+            stop=lambda: bool(asked),
+        )
+
+    names = [entry[0] if isinstance(entry, tuple) else entry for entry in log.events]
+    assert names.count("execve") == (0 if stopped else 1)
+    if stopped:
+        assert names == ["acquire", "sleep", "stop", "release"]

@@ -3975,6 +3975,14 @@ def _announce_spent(ports: Ports, cfg: Configuration, notice: RetakesSpent) -> l
     return lines
 
 
+_STOPPED_BEFORE_EXECUTE = "agentic: poll: stopped before execute"
+
+
+def _asked(stop: Callable[[], bool] | None) -> bool:
+    """Whether the poller was asked to stop (GH-1500). Without `stop` nobody can ask."""
+    return stop is not None and stop()
+
+
 def execute(
     actions: Sequence[rules.PollAction],
     cfg: Configuration,
@@ -4028,7 +4036,9 @@ def execute(
     spawn, nor inside the wait for registration. The action in progress finishes and the next
     does not start. What one action can block for; a child is spawned detached and never waited
     to its end, and a `gh` call is bounded by `GH_TIMEOUT_S` (60 s) plus the drain of a killed
-    `gh`, the poller having no retry policy:
+    `gh`, the poller having no retry policy. A write (label, comment) first waits its
+    machine-wide write turn (`FilesystemWriteGate.take`), refused only past `GH_RATE_WAIT_MAX_S`
+    (900 s), and the poller's `NullStopFlag` does not cut that wait:
 
     - `close`: the spawn alone.
     - `launch`, `merge`, `land`: the spawn and `await_registration` (`REGISTER_WAIT_S`, 60 s);
@@ -4716,14 +4726,6 @@ def _heal_checkout(ports: Ports, carry: HealCarry) -> None:
         print(f"agentic: poll: checkout objects unhealed ({cause})", file=sys.stderr, flush=True)
 
 
-_STOPPED_BEFORE_EXECUTE = "agentic: poll: stopped before execute"
-
-
-def _asked(stop: Callable[[], bool] | None) -> bool:
-    """Whether the poller was asked to stop (GH-1500). Without `stop` nobody can ask."""
-    return stop is not None and stop()
-
-
 @dataclass(frozen=True)
 class RoundResult:
     """What `_round` returns (GH-1134): the round's lines and whether one of its GitHub reads
@@ -4988,18 +4990,18 @@ def _round(
             *split_sweep.sweep(ports, queued_all, verdict=part_verdict, report_failures=False),
             *swept,
         ]
+        if _asked(stop):
+            return cut()
         # GH-391: first the scratch of closed tasks and dead owners goes, then both volumes are
         # read, so a round that frees room starts its children in the same round.
-        if _asked(stop):
-            return cut()
         swept = [*scratch_sweep.sweep(ports, now), *swept]
+        if _asked(stop):
+            return cut()
         # GH-798: a task that ended tracker_only without the re-plan it was owed is said once.
-        if _asked(stop):
-            return cut()
         swept = [*flag_stranded(ports, queued_all), *swept]
-        # GH-376: the CI refs of ended tasks with no live run, the only place they are deleted.
         if _asked(stop):
             return cut()
+        # GH-376: the CI refs of ended tasks with no live run, the only place they are deleted.
         swept = [*ci_ref_sweep.sweep(ports, {r.task_id for r in registry.live()}), *swept]
     held, hold_lines = scratch_sweep.read_holds(cfg, ports)
     # GH-839: the round's one read of the issues labelled agentic-hold, only when the volumes
@@ -5012,11 +5014,11 @@ def _round(
             holds_unread = True
             hold_lines.append(unread_line)
     starts_nothing = bool(held) or holds_unread
+    if _asked(stop):
+        return cut()
     # GH-899: before any gatherer, so a stacked child whose parent says wait is evaluated by none
     # of them; the episodes (the note, the row, the seal of `resumed_at`) are written here too, so
     # the time a child was held never counts as quiet. A dry or space-held round writes nothing.
-    if _asked(stop):
-        return cut()
     stack_view = stack_hold.compute(
         ports, cfg, lock, queued_all, upstream, stack_memo, registry.live()
     )
