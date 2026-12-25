@@ -1092,11 +1092,15 @@ class MergeCallFailed(ValueError):
     """`Tracker.merge` failed (GH-196). `failure` is the closed class the adapter decided at
     the step that raised: the adapter alone classifies, reading of the CLI's text only the
     HTTP status, through `http_status`, and callers never read it. `str()` is the raw error,
-    for the merge verb's log lines and nowhere else."""
+    for the merge verb's log lines and nowhere else. `merge_sent=False` means the failure
+    came from the read before the merge, so nothing was sent; `True` is only the default and
+    is not proof that the merge was sent (`no_merge_method` and an unreadable `repo view`
+    keep it)."""
 
-    def __init__(self, failure: MergeFailure, message: str):
+    def __init__(self, failure: MergeFailure, message: str, *, merge_sent: bool = True):
         super().__init__(message)
         self.failure = failure
+        self.merge_sent = merge_sent
 
 
 class ListMayBeCut(ValueError):
