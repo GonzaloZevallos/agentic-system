@@ -155,6 +155,10 @@ def _broken_assignment(root: Path) -> None:
     _by_hand(root, "GH-1", "id: GH-1", f"closed_at: {CLOSED_AT}", "assignment: [broken")
 
 
+def _tag_over_nothing(root: Path) -> None:
+    _by_hand(root, "GH-1", "assignment: !!int ''")
+
+
 def _not_a_mapping(root: Path) -> None:
     _by_hand(root, "GH-1", "id: GH-1", f"closed_at: {CLOSED_AT}", "assignment: a-string")
 
@@ -174,6 +178,7 @@ def _not_utf8(root: Path) -> None:
         (_not_a_mapping, ValueError),
         (_no_fence, ValueError),
         (_not_utf8, UnicodeDecodeError),
+        (_tag_over_nothing, IndexError),
     ],
 )
 def test_a_document_that_cannot_be_summarized_is_in_every_answer(tmp_path, make, error):

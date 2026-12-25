@@ -33,6 +33,8 @@ RACY_WINDOW_NS = 2_000_000_000
 # What reading and parsing one document on disk can raise. The reads that must survive a bad
 # document swallow these here: the application may not import `yaml`.
 _UNREADABLE = (OSError, ValueError, TypeError, KeyError, AttributeError, yaml.YAMLError)
+# A snapshot never raises: PyYAML also gives `IndexError`, on `!!int ''`.
+_UNSUMMARIZABLE = (*_UNREADABLE, IndexError)
 
 _Key = tuple[int, int, int, int]
 
@@ -235,7 +237,7 @@ class FilesystemTaskDocuments:
         except (FileNotFoundError, NotADirectoryError):
             self._drop(task_id)
             return None
-        except _UNREADABLE as error:
+        except _UNSUMMARIZABLE as error:
             return LiveDocument(task_id, _FAILED, error)
         if summary is None:
             return None

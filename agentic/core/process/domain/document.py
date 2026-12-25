@@ -1224,6 +1224,8 @@ def _is_continuation(line: str) -> bool:
 _PLAIN_KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):(?:[ \t]+(.*))?$")
 _DATE_TIME = re.compile(r"\d{4}-\d{2}-\d{2}[T ]")
 _EMPTY_VALUES = frozenset({"", "null", "~", "''", '""', "[]", "{}"})
+# Line breaks to PyYAML that the scan, which splits on `\n`, would read past.
+_OTHER_BREAKS = re.compile("[\x85  ]")
 
 
 @dataclass(frozen=True)
@@ -1259,6 +1261,7 @@ def summarize(raw: str) -> Summary:
         return Summary(False, True, frozenset(), None, True)
     lines = match.group(1).split("\n")
     blocks, opaque = _blocks(lines)
+    opaque = opaque or _OTHER_BREAKS.search(match.group(1)) is not None
     keys = frozenset(
         key
         for key, found in blocks.items()
@@ -1325,7 +1328,8 @@ def _assignment(lines: list[str], found: list[_Block]) -> tuple[Mapping[str, Any
         return None, True
     try:
         loaded = yaml.safe_load("\n".join(lines[found[0].start : found[0].end]))
-    except (yaml.YAMLError, ValueError):
+    except (yaml.YAMLError, ValueError, TypeError, LookupError, AttributeError):
+        # The last three are PyYAML's constructors on a tag over a value they cannot read.
         return None, True
     value = loaded.get("assignment") if isinstance(loaded, dict) else loaded
     if value is None:

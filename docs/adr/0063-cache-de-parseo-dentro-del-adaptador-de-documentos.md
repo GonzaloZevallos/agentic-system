@@ -105,12 +105,15 @@ parseo: `load` e `ids` no cambian y todavía nadie en producción lee el puerto.
   y la misma ventana de carrera que `load`, fuera de `BUDGET`, y lo poda junto con los ids.
 - **Vivo por defecto.** Un documento se informa cerrado solo con exactamente una línea
   `closed_at` en la columna 0, sin continuación y con una fecha y hora. Cualquier otra forma es
-  viva. Una línea de columna 0 que el recorrido no reconoce deja el documento vivo y presente en
-  `ids_with` de toda clave. Uno que no se puede resumir, además, hace que `assignments` levante
+  viva. Una línea de columna 0 que el recorrido no reconoce, o un salto de línea que solo YAML
+  lee (`\x85`, U+2028, U+2029), deja el documento vivo y presente en `ids_with` de toda clave.
+  Uno que no se puede resumir, además, hace que `assignments` levante
   su error (`snapshot` no levanta); no se memoiza, así que se vuelve a abrir en cada snapshot.
   Equivocarse cuesta una lectura de más, nunca una tarea perdida.
 - **Costo.** Un `os.stat` por documento por snapshot (lineal en N); un documento sin cambios no
-  se vuelve a abrir. El arranque en frío es una lectura por documento, sin YAML.
+  se vuelve a abrir. El arranque en frío es una lectura por documento; solo pasan por YAML los
+  bloques `assignment` con valor, y un documento opaco o con un bloque que no alcanza se parsea
+  entero (el corpus medido no tiene asignaciones).
 - **Fuera de la garantía.** El recorrido no valida YAML: texto a mano en la columna 0 dentro de
   un escalar entre comillas de varias líneas se lee como una clave. Un YAML roto fuera del bloque
   `assignment` hoy levanta en `_arm_counts` (`poll.py`) y no levanta en `assignments`.
