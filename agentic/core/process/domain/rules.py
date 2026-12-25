@@ -7689,9 +7689,22 @@ def merge_transient_spent(facts: MergeFacts) -> bool:
 
 def merge_delay_left(facts: MergeFacts) -> float | None:
     """The seconds left of the transient merge delay, or None when nothing is pending."""
-    if facts.merge_transient_since_s is None:
+    return _delay_left(facts.merge_transient, facts.merge_transient_since_s)
+
+
+def recorded_delay_left(record: object, now: datetime) -> float | None:
+    """`merge_delay_left` as a `merge_failures` record alone tells it, read for the record's own
+    head, for a caller that has not read the pull request. A head that moved since can only make
+    this longer than the decision's, never shorter."""
+    head = record.get("head") if isinstance(record, Mapping) else None
+    facts = merge_failure_facts(record, head, now)
+    return _delay_left(facts["merge_transient"], facts["merge_transient_since_s"])
+
+
+def _delay_left(transients: int, since_s: float | None) -> float | None:
+    if since_s is None:
         return None
-    left = transient_merge_delay(facts.merge_transient) - facts.merge_transient_since_s
+    left = transient_merge_delay(transients) - since_s
     return left if left > 0 else None
 
 

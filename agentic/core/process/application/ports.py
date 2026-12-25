@@ -2390,7 +2390,8 @@ class Tracker(Protocol):
         automatic-merge decision was taken on, never "whatever is there now"), and returns
         the method used. Raises `MergeCallFailed` (a `ValueError`) when the tracker refuses
         -- the head moved, a check or a rule blocks it, the pull request is not open, the
-        reference is unreadable -- carrying the class of the step that failed. `method`
+        reference is unreadable -- carrying the class of the step that failed and `merge_sent`,
+        `False` when it was the read before the merge, so nothing was sent. `method`
         `None` takes the first method the repository allows, as always; `"merge"` takes a
         merge commit or nothing: a repository without them raises
         `MergeCallFailed("no_merge_method")` and merges nothing."""

@@ -413,7 +413,7 @@ def gather_closes(ports: Ports, pulls: PullRound | None = None) -> list[int]:
 
 
 def _recorded(raw: TaskState, key: str) -> dict[str, object]:
-    """A record the merge verb wrote (`merge_checks`, `merge_attempts`, `merge_failures`),
+    """A record the merge verb wrote (`merge_checks`, `merge_attempts`),
     read with `.get`: absent on every document that never saw one, and anything that is not
     a mapping reads as absent too. `merge_checks` also holds `checks` (default `[]`) and
     `failed_step` (default None) since GH-212, read with `.get` and absent on older ones."""
@@ -2132,7 +2132,10 @@ def gather_merges(
         [
             str(raw["pull_request"])
             for _, _, raw, assessable in candidates
-            if assessable and _gated_by_ci(ports, raw, declared)
+            if assessable
+            # GH-1518: a pending merge delay waits whatever the CI says, so it is not batched.
+            and rules.recorded_delay_left(raw.get("merge_failures"), now) is None
+            and _gated_by_ci(ports, raw, declared)
         ],
     )
     round_ = evaluate_landing_order(

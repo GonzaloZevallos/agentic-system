@@ -451,6 +451,38 @@ def test_a_pending_delay_reads_no_ci_report_and_the_read_resumes_after_it(after_
     assert (found.decision.kind == "wait", len(ports.tracker.ci_reads)) == (kind == "wait", reads)
 
 
+@pytest.mark.parametrize(
+    ("after_s", "record", "read"),
+    [
+        (119, TRANSIENT, []),
+        (120, TRANSIENT, ["batch", "merge"]),
+        # The record's head is not the pull request's: left out of the batch, then read alone.
+        (60, {**TRANSIENT, "head": "c" * 40}, ["single", "merge"]),
+    ],
+    ids=["pending", "over", "head-moved"],
+)
+def test_a_round_batches_no_ci_read_for_a_pending_delay(monkeypatch, after_s, record, read):
+    ports = _ports(5, checks=False, merge_failures=record)
+    ports = dataclasses.replace(ports, stack=MemoryStack(checks={"tests": "x"}, ci=("web",)))
+    ports.workspace.contains_answer = "yes"
+    run = ci.CiCheck("web", "COMPLETED", "SUCCESS", "https://github.com/o/r/actions/runs/1/job/5")
+    report = ci.CiReport(HEAD, "master", MASTER, "2026-12-25T11:00:00Z", (run,))
+    reads: list[str] = []
+
+    def batch(references):
+        reads.append("batch")
+        return dict.fromkeys(references, report)
+
+    def single(reference):
+        reads.append("single")
+        return report
+
+    monkeypatch.setattr(ports.tracker, "ci_reports", batch)
+    monkeypatch.setattr(ports.tracker, "ci_report", single)
+    found, _ = _merges(ports, now=SENT_AT + timedelta(seconds=after_s))
+    assert reads + ["merge" for _ in found] == read
+
+
 def test_a_conflict_still_wins_over_the_pending_delay():
     ports = _ports(5, merge_failures=TRANSIENT)
     ports.workspace.conflict_answers[(HEAD, MASTER)] = True

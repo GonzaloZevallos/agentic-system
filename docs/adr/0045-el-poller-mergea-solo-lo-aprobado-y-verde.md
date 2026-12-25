@@ -890,6 +890,9 @@ Corrige las viñetas «Cuenta» y «Efecto en un pull request `OPEN`» de la ade
   mientras `merge_delay_left` no es `None`, `auto_merge_decision` contesta `wait`, el poller no
   lee el CI (`application/poll.py:assess_merge`, `merge_retry_line`) y el verbo devuelve
   `stopped`/`transient_wait`. Un head nuevo pone `transient` en cero y conserva la espera.
+  Antes de leer el pull request, la tanda de CI de la ronda (`gather_merges`) lo deja afuera
+  según `recorded_delay_left`, la misma espera leída para el head del registro: si el head se
+  movió, a lo sumo ese CI se lee solo en vez de en tanda.
 - **Cota.** A los `MERGE_TRANSIENT_MAX` (6) transitorios del mismo head la decisión es
   `merge_failed`, con un solo comentario y sin séptima llamada.
 - **Efecto en un pull request `OPEN`.** Si el merge no se mandó (`merge_sent=False`, el
