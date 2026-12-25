@@ -433,6 +433,35 @@ def test_a_timeout_that_meets_a_stop_is_run_stopped_not_a_timed_out_run(reaper, 
     assert _survivors(checkout) == []
 
 
+# A command SIGTERM ends: the process itself (-15), or a shell that waited for it (143).
+_TERMINATED = [("kill -TERM $$", -15), ("sh -c 'kill -TERM $$'; exit $?", 143)]
+
+
+@pytest.mark.parametrize("command", [command for command, _ in _TERMINATED])
+def test_a_command_killed_before_the_flag_arrives_is_run_stopped(reaper, checkout, command):
+    """GH-1622: a shutdown may kill the command before the run hears of its own signal."""
+    # Before anything is made, after `Popen` and the first look at the dead command: clear.
+    runner = PerfShellRunner(PRODUCT, reaper, CountingFlag(set_from=_AFTER_COMMUNICATE + 2))
+    with pytest.raises(RunStopped):
+        runner.run(checkout, command, VOLUME, timeout_s=10)
+
+
+@pytest.mark.parametrize(("command", "code"), _TERMINATED)
+def test_a_command_killed_with_the_flag_never_set_is_the_run_it_was(
+    reaper, checkout, command, code
+):
+    runner = PerfShellRunner(PRODUCT, reaper, EventStopFlag())
+    run = runner.run(checkout, command, VOLUME, timeout_s=10)
+    assert (run.exit_code, run.timed_out, run.measurement) == (code, False, None)
+
+
+@pytest.mark.parametrize("command", ["true", "exit 1", "exit 130"])
+def test_a_command_that_ends_by_itself_is_not_waited_on(reaper, checkout, command):
+    flag = CountingFlag(set_from=1000)
+    PerfShellRunner(PRODUCT, reaper, flag).run(checkout, command, VOLUME, timeout_s=10)
+    assert flag.looks == 3  # before anything, after `Popen`, and once when it ended
+
+
 def test_the_scratch_home_is_gone_when_the_run_is_stopped(reaper, checkout, monkeypatch):
     made: list[Path] = []
     real = tempfile.mkdtemp
