@@ -6,6 +6,11 @@ The test sends it the signal while it is busy on a `sleep 300`, as an operator's
 would, and never signals the pytest process itself. In every case the process ends with exit
 code 1 within the time the pause procedure promises, what it ran is gone, and it left nothing
 behind: no commit, a clean checkout, a released lock, the task document as it was, no flake.
+
+The `shutdown` cases (GH-1622) are a machine shutdown: a child of the run dies of a SIGTERM
+before the run gets its own, and the run's probe, slow, says the system is stopping. The run
+ends stopped, with its record marked for the shutdown, and neither a gate verdict nor a failed
+role comes of the death.
 """
 
 from __future__ import annotations
@@ -310,6 +315,51 @@ def test_a_signal_during_qa_performance_stops_the_measure_and_leaves_no_worktree
     assert not list(worktrees.glob("perf-*")), "the throwaway checkout was left behind"
     assert "perf-" not in _git(product, "worktree", "list")
     assert not (tmp_path / "xdg-state" / "agentic" / "perf.lock").exists(), "perf lock still held"
+
+
+def _killed_before_the_run_hears(made: Child, name: str) -> None:
+    """A shutdown's order: the run's child gets SIGTERM and is gone, and the run its own only
+    some moments later."""
+    made.pin(name)
+    os.kill(made.pid_of(name), signal.SIGTERM)
+    assert _gone(made.pins[name])
+    time.sleep(0.5)
+
+
+def test_a_check_killed_by_a_shutdown_before_the_run_is_signalled_is_a_stop_not_a_red_check(
+    child, product
+):
+    before = _snapshot(product)
+    made = child("shutdown")
+    _killed_before_the_run_hears(made, "check")
+
+    code, seconds = _stop(made)
+
+    assert code == 1
+    assert seconds < PROMPT_S
+    assert not (made.workdir / "gate.answer").exists(), "the gate judged a check the stop killed"
+    assert len((made.workdir / "starts").read_text().split()) == 1
+    record = json.loads((product / ".agentic" / "runs" / f"{TASK}.lock").read_text())
+    assert record["stopped_at_shutdown"] is True
+    assert _snapshot(product) == before
+
+
+def test_a_role_killed_by_a_shutdown_before_the_run_is_signalled_is_a_stop_not_a_failed_role(
+    child, product
+):
+    before = _snapshot(product)
+    made = child("shutdown_role")
+    _killed_before_the_run_hears(made, "role")
+
+    code, seconds = _stop(made)
+
+    assert code == 1
+    assert seconds < PROMPT_S
+    patch = made.workdir / "role.patch"
+    assert not patch.exists(), f"the run recorded a role the stop killed: {patch.read_text()}"
+    record = json.loads((product / ".agentic" / "runs" / f"{TASK}.lock").read_text())
+    assert record["stopped_at_shutdown"] is True
+    assert _snapshot(product) == before
 
 
 @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])

@@ -4,6 +4,8 @@ import os
 import signal
 import socket
 import subprocess
+import threading
+import time
 import weakref
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -6402,6 +6404,69 @@ def test_settle_lock_keeps_the_shutdown_and_crash_marks_and_releases_otherwise()
     assert shutdown.kept == ["T-9"]
     assert [c[0] for c in crashed.kept_crashed] == ["T-9"]
     assert plain.released == ["T-9"]
+
+
+def test_the_shutdown_probe_runs_once_when_two_callers_ask_at_the_same_time():
+    asked, release = [], threading.Event()
+
+    def probe():
+        asked.append(1)
+        release.wait(5)
+        return True
+
+    stop = cli.StopCause(probe=probe)
+    answers = []
+    callers = [
+        threading.Thread(target=lambda: answers.append(stop.ask_shutdown())) for _ in range(2)
+    ]
+    for caller in callers:
+        caller.start()
+    time.sleep(0.2)  # both are in, one of them waiting for the other's answer
+    assert answers == []
+    release.set()
+    for caller in callers:
+        caller.join(5)
+    assert (asked, answers) == ([1], [True, True])
+    assert stop.at_shutdown is True
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_without_a_shutdown_probe_at_shutdown_keeps_its_value(known):
+    stop = cli.StopCause(at_shutdown=known)
+    assert stop.ask_shutdown() is known
+    assert stop.at_shutdown is known
+
+
+@pytest.mark.anyio
+async def test_a_run_stopped_before_the_probe_answers_still_leaves_the_shutdown_mark(tmp_path):
+    """GH-1622: the flag is set, and `RunStopped` unwinds `_locked`, while the probe that the
+    signal started is still running."""
+    from agentic.core.process.adapters.filesystem import FilesystemRunLock
+    from agentic.core.process.adapters.shell import EventStopFlag
+    from agentic.core.process.application.ports import RunStopped
+    from tests.fakes import FakeReaper
+
+    lock = FilesystemRunLock(tmp_path / "locks", boot_id=lambda: "boot-1")
+    flag, asked = EventStopFlag(), []
+    stop = cli.StopCause(flag=flag, reaper=FakeReaper())
+
+    def probe():
+        asked.append(1)
+        time.sleep(0.5)
+        return True
+
+    async def work():
+        with cli._locked(lock, "T-9", stop):
+            signal.raise_signal(signal.SIGTERM)
+            await _until(flag.is_set)
+            raise RunStopped
+
+    with pytest.raises(SystemExit):
+        await cli._signal_guarded(work, stop, shutdown_probe=probe)
+    record = lock.read("T-9")
+    assert record is not None
+    assert record.stopped_at_shutdown is True
+    assert asked == [1]
 
 
 # `build_parser()` (GH-400, subtask `entry-points`): the command line as a tree the docs

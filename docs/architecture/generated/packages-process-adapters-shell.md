@@ -30,9 +30,11 @@ graph TD
     m_adapters__shell__commands --> g_pkg__agentic__shared
     m_adapters__shell__commands --> g_pkg__application
     m_adapters__shell__commands --> g_pkg__domain
+    m_adapters__shell__commands --> m_adapters__shell__stop
     m_adapters__shell__perf_runner --> g_pkg__application
     m_adapters__shell__perf_runner --> g_pkg__domain
     m_adapters__shell__perf_runner --> m_adapters__shell__load_reader
+    m_adapters__shell__perf_runner --> m_adapters__shell__stop
     m_adapters__shell__reaper --> g_pkg__domain
     m_adapters__shell__sample_app --> g_pkg__agentic__shared
     m_adapters__shell__sample_app --> g_pkg__application
@@ -41,4 +43,5 @@ graph TD
     m_adapters__shell__stage0_candidate --> g_pkg__agentic__shared
     m_adapters__shell__stage0_candidate --> g_pkg__application
     m_adapters__shell__stage0_candidate --> g_pkg__domain
+    m_adapters__shell__stop --> g_pkg__application
 ```

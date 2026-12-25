@@ -830,6 +830,8 @@ def _ports(
             check_results_dir=cfg.check_results_dir,
             scratch=scratch,
             free_space=free_space,
+            # GH-1622: a flag that nothing can set is not worth waiting for.
+            stop_flag=None if isinstance(stop_flag, NullStopFlag) else stop_flag,
         ),
         documents=documents,
         # The same instance: one adapter answers both.

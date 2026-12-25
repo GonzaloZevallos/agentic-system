@@ -1439,15 +1439,19 @@ def _round(value: float | None) -> str:
 @dataclass
 class StopCause:
     """Why this invocation was stopped, one per invocation and handed down as an
-    argument (never module state): `_signal_guarded` sets `signalled` and `at_shutdown`
-    before it cancels, `_invoke` sets `crashed` when the graph itself raised, and
+    argument (never module state): `_signal_guarded` sets `signalled` and asks for
+    `at_shutdown` before it cancels, `_invoke` sets `crashed` when the graph itself raised, and
     `_locked` reads all three in its `finally` to keep the lock record (marked for the
     shutdown, or marked as crashed) or release it.
 
     `flag` and `reaper` are what a signal acts on at once (only `run`/`resume` have them):
     the flag the commands of the run look at, and the reaper of the checks. `held` is the
     lock `_locked` took, so the hard deadline can settle it; `settle` makes sure exactly
-    one of the deadline and `_locked`'s `finally` touches it."""
+    one of the deadline and `_locked`'s `finally` touches it.
+
+    `probe` asks whether the system is shutting down (`_signal_guarded` hands it over).
+    `ask_shutdown` runs it once behind `probing`, so whoever reads `at_shutdown` after a
+    signal gets the answer even when the probe is still running (GH-1622)."""
 
     at_shutdown: bool = False
     crashed: bool = False
@@ -1457,17 +1461,31 @@ class StopCause:
     held: tuple[RunLock, str] | None = None
     lock_settled: bool = False
     settle: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    probe: Callable[[], bool] | None = None
+    probing: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def ask_shutdown(self) -> bool:
+        """`at_shutdown`, once the probe has answered. The probe runs once: a caller that
+        arrives while it runs waits for that answer. With no probe, the value stays."""
+        with self.probing:
+            if self.probe is not None:
+                self.at_shutdown = self.probe()
+                self.probe = None
+            return self.at_shutdown
 
     def settle_lock(self, lock: RunLock, task_id: str) -> None:
         """Keep the lock record or release it, once: whoever gets here second finds it done.
         Kept marked for the shutdown, marked as crashed when the graph raised with no signal,
         and kept untouched for any other signal (SIGTERM, SIGHUP, SIGINT): the record stays
         as it is, with no mark, so the poller retakes the dead run. Only `agentic stop` marks
-        a deliberate stop (`application/stop.py`, before it signals). Released otherwise."""
+        a deliberate stop (`application/stop.py`, before it signals). Released otherwise.
+        After a signal it first runs the shutdown probe, or waits for it (`ask_shutdown`)."""
         with self.settle:
             if self.lock_settled:
                 return
             self.lock_settled = True
+            if self.signalled:
+                self.ask_shutdown()  # the run may unwind before the signal's probe answered
             if self.at_shutdown:
                 lock.keep_at_shutdown(task_id)
             elif self.signalled:
@@ -1563,7 +1581,10 @@ async def _signal_guarded(
     `async with tg:` block itself: anyio wraps whatever crosses it in an
     `ExceptionGroup`, even a lone exception, which would break `main`'s bare
     `except CannotStart` and change the exit code the invariants say must not move. A
-    `RunStopped` that reaches here is the signal's cancellation seen from a command.
+    `RunStopped` that reaches here is the signal's cancellation seen from a command or a role.
+
+    `shutdown_probe` is kept in `stop` (`StopCause.ask_shutdown`): the signal asks it before it
+    cancels, and `_locked` asks it again, getting the same answer, when the run unwinds first.
 
     `on_stop` (GH-1500) is called by the Python handler on every signal, with or without a
     `stop`: it must be idempotent and take no lock. The poller's round is synchronous, so the
@@ -1573,6 +1594,8 @@ async def _signal_guarded(
     previous = {number: signal.getsignal(number) for number in _STOP_SIGNALS}
     finished = threading.Event()
     first = threading.Lock()  # taken by the first signal, never released
+    if stop is not None:
+        stop.probe = shutdown_probe
 
     def hard_stop(cause: StopCause) -> None:
         pid = os.getpid()
@@ -1625,7 +1648,7 @@ async def _signal_guarded(
                     if stop is not None:
                         # Before the probe and the cancel: `_locked`'s `finally` reads both.
                         stop.signalled = True
-                        stop.at_shutdown = await anyio.to_thread.run_sync(shutdown_probe)
+                        await anyio.to_thread.run_sync(stop.ask_shutdown)
                     tg.cancel_scope.cancel()
                     return
         finally:

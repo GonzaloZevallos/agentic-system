@@ -543,3 +543,48 @@ def test_a_run_stopped_after_the_launch_removes_its_directory(worktrees, checkou
     with pytest.raises(RunStopped):
         commands.run(checkout, f"exec {SLEEP} 300", timeout_s=120)
     assert _left_in(product) == ["_untasked"]
+
+
+# GH-1622: a shutdown may kill the check before the run hears of its own signal.
+
+# A command SIGTERM ends: the process itself (-15), or a shell that waited for it (143).
+_TERMINATED = [("kill -TERM $$", -15), ("sh -c 'kill -TERM $$'; exit $?", 143)]
+
+
+class _SetFromLook:
+    """A flag clear for the first `clear_looks` looks and set from then on: no timing."""
+
+    def __init__(self, clear_looks: int) -> None:
+        self.clear_looks = clear_looks
+        self.looks = 0
+
+    def is_set(self) -> bool:
+        self.looks += 1
+        return self.looks > self.clear_looks
+
+    def set(self) -> None:
+        raise AssertionError("the runner never sets the flag")
+
+
+@pytest.mark.parametrize("command", [command for command, _ in _TERMINATED])
+def test_a_check_killed_before_the_flag_arrives_is_run_stopped(worktrees, checkout, command):
+    # Before the launch, after it, and the first look at the dead command all see it clear.
+    with pytest.raises(RunStopped):
+        _stoppable(worktrees, _SetFromLook(4)).run(checkout, command, timeout_s=10)
+
+
+@pytest.mark.parametrize(("command", "code"), _TERMINATED)
+def test_a_check_killed_with_the_flag_never_set_is_the_result_it_was(
+    worktrees, checkout, command, code
+):
+    commands = _stoppable(worktrees, EventStopFlag())
+    result = commands.run(checkout, f"echo hi; {command}", timeout_s=10)
+    assert (result.exit_code, result.timed_out) == (code, False)
+    assert result.output.startswith("hi\n")
+
+
+@pytest.mark.parametrize("command", ["true", "exit 1", "exit 130"])
+def test_a_check_that_ends_by_itself_is_not_waited_on(worktrees, checkout, command):
+    flag = _SetFromLook(1000)
+    _stoppable(worktrees, flag).run(checkout, command, timeout_s=10)
+    assert flag.looks == 3  # before the launch, after it, and once when it ended
