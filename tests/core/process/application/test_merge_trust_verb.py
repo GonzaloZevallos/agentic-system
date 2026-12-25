@@ -155,10 +155,13 @@ class World:
                 }
             )
 
-    def merge(self):
+    def merge(self, at: str | None = None):
         cfg = Configuration(product_dir=self.ports.workspace.ROOT)
         upstream = Upstream("origin/master", NEW, None)
-        return merge.merge_task("GH-7", 7, cfg, self.ports, upstream, frozenset(), lambda _: None)
+        clock = {} if at is None else {"clock": lambda: at}
+        return merge.merge_task(
+            "GH-7", 7, cfg, self.ports, upstream, frozenset(), lambda _: None, **clock
+        )
 
     def doc(self) -> dict:
         return self.ports.documents.load("GH-7") or {}
@@ -300,14 +303,31 @@ def test_a_rejected_merge_on_an_open_pull_request_clears_the_record():
     assert world.doc()["merge_trust"] is None and world.doc()["auto_merge_head"] == ""
 
 
-def test_a_server_error_on_an_open_pull_request_clears_the_record_and_counts_once():
+@pytest.mark.parametrize(("merge_sent", "trusted"), [(True, True), (False, False)])
+def test_a_server_error_counts_one_transient_and_keeps_the_record_only_if_the_merge_was_sent(
+    merge_sent, trusted
+):
     world = World()
     world.ports.tracker.merge_error = "no"
     world.ports.tracker.merge_failure = "gh_transient"
+    world.ports.tracker.merge_sent = merge_sent
     world.merge()
-    assert world.doc()["merge_trust"] is None and world.doc()["auto_merge_head"] == ""
+    assert world.doc()["auto_merge_head"] == ""
+    assert (world.doc()["merge_trust"] is not None) is trusted
     failures = world.doc()["merge_failures"]
-    assert (failures["count"], failures["failure"]) == (1, "gh_transient")
+    assert (failures["count"], failures["transient"], failures["failure"]) == (0, 1, "gh_transient")
+
+
+def test_an_unsent_attempt_after_a_sent_one_keeps_the_first_trust_record():
+    world = World()
+    world.ports.tracker.merge_error = "no"
+    world.ports.tracker.merge_failure = "gh_transient"
+    world.merge(at="2026-12-25T10:00:00+00:00")
+    first = world.doc()["merge_trust"]
+    world.ports.tracker.merge_sent = False
+    world.merge(at="2026-12-25T11:00:00+00:00")
+    assert len(world.ports.tracker.merge_calls) == 2
+    assert first is not None and world.doc()["merge_trust"] == first
 
 
 def test_a_cover_whose_record_cannot_be_built_runs_the_checks_as_today(monkeypatch):

@@ -112,7 +112,14 @@ def test_the_poller_and_the_landing_read_the_same_three_facts_off_one_state():
     ports = _ports(5, drawing_checks=record)
     raw = ports.documents.load("GH-5")
     polled = poll._merge_facts(
-        "GH-5", raw, ports.tracker.prs[URL.format(5)], frozenset(), 5, MASTER, comments=[]
+        "GH-5",
+        raw,
+        ports.tracker.prs[URL.format(5)],
+        frozenset(),
+        5,
+        MASTER,
+        comments=[],
+        now=None,
     )
     sliced = _slice_facts({**_state(), "drawing_checks": record}, pr_head=SLICE_HEAD)
 
@@ -132,6 +139,7 @@ def test_both_builders_read_no_record_as_unchecked():
         5,
         MASTER,
         comments=[],
+        now=None,
     )
     sliced = _slice_facts()
     for facts in (polled, sliced):

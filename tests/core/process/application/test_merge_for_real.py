@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import subprocess
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -606,6 +607,125 @@ def test_a_merge_that_timed_out_but_landed_keeps_the_intent_and_closes_as_auto_m
     doc = world.doc()
     assert doc["auto_merge_head"] == world.head
     assert doc["delivery_outcome"] == "auto_merged"
+
+
+# GH-1518: a GitHub 5xx has its own count, delay and bound.
+
+T0 = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
+
+
+def _merge_at(world, after_s: float, log=lambda line: None):
+    return merge_task(
+        "GH-209",
+        209,
+        world.cfg,
+        world.ports,
+        world.ports.workspace.upstream(),
+        frozenset(),
+        log,
+        clock=lambda: (T0 + timedelta(seconds=after_s)).isoformat(),
+    )
+
+
+def _spent_but_one(world) -> None:
+    record = {
+        "head": world.head,
+        "count": 0,
+        "failure": "gh_transient",
+        "transient": rules.MERGE_TRANSIENT_MAX - 1,
+        "transient_at": (T0 - timedelta(hours=1)).isoformat(),
+    }
+    world.ports.documents.record_closure("GH-209", {"merge_failures": record})
+
+
+def test_six_server_errors_spend_the_bound_with_one_comment_and_no_seventh_call(world):
+    _failing(world, "gh_transient")
+    results = [_merge_at(world, 1800 * n) for n in range(rules.MERGE_TRANSIENT_MAX)]
+
+    assert [(r.kind, r.reason) for r in results[:-1]] == [("stopped", "gh_transient")] * 5
+    assert (results[-1].kind, results[-1].reason) == ("refused", "merge_failed")
+    again = _merge_at(world, 1800 * 10)
+    assert (again.kind, again.reason) == ("refused", "merge_failed")
+    assert len(world.tracker.merge_calls) == rules.MERGE_TRANSIENT_MAX
+    assert _first_lines(world) == [
+        f"Auto-merge refused: {world.head} gh pr merge failed: gh_transient"
+    ]
+    doc = world.doc()
+    assert doc["merge_failures"]["count"] == 0
+    assert doc["merge_failures"]["transient"] == rules.MERGE_TRANSIENT_MAX
+    assert doc["merge_attempts"]["count"] == 1
+    assert doc["auto_merge_head"] == ""
+
+
+def test_a_server_error_is_waited_out_and_the_merge_goes_ahead_when_the_delay_ends(world):
+    _failing(world, "gh_transient")
+    lines: list[str] = []
+    _merge_at(world, 0, lines.append)
+    assert "transient 1 of 6, next call in 120 s" in lines[-1]
+    world.tracker.merge_error = None
+
+    early = _merge_at(world, 119)
+    assert (early.kind, early.reason) == ("stopped", "transient_wait")
+    assert len(world.tracker.merge_calls) == 1 and world.tracker.comments == []
+    assert _merge_at(world, 120).kind == "merged"
+
+
+@pytest.mark.parametrize("sixth", [False, True], ids=["first", "sixth"])
+def test_an_unsent_server_error_withdraws_the_intent_without_reading_again(world, sixth):
+    if sixth:
+        _spent_but_one(world)
+    _failing(world, "gh_transient")
+    world.tracker.merge_sent = False
+
+    result = _merge_at(world, 0)
+
+    events = world.tracker.events
+    assert "pull_request" not in events[events.index("merge") + 1 :]
+    doc = world.doc()
+    assert doc["auto_merge_head"] == "" and "merge_trust" not in doc
+    assert doc["merge_failures"]["transient"] == (6 if sixth else 1)
+    assert (result.kind, result.reason) == (
+        ("refused", "merge_failed") if sixth else ("stopped", "gh_transient")
+    )
+    assert len(world.tracker.comments) == int(sixth)
+
+
+def test_the_sixth_server_error_with_an_unreadable_pull_request_keeps_the_intent(
+    world, monkeypatch
+):
+    _spent_but_one(world)
+    _failing(world, "gh_transient")
+    real = world.tracker.pull_request
+
+    def lost(reference):
+        if world.tracker.merge_calls:
+            raise ValueError("gh pr view: HTTP 502")
+        return real(reference)
+
+    monkeypatch.setattr(world.tracker, "pull_request", lost)
+
+    result = _merge_at(world, 0)
+
+    assert (result.kind, result.reason) == ("stopped", "ambiguous")
+    doc = world.doc()
+    assert doc["merge_failures"]["transient"] == rules.MERGE_TRANSIENT_MAX
+    assert doc["auto_merge_head"] == world.head
+    assert world.tracker.comments == []
+
+
+def test_a_server_error_that_landed_closes_the_task_as_merged(world):
+    def landed(reference: str, head: str) -> str:
+        world.tracker.prs[URL] = dataclasses.replace(
+            world.tracker.prs[URL], state="MERGED", merged_at="2026-10-06T00:00:00Z"
+        )
+        raise MergeCallFailed("gh_transient", "HTTP 502")
+
+    world.tracker.merge = landed  # type: ignore[method-assign]
+
+    world.merge()
+
+    assert world.doc()["delivery_outcome"] == "auto_merged"
+    assert world.doc()["merge_failures"]["transient"] == 1
 
 
 # GH-290: gh cannot reach GitHub.

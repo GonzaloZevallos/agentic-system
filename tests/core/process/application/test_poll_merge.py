@@ -6,7 +6,7 @@ in-memory ports and the `Launcher` fake: no `gh`, no `Popen`, no worktree."""
 from __future__ import annotations
 
 import dataclasses
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal, get_args
 
 import pytest
@@ -329,8 +329,8 @@ def test_attempts_count_only_for_the_current_head():
     assert _merges(other)[0] == [5]
 
 
-def _facts_of(raw):
-    return poll._merge_facts("GH-5", raw, _pr(), frozenset(), 5, MASTER, comments=[])
+def _facts_of(raw, now: datetime | None = None):
+    return poll._merge_facts("GH-5", raw, _pr(), frozenset(), 5, MASTER, comments=[], now=now)
 
 
 def _important(scope: str, subtask: str = "only") -> dict[str, str]:
@@ -391,6 +391,71 @@ def test_a_spent_merge_budget_for_the_current_head_proposes_no_merge():
     assert lines == ["agentic: poll: auto-merge #5 -> left to the human: merge_failed"]
     again = _ports(5, merge_failures={**spent, "head": "c" * 40})
     assert _merges(again)[0] == [5]
+
+
+# GH-1518: the transient merge delay.
+
+SENT_AT = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
+TRANSIENT = {
+    "head": HEAD,
+    "count": 0,
+    "failure": "gh_transient",
+    "transient": 1,
+    "transient_at": SENT_AT.isoformat(),
+}
+
+
+@pytest.mark.parametrize(
+    ("record", "facts"),
+    [
+        ({"head": HEAD, "count": 2, "failure": "gh_rejected"}, (2, 0, None)),
+        (TRANSIENT, (0, 1, 30.0)),
+        ({**TRANSIENT, "head": "c" * 40}, (0, 0, 30.0)),
+    ],
+    ids=["old-shape", "pending", "other-head"],
+)
+def test_the_merge_facts_read_the_transient_keys_of_the_record(record, facts):
+    found = _facts_of({"merge_failures": record}, SENT_AT + timedelta(seconds=30))
+    assert (found.merge_failures, found.merge_transient, found.merge_transient_since_s) == facts
+
+
+def test_a_pending_delay_prints_its_own_line_and_proposes_no_merge():
+    ports = _ports(5, merge_failures=TRANSIENT)
+    found, lines = _merges(ports, now=SENT_AT + timedelta(seconds=20))
+    assert found == []
+    assert lines == [
+        "agentic: poll: auto-merge #5 -> waiting: merge retry after gh_transient (100s left)"
+    ]
+    assert _merges(ports, now=SENT_AT + timedelta(seconds=120))[0] == [5]
+
+
+@pytest.mark.parametrize(("after_s", "kind", "reads"), [(119, "wait", 0), (120, "merge", 1)])
+def test_a_pending_delay_reads_no_ci_report_and_the_read_resumes_after_it(after_s, kind, reads):
+    ports = _ports(5, checks=False, merge_failures=TRANSIENT)
+    ports = dataclasses.replace(ports, stack=MemoryStack(checks={"tests": "x"}, ci=("web",)))
+    ports.workspace.contains_answer = "yes"
+    run = ci.CiCheck("web", "COMPLETED", "SUCCESS", "https://github.com/o/r/actions/runs/1/job/5")
+    ports.tracker.ci_answers = [ci.CiReport(HEAD, "master", MASTER, "2026-12-25T11:00:00Z", (run,))]
+    found = poll.assess_merge(
+        ports,
+        "GH-5",
+        ports.documents.load("GH-5") or {},
+        5,
+        frozenset(),
+        MASTER,
+        cfg=None,
+        memo=StackMemo(),
+        now=SENT_AT + timedelta(seconds=after_s),
+    )
+    assert isinstance(found, poll.MergeAssessment)
+    assert (found.decision.kind == "wait", len(ports.tracker.ci_reads)) == (kind == "wait", reads)
+
+
+def test_a_conflict_still_wins_over_the_pending_delay():
+    ports = _ports(5, merge_failures=TRANSIENT)
+    ports.workspace.conflict_answers[(HEAD, MASTER)] = True
+    lines = _merges(ports, now=SENT_AT)[1]
+    assert lines[0].startswith("agentic: poll: auto-merge #5 -> left to the human: merge_conflict")
 
 
 def test_an_unknown_upstream_leaves_every_issue_alone():
@@ -1004,7 +1069,9 @@ def _reloaded(**more):
 
 
 def _decision(raw):
-    facts = poll._merge_facts("GH-5", raw, _docs_pr(), frozenset(), 5, MASTER, comments=[])
+    facts = poll._merge_facts(
+        "GH-5", raw, _docs_pr(), frozenset(), 5, MASTER, comments=[], now=None
+    )
     return rules.auto_merge_decision(facts)
 
 
