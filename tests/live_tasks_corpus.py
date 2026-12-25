@@ -9,6 +9,10 @@ bytes (over the 64 MiB parse-cache budget), one idle `poll.run_once` round under
   (2520), document.parse 127.95 (595), yaml.safe_load 126.39 (595).
 - steady: run_once 45.59 (1), load 45.43 (2520), document.parse 44.46 (210), yaml.safe_load
   43.95 (210). The 35 documents that do not fit the budget are parsed on each of the 6 walks.
+
+After it, the same corpus, wall seconds without a profiler (`--compare`, which skips the
+rounds): `ids()` + `load` walk 25.07 s cold (420 parses), 2.17 s steady (35 parses);
+`snapshot()` 0.68 s cold (0 parses), 0.013 s steady (0 opens, 420 stats).
 """
 
 from __future__ import annotations

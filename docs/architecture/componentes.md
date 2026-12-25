@@ -65,6 +65,7 @@ dataclass `Ports` (`agentic/core/process/application/ports.py:Ports`):
 |---|---|---|
 | `RoleRunner` | correr un rol y devolver su resultado | `agentic/core/process/adapters/claude_sdk/runner.py:ClaudeSdkRunner` |
 | `TaskDocuments` | leer y escribir el documento de la tarea | `agentic/core/process/adapters/filesystem/documents.py:FilesystemTaskDocuments` |
+| `LiveTasks` | ver qué tareas siguen vivas, sus claves y asignaciones sin cargar cada documento | `agentic/core/process/adapters/filesystem/documents.py:FilesystemTaskDocuments` |
 | `Prompts` | el prompt de cada rol, con overlay del producto, y el bloque de spec constante por nombre (`spec_block`, `spec_block_names`; GH-718, ADR-0096): una instantánea tomada al construir el adaptador, que lee `.agentic/prompts/spec/<nombre>.md` del producto (gana) o `prompts/spec/<nombre>.md` del sistema, y nunca otro directorio, porque el nombre debe pasar `block_name_ok` | `agentic/core/process/adapters/filesystem/prompts.py:FilesystemPrompts` |
 | `Workspace` | ramas, worktrees, commits y upstream | `agentic/core/process/adapters/git/workspace.py:GitWorkspace` |
 | `Tracker` | pull requests, comentarios, etiquetas (con `note`, `drop_label` y `put_label` como escrituras de mejor esfuerzo que devuelven el fallo), reescritura del cuerpo de un issue (`update_issue_body`, GH-619: re-apunta las líneas `Blocked by:` de los dependientes de una partida), lectura del CI y despacho del workflow de la rama base (`dispatch_ci`, `dispatched_ci`, GH-462) | `agentic/core/process/adapters/github/tracker.py:GhTracker` |
