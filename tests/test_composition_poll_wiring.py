@@ -153,6 +153,14 @@ def test_only_the_poller_wiring_carries_the_issue_read_cache(cfg):
     assert assigning_modules(every_agentic_source()) == ["agentic.composition"]
 
 
+def test_the_poller_reads_live_tasks_through_the_documents_adapter(cfg):
+    """GH-1498: one adapter instance answers `documents` and `live`, so they share a memo."""
+    ports, _ = _wire(cfg, FakeRun())
+
+    assert ports.live is not None
+    assert ports.live is ports.documents
+
+
 def test_the_issue_cache_file_name_carries_the_cache_version(cfg, monkeypatch):
     """GH-1320: the file is `<product>.v<ISSUE_CACHE_VERSION>.json`; an older version's file is
     never touched."""

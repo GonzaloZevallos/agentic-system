@@ -18,6 +18,7 @@ import cProfile
 import io
 import os
 import pstats
+import sys
 import tempfile
 import time
 from collections import Counter
@@ -136,7 +137,27 @@ def _timed(label: str, action: Any) -> None:
     pstats.Stats(profile).sort_stats("cumulative").print_stats(15)
 
 
-def main(live: int = 30, closed: int = 390) -> None:
+def _compare(root: Path) -> None:
+    """Wall seconds, unprofiled, of `snapshot()` next to an `ids()` + `load` walk."""
+    walker = FilesystemTaskDocuments(root, clock=aged)
+    live = FilesystemTaskDocuments(root, clock=aged)
+    actions = {
+        "ids + load walk": lambda: [walker.load(task_id) for task_id in walker.ids()],
+        "snapshot": live.snapshot,
+    }
+    for name, action in actions.items():
+        for label in ("cold", "steady"):
+            with counting() as counts:
+                started = time.perf_counter()
+                action()
+                seconds = time.perf_counter() - started
+            print(
+                f"== {label} {name}: {seconds:.3f} s, opens {counts.opens.total()}, "
+                f"stats {counts.stats.total()}, parses {counts.parses.total()}"
+            )
+
+
+def main(live: int = 30, closed: int = 390, *, rounds: bool = True) -> None:
     from tests.core.process.application.test_poll import ESCALATED_AT, _cfg, _round
     from tests.fakes import FakeLauncher, MemoryRunRegistry, MemoryTracker, memory_ports
 
@@ -145,6 +166,9 @@ def main(live: int = 30, closed: int = 390) -> None:
         build(root, live=live, closed=closed)
         size = sum(p.stat().st_size for p in (root / document.TASKS_SUBDIR).glob("*.md"))
         print(f"corpus: {live} live + {closed} closed, {size} bytes")
+        _compare(root)
+        if not rounds:
+            return
         ports = memory_ports(
             tracker=MemoryTracker(), documents=FilesystemTaskDocuments(root, clock=aged)
         )
@@ -155,4 +179,4 @@ def main(live: int = 30, closed: int = 390) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main(rounds="--compare" not in sys.argv)

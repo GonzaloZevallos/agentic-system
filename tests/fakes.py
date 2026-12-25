@@ -60,6 +60,7 @@ from agentic.core.process.application.ports import (
     IssueState,
     LaunchAttempt,
     ListedPullRequest,
+    LiveTasks,
     LoadReader,
     Mail,
     MasterHealthStore,
@@ -3446,6 +3447,7 @@ def memory_ports(
     origin: RepoOrigin | None = None,
     gh_calls: GhCallLog | None = None,
     github_budget: GithubBudget | None = None,
+    live: LiveTasks | None = None,
 ) -> Ports:
     return Ports(
         runner=runner if runner is not None else ScriptedRunner(),
@@ -3498,6 +3500,7 @@ def memory_ports(
         notify_settings=notify_settings,
         origin=origin,
         github_budget=github_budget,
+        live=live,
     )
 
 
