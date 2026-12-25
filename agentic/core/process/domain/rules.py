@@ -6814,11 +6814,15 @@ MERGE_ATTEMPTS_MAX = 3
 # round would call `gh pr merge` again.
 MERGE_CALLS_MAX = 3
 
-MergeFailure = Literal["no_merge_method", "gh_unavailable", "gh_unreadable", "gh_rejected"]
+MergeFailure = Literal[
+    "no_merge_method", "gh_unavailable", "gh_unreadable", "gh_rejected", "gh_transient"
+]
 """Why a `Tracker.merge` call failed, a closed set decided where the error is raised (the
-adapter, never by reading `gh`'s stderr): `no_merge_method` the repository allows none,
-`gh_unavailable` the CLI is not installed, `gh_unreadable` its answer about the
-repository's settings could not be read, `gh_rejected` `gh pr merge` itself failed."""
+adapter, which reads nothing of `gh`'s text but the HTTP status): `no_merge_method` the
+repository allows none, `gh_unavailable` the CLI is not installed, `gh_unreadable` its
+answer about the repository's settings could not be read, or the call gave no answer (a
+timeout, the rate limit, no connection), `gh_rejected` `gh pr merge` itself failed,
+`gh_transient` GitHub answered either call with a server error (500 or more)."""
 
 # A class that repeating cannot change costs one call, not `MERGE_CALLS_MAX`.
 TERMINAL_MERGE_FAILURES: frozenset[MergeFailure] = frozenset({"no_merge_method"})
@@ -6833,6 +6837,10 @@ MERGE_FAILURE_ADVICE: dict[MergeFailure, str] = {
     ),
     "gh_unavailable": "`gh` is not installed where the poller runs.",
     "gh_unreadable": "`gh` could not read the repository's merge settings.",
+    "gh_transient": (
+        "GitHub answered with a server error, so the code is not at fault; the approved "
+        "pull request can be merged by hand."
+    ),
 }
 
 # For a document whose stored class is missing or invalid.
