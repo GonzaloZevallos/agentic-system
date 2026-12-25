@@ -64,7 +64,7 @@ from agentic.core.process.domain.check_schedule import CheckPriority
 from agentic.core.process.domain.performance import Limit, Scenario
 from agentic.core.process.domain.roles import PJM
 from agentic.shared.configuration import Configuration
-from tests.fakes import FakeCheckScheduler, MemoryStack
+from tests.fakes import FakeCheckScheduler, MemoryStack, NoCpuPlacement
 
 TASK = "GH-1"
 SUBTASKS = ("api", "ui")
@@ -169,6 +169,7 @@ def _parts(scenario: str, product: Path, workdir: Path, resuming: bool, flag: Ev
         default_ports(cfg, flag),
         stack=_stack(scenario, workdir, resuming),
         check_scheduler=FakeCheckScheduler(),
+        cpu_placement=NoCpuPlacement(),
     )
     return cfg, ports
 

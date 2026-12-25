@@ -97,6 +97,7 @@ from tests.fakes import (
     MemoryStack,
     MemoryTracker,
     MemoryWorkspace,
+    NoCpuPlacement,
     ScriptedRunner,
 )
 
@@ -156,6 +157,7 @@ def ports_of_doubles() -> Ports:
         reaper=_reaper,
         check_scheduler=_check_scheduler,
         gh_calls=_gh_call_log,
+        cpu_placement=NoCpuPlacement(),
         limits=RunLimits(),
         check_results=_check_results,
         scratch=_scratch,
@@ -237,6 +239,11 @@ UNCOVERED: dict[str, Uncovered] = {
         (("agentic/core/process/adapters/git/batch_git.py", "GitBatch"),),
         "no fake implements it yet: nothing reads the port, and the real adapter is its only "
         "implementation",
+    ),
+    "CpuPlacement": Uncovered(
+        (("tests/fakes.py", "NoCpuPlacement"),),
+        "the real adapter changes the priority of the process that runs it, so the suite "
+        "composes a no-op",
     ),
     "BudgetStore": Uncovered(
         (("agentic/core/process/adapters/filesystem/budget_store.py", "FilesystemBudgetStore"),),

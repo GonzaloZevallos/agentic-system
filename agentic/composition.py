@@ -108,6 +108,7 @@ from .core.process.adapters.shell import (
     ShellReaper,
     ShellSampleApp,
 )
+from .core.process.adapters.shell.cpu_placement import SystemdCpuPlacement
 from .core.process.adapters.shell.perf_runner import PerfShellRunner
 from .core.process.adapters.shell.stage0_candidate import ShellStage0Candidate
 from .core.process.adapters.smtp import config as smtp_config
@@ -862,6 +863,7 @@ def _ports(
         reaper=reaper,
         check_scheduler=FilesystemCheckLedger(cfg.check_ledger_dir, product_key, reaper, limits),
         gh_calls=calls,
+        cpu_placement=SystemdCpuPlacement(),
         perf_runner=PerfShellRunner(product_key, reaper, stop_flag, load_reader),
         load_reader=load_reader,
         perf_lock=FilesystemPerfLock(cfg.perf_lock_path, stop_flag),
