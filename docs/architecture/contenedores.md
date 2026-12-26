@@ -54,8 +54,11 @@ toma, con espera acotada, solo cuando una clave pasó el umbral
 Hay un poller por producto, como servicio de usuario de systemd. Se instala con
 `scripts/install-poller.sh`, que renderiza la plantilla
 `scripts/systemd/agentic-poll.service.in`; la unidad corre `agentic poll --product-dir <dir>`
-desde el stage0 (`Restart=on-failure`, `KillMode=process`, para que reiniciarlo no mate las
-corridas que lanzó). El bucle es `agentic/cli.py:_poll`: una ronda de
+desde el stage0 (`Restart=on-failure`, `KillMode=process`). Una corrida ubicada vive en un scope
+de `agentic.slice`, fuera de la unidad del poller
+(`agentic/core/process/adapters/shell/cpu_placement.py:SystemdCpuPlacement`, ADR-0128);
+`KillMode=process` cubre a las que no se pudieron ubicar, para que reiniciar el poller no las
+mate. El bucle es `agentic/cli.py:_poll`: una ronda de
 `agentic/core/process/application/poll.py:run_once` cada cierto intervalo, bajo un lock por
 producto. Cada ronda lee `upstream()` una sola vez (un fetch) y, antes de `run_once`, compara
 el checkout del producto con esa punta, solo leyendo (`Workspace.fast_forward_view`,

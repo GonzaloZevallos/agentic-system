@@ -53,3 +53,34 @@ jobs:
           }
       # The generated docs are current: the same command the delivery gate runs (ADR-0074).
       - run: uv run python scripts/docs/check.py
+      # A CPU weight of 10 yields to a weight of 100, proven on the runner's kernel (GH-1624,
+      # ADR-0128). Last step, because it reconfigures systemd. Its variables live in this shell
+      # only: the general pytest step runs the same file without REQUIRE_CPU_DELEGATION.
+      #
+      # Fallback, if this runner cannot delegate `cpu`. REQUIRE_CPU_DELEGATION, and only it, may
+      # be removed (the step stays) after a run in which the test, started inside the
+      # `systemd-run` unit, printed exactly `the user manager has no cpu controller delegated`
+      # while this step's log showed `cpu` in DelegateControllers and not in cgroup.controllers.
+      # The ADR must then record that the runner cannot delegate, the printed reason, that run's
+      # URL, and that the 80% proof comes from a machine with delegation. Never apply it for a
+      # share under 80% or because of a probe. Any failure in linger, the bus or `systemd-run`,
+      # and any other reason, is a broken step to fix with the variable kept.
+      - timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          uid=$(id -u)
+          sudo mkdir -p /etc/systemd/system/user@.service.d
+          printf '[Service]\nDelegate=cpu memory pids\n' | sudo tee /etc/systemd/system/user@.service.d/delegate-cpu.conf
+          sudo systemctl daemon-reload
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl restart "user@$uid.service"
+          export XDG_RUNTIME_DIR="/run/user/$uid"
+          timeout 60 sh -c 'until busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.DBus.Peer Ping >/dev/null 2>&1; do sleep 1; done' \
+            || { echo "the user manager did not answer within 60 s"; exit 1; }
+          # Evidence for the log only: nothing branches on it.
+          systemctl show "user@$uid.service" -p Delegate -p DelegateControllers
+          echo "cgroup.controllers: $(cat "/sys/fs/cgroup/user.slice/user-$uid.slice/user@$uid.service/cgroup.controllers")"
+          # A transient service is born inside the user manager's tree; a scope would need a move.
+          systemd-run --user --wait --pipe --collect --same-dir \
+            --setenv=PATH="$PATH" --setenv=REQUIRE_CPU_DELEGATION=1 \
+            .venv/bin/python -m pytest -rs -s tests/core/process/adapters/shell/test_cpu_weight.py
