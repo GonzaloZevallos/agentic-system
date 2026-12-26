@@ -100,6 +100,7 @@ from agentic.core.process.application.ports import (
     SpecValidator,
     StackHint,
     StopFlag,
+    StoredLimits,
     TaskDocuments,
     Tracker,
     Upstream,
@@ -140,6 +141,7 @@ from agentic.core.process.domain.reaping import ReapedProcess
 from agentic.core.process.domain.roles import PROMPTS_DIR, ROLES, Role
 from agentic.core.process.domain.rules import MergeFailure
 from agentic.core.process.domain.run_check import Verification
+from agentic.core.process.domain.run_limit import AutomaticLimit, ManualLimit
 from agentic.core.process.domain.scratch import OwnerKind, SpaceReading
 from agentic.core.process.domain.security_surface import SecurityArea
 from agentic.core.process.domain.size_budget import NumstatRow
@@ -2478,6 +2480,27 @@ class MemoryGithubCache:
         self.puts.append((entry, now))
         if etag_cache.storable(entry):
             self.entries[entry.key] = (entry, now)
+
+
+class MemoryRunLimitStore:
+    """GH-1636: the run limits in memory. A test presets the automatic value, which the port
+    cannot write, and the notes a damaged file would give."""
+
+    def __init__(
+        self, *, automatic: AutomaticLimit | None = None, notes: tuple[str, ...] = ()
+    ) -> None:
+        self.manual: ManualLimit | None = None
+        self.automatic = automatic
+        self.notes = notes
+
+    def read(self) -> StoredLimits:
+        return StoredLimits(self.manual, self.automatic, self.notes)
+
+    def set_manual(self, limit: ManualLimit) -> None:
+        self.manual = limit
+
+    def clear_manual(self) -> None:
+        self.manual = None
 
 
 class MemoryRunRegistry:

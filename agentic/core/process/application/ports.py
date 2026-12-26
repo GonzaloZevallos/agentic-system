@@ -45,6 +45,7 @@ from ..domain.reaping import ReapedProcess
 from ..domain.roles import Role
 from ..domain.rules import Commit, LandWait, MergeFailure, RunKind, SpendRun, motive
 from ..domain.run_check import Verification
+from ..domain.run_limit import AutomaticLimit, ManualLimit
 from ..domain.scratch import (
     OwnerKind,
     PartitionListing,
@@ -3745,6 +3746,32 @@ class MasterHealthStore(Protocol):
 
     def save(self, health: MasterHealth) -> None:
         """Writes `health` whole and atomically."""
+        ...
+
+
+@dataclass(frozen=True)
+class StoredLimits:
+    """One read of the run limit store: what it holds and a note per damaged file."""
+
+    manual: ManualLimit | None = None
+    automatic: AutomaticLimit | None = None
+    notes: tuple[str, ...] = ()
+
+
+class RunLimitStore(Protocol):
+    """The manual and automatic run limits of this machine. Nothing writes the automatic
+    one through this port yet."""
+
+    def read(self) -> StoredLimits:
+        """Never raises because of what is stored and never changes it."""
+        ...
+
+    def set_manual(self, limit: ManualLimit) -> None:
+        """Writes `limit` whole and atomically; a failed write raises."""
+        ...
+
+    def clear_manual(self) -> None:
+        """Removes the manual value, absent or not; a failed removal raises."""
         ...
 
 

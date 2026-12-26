@@ -50,6 +50,7 @@ from agentic.core.process.application.ports import (
     Prompts,
     RepoOrigin,
     RoleRunner,
+    RunLimitStore,
     RunRegistry,
     RunStopped,
     SampleApp,
@@ -92,6 +93,7 @@ from tests.fakes import (
     MemoryInbox,
     MemoryKnowledge,
     MemoryPrompts,
+    MemoryRunLimitStore,
     MemoryRunRegistry,
     MemorySampleApp,
     MemoryScratch,
@@ -141,6 +143,7 @@ _format_filer: FormatFiler = FakeFormatFiler()
 _format_fixes: FormatFixReads = FakeFormatFixReads()
 _repo_origin: RepoOrigin = FakeOrigin()
 _cpu_placement: CpuPlacement = NoCpuPlacement()
+_run_limit_store: RunLimitStore = MemoryRunLimitStore()
 
 
 def ports_of_doubles() -> Ports:
@@ -211,6 +214,7 @@ COVERED: dict[str, type] = {
     "FormatFixReads": FakeFormatFixReads,
     "RepoOrigin": FakeOrigin,
     "CpuPlacement": NoCpuPlacement,
+    "RunLimitStore": MemoryRunLimitStore,
 }
 
 
