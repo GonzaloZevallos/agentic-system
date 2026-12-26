@@ -20,6 +20,7 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
   - [domain: machine (parte 8)](classes-process-domain-machine-8.md)
   - [domain: playbook (parte 1)](classes-process-domain-playbook-1.md)
   - [domain: playbook (parte 2)](classes-process-domain-playbook-2.md)
+  - [domain: playbook (parte 3)](classes-process-domain-playbook-3.md)
   - [domain: roles (parte 1)](classes-process-domain-roles-1.md)
   - [domain: roles (parte 2)](classes-process-domain-roles-2.md)
   - [domain: roles (parte 3)](classes-process-domain-roles-3.md)

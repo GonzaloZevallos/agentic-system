@@ -2,6 +2,7 @@ from dataclasses import replace
 from typing import Any, get_args
 
 import pytest
+import yaml
 
 from agentic.core.process.domain import roles
 from agentic.core.process.domain.playbook import (
@@ -25,9 +26,11 @@ from agentic.core.process.domain.playbook import (
     Delta,
     Demotion,
     Evidence,
+    Invalid,
     Item,
     Pending,
     Playbook,
+    Reading,
     Rejected,
     Scored,
     ScoredTask,
@@ -44,7 +47,9 @@ from agentic.core.process.domain.playbook import (
     normalise,
     over_cap,
     parse,
+    read,
     render_file,
+    report_line,
     return_backing,
     returned_categories,
     score,
@@ -579,6 +584,141 @@ def test_parse_names_the_file_problem(text: str, needle: str) -> None:
 def test_parse_refuses_an_item_that_breaks_the_text_rules_naming_the_id():
     with pytest.raises(ValueError, match="developer-1"):
         parse(_file(lesson="x" * 241), "developer")
+
+
+# ---- the tolerant reader (GH-1650) ---------------------------------------------------
+
+GOOD: dict[str, Any] = {
+    "id": "developer-1",
+    "lesson": LESSON,
+    "category": "process-suite-red",
+    "since": "empty",
+    "seen_in": ["GH-1"],
+    "added_at": NOW,
+}
+BAD = {**GOOD, "id": "developer-2"}
+
+
+def _items(*entries: object) -> str:
+    return yaml.safe_dump({"items": list(entries)}, sort_keys=False)
+
+
+@pytest.mark.parametrize(
+    ("entry", "item_id", "reason", "message"),
+    [
+        ("text", "", "not_a_mapping", "an item is not a mapping"),
+        (
+            {**BAD, "bogus": 1},
+            "developer-2",
+            "unknown_key",
+            "item developer-2 has unknown key bogus",
+        ),
+        ({"id": "developer-2"}, "developer-2", "missing_key", "item developer-2 is missing lesson"),
+        (
+            {**BAD, "helpful": -1},
+            "developer-2",
+            "bad_count",
+            "item developer-2: helpful is not a whole number of 0 or more",
+        ),
+        ({**BAD, "since": 5}, "developer-2", "wrong_type", "item developer-2: since is not text"),
+        (
+            {**BAD, "seen_in": "GH-1"},
+            "developer-2",
+            "wrong_type",
+            "item developer-2: seen_in is not a list of task ids",
+        ),
+        (
+            {**BAD, "scored_until": "x"},
+            "developer-2",
+            "bad_scored_until",
+            "item developer-2: scored_until is not ended|task_id",
+        ),
+        (
+            {**BAD, "lesson": "use `x`"},
+            "developer-2",
+            "lesson_refused",
+            "item developer-2: the lesson contains a backtick",
+        ),
+        (
+            {**BAD, "category": "vibes"},
+            "developer-2",
+            "unknown_category",
+            "item developer-2: category vibes is unknown",
+        ),
+        (dict(GOOD), "developer-1", "duplicate_id", "duplicate id developer-1"),
+        (
+            {**BAD, "category": "vibes", "bogus": 1},
+            "developer-2",
+            "unknown_key",
+            "item developer-2 has unknown key bogus",
+        ),
+    ],
+)
+def test_parse_and_read_reject_the_same_entry(entry, item_id, reason, message):
+    text = _items(GOOD, entry)
+    with pytest.raises(ValueError) as raised:
+        parse(text, "developer")
+    assert str(raised.value) == f"playbook developer: {message}"
+    reading = read(text, "developer")
+    assert [i.id for i in reading.playbook.items] == ["developer-1"]
+    assert reading.invalid == (Invalid(item_id, 2, reason, entry),)
+
+
+def test_read_lists_the_invalid_entries_in_file_order_and_only_a_kept_item_claims_its_id():
+    refused = {**GOOD, "lesson": "a `b`"}
+    text = _items(refused, GOOD, GOOD, "text")
+    reading = read(text, "developer")
+    assert reading.playbook == parse(_items(GOOD), "developer")
+    assert [(i.position, i.reason) for i in reading.invalid] == [
+        (1, "lesson_refused"),
+        (3, "duplicate_id"),
+        (4, "not_a_mapping"),
+    ]
+    # per entry, in today's order: the duplicate is met before the entry after it
+    with pytest.raises(ValueError, match="duplicate id"):
+        parse(_items(GOOD, GOOD, "text"), "developer")
+
+
+@pytest.mark.parametrize(
+    "text", ["items: [unclosed", "- a\n- b\n", "items: []\nextra: 1\n", "items: nope\n"]
+)
+def test_a_file_level_fault_raises_in_both_readers(text):
+    for reader in (parse, read):
+        with pytest.raises(ValueError, match="playbook developer"):
+            reader(text, "developer")
+
+
+def test_read_of_a_valid_file_is_parse_with_nothing_invalid():
+    for text in ("", _items(GOOD)):
+        assert read(text, "developer") == Reading(parse(text, "developer"), ())
+
+
+@pytest.mark.parametrize(
+    "bad_id",
+    [
+        "pm-1",
+        "developer-\u0661",
+        "developer-1x",
+        "developer-1\n",
+        "developer-",
+        "x developer-1",
+        7,
+        ["developer-1"],
+    ],
+)
+def test_the_report_line_names_the_position_when_the_id_is_not_a_slug_and_a_number(bad_id):
+    (skipped,) = read(_items({**GOOD, "id": bad_id, "lesson": "SECRET `x`"}), "developer").invalid
+    assert skipped.id == ""
+    assert report_line("developer.yaml", skipped) == (
+        f"agentic: playbook developer.yaml: item at position 1 skipped: {skipped.reason}"
+    )
+
+
+def test_the_report_line_names_the_id_and_the_reason_and_never_the_lesson():
+    (skipped,) = read(_items({**GOOD, "lesson": "SECRET `x`"}), "developer").invalid
+    assert report_line("developer.yaml", skipped) == (
+        "agentic: playbook developer.yaml: item developer-1 skipped: lesson_refused"
+    )
 
 
 # ---- keep and archive_due (GH-296) ---------------------------------------------------

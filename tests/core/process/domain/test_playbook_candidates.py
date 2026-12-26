@@ -6,6 +6,7 @@ Seam: `agentic.core.process.domain.playbook_candidates`."""
 from __future__ import annotations
 
 import pytest
+import yaml
 
 from agentic.core.process.domain import playbook as pb
 from agentic.core.process.domain import playbook_candidates as pc
@@ -500,3 +501,116 @@ def test_a_demoted_at_seen_that_is_not_a_count_is_refused(bad):
     text = pc.render_candidates([pending]) + f"  demoted_at_seen: {bad}\n"
     with pytest.raises(ValueError):
         pc.parse_candidates(text)
+
+
+# ---- the tolerant readers (GH-1650) ---------------------------------------------------
+
+ROW = {
+    "slug": "developer",
+    "category": "standard-other",
+    "lesson": LESSON,
+    "confidence": "high",
+    "seen_in": ["GH-1"],
+}
+NO_SLUG = {k: v for k, v in ROW.items() if k != "slug"}
+
+
+@pytest.mark.parametrize(
+    ("row", "reason", "cause"),
+    [
+        ("text", "not_a_mapping", "string indices must be integers, not 'str'"),
+        (["a"], "not_a_mapping", "list indices must be integers or slices, not str"),
+        (None, "not_a_mapping", "'NoneType' object is not subscriptable"),
+        (NO_SLUG, "missing_key", "'slug'"),
+        ({**ROW, "seen_in": 5}, "wrong_type", "'int' object is not iterable"),
+        ({**ROW, "confidence": "sure"}, "unknown_confidence", "confidence sure is unknown"),
+        ({**ROW, "lesson": "a `b`"}, "lesson_refused", "the lesson contains a backtick"),
+        ({**ROW, "category": "vibes"}, "unknown_category", "category vibes is unknown"),
+        ({**ROW, "demoted_at_seen": -1}, "bad_count", "demoted_at_seen -1 is not a count"),
+        (
+            {**ROW, "confidence": "sure", "lesson": "a `b`"},
+            "unknown_confidence",
+            "confidence sure is unknown",
+        ),
+    ],
+)
+def test_both_candidate_readers_reject_the_same_row(row, reason, cause):
+    text = yaml.safe_dump({"candidates": [ROW, row]})
+    with pytest.raises(ValueError) as raised:
+        pc.parse_candidates(text)
+    assert str(raised.value) == f"candidates.yaml: a malformed entry ({cause})"
+    rows, invalid = pc.read_candidates(text)
+    assert rows == pc.parse_candidates(yaml.safe_dump({"candidates": [ROW]}))
+    assert invalid == (pb.Invalid("", 2, reason, row),)
+
+
+def test_a_candidate_is_named_by_its_position_even_when_it_carries_an_id():
+    row = {**ROW, "id": "developer-7", "category": "vibes"}
+    (skipped,) = pc.read_candidates(yaml.safe_dump({"candidates": [row]}))[1]
+    assert (skipped.id, skipped.position) == ("", 1)
+
+
+SHELVED = {
+    "reason": "stale",
+    "archived_at": "2026-10-20",
+    "id": "developer-1",
+    "lesson": LESSON,
+    "category": "standard-other",
+    "since": "empty",
+    "seen_in": ["GH-1"],
+    "added_at": "2026-10-05",
+}
+
+
+@pytest.mark.parametrize(
+    ("row", "item_id", "reason", "message"),
+    [
+        ("text", "", "not_a_mapping", "archived.yaml: an entry is not a mapping"),
+        (
+            {**SHELVED, "bogus": 1},
+            "developer-1",
+            "unknown_key",
+            "playbook developer: item developer-1 has unknown key bogus",
+        ),
+        (
+            {**SHELVED, "category": "vibes"},
+            "developer-1",
+            "unknown_category",
+            "playbook developer: item developer-1: category vibes is unknown",
+        ),
+        (
+            {**SHELVED, "id": "pm-1", "lesson": "a `b`"},
+            "",
+            "lesson_refused",
+            "playbook pm: item pm-1: the lesson contains a backtick",
+        ),
+    ],
+)
+def test_both_archived_readers_reject_the_same_row_and_keep_it_whole(row, item_id, reason, message):
+    text = yaml.safe_dump({"archived": [SHELVED, row]})
+    with pytest.raises(ValueError) as raised:
+        pc.parse_archived(text)
+    assert str(raised.value) == message
+    rows, invalid = pc.read_archived(text)
+    assert rows == pc.parse_archived(yaml.safe_dump({"archived": [SHELVED]}))
+    assert invalid == (pb.Invalid(item_id, 2, reason, row),)
+
+
+def test_archived_ids_may_repeat_in_both_readers():
+    text = yaml.safe_dump({"archived": [SHELVED, SHELVED]})
+    assert pc.read_archived(text) == (pc.parse_archived(text), ())
+    assert len(pc.parse_archived(text)) == 2
+
+
+@pytest.mark.parametrize(
+    ("key", "readers"),
+    [
+        ("candidates", (pc.parse_candidates, pc.read_candidates)),
+        ("archived", (pc.parse_archived, pc.read_archived)),
+    ],
+)
+def test_a_file_level_fault_raises_in_both_readers_of_a_file(key, readers):
+    for text in (f"{key}: [unclosed", "- a\n", f"{key}: nope\n", "other: []\n"):
+        for reader in readers:
+            with pytest.raises(ValueError, match=f"{key}.yaml"):
+                reader(text)

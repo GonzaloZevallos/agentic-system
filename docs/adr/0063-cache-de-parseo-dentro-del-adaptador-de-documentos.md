@@ -183,3 +183,9 @@ antes. `poll._arm_counts` no carga ninguno: lee las asignaciones del snapshot.
 
 De los 10,03 s estables, 9,85 s son `reflect_run.pending`. Son números de una máquina y no una
 aserción: el guardián cuenta aperturas y parseos (`tests/core/process/application/test_poll_live.py`).
+
+## Addendum (GH-1650): un error en `pending` ya no calla a reflect
+
+Donde arriba dice que ante `ValueError`, `KeyError` y `TypeError` «solo no se lanza reflect»:
+`poll.reflect_lines` ahora lanza `reflect --all` y dice que no pudo leer las pendientes
+(adenda de ADR-0043). Un `yaml.YAMLError` suelto sigue escapando de `reflect_lines`.

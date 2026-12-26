@@ -537,7 +537,7 @@ def _demoted_at_seen(row: Mapping[str, Any]) -> int | None:
     if raw is None:
         return None
     if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
-        raise ValueError(f"demoted_at_seen {raw!r} is not a count")
+        raise pb.MalformedEntry(f"demoted_at_seen {raw!r} is not a count", "bad_count")
     return raw
 
 
@@ -552,33 +552,49 @@ def render_candidates(pending: Sequence[pb.Pending]) -> str:
 def parse_candidates(text: str) -> list[pb.Pending]:
     """Read `candidates.yaml`; empty text is an empty list, anything malformed raises
     `ValueError`. The lesson goes through `lesson_refusal` like any other."""
-    rows = _rows_of(text, "candidates")
-    out: list[pb.Pending] = []
-    for row in rows:
-        try:
-            confidence = str(row["confidence"])
-            if confidence not in pb.CONFIDENCES:
-                raise ValueError(f"confidence {confidence} is unknown")
-            lesson = str(row["lesson"])
-            if refusal := pb.lesson_refusal(lesson):
-                raise ValueError(refusal)
-            if str(row["category"]) not in pb.LESSON_CATEGORIES:
-                raise ValueError(f"category {row['category']} is unknown")
-            out.append(
-                pb.Pending(
-                    slug=str(row["slug"]),
-                    category=str(row["category"]),
-                    lesson=lesson.strip(),
-                    confidence=_confidence(confidence),
-                    seen_in=tuple(dict.fromkeys(str(t) for t in row.get("seen_in") or [])),
-                    sources=tuple(str(x) for x in row.get("sources") or []),
-                    added_at=str(row.get("added_at") or ""),
-                    demoted_at_seen=_demoted_at_seen(row),
-                )
-            )
-        except (KeyError, TypeError, ValueError) as error:
-            raise ValueError(f"candidates.yaml: a malformed entry ({error})") from error
-    return out
+    return [_candidate(row) for row in _rows_of(text, "candidates")]
+
+
+def read_candidates(text: str) -> tuple[list[pb.Pending], tuple[pb.Invalid, ...]]:
+    """`parse_candidates` that skips a bad row and lists it, named by position. No
+    production caller yet: the reflection still reads strictly."""
+    return pb.sift(_rows_of(text, "candidates"), _candidate, lambda _row: "")
+
+
+def _candidate(row: Any) -> pb.Pending:
+    """One row of `candidates.yaml`, for both readers."""
+    try:
+        confidence = str(row["confidence"])
+        if confidence not in pb.CONFIDENCES:
+            raise pb.MalformedEntry(f"confidence {confidence} is unknown", "unknown_confidence")
+        lesson = str(row["lesson"])
+        if refusal := pb.lesson_refusal(lesson):
+            raise pb.MalformedEntry(refusal, "lesson_refused")
+        if str(row["category"]) not in pb.LESSON_CATEGORIES:
+            raise pb.MalformedEntry(f"category {row['category']} is unknown", "unknown_category")
+        return pb.Pending(
+            slug=str(row["slug"]),
+            category=str(row["category"]),
+            lesson=lesson.strip(),
+            confidence=_confidence(confidence),
+            seen_in=tuple(dict.fromkeys(str(t) for t in row.get("seen_in") or [])),
+            sources=tuple(str(x) for x in row.get("sources") or []),
+            added_at=str(row.get("added_at") or ""),
+            demoted_at_seen=_demoted_at_seen(row),
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        raise pb.MalformedEntry(
+            f"candidates.yaml: a malformed entry ({error})", _row_reason(error, row)
+        ) from error
+
+
+def _row_reason(error: Exception, row: object) -> pb.Reason:
+    """The code of a refused row, from the error's type and the row's shape, never its text."""
+    if isinstance(error, pb.MalformedEntry):
+        return error.reason
+    if isinstance(error, KeyError):
+        return "missing_key"
+    return "wrong_type" if isinstance(row, Mapping) else "not_a_mapping"
 
 
 def _confidence(text: str) -> pb.Confidence:
@@ -588,7 +604,7 @@ def _confidence(text: str) -> pb.Confidence:
         return "medium"
     if text == "high":
         return "high"
-    raise ValueError(f"confidence {text} is unknown")
+    raise pb.MalformedEntry(f"confidence {text} is unknown", "unknown_confidence")
 
 
 def render_archived(archived: Sequence[pb.Archived]) -> str:
@@ -601,20 +617,30 @@ def render_archived(archived: Sequence[pb.Archived]) -> str:
 
 def parse_archived(text: str) -> list[pb.Archived]:
     """Read `archived.yaml`: each row an item plus `reason` and `archived_at`."""
-    out: list[pb.Archived] = []
-    for row in _rows_of(text, "archived"):
-        if not isinstance(row, dict):
-            raise ValueError("archived.yaml: an entry is not a mapping")
-        rest = {k: v for k, v in row.items() if k not in ("reason", "archived_at")}
-        slug = str(row.get("id", "")).rpartition("-")[0]
-        out.append(
-            pb.Archived(
-                pb.parse_item(rest, slug),
-                str(row.get("reason") or ""),
-                str(row.get("archived_at") or ""),
-            )
-        )
-    return out
+    return [_archived(row) for row in _rows_of(text, "archived")]
+
+
+def read_archived(text: str) -> tuple[list[pb.Archived], tuple[pb.Invalid, ...]]:
+    """`parse_archived` that skips a bad row and lists it, whole. Ids may repeat, as in the
+    strict reader. No production caller yet: the reflection still reads strictly."""
+    return pb.sift(
+        _rows_of(text, "archived"),
+        _archived,
+        lambda row: pb.printable_id(row.get("id")) if isinstance(row, dict) else "",
+    )
+
+
+def _archived(row: object) -> pb.Archived:
+    """One row of `archived.yaml`, for both readers."""
+    if not isinstance(row, dict):
+        raise pb.MalformedEntry("archived.yaml: an entry is not a mapping", "not_a_mapping")
+    rest = {k: v for k, v in row.items() if k not in ("reason", "archived_at")}
+    slug = str(row.get("id", "")).rpartition("-")[0]
+    return pb.Archived(
+        pb.parse_item(rest, slug),
+        str(row.get("reason") or ""),
+        str(row.get("archived_at") or ""),
+    )
 
 
 def _rows_of(text: str, key: str) -> list[Any]:
