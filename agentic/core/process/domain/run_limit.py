@@ -24,6 +24,7 @@ Reason = Literal[
     "away",
 ]
 Cut = Literal["owner_pressure", "low_memory", "low_disk"]
+StopOutcome = Literal["done", "declined", "ended", "expired", "withdrawn"]
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,19 @@ class StopRequest:
 
 
 @dataclass(frozen=True)
+class RecentStop:
+    """A closed request, kept until `until`, of the run `root_key` and `task_id` name
+    together. A `withdrawn` one only serves to recognise a late reply: its run can be
+    asked again."""
+
+    root_key: str
+    task_id: str
+    request_id: str
+    outcome: StopOutcome
+    until: datetime
+
+
+@dataclass(frozen=True)
 class Facts:
     """What the system knows about its own work; `manual` is the value a person forced.
     `counted_runs` holds exactly the runs that count against the limit, no other: the
@@ -108,6 +122,9 @@ class Settings:
     stop_ticks: int = 5  # declared, not yet measured
     min_tick_spacing: timedelta = timedelta(seconds=50)  # declared, not yet measured
     request_expiry: timedelta = timedelta(minutes=5)  # declared, not yet measured
+    completed_stop_recent: timedelta = timedelta(hours=2)  # declared, not yet measured
+    # A declined, expired or withdrawn request.
+    unstopped_recent: timedelta = timedelta(minutes=30)  # declared, not yet measured
 
 
 @dataclass(frozen=True)
@@ -123,6 +140,7 @@ class State:
     counted_ticks: int = 0
     last_counted_tick: datetime | None = None
     open_request: StopRequest | None = None
+    recent: tuple[RecentStop, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -148,15 +166,17 @@ def decide(
     limit continue.
     """
     seen = _as_of(state, readings.owner_pressure, settings, now)
+    current = _expired(seen, settings, now)
     present = _present(readings, settings)
     ceiling = _ceiling(present, settings)
     bounded = max(settings.minimum, min(state.limit, ceiling))
-    asked = _requested(seen, readings, facts, settings, now)
+    asked = _requested(current, readings, facts, settings, now)
     request = asked.open_request
     limit, cut = _cut(bounded, readings, seen.last_cut, settings, now)
-    raised = cut is None and bounded < ceiling and request is None
+    raised = cut is None and bounded < ceiling
     raised = raised and _may_raise(bounded, readings, facts, asked, settings, now)
     limit += raised
+    # An open request means squeezed, which empties `calm_since`: nothing was raised.
     if request is not None:
         limit = min(limit, max(settings.minimum, len(facts.counted_runs) - 1))
     reason = _reason(
@@ -200,15 +220,47 @@ def _as_of(state: State, pressure: float | Unknown, settings: Settings, now: dat
     )
 
 
+def _expired(state: State, settings: Settings, now: datetime) -> State:
+    """A request is over at its deadline, and also before it was made."""
+    request = state.open_request
+    if request is None or request.requested_at <= now < request.expires_at:
+        return state
+    return _closed(state, "expired", settings, now)
+
+
+def _closed(state: State, outcome: StopOutcome, settings: Settings, now: datetime) -> State:
+    """The open request, if any, moved to the recent entries."""
+    request = state.open_request
+    if request is None:
+        return state
+    closed = RecentStop(
+        root_key=request.root_key,
+        task_id=request.task_id,
+        request_id=request.id,
+        outcome=outcome,
+        until=now + _recency(outcome, settings),
+    )
+    return replace(state, open_request=None, recent=(*state.recent, closed))
+
+
+def _recency(outcome: StopOutcome, settings: Settings) -> timedelta:
+    if outcome in ("done", "ended"):
+        return settings.completed_stop_recent
+    return settings.unstopped_recent
+
+
 def _requested(
     state: State, readings: Readings, facts: Facts, settings: Settings, now: datetime
 ) -> State:
-    """The state with this tick counted and, when the count is reached, a request. A
-    manual value keeps the count at 0."""
+    """The state with this tick counted and the request withdrawn or issued. A manual
+    value expires the request and keeps the count at 0."""
     if facts.manual is not None:
-        return replace(state, counted_ticks=0, last_counted_tick=None)
-    counted = _counted(state, _squeezed(readings, settings), settings, now)
-    return _issued(counted, facts, settings, now)
+        expired = _closed(state, "expired", settings, now)
+        return replace(expired, counted_ticks=0, last_counted_tick=None)
+    squeezed = _squeezed(readings, settings)
+    counted = _counted(state, squeezed, settings, now)
+    kept = _withdrawn(counted, squeezed, facts, settings, now)
+    return _issued(kept, facts, settings, now)
 
 
 def _squeezed(readings: Readings, settings: Settings) -> bool:
@@ -228,13 +280,30 @@ def _counted(state: State, squeezed: bool, settings: Settings, now: datetime) ->
     return replace(state, counted_ticks=state.counted_ticks + 1, last_counted_tick=now)
 
 
+def _withdrawn(
+    state: State, squeezed: bool, facts: Facts, settings: Settings, now: datetime
+) -> State:
+    """A request lasts while the squeeze does and there is a run over the minimum."""
+    if squeezed and len(facts.counted_runs) > settings.minimum:
+        return state
+    return _closed(state, "withdrawn", settings, now)
+
+
 def _issued(state: State, facts: Facts, settings: Settings, now: datetime) -> State:
-    """At most one request is open. It names the youngest stoppable run."""
+    """At most one request is open. It names the youngest stoppable run that has no recent
+    entry, a withdrawn one aside."""
     if state.open_request is not None or state.counted_ticks < settings.stop_ticks:
         return state
     if len(facts.counted_runs) <= settings.minimum:
         return state
-    candidates = [run for run in facts.counted_runs if run.stoppable]
+    excluded = {
+        (entry.root_key, entry.task_id) for entry in state.recent if entry.outcome != "withdrawn"
+    }
+    candidates = [
+        run
+        for run in facts.counted_runs
+        if run.stoppable and (run.root_key, run.task_id) not in excluded
+    ]
     if not candidates:
         return state
     run = min(candidates, key=lambda run: (now - run.started_at, run.root_key, run.task_id))

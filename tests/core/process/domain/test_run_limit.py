@@ -11,8 +11,10 @@ from agentic.core.process.domain.run_limit import (
     LiveRun,
     Readings,
     Reason,
+    RecentStop,
     Settings,
     State,
+    StopOutcome,
     Unknown,
     decide,
     fresh_state,
@@ -409,3 +411,141 @@ def test_a_broken_tick_starts_the_count_again(last_tick: datetime, count: int) -
     after = decide(SQUEEZED, FIVE, state, Settings(), NOW).next_state
 
     assert after.counted_ticks == count
+
+
+# Four counted ticks behind, and a cut too recent for another: the next one asks.
+READY = replace(
+    STEADY,
+    limit=5,
+    last_cut=NOW - MINUTE,
+    counted_ticks=4,
+    last_counted_tick=NOW - MINUTE,
+)
+HALF = 30 * MINUTE
+
+
+def opened() -> State:
+    """A request for `T-5` issued at `NOW`."""
+    return decide(SQUEEZED, FIVE, READY, Settings(), NOW).next_state
+
+
+def request_id(state: State) -> str:
+    assert state.open_request is not None
+    return state.open_request.id
+
+
+def entry(state: State, outcome: StopOutcome, until: datetime) -> RecentStop:
+    """The recent entry that closing `state`'s open request leaves."""
+    return RecentStop("root-a", "T-5", request_id(state), outcome, until)
+
+
+def test_the_same_request_is_returned_while_it_is_open() -> None:
+    state = opened()
+
+    decision = decide(SQUEEZED, FIVE, state, Settings(), NOW + MINUTE)
+
+    assert decision.stop == decision.next_state.open_request == state.open_request
+    assert (decision.limit, decision.reason) == (4, "stop_requested")
+
+
+@pytest.mark.parametrize(
+    ("count", "limit"),
+    [pytest.param(3, 2, id="three_left"), pytest.param(2, 1, id="two_left")],
+)
+def test_the_cap_follows_the_runs_while_open(count: int, limit: int) -> None:
+    decision = decide(SQUEEZED, Facts(runs(count), 0), opened(), Settings(), NOW + MINUTE)
+
+    assert (decision.limit, decision.next_state.limit) == (limit, limit)
+
+
+def test_nothing_is_raised_while_open() -> None:
+    # Room, a limit in use and an old calm instant: the squeeze empties the calm.
+    state = replace(opened(), limit=3, calm_since=SINCE)
+
+    decision = decide(SQUEEZED, FIVE, state, Settings(), NOW + MINUTE)
+
+    assert (decision.limit, decision.next_state.last_raise) == (3, None)
+
+
+@pytest.mark.parametrize(
+    ("readings", "facts"),
+    [
+        pytest.param(squeezed_but(owner_pressure=5.0), FIVE, id="pressure_ends"),
+        pytest.param(squeezed_but(runs_share=9.0), FIVE, id="share_drops"),
+        pytest.param(squeezed_but(runs_share=UNKNOWN), FIVE, id="share_unknown"),
+        pytest.param(SQUEEZED, Facts(runs(1), 0), id="minimum_left"),
+    ],
+)
+def test_a_request_is_withdrawn(readings: Readings, facts: Facts) -> None:
+    state = opened()
+
+    decision = decide(readings, facts, state, Settings(), NOW + SECOND)
+
+    assert decision.stop is None and decision.next_state.open_request is None
+    assert decision.next_state.recent == (entry(state, "withdrawn", NOW + SECOND + HALF),)
+    # The cap stays.
+    assert decision.next_state.limit <= 4
+
+
+def test_a_withdrawn_run_can_be_named_again() -> None:
+    withdrawn = decide(HERE, FIVE, opened(), Settings(), NOW + MINUTE).next_state
+
+    decisions = ticks([SQUEEZED] * 7, FIVE, withdrawn)
+
+    stop = decisions[-1].stop
+    assert stop is not None and stop.task_id == "T-5"
+
+
+def test_a_manual_value_expires_the_open_request() -> None:
+    state = opened()
+
+    decision = decide(SQUEEZED, replace(FIVE, manual=9), state, Settings(), NOW + MINUTE)
+
+    assert (decision.limit, decision.reason, decision.stop) == (9, "manual", None)
+    assert decision.next_state.limit == 4
+    assert decision.next_state.counted_ticks == 0
+    assert decision.next_state.recent == (entry(state, "expired", NOW + MINUTE + HALF),)
+
+
+def test_an_expired_request_gives_way_to_the_next_run_on_the_same_tick() -> None:
+    state = opened()
+    later = NOW + 5 * MINUTE
+
+    decision = decide(SQUEEZED, FIVE, replace(state, last_tick=later - MINUTE), Settings(), later)
+
+    assert decision.stop is not None and decision.stop.task_id == "T-4"
+    assert decision.stop.id != request_id(state)
+    assert decision.next_state.recent == (entry(state, "expired", later + HALF),)
+
+
+def test_every_run_stopped_recently_leaves_only_the_limit_going_down() -> None:
+    recent = tuple(
+        RecentStop("root-a", f"T-{n}", f"id-{n}", "done", NOW + 60 * MINUTE) for n in (1, 2)
+    )
+    state = replace(READY, last_cut=None, recent=recent)
+
+    decision = decide(SQUEEZED, Facts(runs(2), 0), state, Settings(), NOW)
+
+    assert (decision.limit, decision.reason, decision.stop) == (2, "owner_pressure", None)
+
+
+def test_the_same_task_id_in_two_roots_is_two_runs() -> None:
+    both = Facts(
+        (live("T-1", "root-a"), live("T-1", "root-b", started_at=NOW - 10 * MINUTE)),
+        waiting_to_land=0,
+    )
+    named = decide(SQUEEZED, both, READY, Settings(), NOW)
+    excluded = replace(READY, recent=(RecentStop("root-b", "T-1", "id", "declined", NOW + HALF),))
+
+    other = decide(SQUEEZED, both, excluded, Settings(), NOW)
+
+    assert named.stop is not None and other.stop is not None
+    assert (named.stop.root_key, other.stop.root_key) == ("root-b", "root-a")
+
+
+def test_a_tie_on_the_start_is_broken_by_root_key_and_task_id() -> None:
+    tied = Facts((live("T-2", "root-b"), live("T-9"), live("T-3")), waiting_to_land=0)
+
+    stop = decide(SQUEEZED, tied, READY, Settings(), NOW).stop
+
+    assert stop is not None and (stop.root_key, stop.task_id) == ("root-a", "T-3")
