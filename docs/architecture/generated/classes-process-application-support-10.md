@@ -26,6 +26,8 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__TrackerTimedOut["TrackerTimedOut"]
+    class ports__TrackerTransient["TrackerTransient"]
     class ports__TrackerTurnRefused["TrackerTurnRefused"]
     class ports__TrackerUnreachable["TrackerUnreachable"]
     class ports__UnstageablePath["UnstageablePath"]
@@ -39,11 +41,8 @@ classDiagram
     class run_role__EstimateStop["EstimateStop"]
     class run_role__GuardChain["GuardChain"]
     class run_role__Output["Output"]
-    class run_role__PromptFailure["PromptFailure"]
-    class run_role__RoleFailure["RoleFailure"]
+    ports__TrackerTurnRefused --|> ports__TrackerTransient
     run_role__EstimateCapReached --|> run_role__Escalating
-    run_role__PromptFailure --|> run_role__Escalating
-    run_role__RoleFailure --|> run_role__Escalating
 ```
 
 ## Relaciones con otras páginas
@@ -53,6 +52,8 @@ classDiagram
 - [application: reflection (parte 1)](classes-process-application-reflection-1.md)
   - `plan_carve_out.Judged` se asocia con `run_role.Output`
 - [application: support (parte 11)](classes-process-application-support-11.md)
+  - `run_role.PromptFailure` hereda de `run_role.Escalating`
+  - `run_role.RoleFailure` hereda de `run_role.Escalating`
   - `run_role.TaskCapReached` hereda de `run_role.Escalating`
 - [application: support (parte 2)](classes-process-application-support-2.md)
   - `run_role.Output` se asocia con `ports.CheckRuns`
@@ -63,5 +64,6 @@ classDiagram
 - [application: support (parte 8)](classes-process-application-support-8.md)
   - `run_role.GuardChain` agrega a `ports.SchemaGuard`
 - [application: support (parte 9)](classes-process-application-support-9.md)
-  - `ports.TrackerTurnRefused` hereda de `ports.TrackerTransient`
+  - `ports.TrackerTimedOut` hereda de `ports.TrackerCallFailed`
+  - `ports.TrackerTransient` hereda de `ports.TrackerCallFailed`
   - `ports.TrackerUnreachable` hereda de `ports.TrackerCallFailed`

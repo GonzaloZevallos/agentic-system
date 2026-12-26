@@ -248,6 +248,11 @@ Cuántas corridas admite la máquina a la vez, decidido por `decide` con las lec
 _Avoid_: tope de concurrencia (el valor fijo de la configuración), Límite de devoluciones
 _Campo_: adaptive concurrency limit — AIMD, como el control de congestión de TCP
 
+**Límite en vigor** (`domain/run_limit.py:limit_in_force`):
+Cuántas corridas pueden estar vivas ahora y quién lo dice. Vale, en este orden: el valor manual (`ManualLimit`) mientras no llegó su fin (deja de contar cuando `now` alcanza `until`; sin `until` no termina); si no, el automático (`AutomaticLimit`) mientras esté fresco (escrito a menos de 5 minutos de `now`, antes o después); si no, `max_concurrent_runs`. Los valores manual y automático se guardan en `limit/`, bajo el registro de corridas; un archivo dañado no da valor, deja una nota y se sigue con la fuente siguiente. Todavía nadie lo lee: el poller y la evaluación siguen con `max_concurrent_runs`.
+_Avoid_: límite actual, tope efectivo
+_Campo_: effective limit
+
 **Corrida viva** (`LiveRun`):
 Una corrida que cuenta contra el límite, identificada por `root_key` y `task_id` juntos, nunca por el `task_id` solo. Los hechos traen la tupla de todas y solo de ellas (`rules.counts_against_cap`), y toda cuenta de corridas es su longitud. `stoppable` dice únicamente si se le puede pedir que pare (`rules.interrupted_run`).
 _Avoid_: corrida activa (no dice si cuenta contra el límite)

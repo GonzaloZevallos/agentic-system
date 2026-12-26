@@ -53,6 +53,7 @@ from agentic.core.process.application.ports import (
     Prompts,
     RepoOrigin,
     RoleRunner,
+    RunLimitStore,
     RunRegistry,
     RunStopped,
     SampleApp,
@@ -96,6 +97,7 @@ from tests.fakes import (
     MemoryInbox,
     MemoryKnowledge,
     MemoryPrompts,
+    MemoryRunLimitStore,
     MemoryRunRegistry,
     MemorySampleApp,
     MemoryScratch,
@@ -146,6 +148,7 @@ _format_fixes: FormatFixReads = FakeFormatFixReads()
 _repo_origin: RepoOrigin = FakeOrigin()
 _cpu_placement: CpuPlacement = NoCpuPlacement()
 _presence_reader: PresenceReader = FakePresenceReader(Presence(timedelta(), False, False))
+_run_limit_store: RunLimitStore = MemoryRunLimitStore()
 
 
 def ports_of_doubles() -> Ports:
@@ -165,6 +168,7 @@ def ports_of_doubles() -> Ports:
         check_scheduler=_check_scheduler,
         gh_calls=_gh_call_log,
         cpu_placement=_cpu_placement,
+        run_limits_store=_run_limit_store,
         limits=RunLimits(),
         check_results=_check_results,
         scratch=_scratch,
@@ -217,6 +221,7 @@ COVERED: dict[str, type] = {
     "RepoOrigin": FakeOrigin,
     "CpuPlacement": NoCpuPlacement,
     "PresenceReader": FakePresenceReader,
+    "RunLimitStore": MemoryRunLimitStore,
 }
 
 

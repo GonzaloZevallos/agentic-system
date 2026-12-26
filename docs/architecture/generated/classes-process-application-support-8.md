@@ -28,6 +28,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 classDiagram
     class ports__RiskArea["RiskArea"]
     class ports__RoleRunner["RoleRunner"]
+    class ports__RunLimitStore["RunLimitStore"]
     class ports__RunLock["RunLock"]
     class ports__RunProcess["RunProcess"]
     class ports__RunRegistration["RunRegistration"]
@@ -40,7 +41,6 @@ classDiagram
     class ports__SentEntry["SentEntry"]
     class ports__SentMemory["SentMemory"]
     class ports__SpecReader["SpecReader"]
-    class ports__SpecUnreadable["SpecUnreadable"]
 ```
 
 ## Relaciones con otras páginas
@@ -49,4 +49,5 @@ classDiagram
   - `run_role.GuardChain` agrega a `ports.SchemaGuard`
 - [application: support (parte 7)](classes-process-application-support-7.md)
   - `ports.Ports` se asocia con `ports.RoleRunner`
+  - `ports.Ports` se asocia con `ports.RunLimitStore`
   - `ports.Ports` se asocia con `ports.SampleApp`

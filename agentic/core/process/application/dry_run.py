@@ -100,11 +100,11 @@ def _names(text: str) -> frozenset[str]:
 # document saved, a spawn is a write. `RunRegistry.exclusive` mkdirs, so it is a write. The
 # adapters are `adapters/github/tracker.py` (Tracker), `filesystem/documents.py`,
 # `filesystem/lock.py`, `filesystem/run_registry.py`, `filesystem/scratch.py`,
-# `filesystem/free_space.py`, `filesystem/experiment_file.py`, `github/inbox.py`, and
-# `git/workspace.py`; the READS of each create and delete nothing (the filesystem ones are
-# audited in test_dry_run). The one declared exception is `Workspace.upstream` (the fetch), a
-# read. The other fetchers (`fetch_commit`, `merge_base`, `merge_conflicts`, `contains`) write
-# git objects, so they are writes below.
+# `filesystem/free_space.py`, `filesystem/experiment_file.py`, `filesystem/run_limit_store.py`,
+# `github/inbox.py`, and `git/workspace.py`; the READS of each create and delete nothing (the
+# filesystem ones are audited in test_dry_run). The one declared exception is
+# `Workspace.upstream` (the fetch), a read. The other fetchers (`fetch_commit`, `merge_base`,
+# `merge_conflicts`, `contains`) write git objects, so they are writes below.
 READS = {
     "Tracker": _names(
         """branch_ci changed_files ci_report ci_reports dispatched_ci held_issues issue_comments
@@ -127,6 +127,7 @@ READS = {
     "RunRegistry": _names("exempt_attempts exempt_waits land_waits launch_attempts live spend"),
     "Scratch": _names("kept_folders listing partitions product_key"),
     "FreeSpace": _names("read"),
+    "RunLimitStore": _names("read"),
     "Inbox": _names("issue_of open_issue_bodies open_issue_refs open_issues task task_id"),
     "ProductStack": _names(
         """adr_naming affected_checks affected_fallback api_break_line check_budgets
@@ -166,6 +167,7 @@ NONE_WRITES = {
         unregister"""
     ),
     "Scratch": _names("sweep"),
+    "RunLimitStore": _names("clear_manual set_manual"),
 }
 
 
@@ -241,6 +243,7 @@ _LABELS = {
     "free_space": "FreeSpace",
     "github_budget": "GithubBudget",
     "live": "LiveTasks",
+    "run_limits_store": "RunLimitStore",
 }
 
 
