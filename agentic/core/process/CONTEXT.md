@@ -257,7 +257,7 @@ Desde cuándo (`calm_since`) la presión de CPU del dueño se conoce y no pasa d
 _Campo_: sin término de arte
 
 **Lectura desconocida** (`Unknown`):
-Una lectura de la máquina que no se pudo tomar: nunca `None`, cero ni falso. En la presencia vale como presente, bloquea una subida y nunca recorta.
+Una lectura de la máquina que no se pudo tomar: nunca `None`, cero ni falso. En la presencia vale como presente; solo la presión, la memoria o el disco desconocidos bloquean además una subida. Nunca recorta.
 _Campo_: sin término de arte
 
 **Corrida exenta del tope**:

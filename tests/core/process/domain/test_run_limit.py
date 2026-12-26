@@ -160,12 +160,12 @@ RAISES = {
     "limit_not_in_use": blocked(facts=replace(FULL, counted_runs=2)),
     "at_the_ceiling": Row(5, "present", facts=replace(FULL, counted_runs=5), state=at(5)),
     "memory_below_the_floor": Row(2, "low_memory", NO_MEMORY, FULL, cuts=True),
-    "memory_below_the_floor_between_cuts": Row(
-        3,
-        "present",
-        NO_MEMORY,
-        FULL,
-        replace(STEADY, last_cut=NOW - MINUTE),
+    # At the minimum nothing is cut, so the floor alone holds the raise back.
+    "memory_floor_alone_blocks_the_raise": Row(
+        1, "present", NO_MEMORY, Facts(counted_runs=1, waiting_to_land=0), at(1)
+    ),
+    "disk_floor_alone_blocks_the_raise": Row(
+        1, "present", NO_DISK, Facts(counted_runs=1, waiting_to_land=0), at(1)
     ),
     "memory_unknown": blocked(replace(HERE, free_memory=UNKNOWN)),
     "disk_unknown": blocked(replace(HERE, free_disk=UNKNOWN)),
