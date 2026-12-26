@@ -52,8 +52,8 @@ classDiagram
     class reaping__ReapedProcess["ReapedProcess"]
     class refusal__OutputRefusal["OutputRefusal"]
     class retakes__Budget["Budget"]
+    class run_limit__AutomaticLimit["AutomaticLimit"]
     class run_limit__Decision["Decision"]
-    class run_limit__Facts["Facts"]
     notify_message__DigestView --> notify_message__WindowedSection
 ```
 

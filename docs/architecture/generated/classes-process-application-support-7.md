@@ -26,12 +26,6 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
-    class ports__NotifySettings["NotifySettings"]
-    class ports__NullGhCallLog["NullGhCallLog"]
-    class ports__OpenPullRequestRow["OpenPullRequestRow"]
-    class ports__OpenPullRequests["OpenPullRequests"]
-    class ports__OwnerRuleEntry["OwnerRuleEntry"]
-    class ports__PendingPaths["PendingPaths"]
     class ports__PerfLock["PerfLock"]
     class ports__PerfRunner["PerfRunner"]
     class ports__Ports["Ports"]
@@ -40,10 +34,18 @@ classDiagram
     class ports__ProductKnowledge["ProductKnowledge"]
     class ports__ProductStack["ProductStack"]
     class ports__Prompts["Prompts"]
+    class ports__QueueEntry["QueueEntry"]
+    class ports__RateLimitWatch["RateLimitWatch"]
+    class ports__RawResult["RawResult"]
+    class ports__RemergeDiffUnsupported["RemergeDiffUnsupported"]
+    class ports__RepoOrigin["RepoOrigin"]
+    class ports__RiskArea["RiskArea"]
+    class ports__RoleRunner["RoleRunner"]
     ports__Ports --> ports__ProcessReaper
     ports__Ports --> ports__ProductKnowledge
     ports__Ports --> ports__ProductStack
     ports__Ports --> ports__Prompts
+    ports__Ports --> ports__RoleRunner
 ```
 
 ## Relaciones con otras páginas
@@ -57,18 +59,20 @@ classDiagram
 - [application: support (parte 1)](classes-process-application-support-1.md)
   - `ports.Ports` se asocia con `limits.RunLimits`
 - [application: support (parte 10)](classes-process-application-support-10.md)
-  - `ports.Ports` se asocia con `ports.TaskDocuments`
-  - `ports.Ports` se asocia con `ports.Tracker`
   - `ports.Ports` se asocia con `ports.Workspace`
 - [application: support (parte 2)](classes-process-application-support-2.md)
   - `ports.Ports` se asocia con `ports.CheckScheduler`
+  - `ports.RawResult` se asocia con `ports.CheckRuns`
 - [application: support (parte 3)](classes-process-application-support-3.md)
   - `ports.Ports` se asocia con `ports.Commands`
   - `ports.Ports` se asocia con `ports.CpuPlacement`
-- [application: support (parte 4)](classes-process-application-support-4.md)
   - `ports.Ports` se asocia con `ports.FlagVocabulary`
+- [application: support (parte 4)](classes-process-application-support-4.md)
   - `ports.Ports` se asocia con `ports.GhCallLog`
   - `ports.Ports` se asocia con `ports.Inbox`
+  - `ports.RemergeDiffUnsupported` hereda de `ports.GitError`
 - [application: support (parte 8)](classes-process-application-support-8.md)
-  - `ports.Ports` se asocia con `ports.RoleRunner`
   - `ports.Ports` se asocia con `ports.SampleApp`
+- [application: support (parte 9)](classes-process-application-support-9.md)
+  - `ports.Ports` se asocia con `ports.TaskDocuments`
+  - `ports.Ports` se asocia con `ports.Tracker`

@@ -248,6 +248,11 @@ Cuántas corridas admite la máquina a la vez, decidido por `decide` con las lec
 _Avoid_: tope de concurrencia (el valor fijo de la configuración), Límite de devoluciones
 _Campo_: adaptive concurrency limit — AIMD, como el control de congestión de TCP
 
+**Límite en vigor** (`domain/run_limit.py:limit_in_force`):
+Cuántas corridas pueden estar vivas ahora y quién lo dice. Vale, en este orden: el valor manual (`ManualLimit`) mientras no llegó su fin (deja de contar cuando `now` alcanza `until`; sin `until` no termina); si no, el automático (`AutomaticLimit`) mientras esté fresco (escrito a menos de 5 minutos de `now`, antes o después); si no, `max_concurrent_runs`. Los valores manual y automático se guardan en `limit/`, bajo el registro de corridas; un archivo dañado no da valor, deja una nota y se sigue con la fuente siguiente. Todavía nadie lo lee: el poller y la evaluación siguen con `max_concurrent_runs`.
+_Avoid_: límite actual, tope efectivo
+_Campo_: effective limit
+
 **Presencia del dueño**:
 Presente si la inactividad no pasa de 15 minutos, hay media o una llamada, el micrófono está en uso o alguna de esas tres lecturas es desconocida; ausente exige las tres conocidas. El techo presente es 5 y el ausente `min(away, present)`, o sea 5 hasta que una parte posterior sume las tareas aterrizadas. `owner_back` es estar presente con un límite entrante sobre el techo presente; las corridas de más siguen.
 _Campo_: presence / idle detection
