@@ -71,6 +71,7 @@ files = [
     "agentic/core/measurement/application",
     "agentic/core/process/adapters/shell/inhibitor.py",
     "agentic/core/process/adapters/shell/cpu_placement.py",
+    "agentic/core/process/adapters/shell/presence.py",
     "agentic/core/process/adapters/shell/reaper.py",
     "agentic/core/process/adapters/shell/perf_runner.py",
     "agentic/core/process/adapters/filesystem/perf_lock.py",

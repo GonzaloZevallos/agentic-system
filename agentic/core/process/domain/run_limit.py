@@ -29,6 +29,8 @@ Cut = Literal["owner_pressure", "low_memory", "low_disk"]
 LimitSource = Literal["manual", "automatic", "setting"]
 ReplyOutcome = Literal["done", "declined", "ended"]
 StopOutcome = Literal["done", "declined", "ended", "expired", "withdrawn"]
+# Why a reading was not taken. A closed set: no text from the host ever becomes a reason.
+UnreadCause = Literal["missing_tool", "not_runnable", "timed_out", "refused", "unparseable"]
 
 AUTOMATIC_FRESH = timedelta(minutes=5)
 
@@ -36,6 +38,8 @@ AUTOMATIC_FRESH = timedelta(minutes=5)
 @dataclass(frozen=True)
 class Unknown:
     """A reading that could not be taken. It is never `None`, zero or false."""
+
+    reason: UnreadCause
 
 
 @dataclass(frozen=True)
