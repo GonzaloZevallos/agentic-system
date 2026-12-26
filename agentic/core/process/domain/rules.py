@@ -6489,9 +6489,10 @@ def poll_plan(
     needs a human now, same as any other escalation, and must not freeze every launch
     in the product until one acts. A retake spends a slot exactly as a resume does, and
     never changes the rule above: a waiting resume still blocks every launch.
-    `available_slots` already reflects the machine-wide cap
-    (`AGENTIC_MAX_CONCURRENT_RUNS`) minus every run alive right now, counted by the
-    caller; this function never reads the registry itself.
+    `available_slots` already reflects the machine-wide effective run limit (Límite en
+    vigor: a manual value, else a fresh automatic one, else the setting) minus every run
+    alive right now, counted by the caller; this function never reads the registry or the
+    limit store itself.
 
     `merges` (GH-178) are the issues `rules.auto_merge_decision` found ready to merge or
     to check. A merge child runs no model, so `counts_against_cap` is false for it: it takes

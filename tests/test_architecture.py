@@ -613,13 +613,12 @@ def _called_name(node: ast.Call) -> str | None:
     return func.attr if isinstance(func, ast.Attribute) else None
 
 
-def _enclosing_calls(tree: ast.AST) -> list[tuple[str, ast.Call]]:
-    """Every call with the dotted name of the class and function around it ("" at module level)."""
-    found: list[tuple[str, ast.Call]] = []
+def _enclosed_nodes(tree: ast.AST) -> list[tuple[str, ast.AST]]:
+    """Every node with the dotted name of the class and function around it ("" at module level)."""
+    found: list[tuple[str, ast.AST]] = []
 
     def walk(node: ast.AST, scope: tuple[str, ...]) -> None:
-        if isinstance(node, ast.Call):
-            found.append((".".join(scope), node))
+        found.append((".".join(scope), node))
         inner = (
             (*scope, node.name)
             if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef)
@@ -630,6 +629,11 @@ def _enclosing_calls(tree: ast.AST) -> list[tuple[str, ast.Call]]:
 
     walk(tree, ())
     return found
+
+
+def _enclosing_calls(tree: ast.AST) -> list[tuple[str, ast.Call]]:
+    """Every call with the dotted name of the class and function around it ("" at module level)."""
+    return [(scope, node) for scope, node in _enclosed_nodes(tree) if isinstance(node, ast.Call)]
 
 
 def _calls_value(node: ast.Call) -> ast.expr | None:
@@ -1431,3 +1435,91 @@ def test_the_priority_guard_rejects_any_other_module_that_changes_it(tmp_path):
     offenders = _priority_offenders(tmp_path)
     assert offenders == ["imported.py", "nicer.py", "setter.py", "submodule.py", "unit.py"]
     assert PRIORITY_FIX in priority_message(offenders)
+
+
+SETTING = "max_concurrent_runs"
+SETTING_READERS = {
+    ("agentic/core/process/application/effective_limit.py", "effective_limit"): (
+        "permanent: the setting is the last fallback of the effective run limit"
+    ),
+    ("agentic/core/measurement/application/eval_commands.py", "_held_by_slot"): (
+        "temporary, #1641: the evaluation launcher does not obey the effective run limit yet"
+    ),
+}
+SETTING_FIX = (
+    "ask effective_limit (process application) for the run limit, which reads the setting as its"
+    " last fallback"
+)
+SETTING_STALE_FIX = "delete that entry from SETTING_READERS: nothing in it reads the setting now"
+
+
+def _reads_setting(node: ast.AST) -> bool:
+    """An attribute load of `.max_concurrent_runs`, or a `getattr` with that literal."""
+    if isinstance(node, ast.Attribute):
+        return node.attr == SETTING and isinstance(node.ctx, ast.Load)
+    return (
+        isinstance(node, ast.Call)
+        and _called_name(node) == "getattr"
+        and any(isinstance(a, ast.Constant) and a.value == SETTING for a in node.args[1:2])
+    )
+
+
+def _setting_reads(root: Path, allowed: dict[tuple[str, str], str]) -> list[str]:
+    """The reads of the concurrency setting under `root` outside the `allowed` (file, function)
+    pairs, and the entries that no longer enclose a read (a stale entry is a violation)."""
+    problems: list[str] = []
+    used: set[tuple[str, str]] = set()
+    for path in _python_files(root):
+        relative = f"{root.name}/{path.relative_to(root).as_posix()}"
+        for scope, node in _enclosed_nodes(ast.parse(path.read_text(encoding="utf-8"))):
+            if not (isinstance(node, ast.expr) and _reads_setting(node)):
+                continue
+            entry = (relative, scope.split(".")[0])
+            if entry in allowed:
+                used.add(entry)
+            else:
+                problems.append(f"{relative}:{node.lineno}")
+    problems += [f"stale allow-list entry {entry}" for entry in sorted(set(allowed) - used)]
+    return problems
+
+
+def setting_message(offenders: list[str]) -> str:
+    return "\n".join(
+        remediation(f"{problem} (an entry that is no longer needed)", SETTING_STALE_FIX)
+        if problem.startswith("stale allow-list entry")
+        else remediation(f"{problem} reads the concurrency setting", SETTING_FIX)
+        for problem in offenders
+    )
+
+
+def test_only_the_effective_limit_reads_the_concurrency_setting():
+    offenders = _setting_reads(PACKAGE, SETTING_READERS)
+    assert offenders == [], setting_message(offenders)
+
+
+def test_the_setting_guard_rejects_an_attribute_read_a_getattr_and_a_stale_entry(tmp_path):
+    root = tmp_path / "agentic"
+    evals = root / "core/measurement/application"
+    evals.mkdir(parents=True)
+    (root / "attribute.py").write_text(
+        "def cap(cfg):\n    return cfg.max_concurrent_runs\n"
+        "def write(cfg):\n    cfg.max_concurrent_runs = 2\n"
+    )
+    (root / "named.py").write_text("CAP = getattr(cfg, 'max_concurrent_runs', 1)\n")
+    (evals / "eval_commands.py").write_text(
+        "def _held_by_slot(cfg):\n    return cfg.max_concurrent_runs\n"
+        "def _launch(cfg):\n    return cfg.max_concurrent_runs\n"
+    )
+    stale = ("agentic/gone.py", "nobody")
+    offenders = _setting_reads(root, SETTING_READERS | {stale: "no longer reads"})
+    assert offenders == [
+        "agentic/attribute.py:2",
+        "agentic/core/measurement/application/eval_commands.py:4",
+        "agentic/named.py:1",
+        "stale allow-list entry ('agentic/core/process/application/effective_limit.py',"
+        " 'effective_limit')",
+        f"stale allow-list entry {stale}",
+    ]
+    message = setting_message(offenders)
+    assert SETTING_FIX in message
+    assert SETTING_STALE_FIX in message

@@ -2,7 +2,7 @@
 product that keeps the queue moving without a human watching it. Each round closes
 every task whose pull request already merged, retakes every pause an external API cut
 caused once its own wait elapsed, and launches at most one more unblocked issue -- never
-past the machine-wide concurrency cap (`Configuration.max_concurrent_runs`). Every
+past the machine-wide effective run limit (`effective_limit.effective_limit`). Every
 action is a detached `agentic close|resume|run|merge|land` child (`Launcher.spawn`); no
 role ever runs in this process (the plan's own invariant). Only a child that can spend a
 model session counts against that cap (`rules.counts_against_cap`): a merge child or a
@@ -115,6 +115,7 @@ from .conflict_record import (
     record_conflicts,
 )
 from .drawing_probe import DrawingCarry, screens_due_since
+from .effective_limit import effective_limit
 from .format_release import FormatReleaseCarry, release_fixed_holds
 from .issue_reads import ServedRound, serve_round
 from .master_health import MasterRedCarry
@@ -4851,13 +4852,14 @@ def run_once(
     The merges (GH-178) are gathered inside the same exclusive section, from the same
     memoised upstream, and only when some delivered task awaits one: `eval_set` is the
     issues whose merge is the human's verdict, `None` when it could not be read, which
-    refuses every merge (`rules.auto_merge_decision`). The slots are `cfg.max_concurrent_runs`
-    minus the live children `rules.counts_against_cap` says count; the others (`merge`,
-    `land_checks`) are passed to `poll_plan` as `live_exempt`, from the same `live()` read,
-    and the tasks that have any live child of this product are `busy`: no merge or land
-    candidate is gathered for them (GH-263). A `land_model` land may use one slot above the
-    cap (`rules.LAND_HEADROOM`, GH-270): `land_slots` is computed here from the same `live`
-    and nothing else. One line per `PollPlan.deferred` item ends the
+    refuses every merge (`rules.auto_merge_decision`). The slots are the effective run limit
+    (`effective_limit.effective_limit`, read once a round from `ports.run_limits_store`; its
+    notes join the round's output) minus the live children `rules.counts_against_cap` says
+    count; the others (`merge`, `land_checks`) are passed to `poll_plan` as `live_exempt`,
+    from the same `live()` read, and the tasks that have any live child of this product are
+    `busy`: no merge or land candidate is gathered for them (GH-263). A `land_model` land may
+    use one slot above the limit (`rules.LAND_HEADROOM`, GH-270): `land_slots` is computed
+    here from the same limit and `live`. One line per `PollPlan.deferred` item ends the
     round's output, and `nothing to do this round` is printed only when there is nothing
     at all to say. The GH-375 board mirror (`board_sync.mirror`) runs last, outside the
     exclusive section, and its notes join the others; with no board in `ports` it makes no
@@ -5225,7 +5227,8 @@ def _round(
             for r in running
             if r.product == product and landing_order.integrates(r.kind)
         }
-        available = max(cfg.max_concurrent_runs - live, 0)
+        run_limit = effective_limit(ports.run_limits_store, cfg, now)
+        available = max(run_limit.limit - live, 0)
         pace: rules.SpendPace | None = None
         spend_notes: list[str] = []
         if cfg.spend_pacing:
@@ -5411,6 +5414,7 @@ def _round(
             *spend_notes,
             *wait_notes,
             *exempt_wait_notes,
+            *(f"agentic: poll: {note}" for note in run_limit.notes),
             *_upstream_notes(upstream.cache_info().currsize > 0, upstream),
         ]
         plan_yielded = exempt_queue.behind(
@@ -5450,7 +5454,7 @@ def _round(
             lands=lands,
             live_exempt=own_exempt,
             pace=pace,
-            land_slots=max(cfg.max_concurrent_runs + rules.LAND_HEADROOM - live, 0),
+            land_slots=max(run_limit.limit + rules.LAND_HEADROOM - live, 0),
             closeness=ranks,
             others_landing=others_landing,
             earlier_land_wait=rules.land_queued_behind(previous, own_key, others),
