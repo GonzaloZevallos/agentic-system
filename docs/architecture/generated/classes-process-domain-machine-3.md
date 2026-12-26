@@ -39,8 +39,6 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
-    class github_budget__ResourceBudget["ResourceBudget"]
-    class github_budget__Start["Start"]
     class github_budget__Unmeasured["Unmeasured"]
     class github_budget__Wait["Wait"]
     class issue_cache__CachedRead["CachedRead"]
@@ -53,11 +51,10 @@ classDiagram
     class notify__NotifiedRecord["NotifiedRecord"]
     class notify__NotifyKinds["NotifyKinds"]
     class notify__PartFact["PartFact"]
+    class notify__ReleaseEvent["ReleaseEvent"]
+    class notify__SplitFacts["SplitFacts"]
+    class notify__WaitingEvent["WaitingEvent"]
     notify__DigestEvent --> notify__DigestKey
+    notify__ReleaseEvent --> notify__EventKey
+    notify__WaitingEvent --> notify__EventKey
 ```
-
-## Relaciones con otras páginas
-
-- [domain: machine (parte 4)](classes-process-domain-machine-4.md)
-  - `notify.ReleaseEvent` se asocia con `notify.EventKey`
-  - `notify.WaitingEvent` se asocia con `notify.EventKey`

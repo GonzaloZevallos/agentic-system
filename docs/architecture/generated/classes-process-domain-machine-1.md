@@ -53,4 +53,5 @@ classDiagram
     class exempt_queue__ExemptWait["ExemptWait"]
     class footprint__Admission["Admission"]
     class footprint__Blocker["Blocker"]
+    class footprint__Candidate["Candidate"]
 ```

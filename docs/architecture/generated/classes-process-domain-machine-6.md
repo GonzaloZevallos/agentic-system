@@ -39,6 +39,7 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
+    class scratch__SpaceReading["SpaceReading"]
     class scratch__SweepDecision["SweepDecision"]
     class scratch__TaskFolder["TaskFolder"]
     class stage0_rotation__Green["Green"]
