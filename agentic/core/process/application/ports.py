@@ -45,6 +45,7 @@ from ..domain.reaping import ReapedProcess
 from ..domain.roles import Role
 from ..domain.rules import Commit, LandWait, MergeFailure, RunKind, SpendRun, motive
 from ..domain.run_check import Verification
+from ..domain.run_limit import Unknown
 from ..domain.scratch import (
     OwnerKind,
     PartitionListing,
@@ -3390,6 +3391,23 @@ class CpuPlacement(Protocol):
     def lower(self) -> str | None:
         """`None` when placed, else the reason it was not, on one line. Never raises and
         never blocks without a bound."""
+        ...
+
+
+@dataclass(frozen=True)
+class Presence:
+    """The readings that say whether the owner is at the computer (GH-1614), named and
+    typed as in `Readings`."""
+
+    idle: timedelta | Unknown
+    media_or_call: bool | Unknown
+    microphone_in_use: bool | Unknown
+
+
+class PresenceReader(Protocol):
+    def read(self) -> Presence:
+        """Each reading is a value or an `Unknown` with its reason, on its own. Never
+        raises."""
         ...
 
 

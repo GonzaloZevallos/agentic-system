@@ -26,7 +26,7 @@ NOW = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
 SECOND = timedelta(seconds=1)
 MINUTE = timedelta(minutes=1)
 GIB = 1024**3
-UNKNOWN = Unknown()
+UNKNOWN = Unknown("refused")
 
 # The owner at the keyboard, a calm and roomy machine.
 HERE = Readings(
