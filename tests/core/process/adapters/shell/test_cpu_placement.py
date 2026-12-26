@@ -294,10 +294,11 @@ ready.wait()
 from agentic.core.process.adapters.shell.cpu_placement import SystemdCpuPlacement
 
 assert os.getpriority(os.PRIO_PROCESS, 0) < 15, "already at the target"
-SystemdCpuPlacement(nice=15).lower()
+result = SystemdCpuPlacement(nice=15).lower()
 
 import json
-print(json.dumps({name: os.getpriority(os.PRIO_PROCESS, tid) for name, tid in threads.items()}))
+nices = {name: os.getpriority(os.PRIO_PROCESS, tid) for name, tid in threads.items()}
+print(json.dumps({"result": result, "nice": nices}))
 done.set()
 """
 
@@ -305,7 +306,9 @@ done.set()
 def test_every_thread_is_reniced_and_one_already_higher_is_left_alone(tmp_path):
     report = run_child(THREADS, {}, path=str(tmp_path))  # no busctl: the nice step alone
 
-    assert report == {"higher": 17, "plain": TARGET}
+    # The result tells a skipped thread from a refused one: an unprivileged process cannot
+    # lower a nice, so without the skip 17 stays 17 and only the reason changes.
+    assert report == {"result": "busctl not found", "nice": {"higher": 17, "plain": TARGET}}
 
 
 def test_when_both_steps_fail_one_line_holds_both_reasons(tmp_path):

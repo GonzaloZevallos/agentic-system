@@ -1371,11 +1371,12 @@ def _changes_priority_or_creates_units(source: str) -> bool:
         return True
     nodes = list(ast.walk(ast.parse(source)))
     os_names = {
-        alias.asname or alias.name
+        alias.asname or "os"
         for node in nodes
         if isinstance(node, ast.Import)
         for alias in node.names
-        if alias.name == "os"
+        # `import os.path` binds `os` too, unless it is renamed.
+        if alias.name == "os" or (alias.asname is None and alias.name.startswith("os."))
     }
     return any(
         (
@@ -1422,10 +1423,11 @@ def test_the_priority_guard_rejects_any_other_module_that_changes_it(tmp_path):
         (tmp_path / "nicer.py", "import os\nos.nice(10)\n"),
         (tmp_path / "setter.py", "import os as system\nlower = system.setpriority\n"),
         (tmp_path / "imported.py", "from os import nice\n"),
+        (tmp_path / "submodule.py", "import os.path\nos.nice(10)\n"),
         (tmp_path / "unit.py", "ARGV = ['busctl', 'call', 'StartTransientUnit']\n"),
         (tmp_path / "fine.py", "import os\nos.getpriority(os.PRIO_PROCESS, 0)\nnice = 10\n"),
     ):
         path.write_text(source)
     offenders = _priority_offenders(tmp_path)
-    assert offenders == ["imported.py", "nicer.py", "setter.py", "unit.py"]
+    assert offenders == ["imported.py", "nicer.py", "setter.py", "submodule.py", "unit.py"]
     assert PRIORITY_FIX in priority_message(offenders)

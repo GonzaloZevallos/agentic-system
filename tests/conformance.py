@@ -26,6 +26,7 @@ from agentic.core.process.application.ports import (
     CheckScheduler,
     CiLogs,
     Commands,
+    CpuPlacement,
     DesignDirectionJudge,
     DesignDirectionReader,
     ExperimentFile,
@@ -139,6 +140,7 @@ _label_timeline: LabelTimeline = FakeLabelTimeline()
 _format_filer: FormatFiler = FakeFormatFiler()
 _format_fixes: FormatFixReads = FakeFormatFixReads()
 _repo_origin: RepoOrigin = FakeOrigin()
+_cpu_placement: CpuPlacement = NoCpuPlacement()
 
 
 def ports_of_doubles() -> Ports:
@@ -157,7 +159,7 @@ def ports_of_doubles() -> Ports:
         reaper=_reaper,
         check_scheduler=_check_scheduler,
         gh_calls=_gh_call_log,
-        cpu_placement=NoCpuPlacement(),
+        cpu_placement=_cpu_placement,
         limits=RunLimits(),
         check_results=_check_results,
         scratch=_scratch,
@@ -208,6 +210,7 @@ COVERED: dict[str, type] = {
     "FormatFiler": FakeFormatFiler,
     "FormatFixReads": FakeFormatFixReads,
     "RepoOrigin": FakeOrigin,
+    "CpuPlacement": NoCpuPlacement,
 }
 
 
@@ -239,11 +242,6 @@ UNCOVERED: dict[str, Uncovered] = {
         (("agentic/core/process/adapters/git/batch_git.py", "GitBatch"),),
         "no fake implements it yet: nothing reads the port, and the real adapter is its only "
         "implementation",
-    ),
-    "CpuPlacement": Uncovered(
-        (("tests/fakes.py", "NoCpuPlacement"),),
-        "the real adapter changes the priority of the process that runs it, so the suite "
-        "composes a no-op",
     ),
     "BudgetStore": Uncovered(
         (("agentic/core/process/adapters/filesystem/budget_store.py", "FilesystemBudgetStore"),),

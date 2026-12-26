@@ -54,12 +54,15 @@ no se pudieron ubicar.
 ## Límites
 
 - Los contenedores que corre el daemon de Docker quedan fuera del slice: los arranca el daemon, no
-  la corrida, así que no heredan su cgroup.
+  la corrida, así que no heredan su cgroup; el scope solo recibe el pid de la corrida
+  (`agentic/core/process/adapters/shell/cpu_placement.py:SystemdCpuPlacement._place`).
 - Las sesiones de login fuera del manager de usuario no están cubiertas por el peso, y una corrida
   lanzada desde una puede empezar hasta 10 s tarde (`SystemdCpuPlacement.deadline_s`).
 - Las corridas vivas cuando esto llega se quedan donde están: `_low_priority` solo se llama al
   arrancar el comando.
-- Que un `git` o un `gh` muerto por el stop de un scope se trate bien no está probado por un test.
+- Que un `git` (`agentic/core/process/adapters/git/bounded.py`) o un `gh`
+  (`agentic/core/process/adapters/github/run.py`) muerto por el stop de un scope se trate bien no
+  está probado por un test.
 - Un comando que convierte SIGTERM en otro código de salida no se reconoce como detenido:
   `agentic/core/process/adapters/shell/stop.py` solo mira `-15` y `143`.
 - `merge` y `land` tienen `NullStopFlag` (`agentic/composition.py:default_ports`), así que un check
