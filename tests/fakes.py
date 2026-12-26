@@ -89,6 +89,7 @@ from agentic.core.process.application.ports import (
     RepoOrigin,
     RiskArea,
     RoleRunner,
+    RunLimitStore,
     RunRegistration,
     RunStopped,
     SampleApp,
@@ -100,6 +101,7 @@ from agentic.core.process.application.ports import (
     SpecValidator,
     StackHint,
     StopFlag,
+    StoredLimits,
     TaskDocuments,
     Tracker,
     Upstream,
@@ -140,6 +142,7 @@ from agentic.core.process.domain.reaping import ReapedProcess
 from agentic.core.process.domain.roles import PROMPTS_DIR, ROLES, Role
 from agentic.core.process.domain.rules import MergeFailure
 from agentic.core.process.domain.run_check import Verification
+from agentic.core.process.domain.run_limit import AutomaticLimit, ManualLimit
 from agentic.core.process.domain.scratch import OwnerKind, SpaceReading
 from agentic.core.process.domain.security_surface import SecurityArea
 from agentic.core.process.domain.size_budget import NumstatRow
@@ -2480,6 +2483,27 @@ class MemoryGithubCache:
             self.entries[entry.key] = (entry, now)
 
 
+class MemoryRunLimitStore:
+    """GH-1636: the run limits in memory. A test presets the automatic value, which the port
+    cannot write, and the notes a damaged file would give."""
+
+    def __init__(
+        self, *, automatic: AutomaticLimit | None = None, notes: tuple[str, ...] = ()
+    ) -> None:
+        self.manual: ManualLimit | None = None
+        self.automatic = automatic
+        self.notes = notes
+
+    def read(self) -> StoredLimits:
+        return StoredLimits(self.manual, self.automatic, self.notes)
+
+    def set_manual(self, limit: ManualLimit) -> None:
+        self.manual = limit
+
+    def clear_manual(self) -> None:
+        self.manual = None
+
+
 class MemoryRunRegistry:
     """GH-137: no real pid, no real file. `live` answers whatever a test pre-loads in
     `entries`, since this fake never actually forks a second process to be alive."""
@@ -3460,6 +3484,7 @@ def memory_ports(
     github_budget: GithubBudget | None = None,
     live: LiveTasks | None = None,
     cpu_placement: CpuPlacement | None = None,
+    run_limits_store: RunLimitStore | None = None,
 ) -> Ports:
     return Ports(
         runner=runner if runner is not None else ScriptedRunner(),
@@ -3477,6 +3502,9 @@ def memory_ports(
         check_scheduler=check_scheduler if check_scheduler is not None else FakeCheckScheduler(),
         gh_calls=gh_calls if gh_calls is not None else NullGhCallLog(),
         cpu_placement=cpu_placement if cpu_placement is not None else NoCpuPlacement(),
+        run_limits_store=(
+            run_limits_store if run_limits_store is not None else MemoryRunLimitStore()
+        ),
         limits=limits if limits is not None else RunLimits(),
         now=now if now is not None else stepping_now(),
         perf_runner=perf_runner,

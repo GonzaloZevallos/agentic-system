@@ -43,7 +43,7 @@ classDiagram
 
 - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - `issue_reads.ServedRound` se asocia con `round_reads.RoundReads`
-- [application: support (parte 11)](classes-process-application-support-11.md)
+- [application: support (parte 10)](classes-process-application-support-10.md)
   - `plan_carve_out.Judged` se asocia con `run_role.Output`
 - [application: support (parte 7)](classes-process-application-support-7.md)
   - `issue_reads.ServedRound` se asocia con `ports.Ports`

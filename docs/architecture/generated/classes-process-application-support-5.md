@@ -26,10 +26,6 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
-    class ports__IssueComment["IssueComment"]
-    class ports__IssueReadCache["IssueReadCache"]
-    class ports__IssueRow["IssueRow"]
-    class ports__IssueState["IssueState"]
     class ports__LabelTimeline["LabelTimeline"]
     class ports__LandRecord["LandRecord"]
     class ports__LaunchAttempt["LaunchAttempt"]
@@ -40,6 +36,12 @@ classDiagram
     class ports__LiveSnapshot["LiveSnapshot"]
     class ports__LiveTasks["LiveTasks"]
     class ports__LoadReader["LoadReader"]
+    class ports__LockHeld["LockHeld"]
+    class ports__LockRecord["LockRecord"]
+    class ports__Mail["Mail"]
+    class ports__MasterHealthStore["MasterHealthStore"]
+    class ports__MasterWindow["MasterWindow"]
+    ports__LockHeld o-- ports__LockRecord
 ```
 
 ## Relaciones con otras páginas

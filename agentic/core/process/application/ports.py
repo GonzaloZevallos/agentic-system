@@ -45,6 +45,7 @@ from ..domain.reaping import ReapedProcess
 from ..domain.roles import Role
 from ..domain.rules import Commit, LandWait, MergeFailure, RunKind, SpendRun, motive
 from ..domain.run_check import Verification
+from ..domain.run_limit import AutomaticLimit, ManualLimit
 from ..domain.scratch import (
     OwnerKind,
     PartitionListing,
@@ -3422,6 +3423,9 @@ class Ports:
     # How a run gives way to the owner's own work (GH-1623). No default: a construction that
     # forgets it would leave a run at full priority without a word.
     cpu_placement: CpuPlacement
+    # The manual and automatic run limits (GH-1636). No default: a construction that forgets
+    # it could not tell a limit set by hand from none. Not `limits`, below.
+    run_limits_store: RunLimitStore
     # Not a port: the run as a process, shared by every branch of a fan-out, with
     # nothing outside it to talk to (`limits.py`). It rides here because `Ports` is
     # what a use case receives.
@@ -3745,6 +3749,32 @@ class MasterHealthStore(Protocol):
 
     def save(self, health: MasterHealth) -> None:
         """Writes `health` whole and atomically."""
+        ...
+
+
+@dataclass(frozen=True)
+class StoredLimits:
+    """One read of the run limit store: what it holds and a note per damaged file."""
+
+    manual: ManualLimit | None = None
+    automatic: AutomaticLimit | None = None
+    notes: tuple[str, ...] = ()
+
+
+class RunLimitStore(Protocol):
+    """The manual and automatic run limits of this machine. Nothing writes the automatic
+    one through this port yet."""
+
+    def read(self) -> StoredLimits:
+        """Never raises because of what is stored and never changes it."""
+        ...
+
+    def set_manual(self, limit: ManualLimit) -> None:
+        """Writes `limit` whole and atomically; a failed write raises."""
+        ...
+
+    def clear_manual(self) -> None:
+        """Removes the manual value, absent or not; a failed removal raises."""
         ...
 
 
