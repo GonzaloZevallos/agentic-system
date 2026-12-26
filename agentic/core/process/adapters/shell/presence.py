@@ -137,7 +137,7 @@ class DesktopPresence:
             return data
         match data:
             case [list(names)] if all(isinstance(name, str) for name in names):
-                return [str(name) for name in names if name.startswith(_PLAYER_PREFIX)]
+                return [name for name in map(str, names) if name.startswith(_PLAYER_PREFIX)]
         return Unknown("unparseable")
 
     def _is_playing(self, name: str, timeout: float) -> bool | Unknown:

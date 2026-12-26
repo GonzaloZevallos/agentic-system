@@ -135,7 +135,8 @@ def unknowns(cause: UnreadCause) -> Presence:
     return Presence(Unknown(cause), Unknown(cause), Unknown(cause))
 
 
-HANG = f"exec {shutil.which('sleep')} 30"
+SLEEP = shutil.which("sleep")  # looked up before any test narrows PATH to the stubs
+HANG = f"exec {SLEEP} 30"
 FAILING = DesktopPresence(command_s=0.3, players_s=0.6)
 
 
@@ -271,7 +272,7 @@ def test_one_playing_player_wins_over_a_failed_one(path, players, media):
 
 
 def test_players_not_reached_before_the_overall_deadline_are_timed_out(path):
-    slow = f"{shutil.which('sleep')} 0.4; {PAUSED}"
+    slow = f"{SLEEP} 0.4; {PAUSED}"
     desktop(path, players=(slow, slow, PLAYING))
 
     reading = DesktopPresence(command_s=5, players_s=0.5).read()
