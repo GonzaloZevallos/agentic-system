@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import select
 import subprocess
 import sys
@@ -117,7 +118,8 @@ def measure(high_weight: int, low_weight: int) -> Usage:
             pytest.fail(missing)
         pytest.skip(missing)
     affinity = sorted(os.sched_getaffinity(0))
-    cores = affinity if REQUIRED in os.environ else affinity[-1:]
+    # A random core, so that runs of this test at the same time seldom share one.
+    cores = affinity if REQUIRED in os.environ else [random.choice(affinity)]
     uid = os.getuid()
     manager = Path(f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service")
     # No dash: `a-b.slice` would nest under `a.slice`, and the two would not be siblings.
@@ -183,7 +185,8 @@ def test_a_weight_of_10_yields_to_a_weight_of_100():
 
 def test_two_slices_of_equal_weight_are_rejected():
     # What the check must refuse: a weight that yields nothing, about half of the CPU each.
-    usage = measure(10, 10)
+    # 100 each, not 10: light slices could miss the busy floor on a loaded core.
+    usage = measure(100, 100)
 
     with pytest.raises(AssertionError, match="share under 80%"):
         assert_high_side_wins(usage)
