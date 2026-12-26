@@ -39,7 +39,6 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
-    class footprint__Candidate["Candidate"]
     class footprint__Row["Row"]
     class gh_calls__DrainedCalls["DrainedCalls"]
     class git_objects__HealMarker["HealMarker"]
@@ -53,4 +52,6 @@ classDiagram
     class github_access__WriteGate["WriteGate"]
     class github_budget__Budget["Budget"]
     class github_budget__GraphqlReading["GraphqlReading"]
+    class github_budget__ResourceBudget["ResourceBudget"]
+    class github_budget__Start["Start"]
 ```
