@@ -728,8 +728,9 @@ def build_parser() -> CommandTree:
         "retakes a pause an external API cut caused once its own wait elapses, and "
         "launches the next unblocked issue; role runs never pass the effective run limit "
         "(`agentic runs-limit`; AGENTIC_MAX_CONCURRENT_RUNS is its last fallback), plus one "
-        "reserved slot that only a land step for a delivered task may use (`rules.LAND_HEADROOM`, ADR-0045), while a merge or "
-        "checks-only land child runs beside them, at most one per machine",
+        "reserved slot that only a land step for a delivered task may use (`rules.LAND_HEADROOM`, "
+        "ADR-0045), while a merge or checks-only land child runs beside them, at most one per "
+        "machine",
     )
     poll_parser.add_argument("--product-dir", help="root of the product repo (AGENTIC_PRODUCT_DIR)")
     poll_parser.add_argument(
