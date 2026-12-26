@@ -1,4 +1,4 @@
-Esta página muestra las clases públicas de los módulos del grupo `playbook` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 2 de 2, con las clases en orden alfabético por módulo y clase.
+Esta página muestra las clases públicas de los módulos del grupo `playbook` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 2 de 3, con las clases en orden alfabético por módulo y clase.
 
 - Padre: [Clases de domain](classes-process-domain.md)
 - Hermanas:
@@ -20,6 +20,7 @@ Esta página muestra las clases públicas de los módulos del grupo `playbook` d
   - [domain: machine (parte 7)](classes-process-domain-machine-7.md)
   - [domain: machine (parte 8)](classes-process-domain-machine-8.md)
   - [domain: playbook (parte 1)](classes-process-domain-playbook-1.md)
+  - [domain: playbook (parte 3)](classes-process-domain-playbook-3.md)
   - [domain: roles (parte 1)](classes-process-domain-roles-1.md)
   - [domain: roles (parte 2)](classes-process-domain-roles-2.md)
   - [domain: roles (parte 3)](classes-process-domain-roles-3.md)
@@ -40,26 +41,24 @@ Esta página muestra las clases públicas de los módulos del grupo `playbook` d
 
 ```mermaid
 classDiagram
+    class playbook__Evidence["Evidence"]
+    class playbook__Invalid["Invalid"]
+    class playbook__Item["Item"]
+    class playbook__MalformedEntry["MalformedEntry"]
+    class playbook__Pending["Pending"]
+    class playbook__Playbook["Playbook"]
+    class playbook__Reading["Reading"]
     class playbook__Refusal["Refusal"]
     class playbook__Rejected["Rejected"]
     class playbook__Scored["Scored"]
     class playbook__ScoredTask["ScoredTask"]
-    class playbook_candidates__Add["Add"]
-    class playbook_candidates__Candidate["Candidate"]
-    class playbook_candidates__Entry["Entry"]
-    class playbook_candidates__Ledger["Ledger"]
-    class playbook_candidates__Record["Record"]
-    class playbook_land__Failed["Failed"]
-    class playbook_land__LandAttempt["LandAttempt"]
-    class playbook_land__Merge["Merge"]
-    class playbook_land__Refuse["Refuse"]
-    class playbook_land__Wait["Wait"]
-    class playbook_similarity__Lesson["Lesson"]
-    playbook_candidates__Candidate --> playbook_candidates__Record
+    playbook__Reading --> playbook__Playbook
+    playbook__Scored --> playbook__Playbook
 ```
 
 ## Relaciones con otras páginas
 
 - [domain: playbook (parte 1)](classes-process-domain-playbook-1.md)
+  - `playbook.Applied` se asocia con `playbook.Playbook`
+  - `playbook.Archived` se asocia con `playbook.Item`
   - `playbook.Refusal` se asocia con `playbook.Delta`
-  - `playbook.Scored` se asocia con `playbook.Playbook`
