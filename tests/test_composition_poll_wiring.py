@@ -280,3 +280,9 @@ def test_the_built_ports_carry_the_run_limit_store_under_the_run_registry(cfg, t
         cfg.run_registry_dir / "limit" / "manual.json",
     ]
     assert composition.run_limit_store(cfg).read() == StoredLimits(manual=value)
+
+
+def test_the_run_limit_directory_is_limit_under_the_run_registry(cfg, tmp_path):
+    cfg = cfg.model_copy(update={"run_registry_dir": tmp_path / "runs"})
+    assert composition.run_limit_directory(cfg) == tmp_path / "runs" / "limit"
+    assert composition.run_limit_store(cfg).directory == composition.run_limit_directory(cfg)

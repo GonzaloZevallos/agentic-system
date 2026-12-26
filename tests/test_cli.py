@@ -6499,6 +6499,10 @@ COMMAND_PATHS = [
     ("poll",),
     ("reflect",),
     ("perf",),
+    ("runs-limit",),
+    ("runs-limit", "set"),
+    ("runs-limit", "auto"),
+    ("runs-limit", "show"),
 ]
 
 
@@ -7499,3 +7503,139 @@ async def test_a_wait_at_branch_creation_creates_no_branch_and_exits_without_esc
     assert capsys.readouterr().err == "agentic: stack: GH-6 waits on #5 (unreadable)\n"
     assert ports.workspace.checkouts_made == []
     assert ports.tracker.labels == [] and ports.documents.written_into == []
+
+
+@pytest.fixture
+def runs_limit(monkeypatch, tmp_path, capsys):
+    """`agentic runs-limit ...` from an empty directory with no `.agentic/`, over a run registry
+    of the test's own: never the machine's. Ports and preflight fail if anything asks."""
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("runs-limit builds no ports and runs no preflight")
+
+    monkeypatch.setenv(ENV_PREFIX + "RUN_REGISTRY_DIR", str(tmp_path / "runs"))
+    monkeypatch.delenv(ENV_PREFIX + "PRODUCT_DIR", raising=False)
+    monkeypatch.delenv(ENV_PREFIX + "MAX_CONCURRENT_RUNS", raising=False)
+    monkeypatch.setattr(cli, "default_ports", forbidden)
+    monkeypatch.setattr(cli.composition, "default_ports", forbidden)
+    monkeypatch.setattr(cli, "preflight", forbidden)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.chdir(empty)
+
+    def run(*argv):
+        code = _main_without_env(monkeypatch, ["runs-limit", *argv])
+        out, err = capsys.readouterr()
+        return code, out.splitlines(), err.splitlines()
+
+    run.directory = tmp_path / "runs" / "limit"
+    return run
+
+
+def test_runs_limit_show_from_a_directory_with_no_product_reports_the_setting(
+    runs_limit, monkeypatch
+):
+    monkeypatch.setenv(ENV_PREFIX + "MAX_CONCURRENT_RUNS", "4")
+    assert runs_limit("show") == (
+        0,
+        [
+            "limit: 4",
+            "source: setting (AGENTIC_MAX_CONCURRENT_RUNS of this invocation)",
+            "no end",
+            f"directory: {runs_limit.directory}",
+        ],
+        [],
+    )
+    assert not runs_limit.directory.exists()
+
+
+def test_runs_limit_set_show_and_auto(runs_limit):
+    assert runs_limit("set", "3") == (
+        0,
+        [
+            "run limit set to 3, with no end",
+            "the evaluation launcher does not obey this limit yet (#1641)",
+        ],
+        [],
+    )
+    assert runs_limit("show")[1][:3] == ["limit: 3", "source: manual", "no end"]
+    assert runs_limit("auto") == (0, ["no manual run limit is set now"], [])
+    assert runs_limit("show")[1][0] == "limit: 1"
+    assert runs_limit("auto") == (0, ["no manual run limit is set now"], [])
+
+
+@pytest.fixture
+def india_time(monkeypatch):
+    """The machine's local zone fixed at UTC+05:30, with no daylight saving."""
+    monkeypatch.setenv("TZ", "IST-5:30")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize(
+    ("until", "stored"),
+    [
+        ("2999-01-01T10:00", "2999-01-01T10:00:00+05:30"),
+        ("2999-01-01T10:00-03:00", "2999-01-01T10:00:00-03:00"),
+    ],
+    ids=["no zone is local time", "an offset is kept"],
+)
+def test_runs_limit_set_until_is_stored_with_its_offset(runs_limit, india_time, until, stored):
+    code, out, _ = runs_limit("set", "2", "--until", until)
+    assert (code, out[0]) == (0, f"run limit set to 2, until {stored}")
+    assert json.loads((runs_limit.directory / "manual.json").read_text())["until"] == stored
+    assert runs_limit("show")[1][:3] == ["limit: 2", "source: manual", f"until {stored}"]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["0"],
+        ["-1"],
+        ["two"],
+        ["1.5"],
+        ["2", "--until", "2000-01-01T00:00"],
+        ["2", "--until", "tomorrow"],
+        ["2", "--until", ""],
+        ["2", "--until", "0001-01-01T00:00"],
+        ["2", "--until", "9999-12-31T23:59:59"],
+    ],
+    ids=" ".join,
+)
+def test_runs_limit_set_refuses_with_exit_2_and_writes_nothing(runs_limit, india_time, argv):
+    code, out, err = runs_limit("set", *argv)
+    assert (code, out) == (2, [])
+    assert err
+    assert not runs_limit.directory.exists()
+
+
+@pytest.mark.parametrize("argv", [["set", "2"], ["auto"]], ids=" ".join)
+def test_runs_limit_a_failed_write_exits_1_with_one_line(runs_limit, argv):
+    (runs_limit.directory / "manual.json").mkdir(parents=True)
+    code, out, err = runs_limit(*argv)
+    assert (code, out, len(err)) == (1, [], 1)
+    assert err[0].startswith("agentic: runs-limit: could not write the limit: ")
+
+
+@pytest.mark.parametrize("argv", [["set", "2"], ["auto"], ["show"]], ids=" ".join)
+def test_runs_limit_an_invalid_configuration_exits_1_with_one_line(runs_limit, monkeypatch, argv):
+    monkeypatch.setenv(ENV_PREFIX + "MAX_CONCURRENT_RUNS", "0")
+    assert runs_limit(*argv) == (
+        1,
+        [],
+        ["agentic: runs-limit: the configuration is unusable (ValidationError)"],
+    )
+    assert not runs_limit.directory.exists()
+
+
+def test_runs_limit_show_with_a_damaged_file_adds_a_note_and_exits_0(runs_limit):
+    runs_limit.directory.mkdir(parents=True)
+    (runs_limit.directory / "manual.json").write_text("{")
+    code, out, _ = runs_limit("show")
+    assert code == 0
+    assert out[1].startswith("source: setting")
+    assert out[-1].startswith(
+        f"note: run limit file {runs_limit.directory / 'manual.json'} is damaged: "
+    )
