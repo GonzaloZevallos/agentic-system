@@ -39,4 +39,5 @@ classDiagram
     class poll__RoundResult["RoundResult"]
     class poll__Seen["Seen"]
     class poll__StackUnreadable["StackUnreadable"]
+    class poll__ThreadReads["ThreadReads"]
 ```

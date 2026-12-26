@@ -100,6 +100,7 @@ from .core.process.application.conflict_record import ConflictCarry
 from .core.process.application.delivered import files_patch, size_patch
 from .core.process.application.drawing_probe import DrawingCarry
 from .core.process.application.dry_run import DryRunRefused, read_only_ports
+from .core.process.application.effective_limit import clear_limit, set_limit, show_limit
 from .core.process.application.escalate import NEEDS_HUMAN
 from .core.process.application.footprint_round import FootprintCarry
 from .core.process.application.format_release import FormatReleaseCarry
@@ -725,10 +726,11 @@ def build_parser() -> CommandTree:
         "poll",
         help="a long-lived process per product (GH-137): closes merged pull requests, "
         "retakes a pause an external API cut caused once its own wait elapses, and "
-        "launches the next unblocked issue; role runs never pass "
-        "AGENTIC_MAX_CONCURRENT_RUNS, plus one reserved slot that only a land step for a "
-        "delivered task may use (`rules.LAND_HEADROOM`, ADR-0045), while a merge or "
-        "checks-only land child runs beside them, at most one per machine",
+        "launches the next unblocked issue; role runs never pass the effective run limit "
+        "(`agentic runs-limit`; AGENTIC_MAX_CONCURRENT_RUNS is its last fallback), plus one "
+        "reserved slot that only a land step for a delivered task may use (`rules.LAND_HEADROOM`, "
+        "ADR-0045), while a merge or checks-only land child runs beside them, at most one per "
+        "machine",
     )
     poll_parser.add_argument("--product-dir", help="root of the product repo (AGENTIC_PRODUCT_DIR)")
     poll_parser.add_argument(
@@ -793,6 +795,39 @@ def build_parser() -> CommandTree:
         metavar="PATH",
         help="copy PATH from the product's HEAD into the measured checkout (repeatable)",
     )
+    runs_limit = add(
+        ("runs-limit",),
+        sub,
+        "runs-limit",
+        help="this machine's run limit: how many runs every product's poller keeps alive at "
+        "once; the evaluation launcher does not obey it yet (#1641)",
+    )
+    runs_limit_sub = runs_limit.add_subparsers(dest="runs_limit_command", required=True)
+    runs_limit_set = add(
+        ("runs-limit", "set"),
+        runs_limit_sub,
+        "set",
+        help="set the limit by hand; the next poll round obeys it, the evaluation launcher does "
+        "not yet (#1641)",
+    )
+    runs_limit_set.add_argument("value", type=int, metavar="N", help="runs at once, 1 or more")
+    runs_limit_set.add_argument(
+        "--until",
+        metavar="TIME",
+        help="ISO 8601 instant the value ends at, local time when it has no zone; default no end",
+    )
+    add(
+        ("runs-limit", "auto"),
+        runs_limit_sub,
+        "auto",
+        help="remove the value set by hand",
+    )
+    add(
+        ("runs-limit", "show"),
+        runs_limit_sub,
+        "show",
+        help="print the limit in force, its source, its end and where it is stored",
+    )
     # Only this instance: a bad flag on `perf` is a refusal (3), on every other verb it stays 2.
     perf_parser.error = partial(_perf_usage_error, perf_parser)
     for command in (run, resume):
@@ -833,6 +868,8 @@ def main() -> None:
 
     if args.command == "perf":
         sys.exit(_perf_main(args))
+    if args.command == "runs-limit":
+        sys.exit(_runs_limit(args))
     if args.command == "board":
         sys.exit(_board_migrate(args))
     if args.command == "stage0":
@@ -1363,6 +1400,45 @@ def _stage0_smoke(product_dir: str) -> int:
         print(f"agentic: stage0 smoke failed: {type(exc).__name__}", file=sys.stderr)
         return 1
     return 0
+
+
+def _runs_limit(args: argparse.Namespace) -> int:
+    """`agentic runs-limit set|auto|show`. The limit is the machine's, so the configuration
+    takes the working directory as its product and only the store is built: no ports, no
+    preflight, no `.agentic/`. Exits 0; 2 on a refused argument, with nothing written; 1 on a
+    failed write or an unusable configuration."""
+
+    def fail(code: int, line: str) -> int:
+        print(f"agentic: runs-limit: {line}", file=sys.stderr)
+        return code
+
+    now = datetime.now(UTC)
+    try:
+        cfg = Configuration.from_sources({"product_dir": Path.cwd()}, os.environ)
+    except (MissingProductDir, ValueError) as exc:  # a `ValidationError` is a `ValueError`
+        return fail(1, f"the configuration is unusable ({type(exc).__name__})")
+    store = composition.run_limit_store(cfg)
+    try:
+        if args.runs_limit_command == "set":
+            until = None if args.until is None else _local_instant(args.until)
+            lines = set_limit(store, args.value, until, now)
+        elif args.runs_limit_command == "auto":
+            lines = clear_limit(store)
+        else:
+            lines = show_limit(store, cfg, composition.run_limit_directory(cfg), now)
+    except (ValueError, OverflowError) as exc:
+        return fail(2, f"refused: {exc}")
+    except OSError as exc:
+        return fail(1, f"could not write the limit: {exc}")
+    print("\n".join(lines))
+    return 0
+
+
+def _local_instant(text: str) -> datetime:
+    """`text` as an aware instant: with no zone it is this machine's local time on that date.
+    `ValueError` or `OverflowError` when it is not ISO 8601 or has no local form."""
+    instant = datetime.fromisoformat(text)
+    return instant if instant.utcoffset() is not None else instant.astimezone()
 
 
 def _perf_main(args: argparse.Namespace) -> int:

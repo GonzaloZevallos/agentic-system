@@ -299,9 +299,14 @@ def budget_read(cwd: Path) -> Callable[[], object | None]:
     return lambda: account.read_rate_limit(run, cwd, calls=_UncountedGhCalls())
 
 
+def run_limit_directory(cfg: Configuration) -> Path:
+    """Where this machine's run limits live, one directory for every product."""
+    return cfg.run_registry_dir / "limit"
+
+
 def run_limit_store(cfg: Configuration) -> RunLimitStore:
     """The run limits of this machine, one store for every product; needs no other port."""
-    return FilesystemRunLimitStore(cfg.run_registry_dir / "limit")
+    return FilesystemRunLimitStore(run_limit_directory(cfg))
 
 
 def default_ports(

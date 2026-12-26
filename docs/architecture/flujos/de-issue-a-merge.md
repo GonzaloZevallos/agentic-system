@@ -42,8 +42,10 @@ sequenceDiagram
    `agentic/core/process/application/poll.py:gather_launches`, que reúne los issues
    abiertos con esa etiqueta y sin documento de tarea todavía.
 2. **Decisión y lanzamiento.** `agentic/core/process/domain/rules.py:poll_plan` decide
-   cuántas corridas caben bajo `max_concurrent_runs`: lanza tantos listos como cupos
-   libres queden, primero el que más issues abiertos desbloquea
+   cuántas corridas caben bajo el límite en vigor
+   (`agentic/core/process/application/effective_limit.py:effective_limit`, leído una vez por
+   ronda; el lanzador de la evaluación todavía no lo obedece, #1641): lanza tantos listos como
+   cupos libres queden, primero el que más issues abiertos desbloquea
    (`agentic/core/process/domain/launch_order.py`, con una lectura de issues abiertos por
    ronda para contar dependientes), y cada listo que no sale queda con una razón en el
    diario. `agentic/core/process/application/poll.py:execute` lanza un hijo por cada

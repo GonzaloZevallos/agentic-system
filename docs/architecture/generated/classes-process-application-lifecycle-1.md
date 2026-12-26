@@ -35,6 +35,7 @@ classDiagram
     class dry_run__DryRunRefused["DryRunRefused"]
     class dry_run__ReadOnly["ReadOnly"]
     class effective_limit__EffectiveLimit["EffectiveLimit"]
+    class effective_limit__LimitSetting["LimitSetting"]
     class notify__NotifyCarry["NotifyCarry"]
     class poll__Abandoned["Abandoned"]
     class poll__BudgetCarry["poll.BudgetCarry"]

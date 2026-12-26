@@ -183,23 +183,26 @@ class Configuration(BaseModel):
     # Runs alive at once across every product on this machine (GH-137, the poller's
     # first piece): the human's own call is one at a time, default **1** -- two in
     # parallel already hit the account's own session limit (one 429 for the whole
-    # account, never per product) and clashed merging. The poller counts the live entries
-    # under `run_registry_dir` that can spend a model session (role runs and model-spending
-    # land children) against this before it launches a role run, plus one reserved slot that
+    # account, never per product) and clashed merging. It is the last fallback of the
+    # effective run limit (GH-1637): a manual value of `<run_registry_dir>/limit` that has not
+    # ended, else a fresh automatic one, else this. The poller counts the live entries under
+    # `run_registry_dir` that can spend a model session (role runs and model-spending land
+    # children) against that limit before it launches a role run, plus one reserved slot that
     # only a land step for a delivered task may use (`rules.LAND_HEADROOM`, ADR-0045); a
     # merge or checks-only land child runs no model and takes no slot (GH-263, ADR-0045
-    # addendum).
+    # addendum). The evaluation launcher does not obey the effective limit yet: it compares
+    # against this setting until #1641.
     max_concurrent_runs: int = Field(default=1, ge=1)
     # Spend-paced concurrency (GH-177): off by default, so the poller behaves exactly as
     # before. When on, a launch beyond the first live run goes out only while the
-    # machine's trailing 5 h spend is under `spend_pace_usd_per_h`; `max_concurrent_runs`
+    # machine's trailing 5 h spend is under `spend_pace_usd_per_h`; the effective run limit
     # stays the hard ceiling. The pace is read only when `spend_pacing` is true, and 35
     # is a starting value taken from one 41 h sample (ADR-0039), not a measured one.
     spend_pacing: bool = False
     spend_pace_usd_per_h: float = Field(default=35.0, gt=0)
     # Where `run`/`resume` register the pid, host, product and task of a live
     # invocation and its kind, and the poller counts those that can spend a model against
-    # `max_concurrent_runs` (GH-137, GH-263).
+    # the effective run limit (GH-137, GH-263).
     # Outside every product, one per machine: `$XDG_STATE_HOME/agentic/runs`, or
     # `~/.local/state/agentic/runs` when that variable is unset, the same fallback the
     # XDG base-directory spec gives. A plain field, not a property reading the
