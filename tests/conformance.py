@@ -26,6 +26,7 @@ from agentic.core.process.application.ports import (
     CheckScheduler,
     CiLogs,
     Commands,
+    CpuPlacement,
     DesignDirectionJudge,
     DesignDirectionReader,
     ExperimentFile,
@@ -97,6 +98,7 @@ from tests.fakes import (
     MemoryStack,
     MemoryTracker,
     MemoryWorkspace,
+    NoCpuPlacement,
     ScriptedRunner,
 )
 
@@ -138,6 +140,7 @@ _label_timeline: LabelTimeline = FakeLabelTimeline()
 _format_filer: FormatFiler = FakeFormatFiler()
 _format_fixes: FormatFixReads = FakeFormatFixReads()
 _repo_origin: RepoOrigin = FakeOrigin()
+_cpu_placement: CpuPlacement = NoCpuPlacement()
 
 
 def ports_of_doubles() -> Ports:
@@ -156,6 +159,7 @@ def ports_of_doubles() -> Ports:
         reaper=_reaper,
         check_scheduler=_check_scheduler,
         gh_calls=_gh_call_log,
+        cpu_placement=_cpu_placement,
         limits=RunLimits(),
         check_results=_check_results,
         scratch=_scratch,
@@ -206,6 +210,7 @@ COVERED: dict[str, type] = {
     "FormatFiler": FakeFormatFiler,
     "FormatFixReads": FakeFormatFixReads,
     "RepoOrigin": FakeOrigin,
+    "CpuPlacement": NoCpuPlacement,
 }
 
 

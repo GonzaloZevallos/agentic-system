@@ -3384,6 +3384,15 @@ class SpecUnreadable(Exception):
         self.cause: SpecReadCause = "spec_unreadable"
 
 
+class CpuPlacement(Protocol):
+    """Lowers the CPU priority of this process and of everything it starts (GH-1623)."""
+
+    def lower(self) -> str | None:
+        """`None` when placed, else the reason it was not, on one line. Never raises and
+        never blocks without a bound."""
+        ...
+
+
 def utc_now() -> str:
     """The instant, ISO-8601 UTC at millisecond precision: the default `Ports.now`, the one
     clock an application node stamps a `pause_log` `at` from. A test hands its own."""
@@ -3410,6 +3419,9 @@ class Ports:
     # `caller` scope opened here is the one the adapters' `record` reads. No default: a
     # construction that forgets it would charge every read to `other`.
     gh_calls: GhCallLog
+    # How a run gives way to the owner's own work (GH-1623). No default: a construction that
+    # forgets it would leave a run at full priority without a word.
+    cpu_placement: CpuPlacement
     # Not a port: the run as a process, shared by every branch of a fan-out, with
     # nothing outside it to talk to (`limits.py`). It rides here because `Ports` is
     # what a use case receives.

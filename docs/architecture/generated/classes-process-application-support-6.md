@@ -26,6 +26,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__LockHeld["LockHeld"]
     class ports__LockRecord["LockRecord"]
     class ports__Mail["Mail"]
     class ports__MasterHealthStore["MasterHealthStore"]
@@ -39,10 +40,5 @@ classDiagram
     class ports__Notified["Notified"]
     class ports__Notifier["Notifier"]
     class ports__NotifyFailed["NotifyFailed"]
-    class ports__NotifySettings["NotifySettings"]
+    ports__LockHeld o-- ports__LockRecord
 ```
-
-## Relaciones con otras páginas
-
-- [application: support (parte 5)](classes-process-application-support-5.md)
-  - `ports.LockHeld` agrega a `ports.LockRecord`

@@ -38,6 +38,7 @@ from agentic.core.process.application.ports import (
     CiLogs,
     CommandResult,
     Commands,
+    CpuPlacement,
     DesignDirectionJudge,
     DesignDirectionReader,
     DesignDirectionUnreadable,
@@ -3118,6 +3119,13 @@ class FakeFreeSpace:
         return self.by_path[max(containing, key=lambda p: len(p.parts))]
 
 
+class NoCpuPlacement:
+    """A `CpuPlacement` that changes nothing and answers placed."""
+
+    def lower(self) -> str | None:
+        return None
+
+
 class FakeReaper:
     """GH-282: records every reap it was asked for, as `(scope, task_id, run, token)`, and
     answers the tuple it was configured with, the same for every scope, never touching a
@@ -3451,6 +3459,7 @@ def memory_ports(
     gh_calls: GhCallLog | None = None,
     github_budget: GithubBudget | None = None,
     live: LiveTasks | None = None,
+    cpu_placement: CpuPlacement | None = None,
 ) -> Ports:
     return Ports(
         runner=runner if runner is not None else ScriptedRunner(),
@@ -3467,6 +3476,7 @@ def memory_ports(
         reaper=reaper if reaper is not None else FakeReaper(),
         check_scheduler=check_scheduler if check_scheduler is not None else FakeCheckScheduler(),
         gh_calls=gh_calls if gh_calls is not None else NullGhCallLog(),
+        cpu_placement=cpu_placement if cpu_placement is not None else NoCpuPlacement(),
         limits=limits if limits is not None else RunLimits(),
         now=now if now is not None else stepping_now(),
         perf_runner=perf_runner,

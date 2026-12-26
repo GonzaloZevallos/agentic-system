@@ -124,3 +124,5 @@ y el generador pasa por `check.py`
 ([ADR-0076](adr/0076-la-documentacion-generada-de-agentic-system-sale-de-un-script-que-pasa-por-check-py.md)).
 La revisión técnica suma un eje de seguridad solo cuando el cambio toca una superficie de seguridad
 ([ADR-0126](adr/0126-el-eje-de-seguridad-va-en-la-misma-llamada-del-revisor.md)).
+Las corridas (`run`, `resume`, `merge`, `land`) se ponen a sí mismas en prioridad baja de CPU
+([ADR-0128](adr/0128-las-corridas-tienen-prioridad-baja-de-cpu.md)).

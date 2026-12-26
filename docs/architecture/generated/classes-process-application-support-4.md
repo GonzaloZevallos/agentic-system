@@ -26,6 +26,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__FastForwardView["FastForwardView"]
     class ports__FlagVocabulary["FlagVocabulary"]
     class ports__FormatFiler["FormatFiler"]
     class ports__FormatFixReads["FormatFixReads"]
@@ -39,7 +40,6 @@ classDiagram
     class ports__HeldListMayBeCut["HeldListMayBeCut"]
     class ports__Inbox["Inbox"]
     class ports__InstalledProducts["InstalledProducts"]
-    class ports__IssueComment["IssueComment"]
 ```
 
 ## Relaciones con otras páginas

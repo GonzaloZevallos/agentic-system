@@ -26,6 +26,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__IssueComment["IssueComment"]
     class ports__IssueReadCache["IssueReadCache"]
     class ports__IssueRow["IssueRow"]
     class ports__IssueState["IssueState"]
@@ -39,12 +40,9 @@ classDiagram
     class ports__LiveSnapshot["LiveSnapshot"]
     class ports__LiveTasks["LiveTasks"]
     class ports__LoadReader["LoadReader"]
-    class ports__LockHeld["LockHeld"]
 ```
 
 ## Relaciones con otras páginas
 
 - [application: checks (parte 2)](classes-process-application-checks-2.md)
   - `presubmit.Readiness` se asocia con `ports.LoadReader`
-- [application: support (parte 6)](classes-process-application-support-6.md)
-  - `ports.LockHeld` agrega a `ports.LockRecord`
