@@ -25,6 +25,18 @@ REPO = Path(__file__).resolve().parents[5]
 # Above the nice a test process inherits, so that reaching it is the adapter's doing.
 TARGET = 15
 SLICE = "faketest.slice"
+# A suite that already runs at the target or above leaves the kernel no raise to show (an
+# unprivileged process cannot lower its nice): the child then keeps its own priority table,
+# every thread at 0, and only what it starts keeps the real, inherited nice.
+INHERITED = os.getpriority(os.PRIO_PROCESS, 0)
+VIRTUAL = INHERITED >= TARGET
+GRANDCHILD = INHERITED if VIRTUAL else TARGET
+VIRTUAL_PRIORITIES = """
+import os, threading
+table = {}
+os.getpriority = lambda which, tid: table.get(tid or threading.get_native_id(), 0)
+os.setpriority = lambda which, tid, nice: table.update({tid or threading.get_native_id(): nice})
+"""
 
 CHILD = """
 import json, os, subprocess, sys, time
@@ -109,6 +121,8 @@ class Machine:
 
 
 def run_child(script: str, options: dict, *, path: str | None = None) -> dict:
+    if VIRTUAL:
+        script = VIRTUAL_PRIORITIES + script  # first: a test's own stub still wins
     env = dict(os.environ)
     if path is not None:
         env["PATH"] = path
@@ -134,7 +148,7 @@ def test_placed_when_the_cgroup_changes_only_after_busctl_returned(tmp_path):
 
     assert report["result"] is None
     assert report["nice"] == TARGET
-    assert report["grandchild_nice"] == TARGET
+    assert report["grandchild_nice"] == GRANDCHILD
     slice_call, scope_call = machine.calls.read_text().splitlines()
     assert slice_call.startswith("--user call org.freedesktop.systemd1 ")
     assert f"StartTransientUnit ssa(sv)a(sa(sv)) {SLICE} fail 1 CPUWeight t 10 0" in slice_call
@@ -172,7 +186,7 @@ def test_without_busctl_it_says_why_and_still_renices(tmp_path):
     assert one_line(report["result"])
     assert "busctl" in report["result"]
     assert report["nice"] == TARGET
-    assert report["grandchild_nice"] == TARGET
+    assert report["grandchild_nice"] == GRANDCHILD
 
 
 def test_a_busctl_that_hangs_is_cut_at_the_deadline(tmp_path):
@@ -224,7 +238,7 @@ def test_a_slice_that_cannot_be_configured_is_a_reason_and_nice_still_applies(tm
     assert SLICE in report["result"]
     assert "Access denied" not in report["result"]
     assert report["nice"] == TARGET
-    assert report["grandchild_nice"] == TARGET
+    assert report["grandchild_nice"] == GRANDCHILD
 
 
 def test_a_scope_the_user_manager_refuses_is_a_reason_without_waiting(tmp_path):
@@ -454,4 +468,4 @@ def test_against_the_real_user_manager_the_child_lands_in_its_slice():
     assert report["grandchild_cgroup"] == report["cgroup"]
     assert report["weight"] == "10"
     assert report["nice"] == TARGET
-    assert report["grandchild_nice"] == TARGET
+    assert report["grandchild_nice"] == GRANDCHILD
