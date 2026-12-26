@@ -3835,24 +3835,28 @@ def unaccounted_lines(
 
 def reflect_lines(cfg: Configuration, ports: Ports, launcher: Launcher, argv0: str) -> list[str]:
     """Launches `agentic reflect --all` (ADR-0043) -- a detached child, like every other
-    action here -- only when the product has closed tasks nobody reflected on yet. It reads
-    and spawns and nothing else: no task state, no document, no lock of a task. Any doubt
-    (a `gh` or git failure, an unreadable record) reads as nothing to reflect on, and a
-    failed spawn is a line, never the round's end. The child takes the `playbook` run lock
-    itself, so a second spawn while one is working refuses and exits."""
+    action here -- when the product has closed tasks nobody reflected on yet, or when that
+    cannot be read (a `gh` or git failure, an unreadable record): the child reads again and
+    says why, and the line names only the error's class. It reads and spawns and nothing
+    else: no task state, no document, no lock of a task. A failed spawn is a line, never the
+    round's end. The child takes the `playbook` run lock itself, so a second spawn while one
+    is working refuses and exits."""
+    unread = ""
     try:
         due = reflect_run.pending(cfg, ports)
-    except (ValueError, OSError, GitError, KeyError, TypeError):
-        # a malformed `gh` item must never fail the poll round (invariant 12)
-        return []
-    if not due:
-        return []
+    except (ValueError, OSError, GitError, KeyError, TypeError) as error:
+        # never fails the poll round (invariant 12); the message may carry text of a record
+        unread = f" (pending tasks could not be read: {type(error).__name__})"
+    else:
+        if not due:
+            return []
     argv = [argv0, "reflect", "--all", "--product-dir", str(cfg.product_dir)]
     try:
         pid = launcher.spawn(argv)
     except OSError as exc:
-        return [f"agentic: poll: reflect -> not launched: {exc}"]
-    return [f"agentic: poll: reflect {len(due)} task(s) -> pid {pid}"]
+        return [f"agentic: poll: reflect{unread} -> not launched: {exc}"]
+    what = unread or f" {len(due)} task(s)"
+    return [f"agentic: poll: reflect{what} -> pid {pid}"]
 
 
 def _argv(argv0: str, command: str, number: int, product_dir: str, *extra: str) -> list[str]:

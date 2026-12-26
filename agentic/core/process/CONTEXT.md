@@ -110,6 +110,11 @@ Una línea imperativa de a lo sumo 240 caracteres, para un rol, atada a una cate
 _Avoid_: regla, tip, instrucción (la instrucción es el prompt)
 _Campo_: item — ACE, el bullet del playbook; lesson learned en Reflexion
 
+**Entrada inválida**:
+Un ítem de un playbook, o una fila de `candidates.yaml` o `archived.yaml`, que el lector estricto rechaza. El lector tolerante (`playbook.read`, `read_candidates`, `read_archived`) la saltea y la lista como `Invalid`: posición, un código del conjunto cerrado `Reason` y la entrada original. Sigue en el archivo, y de ella solo se imprime el id, cuando tiene la forma `<rol>-<n>`.
+_Avoid_: ítem roto, ítem descartado (no se borra)
+_Campo_: malformed record — lectura tolerante (lenient parsing)
+
 ### Trabajo
 
 **Tarea**:

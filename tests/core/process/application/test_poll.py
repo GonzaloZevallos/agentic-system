@@ -796,7 +796,18 @@ def test_the_poller_does_not_launch_reflect_with_nothing_eligible(tmp_path):
         assert lines == ["agentic: poll: nothing to do this round"]
 
 
-def test_a_malformed_pull_request_listing_never_fails_the_poll_round(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("fails", "outcome"),
+    [
+        (None, "pid 4242"),
+        ({0}, "not launched: [Errno 2] No such file or directory"),
+    ],
+)
+def test_a_malformed_pull_request_listing_never_fails_the_poll_round(
+    tmp_path, monkeypatch, fails, outcome
+):
+    """Unreadable pending is not "nothing to do": the child is launched to read again and
+    say why, and the line names the error's class, never its message."""
     from agentic.core.process.application import reflect_run
 
     def malformed(cfg, ports):
@@ -804,10 +815,13 @@ def test_a_malformed_pull_request_listing_never_fails_the_poll_round(tmp_path, m
 
     monkeypatch.setattr(reflect_run, "pending", malformed)
     ports = _reflect_ports(tmp_path, "2026-10-05T00:00:00+00:00", closed=True)
-    launcher = FakeLauncher()
+    launcher = FakeLauncher(fails=fails)
     lines = _round(_cfg(tmp_path), ports, MemoryRunRegistry(), launcher, ESCALATED_AT)
-    assert launcher.spawned == []
-    assert lines == ["agentic: poll: nothing to do this round"]
+    argv = ["agentic", "reflect", "--all", "--product-dir", str(tmp_path)]
+    assert launcher.spawned == ([] if fails else [argv])
+    assert lines == [
+        f"agentic: poll: reflect (pending tasks could not be read: KeyError) -> {outcome}"
+    ]
 
 
 def _two_candidates_with_merged_blockers(ports) -> None:

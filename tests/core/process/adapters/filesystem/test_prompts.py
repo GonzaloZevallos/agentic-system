@@ -69,6 +69,29 @@ def test_a_malformed_playbook_raises(tmp_path):
         FilesystemPrompts(tmp_path).playbook(DEVELOPER)
 
 
+def test_a_bad_item_is_left_out_of_the_prompt_and_named_on_stderr_once(tmp_path, capsys):
+    bad = {**ITEM, "id": "developer-2", "lesson": "Never `this`."}
+    last = {**ITEM, "id": "developer-3", "lesson": "Name the seam."}
+    write_playbook(tmp_path, "developer", yaml.safe_dump({"items": [ITEM, bad, last]}))
+    prompts = FilesystemPrompts(tmp_path)
+    prompts.playbook(DEVELOPER)
+    read = prompts.playbook(DEVELOPER)
+    assert [i.id for i in read.items] == ["developer-1", "developer-3"]
+    assert "this" not in playbook.section(read)
+    assert capsys.readouterr().err == (
+        "agentic: playbook developer.yaml: item developer-2 skipped: lesson_refused\n"
+    )
+
+
+def test_each_skipped_entry_is_named_even_when_two_lines_read_the_same(tmp_path, capsys):
+    write_playbook(tmp_path, "developer", yaml.safe_dump({"items": [ITEM, ITEM, ITEM]}))
+    prompts = FilesystemPrompts(tmp_path)
+    prompts.playbook(DEVELOPER)
+    prompts.playbook(DEVELOPER)
+    line = "agentic: playbook developer.yaml: item developer-1 skipped: duplicate_id\n"
+    assert capsys.readouterr().err == line * 2
+
+
 def test_a_role_outside_the_set_reads_nothing(tmp_path):
     """Not even its file: a slug the table does not name has no playbook to find."""
     write_playbook(tmp_path, "developer", yaml.safe_dump({"items": [ITEM]}))

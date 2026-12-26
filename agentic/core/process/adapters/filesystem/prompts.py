@@ -16,6 +16,7 @@ no entry of the table, are read the same way. With both empty no file under `spe
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -38,6 +39,8 @@ class FilesystemPrompts:
         standalone: tuple[str, ...] = STANDALONE_BLOCKS,
     ):
         self.product_dir = product_dir
+        # The skipped playbook entries already named, by (file, position).
+        self._reported: set[tuple[str, int]] = set()
         self._read: dict[str, tuple[str, Path] | OSError | UnicodeDecodeError] = {
             slug: self._snapshot(slug, system_dir) for slug in {role.slug for role in ROLES}
         }
@@ -93,9 +96,10 @@ class FilesystemPrompts:
         return found
 
     def playbook(self, role: Role) -> Playbook:
-        """The role's playbook; empty when the file is absent or the role has none. A
-        file that is not a playbook, or a top-level file that is neither a playbook of
-        a role in the set nor a record, raises `ValueError` (preflight refuses it)."""
+        """The role's playbook; empty when the file is absent or the role has none. A bad
+        item is left out and named once on stderr. A file that is not a playbook, or a
+        top-level file that is neither a playbook of a role in the set nor a record,
+        raises `ValueError` (preflight refuses it)."""
         directory = self.product_dir / PLAYBOOKS_SUBDIR
         self._refuse_strays(directory)
         if role.slug not in playbook.PLAYBOOK_ROLES:
@@ -103,7 +107,13 @@ class FilesystemPrompts:
         source = directory / f"{role.slug}.yaml"
         if not source.exists():
             return Playbook(slug=role.slug)
-        return playbook.parse(source.read_text(encoding="utf-8"), role.slug)
+        reading = playbook.read(source.read_text(encoding="utf-8"), role.slug)
+        for skipped in reading.invalid:
+            key = (source.name, skipped.position)
+            if key not in self._reported:
+                self._reported.add(key)
+                print(playbook.report_line(source.name, skipped), file=sys.stderr)
+        return reading.playbook
 
     @staticmethod
     def _refuse_strays(directory: Path) -> None:

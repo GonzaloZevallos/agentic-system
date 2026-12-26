@@ -461,15 +461,104 @@ def render_file(playbook: Playbook) -> str:
     return text
 
 
+# ---- reading: strict and tolerant ----------------------------------------------------
+
+# Why one entry of a playbook, candidates or archived file is refused: the only such set.
+Reason = Literal[
+    "not_a_mapping",
+    "unknown_key",
+    "missing_key",
+    "wrong_type",
+    "bad_count",
+    "bad_scored_until",
+    "lesson_refused",
+    "unknown_category",
+    "unknown_confidence",
+    "duplicate_id",
+]
+
+
+class MalformedEntry(ValueError):
+    """One entry that cannot be read: its message says what, `reason` is the fixed code."""
+
+    def __init__(self, message: str, reason: Reason) -> None:
+        super().__init__(message)
+        self.reason: Reason = reason
+
+
+@dataclass(frozen=True)
+class Invalid:
+    """An entry a tolerant reader skipped: `id` only when it is printable (else empty),
+    its 1-based `position` and `raw`, the whole entry as loaded from YAML."""
+
+    id: str
+    position: int
+    reason: Reason
+    raw: object
+
+
+@dataclass(frozen=True)
+class Reading:
+    """What `read` got out of a playbook file: the valid items, and the rest apart, so
+    nothing that renders a playbook can see them."""
+
+    playbook: Playbook
+    invalid: tuple[Invalid, ...]
+
+
+def printable_id(value: object) -> str:
+    """`value` when it is `<slug>-<n>` for a role with a playbook, else empty: an id is
+    model text, and only this form may be printed."""
+    if not isinstance(value, str):
+        return ""
+    slug, _, number = value.rpartition("-")
+    return value if slug in PLAYBOOK_ROLES and re.fullmatch("[0-9]+", number) else ""
+
+
+def sift[Row](
+    entries: Iterable[object],
+    row: Callable[[object], Row],
+    id_of: Callable[[object], str],
+) -> tuple[list[Row], tuple[Invalid, ...]]:
+    """The rows `row` accepts, and each entry it refuses as `Invalid`, in file order."""
+    rows: list[Row] = []
+    invalid: list[Invalid] = []
+    for position, entry in enumerate(entries, 1):
+        try:
+            rows.append(row(entry))
+        except MalformedEntry as error:
+            invalid.append(Invalid(id_of(entry), position, error.reason, entry))
+    return rows, tuple(invalid)
+
+
+def report_line(file: str, skipped: Invalid) -> str:
+    """The one line that reports a skipped entry: nothing from the entry but its id."""
+    which = f"item {skipped.id}" if skipped.id else f"item at position {skipped.position}"
+    return f"agentic: playbook {file}: {which} skipped: {skipped.reason}"
+
+
 def parse(text: str, slug: str) -> Playbook:
-    """Read a playbook file. Empty text is an empty playbook; a file that is not one
-    raises `ValueError` naming the problem, never a silent partial read."""
+    """Read a playbook file. Empty text is an empty playbook; a file that is not one, or
+    holds one bad item, raises `ValueError` naming the problem, never a partial read."""
+    row = _unique_items(slug)
+    return Playbook(slug=slug, items=tuple(row(entry) for entry in _entries(text, slug)))
+
+
+def read(text: str, slug: str) -> Reading:
+    """`parse` that skips a bad item and lists it in `invalid`; a file that is not a
+    playbook still raises `ValueError`."""
+    items, invalid = sift(_entries(text, slug), _unique_items(slug), _item_id)
+    return Reading(Playbook(slug=slug, items=tuple(items)), invalid)
+
+
+def _entries(text: str, slug: str) -> list[object]:
+    """The file-level checks: the raw entries of a playbook file."""
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as error:
         raise ValueError(f"playbook {slug}: not valid YAML: {error}") from error
     if data is None:
-        return Playbook(slug=slug)
+        return []
     if not isinstance(data, dict):
         raise ValueError(f"playbook {slug}: the file is not a mapping")
     unknown = sorted(str(k) for k in data if k != "items")
@@ -478,44 +567,55 @@ def parse(text: str, slug: str) -> Playbook:
     raw = data.get("items") or []
     if not isinstance(raw, list):
         raise ValueError(f"playbook {slug}: items is not a list")
-    items: list[Item] = []
-    for entry in raw:
+    return raw
+
+
+def _unique_items(slug: str) -> Callable[[object], Item]:
+    """`parse_item` over one file: an id already taken by an accepted item is refused."""
+    taken: set[str] = set()
+
+    def row(entry: object) -> Item:
         item = parse_item(entry, slug)
-        if any(item.id == other.id for other in items):
-            raise ValueError(f"playbook {slug}: duplicate id {item.id}")
-        items.append(item)
-    return Playbook(slug=slug, items=tuple(items))
+        if item.id in taken:
+            raise MalformedEntry(f"playbook {slug}: duplicate id {item.id}", "duplicate_id")
+        taken.add(item.id)
+        return item
+
+    return row
+
+
+def _item_id(entry: object) -> str:
+    return printable_id(entry.get("id")) if isinstance(entry, dict) else ""
 
 
 def parse_item(entry: Any, slug: str) -> Item:
-    """One item of a playbook or of `archived.yaml`; `ValueError` names what is wrong."""
+    """One item of a playbook or of `archived.yaml`; `MalformedEntry` names what is wrong."""
     if not isinstance(entry, dict):
-        raise ValueError(f"playbook {slug}: an item is not a mapping")
+        raise MalformedEntry(f"playbook {slug}: an item is not a mapping", "not_a_mapping")
     label = entry.get("id", "?")
+    at = f"playbook {slug}: item {label}"
     unknown = sorted(str(k) for k in entry if k not in (*_ITEM_KEYS, *_ITEM_OPTIONAL))
     if unknown:
-        raise ValueError(f"playbook {slug}: item {label} has unknown key {unknown[0]}")
+        raise MalformedEntry(f"{at} has unknown key {unknown[0]}", "unknown_key")
     missing = [k for k in _ITEM_KEYS if k not in entry]
     if missing:
-        raise ValueError(f"playbook {slug}: item {label} is missing {missing[0]}")
+        raise MalformedEntry(f"{at} is missing {missing[0]}", "missing_key")
     for key in (*_ITEM_KEYS, *(k for k in _ITEM_OPTIONAL if k in entry)):
         if key in _ITEM_COUNTERS:
             count = entry[key]
             if isinstance(count, bool) or not isinstance(count, int) or count < 0:
-                raise ValueError(
-                    f"playbook {slug}: item {label}: {key} is not a whole number of 0 or more"
-                )
+                raise MalformedEntry(f"{at}: {key} is not a whole number of 0 or more", "bad_count")
         elif key != "seen_in" and not isinstance(entry[key], str):
-            raise ValueError(f"playbook {slug}: item {label}: {key} is not text")
+            raise MalformedEntry(f"{at}: {key} is not text", "wrong_type")
     if entry.get("scored_until") and "|" not in entry["scored_until"]:
-        raise ValueError(f"playbook {slug}: item {label}: scored_until is not ended|task_id")
+        raise MalformedEntry(f"{at}: scored_until is not ended|task_id", "bad_scored_until")
     seen = entry["seen_in"]
     if not isinstance(seen, list) or not all(isinstance(t, str) for t in seen):
-        raise ValueError(f"playbook {slug}: item {label}: seen_in is not a list of task ids")
+        raise MalformedEntry(f"{at}: seen_in is not a list of task ids", "wrong_type")
     if refusal := lesson_refusal(entry["lesson"]):
-        raise ValueError(f"playbook {slug}: item {label}: {refusal}")
+        raise MalformedEntry(f"{at}: {refusal}", "lesson_refused")
     if entry["category"] not in LESSON_CATEGORIES:
-        raise ValueError(f"playbook {slug}: item {label}: category {entry['category']} is unknown")
+        raise MalformedEntry(f"{at}: category {entry['category']} is unknown", "unknown_category")
     return Item(
         id=entry["id"],
         lesson=entry["lesson"].strip(),

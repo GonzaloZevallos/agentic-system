@@ -152,3 +152,28 @@ Ninguna familia de métricas nueva, ninguna `FindingCategory`, ningún valor de
 `EscalationClass`, ningún cambio a `ROLE_RETRIES` ni a los topes. Fuera de alcance:
 fine-tuning, cambiar categorías o severidades, y aplicar solos los cambios mayores (orden
 de etapas, roles), que siguen siendo propuestas para el humano.
+
+## Adenda (GH-1650): un ítem inválido ya no cuesta el playbook entero
+
+- **Dos lectores, una regla.** `playbook.parse` sigue estricto y `playbook.read` saltea el
+  ítem inválido y lo lista en `Reading.invalid`; los dos validan con `playbook.parse_item` y
+  el mismo paso de ids duplicados. Una falla del archivo entero levanta en los dos. El
+  prompt usa `read` (`FilesystemPrompts.playbook`) y nombra por stderr cada entrada salteada
+  con `playbook.report_line`: archivo, id o posición y un código de `playbook.Reason`.
+- **Qué sigue estricto.** El aterrizaje (`playbook_land.content_verdict`) responde
+  `invalid`, y `reflect_run` no reescribe desde una lectura parcial, que perdería la entrada.
+  `reflected.yaml` y `rejected.yaml` son la memoria de lo pagado y lo rechazado y no admiten
+  lectura parcial. `playbook_candidates.read_candidates` y `read_archived` no tienen quien
+  los llame hasta la parte 2 de GH-1646.
+- **El poller lanza también cuando no puede leer.** Si `reflect_run.pending` levanta un
+  error de los que `poll.reflect_lines` ya atrapaba, lanza el mismo `reflect --all` y nombra
+  la clase del error. Enmienda la frase de arriba «el poller lo llama tras los cierres, solo
+  cuando el producto tiene tareas elegibles», la cota diaria de «Costo» (pasa a contar los
+  ciclos que lanzaron un hijo) y la de ADR-0056 «lanza `reflect` cuando `pending` no está
+  vacío».
+- **Límites conocidos, sin backoff.** Un ítem malo en un commit de fusión viejo lanza en cada
+  ronda, hasta la parte 2, un hijo que falla, con su log y sus lecturas de `gh`. Por el
+  código de `reflect_run.gather` y `_todo` (no se corrió), ese hijo falla antes de llamar al
+  modelo. Una falla transitoria de `gh` en `pending` también lanza un hijo. Una fecha
+  imposible sin comillas (`2026-13-01`) hace levantar a `yaml.safe_load`, así que falla el
+  archivo entero.

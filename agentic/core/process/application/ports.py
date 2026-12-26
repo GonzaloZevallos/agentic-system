@@ -623,7 +623,8 @@ class Prompts(Protocol):
 
     def playbook(self, role: Role) -> Playbook:
         """The role's playbook (ADR-0043): empty for a role the table does not name or a
-        product that has none; a malformed one raises `ValueError`."""
+        product that has none. An invalid item is skipped and reported; a file that is not a
+        playbook raises `ValueError`."""
         ...
 
     def spec_block(self, name: str) -> str:
