@@ -26,6 +26,7 @@ graph TD
     g_application__support["support (grupo)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
     g_pkg__domain["domain (paquete)"]
+    m_application__registration["application.registration"]
     m_application__relabel["application.relabel"]
     m_application__restore["application.restore"]
     m_application__resume["application.resume"]
@@ -34,6 +35,8 @@ graph TD
     m_application__schedule["application.schedule"]
     m_application__stage0_rotate["application.stage0_rotate"]
     m_application__stop["application.stop"]
+    m_application__registration --> g_application__support
+    m_application__registration --> g_pkg__domain
     m_application__relabel --> g_application__definition
     m_application__relabel --> g_application__support
     m_application__relabel --> g_pkg__domain

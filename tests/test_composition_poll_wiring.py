@@ -10,6 +10,7 @@ import inspect
 import json
 import pkgutil
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, get_args
 
@@ -20,8 +21,14 @@ from agentic import composition
 from agentic.core.process.adapters.github.board import GhBoard
 from agentic.core.process.adapters.shell import NullStopFlag
 from agentic.core.process.application import preflight
-from agentic.core.process.application.ports import Ports, RateLimitWatch, TrackerRateLimited
+from agentic.core.process.application.ports import (
+    Ports,
+    RateLimitWatch,
+    StoredLimits,
+    TrackerRateLimited,
+)
 from agentic.core.process.domain.board import Etapa, FieldWrite
+from agentic.core.process.domain.run_limit import ManualLimit
 from agentic.shared.configuration import Configuration
 from tests.core.process.adapters.github.test_board import identity, issue_node
 
@@ -255,3 +262,21 @@ def test_the_poller_gets_a_master_ci_logs_with_a_short_wait_and_the_others_none(
     assert ports.master_ci_logs is not ports.ci_logs
     assert ports.master_ci_logs._timeout_s == MASTER_COVER_READ_S < CI_LOG_TIMEOUT_S
     assert composition.default_ports(cfg, NullStopFlag(), run=FakeRun()).master_ci_logs is None
+
+
+def test_the_built_ports_carry_the_run_limit_store_under_the_run_registry(cfg, tmp_path):
+    """GH-1636: `limit/` under `run_registry_dir`, made by the first write and not by the
+    wiring; the builder alone reads the same files."""
+    cfg = cfg.model_copy(update={"run_registry_dir": tmp_path / "state" / "runs"})
+    ports = composition.default_ports(cfg, NullStopFlag())
+    assert not (tmp_path / "state" / "runs" / "limit").exists()
+    value = ManualLimit(3, datetime(2026, 12, 26, tzinfo=UTC), None)
+
+    ports.run_limits_store.set_manual(value)
+
+    assert sorted((tmp_path / "state").rglob("*")) == [
+        cfg.run_registry_dir,
+        cfg.run_registry_dir / "limit",
+        cfg.run_registry_dir / "limit" / "manual.json",
+    ]
+    assert composition.run_limit_store(cfg).read() == StoredLimits(manual=value)

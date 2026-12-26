@@ -105,6 +105,7 @@ CLUSTERS: Mapping[str, str] = {
     "application.drawing_probe": "checks",
     "application.dry_run": "lifecycle",
     "application.early_size": "reflection",
+    "application.effective_limit": "lifecycle",
     "application.escalate": "build",
     "application.evaluated": "build",
     "application.final_validation": "definition",

@@ -3423,6 +3423,9 @@ class Ports:
     # How a run gives way to the owner's own work (GH-1623). No default: a construction that
     # forgets it would leave a run at full priority without a word.
     cpu_placement: CpuPlacement
+    # The manual and automatic run limits (GH-1636). No default: a construction that forgets
+    # it could not tell a limit set by hand from none. Not `limits`, below.
+    run_limits_store: RunLimitStore
     # Not a port: the run as a process, shared by every branch of a fan-out, with
     # nothing outside it to talk to (`limits.py`). It rides here because `Ports` is
     # what a use case receives.

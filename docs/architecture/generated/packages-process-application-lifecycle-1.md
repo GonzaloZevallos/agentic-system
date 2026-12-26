@@ -31,11 +31,11 @@ graph TD
     m_application__budget_round["application.budget_round"]
     m_application__carve_out["application.carve_out"]
     m_application__dry_run["application.dry_run"]
+    m_application__effective_limit["application.effective_limit"]
     m_application__landing_regenerate["application.landing_regenerate"]
     m_application__notify["application.notify"]
     m_application__poll["application.poll"]
     m_application__promotion["application.promotion"]
-    m_application__registration["application.registration"]
     m_application__archive --> g_application__support
     m_application__archive --> g_pkg__domain
     m_application__budget_round --> g_application__support
@@ -44,6 +44,8 @@ graph TD
     m_application__carve_out --> g_application__support
     m_application__carve_out --> g_pkg__domain
     m_application__dry_run --> g_application__support
+    m_application__effective_limit --> g_application__support
+    m_application__effective_limit --> g_pkg__domain
     m_application__landing_regenerate --> g_application__checks
     m_application__landing_regenerate --> g_application__landing
     m_application__landing_regenerate --> g_application__lifecycle__2
@@ -62,8 +64,5 @@ graph TD
     m_application__poll --> g_pkg__agentic__shared
     m_application__poll --> g_pkg__domain
     m_application__poll --> m_application__notify
-    m_application__poll --> m_application__registration
     m_application__promotion --> g_pkg__domain
-    m_application__registration --> g_application__support
-    m_application__registration --> g_pkg__domain
 ```

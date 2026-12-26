@@ -48,4 +48,5 @@ classDiagram
 - [application: support (parte 10)](classes-process-application-support-10.md)
   - `run_role.GuardChain` agrega a `ports.SchemaGuard`
 - [application: support (parte 7)](classes-process-application-support-7.md)
+  - `ports.Ports` se asocia con `ports.RunLimitStore`
   - `ports.Ports` se asocia con `ports.SampleApp`

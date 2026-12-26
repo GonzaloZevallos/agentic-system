@@ -163,6 +163,7 @@ def ports_of_doubles() -> Ports:
         check_scheduler=_check_scheduler,
         gh_calls=_gh_call_log,
         cpu_placement=_cpu_placement,
+        run_limits_store=_run_limit_store,
         limits=RunLimits(),
         check_results=_check_results,
         scratch=_scratch,

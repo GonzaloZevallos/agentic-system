@@ -89,6 +89,7 @@ from agentic.core.process.application.ports import (
     RepoOrigin,
     RiskArea,
     RoleRunner,
+    RunLimitStore,
     RunRegistration,
     RunStopped,
     SampleApp,
@@ -3483,6 +3484,7 @@ def memory_ports(
     github_budget: GithubBudget | None = None,
     live: LiveTasks | None = None,
     cpu_placement: CpuPlacement | None = None,
+    run_limits_store: RunLimitStore | None = None,
 ) -> Ports:
     return Ports(
         runner=runner if runner is not None else ScriptedRunner(),
@@ -3500,6 +3502,9 @@ def memory_ports(
         check_scheduler=check_scheduler if check_scheduler is not None else FakeCheckScheduler(),
         gh_calls=gh_calls if gh_calls is not None else NullGhCallLog(),
         cpu_placement=cpu_placement if cpu_placement is not None else NoCpuPlacement(),
+        run_limits_store=(
+            run_limits_store if run_limits_store is not None else MemoryRunLimitStore()
+        ),
         limits=limits if limits is not None else RunLimits(),
         now=now if now is not None else stepping_now(),
         perf_runner=perf_runner,

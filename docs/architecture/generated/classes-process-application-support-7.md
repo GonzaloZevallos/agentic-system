@@ -72,6 +72,7 @@ classDiagram
   - `ports.Ports` se asocia con `ports.Inbox`
   - `ports.RemergeDiffUnsupported` hereda de `ports.GitError`
 - [application: support (parte 8)](classes-process-application-support-8.md)
+  - `ports.Ports` se asocia con `ports.RunLimitStore`
   - `ports.Ports` se asocia con `ports.SampleApp`
 - [application: support (parte 9)](classes-process-application-support-9.md)
   - `ports.Ports` se asocia con `ports.TaskDocuments`

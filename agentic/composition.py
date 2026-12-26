@@ -65,6 +65,7 @@ from .core.process.adapters.filesystem.issue_cache import FilesystemIssueReadCac
 from .core.process.adapters.filesystem.master_health import FilesystemMasterHealth
 from .core.process.adapters.filesystem.notified import FilesystemNotified
 from .core.process.adapters.filesystem.perf_lock import FilesystemPerfLock
+from .core.process.adapters.filesystem.run_limit_store import FilesystemRunLimitStore
 from .core.process.adapters.filesystem.scratch import FilesystemScratch
 from .core.process.adapters.filesystem.stage0_store import FilesystemStage0Store
 from .core.process.adapters.filesystem.stage0_users import ProcStage0Users
@@ -129,6 +130,7 @@ from .core.process.application.ports import (
     Ports,
     ProductStack,
     RateLimitWatch,
+    RunLimitStore,
     Stage0Store,
     Stage0Users,
     StopFlag,
@@ -295,6 +297,11 @@ def budget_read(cwd: Path) -> Callable[[], object | None]:
     document, or `None` when `gh` failed or printed no JSON."""
     run = functools.partial(bounded_run, timeout_s=BUDGET_READ_TIMEOUT_S)
     return lambda: account.read_rate_limit(run, cwd, calls=_UncountedGhCalls())
+
+
+def run_limit_store(cfg: Configuration) -> RunLimitStore:
+    """The run limits of this machine, one store for every product; needs no other port."""
+    return FilesystemRunLimitStore(cfg.run_registry_dir / "limit")
 
 
 def default_ports(
@@ -864,6 +871,7 @@ def _ports(
         check_scheduler=FilesystemCheckLedger(cfg.check_ledger_dir, product_key, reaper, limits),
         gh_calls=calls,
         cpu_placement=SystemdCpuPlacement(),
+        run_limits_store=run_limit_store(cfg),
         perf_runner=PerfShellRunner(product_key, reaper, stop_flag, load_reader),
         load_reader=load_reader,
         perf_lock=FilesystemPerfLock(cfg.perf_lock_path, stop_flag),
