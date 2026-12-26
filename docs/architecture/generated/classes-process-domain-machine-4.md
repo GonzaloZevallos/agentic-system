@@ -39,9 +39,6 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
-    class notify__ReleaseEvent["ReleaseEvent"]
-    class notify__SplitFacts["SplitFacts"]
-    class notify__WaitingEvent["WaitingEvent"]
     class notify_message__AcceptedDeparture["AcceptedDeparture"]
     class notify_message__DigestRow["DigestRow"]
     class notify_message__DigestView["DigestView"]
@@ -53,11 +50,14 @@ classDiagram
     class reaping__ParsedMark["ParsedMark"]
     class reaping__ReapScope["ReapScope"]
     class reaping__ReapedProcess["ReapedProcess"]
+    class refusal__OutputRefusal["OutputRefusal"]
+    class retakes__Budget["Budget"]
+    class run_limit__Decision["Decision"]
+    class run_limit__Facts["Facts"]
     notify_message__DigestView --> notify_message__WindowedSection
 ```
 
 ## Relaciones con otras páginas
 
-- [domain: machine (parte 3)](classes-process-domain-machine-3.md)
-  - `notify.ReleaseEvent` se asocia con `notify.EventKey`
-  - `notify.WaitingEvent` se asocia con `notify.EventKey`
+- [domain: machine (parte 5)](classes-process-domain-machine-5.md)
+  - `run_limit.Decision` se asocia con `run_limit.State`

@@ -39,8 +39,10 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
-    class refusal__OutputRefusal["OutputRefusal"]
-    class retakes__Budget["Budget"]
+    class run_limit__Readings["Readings"]
+    class run_limit__Settings["Settings"]
+    class run_limit__State["State"]
+    class run_limit__Unknown["Unknown"]
     class scratch__KeptFolder["KeptFolder"]
     class scratch__Leftover["Leftover"]
     class scratch__Orphans["Orphans"]
@@ -52,5 +54,9 @@ classDiagram
     class scratch__RecordFact["RecordFact"]
     class scratch__Removal["Removal"]
     class scratch__ScratchListing["ScratchListing"]
-    class scratch__SpaceReading["SpaceReading"]
 ```
+
+## Relaciones con otras páginas
+
+- [domain: machine (parte 4)](classes-process-domain-machine-4.md)
+  - `run_limit.Decision` se asocia con `run_limit.State`

@@ -243,6 +243,23 @@ Una ejecución de un rol dentro de una corrida. Una tarea tiene tantas como role
 contando repeticiones.
 _Campo_: invoke_agent — OpenTelemetry GenAI semantic conventions, hoy en estado Development. Es el único nombre preciso que existe: LangGraph dice super-step, OpenAI y el Claude Agent SDK turn, CrewAI iteration, Google ADK agent call, SWE-agent step
 
+**Límite de corridas** (`domain/run_limit.py`):
+Cuántas corridas admite la máquina a la vez, decidido por `decide` con las lecturas, los hechos, el estado anterior y `now`; da el límite, un motivo (`Reason`, conjunto cerrado) y el estado siguiente. El automático sube de a uno si está en uso, hay calma y lugar y no esperan aterrizar más de 2 tareas; baja a la mitad por presión del dueño, o de a uno por memoria o disco bajo su piso. Acotarlo entre el mínimo y el techo no es un recorte. Un valor manual reemplaza al límite devuelto, nunca al automático. Todavía nadie lo llama: el poller sigue con `max_concurrent_runs`.
+_Avoid_: tope de concurrencia (el valor fijo de la configuración), Límite de devoluciones
+_Campo_: adaptive concurrency limit — AIMD, como el control de congestión de TCP
+
+**Presencia del dueño**:
+Presente si la inactividad no pasa de 15 minutos, hay media o una llamada, el micrófono está en uso o alguna de esas tres lecturas es desconocida; ausente exige las tres conocidas. El techo presente es 5 y el ausente `min(away, present)`, o sea 5 hasta que una parte posterior sume las tareas aterrizadas. `owner_back` es estar presente con un límite entrante sobre el techo presente; las corridas de más siguen.
+_Campo_: presence / idle detection
+
+**Calma**:
+Desde cuándo (`calm_since`) la presión de CPU del dueño se conoce y no pasa del 20% (declarado, aún no medido). Presión mayor o desconocida la vacía; un hueco entre ticks mayor a `max_tick_gap` o un reloj que retrocede la reinician. Subir pide 15 minutos de calma, así que un host cuya presión no se puede leer nunca sube.
+_Campo_: sin término de arte
+
+**Lectura desconocida** (`Unknown`):
+Una lectura de la máquina que no se pudo tomar: nunca `None`, cero ni falso. En la presencia vale como presente; solo la presión, la memoria o el disco desconocidos bloquean además una subida. Nunca recorta.
+_Campo_: sin término de arte
+
 **Corrida exenta del tope**:
 Un hijo de merge o un hijo de `land` que sólo chequea: no corre ningún modelo y no cuenta contra el tope de concurrencia. A lo sumo una está viva por producto y a lo sumo `EXEMPT_SLOTS_MAX` (2) en la máquina; a lo sumo una se arranca por producto y por vuelta. Un aterrizaje que gasta modelo (`land_model`) no es una corrida exenta: cuenta contra el tope y, cuando no queda cupo, usa el Cupo reservado para aterrizaje.
 _Avoid_: corrida libre, non-counting run
