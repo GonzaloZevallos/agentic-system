@@ -1356,3 +1356,76 @@ def test_every_reader_of_a_finding_s_text_is_listed_with_where_it_ends():
 def test_no_function_but_full_checks_return_hands_limit_reached_an_empty_rows():
     offenders = _empty_rows_problems(PACKAGE)
     assert offenders == [], "\n".join(offenders)
+
+
+# GH-1623: a run's priority has one owner, so nothing else renices or creates a unit.
+PRIORITY_HOME = Path("core") / "process" / "adapters" / "shell" / "cpu_placement.py"
+PRIORITY_CALLS = {"nice", "setpriority"}
+PRIORITY_FIX = "change priority only through the CpuPlacement port, in its adapter"
+
+
+def _changes_priority_or_creates_units(source: str) -> bool:
+    """Whether `source` reaches `os.nice` or `os.setpriority`, however `os` was imported, or
+    names the call that starts a unit."""
+    if "StartTransientUnit" in source:
+        return True
+    nodes = list(ast.walk(ast.parse(source)))
+    os_names = {
+        alias.asname or alias.name
+        for node in nodes
+        if isinstance(node, ast.Import)
+        for alias in node.names
+        if alias.name == "os"
+    }
+    return any(
+        (
+            isinstance(node, ast.Attribute)
+            and node.attr in PRIORITY_CALLS
+            and isinstance(node.value, ast.Name)
+            and node.value.id in os_names
+        )
+        or (
+            isinstance(node, ast.ImportFrom)
+            and node.module == "os"
+            and any(alias.name in PRIORITY_CALLS for alias in node.names)
+        )
+        for node in nodes
+    )
+
+
+def _priority_offenders(package: Path) -> list[str]:
+    return sorted(
+        str(p.relative_to(package))
+        for p in package.rglob("*.py")
+        if p != package / PRIORITY_HOME
+        and _changes_priority_or_creates_units(p.read_text(encoding="utf-8"))
+    )
+
+
+def priority_message(offenders: list[str]) -> str:
+    return "\n".join(
+        remediation(f"{name} changes CPU priority or creates a systemd unit", PRIORITY_FIX)
+        for name in offenders
+    )
+
+
+def test_only_the_placement_adapter_changes_priority_or_creates_units():
+    offenders = _priority_offenders(PACKAGE)
+    assert offenders == [], priority_message(offenders)
+
+
+def test_the_priority_guard_rejects_any_other_module_that_changes_it(tmp_path):
+    home = tmp_path / PRIORITY_HOME
+    home.parent.mkdir(parents=True)
+    for path, source in (
+        (home, "import os\nos.setpriority(os.PRIO_PROCESS, 1, 10)\nUNIT = 'StartTransientUnit'\n"),
+        (tmp_path / "nicer.py", "import os\nos.nice(10)\n"),
+        (tmp_path / "setter.py", "import os as system\nlower = system.setpriority\n"),
+        (tmp_path / "imported.py", "from os import nice\n"),
+        (tmp_path / "unit.py", "ARGV = ['busctl', 'call', 'StartTransientUnit']\n"),
+        (tmp_path / "fine.py", "import os\nos.getpriority(os.PRIO_PROCESS, 0)\nnice = 10\n"),
+    ):
+        path.write_text(source)
+    offenders = _priority_offenders(tmp_path)
+    assert offenders == ["imported.py", "nicer.py", "setter.py", "unit.py"]
+    assert PRIORITY_FIX in priority_message(offenders)
