@@ -29,6 +29,8 @@ classDiagram
     class ports__PerfLock["PerfLock"]
     class ports__PerfRunner["PerfRunner"]
     class ports__Ports["Ports"]
+    class ports__Presence["Presence"]
+    class ports__PresenceReader["PresenceReader"]
     class ports__Presubmit["Presubmit"]
     class ports__ProcessReaper["ProcessReaper"]
     class ports__ProductKnowledge["ProductKnowledge"]
@@ -39,13 +41,10 @@ classDiagram
     class ports__RawResult["RawResult"]
     class ports__RemergeDiffUnsupported["RemergeDiffUnsupported"]
     class ports__RepoOrigin["RepoOrigin"]
-    class ports__RiskArea["RiskArea"]
-    class ports__RoleRunner["RoleRunner"]
     ports__Ports --> ports__ProcessReaper
     ports__Ports --> ports__ProductKnowledge
     ports__Ports --> ports__ProductStack
     ports__Ports --> ports__Prompts
-    ports__Ports --> ports__RoleRunner
 ```
 
 ## Relaciones con otras páginas
@@ -72,6 +71,7 @@ classDiagram
   - `ports.Ports` se asocia con `ports.Inbox`
   - `ports.RemergeDiffUnsupported` hereda de `ports.GitError`
 - [application: support (parte 8)](classes-process-application-support-8.md)
+  - `ports.Ports` se asocia con `ports.RoleRunner`
   - `ports.Ports` se asocia con `ports.RunLimitStore`
   - `ports.Ports` se asocia con `ports.SampleApp`
 - [application: support (parte 9)](classes-process-application-support-9.md)
