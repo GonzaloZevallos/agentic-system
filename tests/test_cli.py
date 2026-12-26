@@ -7589,6 +7589,23 @@ def test_runs_limit_set_until_is_stored_with_its_offset(runs_limit, india_time, 
     assert runs_limit("show")[1][:3] == ["limit: 2", "source: manual", f"until {stored}"]
 
 
+@pytest.fixture
+def us_eastern_time(monkeypatch):
+    """The machine's local zone at UTC-05:00, and UTC-04:00 in summer."""
+    monkeypatch.setenv("TZ", "EST5EDT,M3.2.0,M11.1.0")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_runs_limit_set_until_takes_the_offset_of_its_own_date(runs_limit, us_eastern_time):
+    for until, offset in (("2999-01-01T10:00", "-05:00"), ("2999-07-01T10:00", "-04:00")):
+        assert runs_limit("set", "2", "--until", until)[1][0] == (
+            f"run limit set to 2, until {until}:00{offset}"
+        )
+
+
 @pytest.mark.parametrize(
     "argv",
     [

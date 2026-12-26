@@ -58,8 +58,10 @@ aplican al orquestar.
   - `runs-limit show` dice el número, la fuente, el fin y el directorio `limit/`.
 - Desde otro checkout, `show` informa el `.env` de ese checkout cuando la fuente es el ajuste
   (`load_dotenv` en `agentic/cli.py:main`).
-- `set` no tiene techo y vale para los pollers de todos los productos de la máquina. Un poller de
-  un stage0 anterior a este cambio lo ignora, y `show` no lo puede saber.
+- `set` no tiene techo (`agentic/core/process/domain/run_limit.py:ManualLimit`) y vale para los
+  pollers de todos los productos de la máquina (`agentic/composition.py:run_limit_directory`). Un
+  poller de un stage0 anterior a este cambio no lee ese valor
+  (`agentic/core/process/application/poll.py:_round`), y `show` no lo puede saber.
 - Un valor automático es fresco durante 5 minutos
   (`agentic/core/process/domain/run_limit.py:AUTOMATIC_FRESH`). Un archivo dañado no da valor:
   deja una nota y vale la fuente siguiente

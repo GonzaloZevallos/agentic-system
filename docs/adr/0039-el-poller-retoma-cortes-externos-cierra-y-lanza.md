@@ -764,9 +764,11 @@ GH-1624). Ahora:
 ## Addendum (GH-1637, 2026-12-26): el poller topa con el límite en vigor
 
 El tope vivo del poller ya no es `max_concurrent_runs` sino el límite en vigor, que
-`poll.py:run_once` lee una vez por ronda con
+`poll.py:_round` lee una vez por ronda con
 `agentic/core/process/application/effective_limit.py:effective_limit`: el valor manual mientras no
 llegó su fin; si no, el automático fresco (a menos de 5 minutos); si no, el ajuste
-`max_concurrent_runs`. El ritmo de gasto sigue aplicando encima. Esto reemplaza, para el poller, el
-«sigue como tope duro» de la decisión de GH-177. El lanzador de la evaluación todavía no obedece el
-límite en vigor: `eval_commands.py:_held_by_slot` compara contra el ajuste (#1641).
+`max_concurrent_runs`. Un archivo dañado no da valor: deja una nota y vale la fuente siguiente
+(`agentic/core/process/adapters/filesystem/run_limit_store.py:FilesystemRunLimitStore`). El ritmo de
+gasto sigue aplicando encima. Esto reemplaza, para el poller, el «sigue como tope duro» de la
+decisión de GH-177. El lanzador de la evaluación todavía no obedece el límite en vigor:
+`eval_commands.py:_held_by_slot` compara contra el ajuste (#1641).
