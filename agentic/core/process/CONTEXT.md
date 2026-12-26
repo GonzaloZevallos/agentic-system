@@ -244,9 +244,31 @@ contando repeticiones.
 _Campo_: invoke_agent — OpenTelemetry GenAI semantic conventions, hoy en estado Development. Es el único nombre preciso que existe: LangGraph dice super-step, OpenAI y el Claude Agent SDK turn, CrewAI iteration, Google ADK agent call, SWE-agent step
 
 **Límite de corridas** (`domain/run_limit.py`):
-Cuántas corridas admite la máquina a la vez, decidido por `decide` con las lecturas, los hechos, el estado anterior y `now`; da el límite, un motivo (`Reason`, conjunto cerrado) y el estado siguiente. El automático sube de a uno si está en uso, hay calma y lugar y no esperan aterrizar más de 2 tareas; baja a la mitad por presión del dueño, o de a uno por memoria o disco bajo su piso. Acotarlo entre el mínimo y el techo no es un recorte. Un valor manual reemplaza al límite devuelto, nunca al automático. Todavía nadie lo llama: el poller sigue con `max_concurrent_runs`.
+Cuántas corridas admite la máquina a la vez, decidido por `decide` con las lecturas, los hechos, el estado anterior y `now`; da el límite, un motivo (`Reason`, conjunto cerrado) y el estado siguiente. El automático sube de a uno si está en uso, hay calma y lugar y no esperan aterrizar más de 2 tareas; baja a la mitad por presión del dueño, o de a uno por memoria o disco bajo su piso. Acotarlo entre el mínimo y el techo no es un recorte. Un valor manual reemplaza al límite devuelto, nunca al automático. Además puede nombrar una Corrida a detener (**Pedido de parada**): con un pedido abierto el automático queda en `min(límite, max(mínimo, corridas - 1))`, no sube, y ese tope no es un recorte. Todavía nadie lo llama: el poller sigue con `max_concurrent_runs`.
 _Avoid_: tope de concurrencia (el valor fijo de la configuración), Límite de devoluciones
 _Campo_: adaptive concurrency limit — AIMD, como el control de congestión de TCP
+
+**Corrida viva** (`LiveRun`):
+Una corrida que cuenta contra el límite, identificada por `root_key` y `task_id` juntos, nunca por el `task_id` solo. Los hechos traen la tupla de todas y solo de ellas (`rules.counts_against_cap`), y toda cuenta de corridas es su longitud. `stoppable` dice únicamente si se le puede pedir que pare (`rules.interrupted_run`).
+_Avoid_: corrida activa (no dice si cuenta contra el límite)
+_Campo_: sin término de arte
+
+**Pedido de parada** (`StopRequest`):
+El pedido de detener una sola corrida, emitido tras 5 ticks contados con la presión del dueño sobre 20% y la parte de las corridas sobre 15% a la vez, separados al menos 50 s: no menos de 200 s, unos 4 minutos a paso normal, más la ventana de `avg60`. Nombra la corrida detenible más joven sin Entrada reciente que la excluya. Hay a lo sumo uno abierto y vence a los 5 minutos. No se emite con un valor manual ni con las corridas en el mínimo o menos. Los umbrales están declarados, aún no medidos.
+_Avoid_: kill, cancelación
+_Campo_: load shedding
+
+**Respuesta a un pedido** (`Reply`):
+Lo que el llamador informa de un pedido por su `request_id`: `done`, `declined` o `ended` (la corrida terminó sola; vale como `done`). Actúa sobre el pedido abierto o, si dice que la corrida terminó, una sola vez sobre una Entrada reciente vencida o retirada. Un `done` tardío no retira un pedido más nuevo, así que puede haber una segunda parada.
+_Campo_: acknowledgement
+
+**Retiro de un pedido**:
+El cierre de un pedido porque las dos condiciones ya no se dan juntas o las corridas quedaron en el mínimo o menos. Una parada que ya pasó el chequeo de identidad del poller sigue adelante: el retiro no la puede deshacer. No excluye a la corrida.
+_Campo_: sin término de arte
+
+**Entrada reciente** (`RecentStop`):
+El rastro de un pedido cerrado: la corrida, el `request_id`, el resultado y hasta cuándo (`until`). Una parada cumplida (`done`, `ended`) dura 2 horas y reinicia los 15 minutos para subir; `declined`, vencida o retirada dura 30 minutos. Salvo la retirada, excluye a su corrida de un pedido nuevo. Un reloj que retrocede no la alarga.
+_Campo_: cooldown
 
 **Presencia del dueño**:
 Presente si la inactividad no pasa de 15 minutos, hay media o una llamada, el micrófono está en uso o alguna de esas tres lecturas es desconocida; ausente exige las tres conocidas. El techo presente es 5 y el ausente `min(away, present)`, o sea 5 hasta que una parte posterior sume las tareas aterrizadas. `owner_back` es estar presente con un límite entrante sobre el techo presente; las corridas de más siguen.

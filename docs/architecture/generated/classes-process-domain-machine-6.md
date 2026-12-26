@@ -39,6 +39,10 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
+    class scratch__PartitionListing["PartitionListing"]
+    class scratch__RecordFact["RecordFact"]
+    class scratch__Removal["Removal"]
+    class scratch__ScratchListing["ScratchListing"]
     class scratch__SpaceReading["SpaceReading"]
     class scratch__SweepDecision["SweepDecision"]
     class scratch__TaskFolder["TaskFolder"]
@@ -50,9 +54,5 @@ classDiagram
     class stage0_rotation__Red["Red"]
     class stage0_rotation__Stop["Stop"]
     class stage0_rotation__SwitchRecord["SwitchRecord"]
-    class stage0_rotation__Target["Target"]
-    class stage0_rotation__Unavailable["Unavailable"]
-    class stage0_rotation__Unreadable["Unreadable"]
-    class stage0_rotation__WindowEntry["WindowEntry"]
     stage0_rotation__Proceed --> stage0_rotation__Green
 ```
