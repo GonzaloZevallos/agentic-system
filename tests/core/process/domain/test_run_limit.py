@@ -12,6 +12,8 @@ from agentic.core.process.domain.run_limit import (
     Readings,
     Reason,
     RecentStop,
+    Reply,
+    ReplyOutcome,
     Settings,
     State,
     StopOutcome,
@@ -483,8 +485,9 @@ def test_a_request_is_withdrawn(readings: Readings, facts: Facts) -> None:
 
     assert decision.stop is None and decision.next_state.open_request is None
     assert decision.next_state.recent == (entry(state, "withdrawn", NOW + SECOND + HALF),)
-    # The cap stays.
-    assert decision.next_state.limit <= 4
+    # The cap stays, and it was never a cut.
+    assert (decision.limit, decision.next_state.limit) == (4, 4)
+    assert decision.next_state.last_cut == state.last_cut
 
 
 def test_a_withdrawn_run_can_be_named_again() -> None:
@@ -549,3 +552,189 @@ def test_a_tie_on_the_start_is_broken_by_root_key_and_task_id() -> None:
     stop = decide(SQUEEZED, tied, READY, Settings(), NOW).stop
 
     assert stop is not None and (stop.root_key, stop.task_id) == ("root-a", "T-3")
+
+
+LATER = NOW + MINUTE
+TWO_HOURS = 120 * MINUTE
+
+
+def answering(state: State, outcome: ReplyOutcome) -> Facts:
+    return replace(FIVE, reply=Reply(request_id(state), outcome))
+
+
+@pytest.mark.parametrize("outcome", ["done", "ended"])
+def test_a_completed_stop_resets_the_count(outcome: ReplyOutcome) -> None:
+    state = opened()
+
+    decision = decide(SQUEEZED, answering(state, outcome), state, Settings(), LATER)
+
+    after = decision.next_state
+    assert decision.stop is None
+    assert after.recent == (entry(state, outcome, LATER + TWO_HOURS),)
+    # This tick is squeezed, so it is the first of a new count.
+    assert (after.counted_ticks, after.last_stop) == (1, LATER)
+
+
+def test_a_declined_stop_asks_the_next_run_on_the_same_tick() -> None:
+    state = opened()
+
+    decision = decide(SQUEEZED, answering(state, "declined"), state, Settings(), LATER)
+
+    assert decision.stop is not None and decision.stop.task_id == "T-4"
+    assert decision.stop.id != request_id(state)
+    assert decision.next_state.recent == (entry(state, "declined", LATER + HALF),)
+    assert (decision.next_state.counted_ticks, decision.next_state.last_stop) == (6, None)
+
+
+def closed_as(outcome: str) -> tuple[State, str]:
+    """`T-5`'s request closed without a completed stop, and its id."""
+    state = opened()
+    if outcome == "expired":
+        facts, readings = replace(FIVE, manual=4), SQUEEZED
+    else:
+        facts, readings = FIVE, HERE
+    return decide(readings, facts, state, Settings(), LATER).next_state, request_id(state)
+
+
+@pytest.mark.parametrize("closed", ["expired", "withdrawn"])
+@pytest.mark.parametrize("outcome", ["done", "ended"])
+def test_a_late_completion_upgrades_the_entry_once(closed: str, outcome: ReplyOutcome) -> None:
+    state, asked = closed_as(closed)
+    facts = replace(FIVE, reply=Reply(asked, outcome))
+    late = NOW + 2 * MINUTE
+
+    upgraded = decide(HERE, facts, state, Settings(), late).next_state
+    repeated = decide(HERE, facts, upgraded, Settings(), late + MINUTE).next_state
+
+    [kept] = upgraded.recent
+    assert (kept.outcome, kept.until, upgraded.last_stop) == (outcome, late + TWO_HOURS, late)
+    assert (repeated.recent, repeated.last_stop) == (upgraded.recent, late)
+
+
+@pytest.mark.parametrize(
+    ("closed", "reply_id", "outcome", "at_"),
+    [
+        pytest.param("withdrawn", None, "declined", LATER + MINUTE, id="late_declined"),
+        pytest.param("withdrawn", "unknown", "done", LATER + MINUTE, id="unknown_id"),
+        pytest.param("withdrawn", None, "done", LATER + HALF, id="done_at_until"),
+        pytest.param("expired", None, "done", LATER + HALF + SECOND, id="done_after_until"),
+    ],
+)
+def test_a_reply_that_matches_nothing_changes_nothing(
+    closed: str, reply_id: str | None, outcome: ReplyOutcome, at_: datetime
+) -> None:
+    state, asked = closed_as(closed)
+    facts = replace(FIVE, reply=Reply(reply_id or asked, outcome))
+
+    assert decide(HERE, facts, state, Settings(), at_) == decide(HERE, FIVE, state, Settings(), at_)
+
+
+def test_an_unknown_id_leaves_the_open_request() -> None:
+    state = opened()
+    facts = replace(FIVE, reply=Reply("unknown", "done"))
+
+    assert decide(SQUEEZED, facts, state, Settings(), LATER) == decide(
+        SQUEEZED, FIVE, state, Settings(), LATER
+    )
+
+
+def test_an_upgraded_withdrawal_excludes_its_run() -> None:
+    state, asked = closed_as("withdrawn")
+    facts = replace(FIVE, reply=Reply(asked, "done"))
+    upgraded = decide(HERE, facts, state, Settings(), NOW + 2 * MINUTE).next_state
+
+    stop = ticks([SQUEEZED] * 8, FIVE, upgraded)[-1].stop
+
+    assert stop is not None and stop.task_id == "T-4"
+
+
+def test_a_reply_is_applied_before_the_deadline() -> None:
+    state = opened()
+    deadline = NOW + 5 * MINUTE
+    ticked_before = replace(state, last_tick=deadline - MINUTE)
+
+    after = decide(HERE, answering(state, "done"), ticked_before, Settings(), deadline).next_state
+
+    assert after.recent == (entry(state, "done", deadline + TWO_HOURS),)
+
+
+def test_a_late_done_leaves_the_newer_request_alone() -> None:
+    first = opened()
+    # `A` expires and `B`, for `T-4`, is issued on the same tick.
+    expiry = NOW + 5 * MINUTE
+    state = decide(SQUEEZED, FIVE, replace(first, last_tick=expiry), Settings(), expiry).next_state
+    later = expiry + MINUTE
+    plain = decide(SQUEEZED, FIVE, state, Settings(), later)
+
+    decision = decide(SQUEEZED, answering(first, "done"), state, Settings(), later)
+
+    after = decision.next_state
+    assert decision.stop == state.open_request
+    assert (after.counted_ticks, after.last_counted_tick) == (
+        plain.next_state.counted_ticks,
+        plain.next_state.last_counted_tick,
+    )
+    assert after.recent == (entry(first, "done", later + TWO_HOURS),)
+    assert after.last_stop == later
+
+
+@pytest.mark.parametrize(
+    ("ago", "limit"),
+    [
+        pytest.param(15 * MINUTE - SECOND, 3, id="too_soon"),
+        pytest.param(15 * MINUTE, 4, id="after_15_minutes"),
+    ],
+)
+def test_a_raise_waits_from_a_completed_stop(ago: timedelta, limit: int) -> None:
+    decision = decide(HERE, FULL, replace(STEADY, last_stop=NOW - ago), Settings(), NOW)
+
+    assert decision.limit == limit
+
+
+@pytest.mark.parametrize(
+    ("step", "still_open"),
+    [
+        pytest.param(-SECOND, False, id="before_requested_at"),
+        pytest.param(timedelta(), True, id="at_requested_at"),
+    ],
+)
+def test_a_request_across_a_backwards_step(step: timedelta, still_open: bool) -> None:
+    state = replace(opened(), last_tick=NOW + MINUTE)
+
+    after = decide(SQUEEZED, FIVE, state, Settings(), NOW + step).next_state
+
+    assert after.counted_ticks == 1
+    if still_open:
+        assert after.open_request == state.open_request
+    else:
+        assert after.open_request is None
+        assert after.recent == (entry(state, "expired", NOW + step + HALF),)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "duration"),
+    [
+        pytest.param("done", TWO_HOURS, id="done"),
+        pytest.param("ended", TWO_HOURS, id="ended"),
+        pytest.param("declined", HALF, id="declined"),
+        pytest.param("expired", HALF, id="expired"),
+        pytest.param("withdrawn", HALF, id="withdrawn"),
+    ],
+)
+def test_a_backwards_step_does_not_extend_a_recent_entry(
+    outcome: StopOutcome, duration: timedelta
+) -> None:
+    recent = RecentStop("root-a", "T-5", "id", outcome, NOW + duration)
+    state = replace(STEADY, recent=(recent,), last_stop=NOW, last_tick=NOW)
+    back = NOW - 60 * MINUTE
+
+    after = decide(HERE, FIVE, state, Settings(), back).next_state
+
+    assert after.recent == (replace(recent, until=back + duration),)
+    assert after.last_stop == back
+
+
+def test_a_recent_entry_is_dropped_at_its_until() -> None:
+    state = replace(STEADY, recent=(RecentStop("root-a", "T-5", "id", "done", NOW),))
+
+    assert decide(HERE, FIVE, state, Settings(), NOW).next_state.recent == ()

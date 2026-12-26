@@ -1,4 +1,5 @@
-"""How many runs the machine may hold, decided from presence, room and pressure (GH-1626).
+"""How many runs the machine may hold, decided from presence, room and pressure (GH-1626),
+and which one of them to ask to stop when the owner is squeezed (GH-1627).
 
 Pure: the caller takes the readings, owns the state between calls and says what `now` is.
 """
@@ -24,6 +25,7 @@ Reason = Literal[
     "away",
 ]
 Cut = Literal["owner_pressure", "low_memory", "low_disk"]
+ReplyOutcome = Literal["done", "declined", "ended"]
 StopOutcome = Literal["done", "declined", "ended", "expired", "withdrawn"]
 
 
@@ -93,6 +95,15 @@ class RecentStop:
 
 
 @dataclass(frozen=True)
+class Reply:
+    """What became of a request, worked out by the caller. `ended` means the run finished
+    on its own and counts as `done`."""
+
+    request_id: str
+    outcome: ReplyOutcome
+
+
+@dataclass(frozen=True)
 class Facts:
     """What the system knows about its own work; `manual` is the value a person forced.
     `counted_runs` holds exactly the runs that count against the limit, no other: the
@@ -101,6 +112,7 @@ class Facts:
     counted_runs: tuple[LiveRun, ...]
     waiting_to_land: int
     manual: int | None = None
+    reply: Reply | None = None
 
 
 @dataclass(frozen=True)
@@ -141,6 +153,7 @@ class State:
     last_counted_tick: datetime | None = None
     open_request: StopRequest | None = None
     recent: tuple[RecentStop, ...] = ()
+    last_stop: datetime | None = None  # the last completed one
 
 
 @dataclass(frozen=True)
@@ -164,9 +177,15 @@ def decide(
     `decide` does not observe the owner's return: `owner_back` only says that the owner
     is present and the incoming limit is above the present ceiling. Runs already past the
     limit continue.
+
+    `stop` names one run when the owner was squeezed and the runs were part of the cause
+    for `stop_ticks` counted ticks. Five of them, `min_tick_spacing` apart, span at least
+    200 s, about 4 min at the normal pace, plus the averaging window of `avg60`. A stop
+    already past the poller's identity check goes ahead: a withdrawal cannot call it back.
     """
     seen = _as_of(state, readings.owner_pressure, settings, now)
-    current = _expired(seen, settings, now)
+    replied = _replied(seen, facts.reply, settings, now)
+    current = _expired(replied, settings, now)
     present = _present(readings, settings)
     ceiling = _ceiling(present, settings)
     bounded = max(settings.minimum, min(state.limit, ceiling))
@@ -199,10 +218,11 @@ def decide(
 
 def _as_of(state: State, pressure: float | Unknown, settings: Settings, now: datetime) -> State:
     """The state as of this tick, which every rule and the next state start from: no
-    stored instant is later than `now`, and `calm_since` says since when the owner's
-    pressure has been known and not above the threshold. A gap since the last tick, or a
-    clock that went back, starts that period again. A host whose pressure cannot be read
-    never climbs."""
+    stored instant of the past is later than `now`, and `calm_since` says since when the
+    owner's pressure has been known and not above the threshold. A gap since the last
+    tick, or a clock that went back, starts that period and the count again. A host whose
+    pressure cannot be read never climbs. The open request's own instants are never
+    rewritten."""
     last = state.last_tick
     broken = last is not None and (now < last or now - last > settings.max_tick_gap)
     calm_since = None
@@ -217,7 +237,63 @@ def _as_of(state: State, pressure: float | Unknown, settings: Settings, now: dat
         last_cut=_not_after(state.last_cut, now),
         calm_since=calm_since,
         last_tick=now,
+        last_stop=_not_after(state.last_stop, now),
+        recent=_still_recent(state.recent, settings, now),
     )
+
+
+def _still_recent(
+    recent: tuple[RecentStop, ...], settings: Settings, now: datetime
+) -> tuple[RecentStop, ...]:
+    """The entries not over at `now`, none lasting longer from `now` than its outcome
+    does: a clock step cannot extend one."""
+    clamped = (
+        replace(entry, until=min(entry.until, now + _recency(entry.outcome, settings)))
+        for entry in recent
+    )
+    return tuple(entry for entry in clamped if now < entry.until)
+
+
+def _replied(state: State, reply: Reply | None, settings: Settings, now: datetime) -> State:
+    """A reply acts on the open request with its id or, when it says the run is over, on
+    the expired or withdrawn entry with its id. Any other reply changes nothing."""
+    if reply is None:
+        return state
+    if state.open_request is not None and reply.request_id == state.open_request.id:
+        return _answered(state, reply.outcome, settings, now)
+    if reply.outcome == "declined":
+        return state
+    return _upgraded(state, reply.request_id, reply.outcome, settings, now)
+
+
+def _answered(state: State, outcome: ReplyOutcome, settings: Settings, now: datetime) -> State:
+    """The open request closed by its reply. A completed stop starts the count and the
+    raise clock again."""
+    closed = _closed(state, outcome, settings, now)
+    if outcome == "declined":
+        return closed
+    return replace(closed, counted_ticks=0, last_counted_tick=None, last_stop=now)
+
+
+def _upgraded(
+    state: State, request_id: str, outcome: ReplyOutcome, settings: Settings, now: datetime
+) -> State:
+    """A late completion: the entry takes its outcome, so a repeat finds nothing to
+    upgrade, and the raise clock starts again. It does not call back a newer request, so
+    a second stop can go ahead."""
+    late = tuple(
+        entry
+        for entry in state.recent
+        if entry.request_id == request_id and entry.outcome in ("expired", "withdrawn")
+    )
+    if not late:
+        return state
+    until = now + _recency(outcome, settings)
+    recent = tuple(
+        replace(entry, outcome=outcome, until=until) if entry in late else entry
+        for entry in state.recent
+    )
+    return replace(state, recent=recent, last_stop=now)
 
 
 def _expired(state: State, settings: Settings, now: datetime) -> State:
@@ -378,7 +454,8 @@ def _may_raise(
     limit: int, readings: Readings, facts: Facts, state: State, settings: Settings, now: datetime
 ) -> bool:
     """Every condition of a raise but the ceiling and this tick's cut."""
-    changes = [at for at in (state.last_raise, state.last_cut) if at is not None]
+    instants = (state.last_raise, state.last_cut, state.last_stop)
+    changes = [at for at in instants if at is not None]
     return (
         facts.manual is None
         and len(facts.counted_runs) >= limit

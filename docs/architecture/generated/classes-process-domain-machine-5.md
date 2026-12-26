@@ -39,9 +39,13 @@ Esta página muestra las clases públicas de los módulos del grupo `machine` de
 
 ```mermaid
 classDiagram
+    class run_limit__LiveRun["LiveRun"]
     class run_limit__Readings["Readings"]
+    class run_limit__RecentStop["RecentStop"]
+    class run_limit__Reply["Reply"]
     class run_limit__Settings["Settings"]
     class run_limit__State["State"]
+    class run_limit__StopRequest["StopRequest"]
     class run_limit__Unknown["Unknown"]
     class scratch__KeptFolder["KeptFolder"]
     class scratch__Leftover["Leftover"]
@@ -50,10 +54,6 @@ classDiagram
     class scratch__OwnerEntry["OwnerEntry"]
     class scratch__OwnerRecord["OwnerRecord"]
     class scratch__PartitionFolder["PartitionFolder"]
-    class scratch__PartitionListing["PartitionListing"]
-    class scratch__RecordFact["RecordFact"]
-    class scratch__Removal["Removal"]
-    class scratch__ScratchListing["ScratchListing"]
 ```
 
 ## Relaciones con otras páginas
