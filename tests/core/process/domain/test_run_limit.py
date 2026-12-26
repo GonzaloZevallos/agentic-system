@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from agentic.core.process.domain.run_limit import (
+    Decision,
     Facts,
     LiveRun,
     Readings,
@@ -292,3 +293,39 @@ def test_a_fresh_state_carries_only_the_callers_limit() -> None:
 
     assert state == State(limit=12, last_raise=None, last_cut=None, calm_since=None, last_tick=None)
     assert (decision.limit, decision.next_state.calm_since) == (5, NOW)
+
+
+# The owner squeezed, and the runs a real part of the cause.
+SQUEEZED = replace(HERE, owner_pressure=35.0, runs_share=30.0)
+
+
+def ticks(
+    readings: list[Readings],
+    facts: Facts,
+    state: State,
+    every: timedelta = MINUTE,
+) -> list[Decision]:
+    """One decision per reading, `every` apart from `NOW`, each on the last one's state."""
+    decisions: list[Decision] = []
+    for index, reading in enumerate(readings):
+        decisions.append(decide(reading, facts, state, Settings(), NOW + index * every))
+        state = decisions[-1].next_state
+    return decisions
+
+
+def test_five_squeezed_ticks_stop_the_youngest_run_and_cap_the_limit() -> None:
+    state = replace(at(5), last_cut=NOW)
+
+    *before, fifth = ticks([SQUEEZED] * 5, Facts(runs(5), waiting_to_land=0), state)
+
+    end = NOW + 4 * MINUTE
+    assert [decision.stop for decision in before] == [None] * 4
+    stop = fifth.stop
+    assert stop is not None
+    assert (stop.root_key, stop.task_id, stop.product) == ("root-a", "T-5", "product-of-root-a")
+    assert (stop.pid, stop.boot_id, stop.started_at) == (100, "boot-1", NOW - 55 * MINUTE)
+    assert (stop.requested_at, stop.expires_at) == (end, end + 5 * MINUTE)
+    assert stop == fifth.next_state.open_request
+    assert (fifth.limit, fifth.reason, fifth.next_state.limit) == (4, "stop_requested", 4)
+    # The cap is not a cut.
+    assert fifth.next_state.last_cut == NOW

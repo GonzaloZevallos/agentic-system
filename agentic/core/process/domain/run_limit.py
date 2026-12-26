@@ -13,6 +13,7 @@ GIB = 1024**3
 
 Reason = Literal[
     "manual",
+    "stop_requested",
     "owner_pressure",
     "low_memory",
     "low_disk",
@@ -33,8 +34,8 @@ class Unknown:
 @dataclass(frozen=True)
 class Readings:
     """What the caller read from the machine. No rule reads `owner_load`, which is there
-    for the log, and no rule reads `runs_share` yet. Pressure and share are percents,
-    memory and disk are free bytes."""
+    for the log. `runs_share` decides only whether a run is asked to stop. Pressure and
+    share are percents, memory and disk are free bytes."""
 
     idle: timedelta | Unknown
     media_or_call: bool | Unknown
@@ -59,6 +60,22 @@ class LiveRun:
     boot_id: str | None
     started_at: datetime
     stoppable: bool
+
+
+@dataclass(frozen=True)
+class StopRequest:
+    """The one run asked to stop, identified by `root_key` and `task_id` together, as the
+    `LiveRun` it names."""
+
+    id: str
+    root_key: str
+    task_id: str
+    product: str
+    pid: int
+    boot_id: str | None
+    started_at: datetime
+    requested_at: datetime
+    expires_at: datetime
 
 
 @dataclass(frozen=True)
@@ -87,17 +104,25 @@ class Settings:
     memory_floor: int = 4 * GIB  # declared, not yet measured
     disk_floor: int = 10 * GIB  # declared, not yet measured
     max_waiting_to_land: int = 2  # declared, not yet measured
+    runs_share_floor: float = 15.0  # declared, not yet measured
+    stop_ticks: int = 5  # declared, not yet measured
+    min_tick_spacing: timedelta = timedelta(seconds=50)  # declared, not yet measured
+    request_expiry: timedelta = timedelta(minutes=5)  # declared, not yet measured
 
 
 @dataclass(frozen=True)
 class State:
-    """What one call hands to the next: the automatic limit and the instants."""
+    """What one call hands to the next: the automatic limit, the instants and the stop
+    request's progress."""
 
     limit: int
     last_raise: datetime | None
     last_cut: datetime | None
     calm_since: datetime | None
     last_tick: datetime | None
+    counted_ticks: int = 0
+    last_counted_tick: datetime | None = None
+    open_request: StopRequest | None = None
 
 
 @dataclass(frozen=True)
@@ -105,6 +130,7 @@ class Decision:
     limit: int
     reason: Reason
     next_state: State
+    stop: StopRequest | None = None
 
 
 def fresh_state(limit: int) -> State:
@@ -125,12 +151,17 @@ def decide(
     present = _present(readings, settings)
     ceiling = _ceiling(present, settings)
     bounded = max(settings.minimum, min(state.limit, ceiling))
+    asked = _requested(seen, readings, facts, settings, now)
+    request = asked.open_request
     limit, cut = _cut(bounded, readings, seen.last_cut, settings, now)
-    raised = cut is None and bounded < ceiling
-    raised = raised and _may_raise(bounded, readings, facts, seen, settings, now)
+    raised = cut is None and bounded < ceiling and request is None
+    raised = raised and _may_raise(bounded, readings, facts, asked, settings, now)
     limit += raised
+    if request is not None:
+        limit = min(limit, max(settings.minimum, len(facts.counted_runs) - 1))
     reason = _reason(
         manual=facts.manual is not None,
+        stopping=request is not None,
         cut=cut,
         owner_back=present and state.limit > settings.present_ceiling,
         raised=raised,
@@ -138,12 +169,12 @@ def decide(
         present=present,
     )
     after = replace(
-        seen,
+        asked,
         limit=limit,
         last_raise=now if raised else seen.last_raise,
         last_cut=seen.last_cut if cut is None else now,
     )
-    return Decision(limit if facts.manual is None else facts.manual, reason, after)
+    return Decision(limit if facts.manual is None else facts.manual, reason, after, request)
 
 
 def _as_of(state: State, pressure: float | Unknown, settings: Settings, now: datetime) -> State:
@@ -164,6 +195,56 @@ def _as_of(state: State, pressure: float | Unknown, settings: Settings, now: dat
         last_cut=_not_after(state.last_cut, now),
         calm_since=calm_since,
         last_tick=now,
+    )
+
+
+def _requested(
+    state: State, readings: Readings, facts: Facts, settings: Settings, now: datetime
+) -> State:
+    """The state with this tick counted and, when the count is reached, a request."""
+    counted = _counted(state, _squeezed(readings, settings), settings, now)
+    return _issued(counted, facts, settings, now)
+
+
+def _squeezed(readings: Readings, settings: Settings) -> bool:
+    """The owner is squeezed and the runs are a real part of the cause."""
+    pressure, share = readings.owner_pressure, readings.runs_share
+    if isinstance(pressure, Unknown) or isinstance(share, Unknown):
+        return False
+    return pressure > settings.pressure_threshold and share > settings.runs_share_floor
+
+
+def _counted(state: State, squeezed: bool, settings: Settings, now: datetime) -> State:
+    if not squeezed:
+        return replace(state, counted_ticks=0, last_counted_tick=None)
+    last = state.last_counted_tick
+    if last is not None and now - last < settings.min_tick_spacing:
+        return state
+    return replace(state, counted_ticks=state.counted_ticks + 1, last_counted_tick=now)
+
+
+def _issued(state: State, facts: Facts, settings: Settings, now: datetime) -> State:
+    """At most one request is open. It names the youngest stoppable run."""
+    if state.open_request is not None or state.counted_ticks < settings.stop_ticks:
+        return state
+    candidates = [run for run in facts.counted_runs if run.stoppable]
+    if not candidates:
+        return state
+    run = min(candidates, key=lambda run: (now - run.started_at, run.root_key, run.task_id))
+    return replace(state, open_request=_request_for(run, settings, now))
+
+
+def _request_for(run: LiveRun, settings: Settings, now: datetime) -> StopRequest:
+    return StopRequest(
+        id=f"{now.isoformat()}/{run.root_key}/{run.task_id}",
+        root_key=run.root_key,
+        task_id=run.task_id,
+        product=run.product,
+        pid=run.pid,
+        boot_id=run.boot_id,
+        started_at=run.started_at,
+        requested_at=now,
+        expires_at=now + settings.request_expiry,
     )
 
 
@@ -241,6 +322,7 @@ def _has_room(free: int | Unknown, floor: int) -> bool:
 def _reason(
     *,
     manual: bool,
+    stopping: bool,
     cut: Cut | None,
     owner_back: bool,
     raised: bool,
@@ -250,6 +332,8 @@ def _reason(
     """The first reason that applies, in the order of `Reason`."""
     if manual:
         return "manual"
+    if stopping:
+        return "stop_requested"
     if cut is not None:
         return cut
     if owner_back:
