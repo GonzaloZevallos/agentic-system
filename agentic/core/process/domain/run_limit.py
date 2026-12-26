@@ -189,6 +189,8 @@ def _as_of(state: State, pressure: float | Unknown, settings: Settings, now: dat
     if not isinstance(pressure, Unknown) and pressure <= settings.pressure_threshold:
         stored = None if broken else _not_after(state.calm_since, now)
         calm_since = now if stored is None else stored
+    if broken:
+        state = replace(state, counted_ticks=0, last_counted_tick=None)
     return replace(
         state,
         last_raise=_not_after(state.last_raise, now),
@@ -201,7 +203,10 @@ def _as_of(state: State, pressure: float | Unknown, settings: Settings, now: dat
 def _requested(
     state: State, readings: Readings, facts: Facts, settings: Settings, now: datetime
 ) -> State:
-    """The state with this tick counted and, when the count is reached, a request."""
+    """The state with this tick counted and, when the count is reached, a request. A
+    manual value keeps the count at 0."""
+    if facts.manual is not None:
+        return replace(state, counted_ticks=0, last_counted_tick=None)
     counted = _counted(state, _squeezed(readings, settings), settings, now)
     return _issued(counted, facts, settings, now)
 
@@ -226,6 +231,8 @@ def _counted(state: State, squeezed: bool, settings: Settings, now: datetime) ->
 def _issued(state: State, facts: Facts, settings: Settings, now: datetime) -> State:
     """At most one request is open. It names the youngest stoppable run."""
     if state.open_request is not None or state.counted_ticks < settings.stop_ticks:
+        return state
+    if len(facts.counted_runs) <= settings.minimum:
         return state
     candidates = [run for run in facts.counted_runs if run.stoppable]
     if not candidates:

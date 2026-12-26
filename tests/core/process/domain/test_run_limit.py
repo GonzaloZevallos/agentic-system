@@ -329,3 +329,83 @@ def test_five_squeezed_ticks_stop_the_youngest_run_and_cap_the_limit() -> None:
     assert (fifth.limit, fifth.reason, fifth.next_state.limit) == (4, "stop_requested", 4)
     # The cap is not a cut.
     assert fifth.next_state.last_cut == NOW
+
+
+FIVE = Facts(runs(5), waiting_to_land=0)
+
+
+def squeezed_but(**changed: float | Unknown) -> Readings:
+    return replace(SQUEEZED, **changed)
+
+
+@pytest.mark.parametrize(
+    ("readings", "facts", "count"),
+    [
+        pytest.param([squeezed_but(runs_share=9.0)] * 5, FIVE, 0, id="owner_build"),
+        pytest.param([squeezed_but(runs_share=15.0)] * 5, FIVE, 0, id="share_at_the_floor"),
+        pytest.param([squeezed_but(owner_pressure=20.0)] * 5, FIVE, 0, id="pressure_at_20"),
+        pytest.param([SQUEEZED] * 4, FIVE, 4, id="only_four_ticks"),
+        pytest.param(
+            [SQUEEZED] * 3 + [squeezed_but(owner_pressure=UNKNOWN)] + [SQUEEZED] * 4,
+            FIVE,
+            4,
+            id="unknown_pressure_in_the_middle",
+        ),
+        pytest.param(
+            [SQUEEZED] * 3 + [squeezed_but(runs_share=UNKNOWN)] + [SQUEEZED] * 4,
+            FIVE,
+            4,
+            id="unknown_share_in_the_middle",
+        ),
+        pytest.param([SQUEEZED] * 6, Facts(runs(1), 0), 6, id="only_the_minimum_left"),
+        pytest.param(
+            [SQUEEZED] * 6,
+            Facts(tuple(replace(run, stoppable=False) for run in runs(3)), 0),
+            6,
+            id="nothing_stoppable",
+        ),
+        pytest.param([SQUEEZED] * 6, replace(FIVE, manual=4), 0, id="manual_value"),
+    ],
+)
+def test_no_stop_is_requested(readings: list[Readings], facts: Facts, count: int) -> None:
+    decisions = ticks(readings, facts, at(5))
+
+    assert [decision.stop for decision in decisions] == [None] * len(readings)
+    assert decisions[-1].next_state.counted_ticks == count
+
+
+def test_an_owner_build_lowers_the_limit_and_stops_nothing() -> None:
+    decision = decide(squeezed_but(runs_share=9.0), FIVE, at(5), Settings(), NOW)
+
+    assert (decision.limit, decision.reason, decision.stop) == (2, "owner_pressure", None)
+
+
+@pytest.mark.parametrize(
+    ("every", "count"),
+    [
+        pytest.param(SECOND, 1, id="five_calls_within_seconds"),
+        pytest.param(49 * SECOND, 3, id="under_the_spacing"),
+        pytest.param(50 * SECOND, 5, id="at_the_spacing"),
+    ],
+)
+def test_ticks_count_only_when_spaced(every: timedelta, count: int) -> None:
+    decisions = ticks([SQUEEZED] * 5, FIVE, at(5), every)
+
+    assert decisions[-1].next_state.counted_ticks == count
+    assert (decisions[-1].stop is not None) == (count == 5)
+
+
+@pytest.mark.parametrize(
+    ("last_tick", "count"),
+    [
+        pytest.param(NOW - 5 * MINUTE, 5, id="gap_at_the_maximum"),
+        pytest.param(NOW - 5 * MINUTE - SECOND, 1, id="gap_over_it"),
+        pytest.param(NOW + SECOND, 1, id="clock_went_back"),
+    ],
+)
+def test_a_broken_tick_starts_the_count_again(last_tick: datetime, count: int) -> None:
+    state = replace(at(5), counted_ticks=4, last_counted_tick=NOW - 5 * MINUTE, last_tick=last_tick)
+
+    after = decide(SQUEEZED, FIVE, state, Settings(), NOW).next_state
+
+    assert after.counted_ticks == count
