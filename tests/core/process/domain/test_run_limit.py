@@ -738,3 +738,36 @@ def test_a_recent_entry_is_dropped_at_its_until() -> None:
     state = replace(STEADY, recent=(RecentStop("root-a", "T-5", "id", "done", NOW),))
 
     assert decide(HERE, FIVE, state, Settings(), NOW).next_state.recent == ()
+
+
+def test_stop_requested_is_reported_over_a_cut_on_the_same_tick() -> None:
+    decision = decide(SQUEEZED, FIVE, replace(READY, last_cut=None), Settings(), NOW)
+
+    assert (decision.limit, decision.reason) == (2, "stop_requested")
+    assert decision.next_state.last_cut == NOW
+
+
+@pytest.mark.parametrize(
+    ("readings", "facts"),
+    [
+        pytest.param(HERE, FIVE, id="not_squeezed"),
+        pytest.param(SQUEEZED, replace(FIVE, manual=4), id="manual_value"),
+    ],
+)
+def test_a_reset_count_does_not_wait_out_the_spacing(readings: Readings, facts: Facts) -> None:
+    state = replace(READY, last_counted_tick=NOW - SECOND)
+    reset = decide(readings, facts, state, Settings(), NOW).next_state
+
+    after = decide(SQUEEZED, FIVE, reset, Settings(), NOW + SECOND).next_state
+
+    assert (after.counted_ticks, after.last_counted_tick) == (1, NOW + SECOND)
+
+
+@pytest.mark.parametrize("outcome", ["done", "ended"])
+def test_a_completed_stop_does_not_wait_out_the_spacing(outcome: ReplyOutcome) -> None:
+    state = opened()
+    soon = NOW + SECOND
+
+    after = decide(SQUEEZED, answering(state, outcome), state, Settings(), soon).next_state
+
+    assert (after.counted_ticks, after.last_counted_tick) == (1, soon)
