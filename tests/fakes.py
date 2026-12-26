@@ -79,6 +79,7 @@ from agentic.core.process.application.ports import (
     PerfLock,
     PerfRunner,
     Ports,
+    Presence,
     ProcessReaper,
     ProductKnowledge,
     ProductStack,
@@ -3117,6 +3118,16 @@ class FakeFreeSpace:
         if not containing:
             return self.reading
         return self.by_path[max(containing, key=lambda p: len(p.parts))]
+
+
+class FakePresenceReader:
+    """A `PresenceReader` that answers the reading it was given."""
+
+    def __init__(self, presence: Presence) -> None:
+        self.presence = presence
+
+    def read(self) -> Presence:
+        return self.presence
 
 
 class NoCpuPlacement:

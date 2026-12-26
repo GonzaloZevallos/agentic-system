@@ -13,6 +13,7 @@ outside mypy's scope, so they are named by file and class, never by line.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from datetime import timedelta
 from pathlib import Path
 from typing import NamedTuple
 
@@ -44,6 +45,8 @@ from agentic.core.process.application.ports import (
     PerfLock,
     PerfRunner,
     Ports,
+    Presence,
+    PresenceReader,
     ProcessReaper,
     ProductKnowledge,
     ProductStack,
@@ -80,6 +83,7 @@ from tests.fakes import (
     FakeOrigin,
     FakePerfLock,
     FakePerfRunner,
+    FakePresenceReader,
     FakeReaper,
     FakeSpecReader,
     FakeSpecValidator,
@@ -141,6 +145,7 @@ _format_filer: FormatFiler = FakeFormatFiler()
 _format_fixes: FormatFixReads = FakeFormatFixReads()
 _repo_origin: RepoOrigin = FakeOrigin()
 _cpu_placement: CpuPlacement = NoCpuPlacement()
+_presence_reader: PresenceReader = FakePresenceReader(Presence(timedelta(), False, False))
 
 
 def ports_of_doubles() -> Ports:
@@ -211,6 +216,7 @@ COVERED: dict[str, type] = {
     "FormatFixReads": FakeFormatFixReads,
     "RepoOrigin": FakeOrigin,
     "CpuPlacement": NoCpuPlacement,
+    "PresenceReader": FakePresenceReader,
 }
 
 
