@@ -1,12 +1,16 @@
 """The run limit is a pure function of readings, facts, state and an instant (GH-1626)."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from agentic.core.process.domain.run_limit import (
+    AutomaticLimit,
     Facts,
+    LimitInForce,
+    ManualLimit,
     Readings,
     Reason,
     Settings,
@@ -14,6 +18,7 @@ from agentic.core.process.domain.run_limit import (
     Unknown,
     decide,
     fresh_state,
+    limit_in_force,
 )
 
 NOW = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
@@ -267,3 +272,71 @@ def test_a_fresh_state_carries_only_the_callers_limit() -> None:
 
     assert state == State(limit=12, last_raise=None, last_cut=None, calm_since=None, last_tick=None)
     assert (decision.limit, decision.next_state.calm_since) == (5, NOW)
+
+
+def by_hand(until: datetime | None) -> ManualLimit:
+    return ManualLimit(value=2, set_at=NOW - MINUTE, until=until)
+
+
+def computed(age: timedelta) -> AutomaticLimit:
+    return AutomaticLimit(limit=7, reason="away", written_at=NOW - age)
+
+
+FRESH = 5 * MINUTE
+MICRO = timedelta(microseconds=1)
+SETTING = LimitInForce(5, "setting", None)
+AUTOMATIC = LimitInForce(7, "automatic", None)
+
+
+@pytest.mark.parametrize(
+    ("manual", "automatic", "expected"),
+    [
+        pytest.param(None, None, SETTING, id="nothing_stored"),
+        pytest.param(None, computed(MINUTE), AUTOMATIC, id="automatic"),
+        pytest.param(by_hand(None), computed(MINUTE), LimitInForce(2, "manual", None), id="no_end"),
+        pytest.param(
+            by_hand(NOW + MICRO),
+            computed(MINUTE),
+            LimitInForce(2, "manual", NOW + MICRO),
+            id="just_before_its_end",
+        ),
+        pytest.param(by_hand(NOW), computed(MINUTE), AUTOMATIC, id="at_its_end"),
+        pytest.param(by_hand(NOW - MICRO), None, SETTING, id="past_its_end"),
+        pytest.param(None, computed(FRESH - MICRO), AUTOMATIC, id="almost_stale"),
+        pytest.param(None, computed(FRESH), SETTING, id="stale"),
+        pytest.param(None, computed(-FRESH + MICRO), AUTOMATIC, id="written_slightly_after_now"),
+        pytest.param(None, computed(-FRESH), SETTING, id="written_too_far_ahead"),
+    ],
+)
+def test_the_limit_in_force(
+    manual: ManualLimit | None, automatic: AutomaticLimit | None, expected: LimitInForce
+) -> None:
+    assert limit_in_force(manual, automatic, 5, NOW) == expected
+
+
+NAIVE = NOW.replace(tzinfo=None)
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(lambda: ManualLimit(0, NOW, None), id="manual_zero"),
+        pytest.param(lambda: ManualLimit(True, NOW, None), id="manual_bool"),
+        pytest.param(lambda: ManualLimit(3.0, NOW, None), id="manual_float"),
+        pytest.param(lambda: ManualLimit("3", NOW, None), id="manual_text"),
+        pytest.param(lambda: ManualLimit(1, NAIVE, None), id="naive_set_at"),
+        pytest.param(lambda: ManualLimit(1, None, None), id="no_set_at"),
+        pytest.param(lambda: ManualLimit(1, NOW, NAIVE), id="naive_until"),
+        pytest.param(lambda: AutomaticLimit(0, "away", NOW), id="automatic_zero"),
+        pytest.param(lambda: AutomaticLimit(False, "away", NOW), id="automatic_bool"),
+        pytest.param(lambda: AutomaticLimit(1, "", NOW), id="empty_reason"),
+        pytest.param(lambda: AutomaticLimit(1, 7, NOW), id="numeric_reason"),
+        pytest.param(lambda: AutomaticLimit(1, "away", NAIVE), id="naive_written_at"),
+        pytest.param(lambda: AutomaticLimit(1, "away", None), id="no_written_at"),
+    ],
+)
+def test_a_stored_value_refuses_what_is_not_a_limit_or_an_aware_instant(
+    build: Callable[[], object],
+) -> None:
+    with pytest.raises(ValueError):
+        build()

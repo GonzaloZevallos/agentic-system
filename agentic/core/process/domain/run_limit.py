@@ -1,4 +1,5 @@
-"""How many runs the machine may hold, decided from presence, room and pressure (GH-1626).
+"""How many runs the machine may hold: decided from presence, room and pressure (GH-1626),
+and which limit is in force among the manual, the automatic and the setting.
 
 Pure: the caller takes the readings, owns the state between calls and says what `now` is.
 """
@@ -23,6 +24,9 @@ Reason = Literal[
     "away",
 ]
 Cut = Literal["owner_pressure", "low_memory", "low_disk"]
+LimitSource = Literal["manual", "automatic", "setting"]
+
+AUTOMATIC_FRESH = timedelta(minutes=5)
 
 
 @dataclass(frozen=True)
@@ -88,6 +92,67 @@ class Decision:
     limit: int
     reason: Reason
     next_state: State
+
+
+@dataclass(frozen=True)
+class ManualLimit:
+    """The limit a person set. `until=None` means it has no end."""
+
+    value: int
+    set_at: datetime
+    until: datetime | None
+
+    def __post_init__(self) -> None:
+        _check_limit(self.value)
+        _check_instant("set_at", self.set_at)
+        if self.until is not None:
+            _check_instant("until", self.until)
+
+
+@dataclass(frozen=True)
+class AutomaticLimit:
+    """The limit the system computed."""
+
+    limit: int
+    reason: str
+    written_at: datetime
+
+    def __post_init__(self) -> None:
+        _check_limit(self.limit)
+        if not isinstance(self.reason, str) or not self.reason:
+            raise ValueError("reason is not a non-empty string")
+        _check_instant("written_at", self.written_at)
+
+
+def _check_limit(limit: object) -> None:
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        raise ValueError("the limit is not an integer of 1 or more")
+
+
+def _check_instant(name: str, instant: object) -> None:
+    if not isinstance(instant, datetime) or instant.utcoffset() is None:
+        raise ValueError(f"{name} is not an instant with a timezone")
+
+
+@dataclass(frozen=True)
+class LimitInForce:
+    """`until` is the manual value's end, and `None` for the other sources."""
+
+    limit: int
+    source: LimitSource
+    until: datetime | None
+
+
+def limit_in_force(
+    manual: ManualLimit | None, automatic: AutomaticLimit | None, setting: int, now: datetime
+) -> LimitInForce:
+    """The manual value until its end, else the automatic one while fresh, else `setting`.
+    The freshness window is symmetric: a value may be written slightly after `now` was taken."""
+    if manual is not None and (manual.until is None or now < manual.until):
+        return LimitInForce(manual.value, "manual", manual.until)
+    if automatic is not None and abs(now - automatic.written_at) < AUTOMATIC_FRESH:
+        return LimitInForce(automatic.limit, "automatic", None)
+    return LimitInForce(setting, "setting", None)
 
 
 def fresh_state(limit: int) -> State:
