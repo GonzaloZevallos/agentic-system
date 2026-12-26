@@ -1936,6 +1936,14 @@ def _inhibited(why: str) -> Iterator[None]:
         yield
 
 
+def _low_priority(ports: Ports) -> None:
+    """Gives way to the owner's own work (GH-1623, ADR-0128): this process and what it starts
+    drop to low CPU priority. Best effort: where it cannot, the command goes on as it would
+    have, one stderr line the only trace. Asked before the lock, in the process that runs."""
+    if (reason := ports.cpu_placement.lower()) is not None:
+        print(f"agentic: low CPU priority unavailable: {reason}", file=sys.stderr)
+
+
 def _registry_for(cfg: Configuration) -> RunRegistry:
     return FilesystemRunRegistry(cfg.run_registry_dir)
 
@@ -2544,6 +2552,7 @@ async def _run(
         if detach:
             _detach(lock, task["id"], child_argv or [], log_file or "", spawn)
             return
+        _low_priority(ports)
         with (
             _locked(lock, task["id"], stop) as taken_over,
             _registered(registry, product_name(ports), task["id"]),
@@ -2901,6 +2910,7 @@ async def _resume(
             _detach(lock, task_id, child_argv or [], log_file or "", spawn)
             return
 
+        _low_priority(ports)
         with (
             _locked(lock, task_id, stop) as taken_over,
             _registered(registry, product_name(ports), task_id),
@@ -3275,6 +3285,7 @@ async def _merge_pull_request(
     label_timeline: LabelTimeline | None,
 ) -> None:
     lock = _lock_for(cfg)
+    _low_priority(ports)
     with (
         _locked(lock, task_id),
         _registered(_registry_for(cfg), product_name(ports), task_id, "merge"),
@@ -3446,6 +3457,7 @@ async def _land_step(
     lock = _lock_for(cfg)
     registry = _registry_for(cfg)
     resumer = _LandResume(cfg)
+    _low_priority(ports)
 
     with _registered(registry, product_name(ports), task_id, run_kind):
         upstream = ports.workspace.upstream()
