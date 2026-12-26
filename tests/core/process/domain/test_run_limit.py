@@ -7,6 +7,7 @@ import pytest
 
 from agentic.core.process.domain.run_limit import (
     Facts,
+    LiveRun,
     Readings,
     Reason,
     Settings,
@@ -34,7 +35,31 @@ HERE = Readings(
     free_disk=50 * GIB,
 )
 GONE = replace(HERE, idle=60 * MINUTE)
-IDLE_FACTS = Facts(counted_runs=0, waiting_to_land=0)
+
+
+def live(
+    task_id: str,
+    root_key: str = "root-a",
+    started_at: datetime = NOW - 30 * MINUTE,
+    stoppable: bool = True,
+) -> LiveRun:
+    return LiveRun(
+        root_key=root_key,
+        task_id=task_id,
+        product=f"product-of-{root_key}",
+        pid=100,
+        boot_id="boot-1",
+        started_at=started_at,
+        stoppable=stoppable,
+    )
+
+
+def runs(count: int) -> tuple[LiveRun, ...]:
+    """`count` stoppable runs, `T-<count>` the youngest."""
+    return tuple(live(f"T-{n}", started_at=NOW - (60 - n) * MINUTE) for n in range(1, count + 1))
+
+
+IDLE_FACTS = Facts(counted_runs=(), waiting_to_land=0)
 # Calm for an hour and ticked a minute ago.
 STEADY = State(
     limit=3,
@@ -101,7 +126,7 @@ CUTS = {
     "the_cut_takes_the_bounded_limit": Row(2, "owner_pressure", BUSY, state=at(8), cuts=True),
     "low_disk_takes_the_bounded_limit": Row(4, "low_disk", NO_DISK, state=at(8), cuts=True),
     "back_with_eight_counted_runs": Row(
-        5, "owner_back", facts=Facts(counted_runs=8, waiting_to_land=0), state=at(8)
+        5, "owner_back", facts=Facts(counted_runs=runs(8), waiting_to_land=0), state=at(8)
     ),
     "back_right_after_a_cut": Row(5, "owner_back", BUSY, state=cut_ago(8, 2 * MINUTE)),
     "nothing_to_lower_is_not_a_cut": Row(1, "present", BUSY, state=cut_ago(1, 60 * MINUTE)),
@@ -120,7 +145,7 @@ CUTS = {
     ),
 }
 
-FULL = Facts(counted_runs=3, waiting_to_land=2)
+FULL = Facts(counted_runs=runs(3), waiting_to_land=2)
 NO_PRESSURE = replace(HERE, owner_pressure=UNKNOWN)
 BLIND = Readings(
     idle=UNKNOWN,
@@ -157,15 +182,15 @@ RAISES = {
     "raised_recently": blocked(state=replace(STEADY, last_raise=NOW - 15 * MINUTE + SECOND)),
     "cut_recently": blocked(state=replace(STEADY, last_cut=NOW - 15 * MINUTE + SECOND)),
     "calm_too_short": blocked(state=replace(STEADY, calm_since=NOW - 15 * MINUTE + SECOND)),
-    "limit_not_in_use": blocked(facts=replace(FULL, counted_runs=2)),
-    "at_the_ceiling": Row(5, "present", facts=replace(FULL, counted_runs=5), state=at(5)),
+    "limit_not_in_use": blocked(facts=replace(FULL, counted_runs=runs(2))),
+    "at_the_ceiling": Row(5, "present", facts=replace(FULL, counted_runs=runs(5)), state=at(5)),
     "memory_below_the_floor": Row(2, "low_memory", NO_MEMORY, FULL, cuts=True),
     # At the minimum nothing is cut, so the floor alone holds the raise back.
     "memory_floor_alone_blocks_the_raise": Row(
-        1, "present", NO_MEMORY, Facts(counted_runs=1, waiting_to_land=0), at(1)
+        1, "present", NO_MEMORY, Facts(counted_runs=runs(1), waiting_to_land=0), at(1)
     ),
     "disk_floor_alone_blocks_the_raise": Row(
-        1, "present", NO_DISK, Facts(counted_runs=1, waiting_to_land=0), at(1)
+        1, "present", NO_DISK, Facts(counted_runs=runs(1), waiting_to_land=0), at(1)
     ),
     "memory_unknown": blocked(replace(HERE, free_memory=UNKNOWN)),
     "disk_unknown": blocked(replace(HERE, free_disk=UNKNOWN)),

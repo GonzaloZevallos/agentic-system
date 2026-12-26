@@ -47,10 +47,27 @@ class Readings:
 
 
 @dataclass(frozen=True)
-class Facts:
-    """What the system knows about its own work; `manual` is the value a person forced."""
+class LiveRun:
+    """A run that counts against the limit, identified by `root_key` and `task_id`
+    together. `stoppable` only says whether it may be asked to stop; the caller computes it
+    through `rules.interrupted_run`."""
 
-    counted_runs: int
+    root_key: str
+    task_id: str
+    product: str
+    pid: int
+    boot_id: str | None
+    started_at: datetime
+    stoppable: bool
+
+
+@dataclass(frozen=True)
+class Facts:
+    """What the system knows about its own work; `manual` is the value a person forced.
+    `counted_runs` holds exactly the runs that count against the limit, no other: the
+    caller filters them with `rules.counts_against_cap`."""
+
+    counted_runs: tuple[LiveRun, ...]
     waiting_to_land: int
     manual: int | None = None
 
@@ -207,7 +224,7 @@ def _may_raise(
     changes = [at for at in (state.last_raise, state.last_cut) if at is not None]
     return (
         facts.manual is None
-        and facts.counted_runs >= limit
+        and len(facts.counted_runs) >= limit
         and facts.waiting_to_land <= settings.max_waiting_to_land
         and _has_room(readings.free_memory, settings.memory_floor)
         and _has_room(readings.free_disk, settings.disk_floor)
