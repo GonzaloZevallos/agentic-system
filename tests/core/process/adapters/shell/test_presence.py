@@ -62,9 +62,10 @@ def desktop(
     players: tuple[str, ...] = (),
     names: str | None = None,
     dump: str | None = None,
+    app: str = "invented",
 ) -> None:
     """A desktop answering with these shell bodies; `players` are one body per player."""
-    listed = [PREFIX + f"invented{index}" for index in range(len(players))]
+    listed = [f"{PREFIX}{app}{index}" for index in range(len(players))]
     names = names or say({"type": "as", "data": [["org.example.Other", *listed]]})
     cases = [
         f'"call org.gnome.Mutter.IdleMonitor") {idle or idle_reply()} ;;',
@@ -198,7 +199,18 @@ def test_a_running_stream_wins_over_one_with_an_unknown_state(path):
         [SINK, {"info": {"props": []}}],
         [SINK, {"info": {"props": {"media.class": 3}}}],
     ],
-    ids=str,
+    ids=[
+        "empty",
+        "not-a-list",
+        "not-json",
+        "too-deep",
+        "no-media-class",
+        "item-not-object",
+        "info-not-object",
+        "null-props",
+        "list-props",
+        "class-not-string",
+    ],
 )
 def test_an_unexpected_dump_leaves_both_stream_readings_unknown(path, dump):
     # Through a file: some of these are too long for an argument.
@@ -298,6 +310,25 @@ def test_players_and_output_streams_are_combined(path, players, streams, media):
     assert reading.microphone_in_use == (Unknown("refused") if streams is None else False)
 
 
+@pytest.mark.parametrize(
+    ("player", "dump", "media", "microphone"),
+    [
+        (status_reply("Buffering"), "exit 1", "unparseable", "refused"),
+        (REFUSING, say("not json"), "refused", "unparseable"),
+    ],
+    ids=["player-unparseable", "player-refused"],
+)
+def test_the_reason_of_a_player_comes_before_the_one_of_the_streams(
+    path, player, dump, media, microphone
+):
+    desktop(path, players=(player,), dump=dump)
+
+    reading = DesktopPresence().read()
+
+    assert reading.media_or_call == Unknown(media)
+    assert reading.microphone_in_use == Unknown(microphone)
+
+
 def test_a_title_that_is_not_utf8_leaves_the_readings_correct(path):
     text = json.dumps([node(CAPTURE, **{"media.name": "TITLE"})]).replace("TITLE", "\\377\\376")
     desktop(path, dump=f"printf '{text}'")
@@ -309,11 +340,12 @@ def test_a_title_that_is_not_utf8_leaves_the_readings_correct(path):
 
 @pytest.mark.parametrize("state", ["running", "invented state"])
 def test_no_title_or_application_name_leaves_the_adapter(path, capfd, caplog, state):
-    marker = "Zyxwvu Invented Marker"
+    marker = "ZyxwvuInventedMarker"
     titled = {"media.name": marker, "application.name": marker}
     desktop(
         path,
-        players=(status_reply(marker),),
+        app=marker,
+        players=(status_reply(marker), f"echo {marker} >&2; exit 1"),
         dump=f"{say([node(OUTPUT, state, **titled)])}; echo '{marker}' >&2",
     )
 
