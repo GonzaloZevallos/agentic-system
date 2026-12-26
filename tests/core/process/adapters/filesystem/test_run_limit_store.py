@@ -126,6 +126,8 @@ DAMAGED: dict[str, tuple[str, bytes | None]] = {
     "false_until": ("manual.json", changed("manual.json", "until", False)),
     "naive_set_at": ("manual.json", changed("manual.json", "set_at", NAIVE)),
     "naive_written_at": ("automatic.json", changed("automatic.json", "written_at", NAIVE)),
+    "garbage_set_at": ("manual.json", changed("manual.json", "set_at", "tomorrow")),
+    "garbage_written_at": ("automatic.json", changed("automatic.json", "written_at", "tomorrow")),
     "empty_reason": ("automatic.json", changed("automatic.json", "reason", "")),
 }
 
@@ -151,6 +153,20 @@ def test_a_damaged_file_gives_no_value_one_note_and_stays_as_it_was(
     assert len(found.notes) == 1
     assert str(directory / name) in found.notes[0]
     assert tree(tmp_path) == before
+
+
+def test_two_damaged_files_give_one_note_each(tmp_path: Path) -> None:
+    directory = tmp_path / "limit"
+    directory.mkdir()
+    for name in GOOD:
+        (directory / name).write_bytes(b"{")
+
+    found = store_in(tmp_path).read()
+
+    assert (found.manual, found.automatic) == (None, None)
+    assert len(found.notes) == 2
+    for name, note in zip(GOOD, found.notes, strict=True):
+        assert str(directory / name) in note
 
 
 def test_an_ended_value_stays_on_disk_byte_for_byte(tmp_path: Path) -> None:
