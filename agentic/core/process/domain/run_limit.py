@@ -127,6 +127,7 @@ class AutomaticLimit:
 def _check_limit(limit: object) -> None:
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
         raise ValueError("the limit is not an integer of 1 or more")
+    str(limit)  # `ValueError` past Python's digit cap: such a limit cannot be stored as text
 
 
 def _check_instant(name: str, instant: object) -> None:

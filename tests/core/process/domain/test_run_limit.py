@@ -324,6 +324,8 @@ NAIVE = NOW.replace(tzinfo=None)
         pytest.param(lambda: ManualLimit(True, NOW, None), id="manual_bool"),
         pytest.param(lambda: ManualLimit(3.0, NOW, None), id="manual_float"),
         pytest.param(lambda: ManualLimit("3", NOW, None), id="manual_text"),
+        pytest.param(lambda: ManualLimit(10**5000, NOW, None), id="manual_unwritable"),
+        pytest.param(lambda: AutomaticLimit(10**5000, "away", NOW), id="automatic_unwritable"),
         pytest.param(lambda: ManualLimit(1, NAIVE, None), id="naive_set_at"),
         pytest.param(lambda: ManualLimit(1, None, None), id="no_set_at"),
         pytest.param(lambda: ManualLimit(1, NOW, NAIVE), id="naive_until"),
