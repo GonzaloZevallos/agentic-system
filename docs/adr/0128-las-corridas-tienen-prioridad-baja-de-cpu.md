@@ -49,7 +49,7 @@ de peso 100 y 10, con un proceso ocupado por núcleo en cada uno. Cada hijo se u
 `SystemdCpuPlacement`; pytest no se ubica ni cambia su prioridad. El test compara lo que creció
 `usage_usec` en el `cpu.stat` de cada slice durante unos 3 s, y el lado de 100 tiene que llevarse
 al menos el 80 % (se espera cerca del 91 %). Un segundo test corre la misma medición con pesos
-iguales y comprueba que se rechaza.
+iguales (100 y 100) y comprueba que se rechaza.
 
 Con `REQUIRE_CPU_DELEGATION` definida usa todos los núcleos del conjunto de afinidad y falla si
 falta la delegación; sin ella usa un núcleo y, si falta, se saltea con el motivo. El job `check`
@@ -57,14 +57,14 @@ de `.github/workflows/ci.yml` lo corre con la variable, en su último paso y den
 usuario (`systemd-run --user`).
 
 Corrida local del 2026-12-26 en la máquina del dueño, sin la variable, es decir sobre **un solo
-núcleo** y con la máquina cargada (load average cerca de 26):
+núcleo** y con la máquina cargada (load average cerca de 16):
 
 ```
-cpu weight 100 against 10: high 2728025 us, low 270955 us, high share 91.0%, 1 core(s)
-cpu weight 10 against 10: high 1498588 us, low 1501216 us, high share 50.0%, 1 core(s)
+cpu weight 100 against 10: high 2730333 us, low 269983 us, high share 91.0%, 1 core(s)
+cpu weight 100 against 100: high 1495890 us, low 1496544 us, high share 50.0%, 1 core(s)
 ```
 
-El archivo le sumó a esa corrida unos 9,4 s (4,55 s y 4,83 s por test), con un núcleo ocupado
+El archivo le sumó a esa corrida unos 9,7 s (4,90 s y 4,80 s por test), con un núcleo ocupado
 durante la medición.
 
 La delegación de `cpu` en el runner de CI **no está verificada** hasta la primera corrida del pull
