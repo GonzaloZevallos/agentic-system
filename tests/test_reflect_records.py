@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+import yaml
 
 from agentic.core.process.application import reflect_run
 from agentic.core.process.application.ports import ListedPullRequest
@@ -310,3 +311,112 @@ def test_noop_contradicts_and_a_wordless_merge_round_trip_through_the_ledger_rec
     assert [r["op"] for r in records] == ["noop", "contradicts", "merge"]
     assert records[2]["lesson"] == ""
     assert [reflect_run._delta_of(r) for r in records] == deltas
+
+
+# ---- skipped entries: named once, preserved, never absent (GH-1651) ----------------------
+
+BROKEN = "Quote the failing command in `backticks` before delivering."
+
+
+def _commit_records(root: Path, **files: str) -> str:
+    """Write each `name.yaml` of the playbooks on the default branch and commit."""
+    directory = root / pc.PLAYBOOKS_DIR
+    directory.mkdir(parents=True, exist_ok=True)
+    for name, text in files.items():
+        (directory / f"{name}.yaml").write_text(text, encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "records", "--allow-empty")
+    return git(root, "rev-parse", "HEAD")
+
+
+def _rows(root: Path, name: str, key: str) -> list:
+    return yaml.safe_load(at_branch(root, f"{pc.PLAYBOOKS_DIR}/{name}.yaml"))[key]
+
+
+async def test_a_skipped_entry_of_each_file_is_named_once_and_survives_the_rewrite(
+    tmp_path, capsys
+):
+    root, cfg, ports, _tracker = product(tmp_path, 1)
+    scored_out = pb.Item(
+        "developer-1", "Old advice.", "spec-scope", "empty", ("GH-90",), "2026-09-01", harmful=2
+    )
+    bad_item = {**pb.item_data(scored_out), "id": "developer-2", "lesson": BROKEN}
+    waiting = pb.Pending(
+        "developer", "standard-other", LESSON, "low", ("GH-90",), ("return",), "2026-09-01"
+    )
+    bad_waiting = {"slug": "developer", "category": "vibes", "lesson": "A waiting one."}
+    bad_waiting["confidence"] = "low"
+    bad_shelved = {"id": "developer-9", "lesson": "A shelved one.", "bogus": True}
+    _commit_records(
+        root,
+        developer=yaml.safe_dump({"items": [pb.item_data(scored_out), bad_item]}),
+        candidates=yaml.safe_dump(
+            {
+                "candidates": [
+                    *yaml.safe_load(pc.render_candidates([waiting]))["candidates"],
+                    bad_waiting,
+                ]
+            }
+        ),
+        archived=yaml.safe_dump({"archived": [bad_shelved]}),
+    )
+    ports.runner.queues["reflector"] = [reflection(add_delta("GH-1"), cost=0.1)]
+    assert reflect_run.pending(cfg, ports, since=SINCE)
+    reflect_run.gather(cfg, ports)
+    assert capsys.readouterr().err == ""
+
+    assert (await run(cfg, ports)).reflected == 1
+
+    err = capsys.readouterr().err
+    assert [line for line in err.splitlines() if "skipped" in line] == [
+        "agentic: playbook developer.yaml: item developer-2 skipped: lesson_refused",
+        "agentic: playbook candidates.yaml: item at position 2 skipped: unknown_category",
+        "agentic: playbook archived.yaml: item developer-9 skipped: unknown_key",
+    ]
+    promoted, kept = _rows(root, "developer", "items")
+    assert promoted["id"] == "developer-10" and kept == bad_item
+    assert _rows(root, "candidates", "candidates") == [bad_waiting]
+    old, shelved = _rows(root, "archived", "archived")
+    assert old["id"] == "developer-1" and shelved == bad_shelved
+
+
+@pytest.mark.parametrize("still_there", [True, False])
+@pytest.mark.parametrize("tasks", [1, 2])
+async def test_a_lesson_invalid_at_the_merge_is_not_refused_and_is_named_with_where_it_is(
+    tmp_path, capsys, tasks, still_there
+):
+    root, cfg, ports, tracker = product(tmp_path, tasks)
+    cfg = cfg.model_copy(update={"reflect_max_tasks_per_run": 1})
+    await run(cfg, ports)
+    _, _, body = tracker.pull_requests[-1]
+    item = {**pb.item_data(_ux_item()), "id": "developer-1", "lesson": LESSON, "bogus": 1}
+    merge = _commit_records(root, developer=yaml.safe_dump({"items": [item]}))
+    later = _commit_records(root)
+    if not still_there:
+        _commit_records(root, developer="items: []\n")
+    tracker.listed = [
+        ListedPullRequest(n, tracker.url, "MERGED", body, commit, reflect_run.BRANCH)
+        for n, commit in ((7, merge), (8, later))
+    ]
+    capsys.readouterr()
+
+    await run(cfg, ports)
+
+    # With nothing due the run stops early, having read no current file.
+    where = "" if still_there and tasks == 2 else f" at {merge}"
+    assert [line for line in capsys.readouterr().err.splitlines() if "skipped" in line] == [
+        f"agentic: playbook developer.yaml{where}: item developer-1 skipped: unknown_key"
+    ]
+    if tasks == 2:
+        assert pc.parse_rejected(at_branch(root, pc.REJECTED_FILE)) == []
+
+
+@pytest.mark.parametrize("name", ["developer", "candidates"])
+async def test_a_broken_file_at_a_merge_commit_still_raises_and_names_the_commit(tmp_path, name):
+    root, cfg, ports, tracker = product(tmp_path, 1)
+    await run(cfg, ports)
+    _, _, body = tracker.pull_requests[-1]
+    merge = _commit_records(root, **{name: "items: [unclosed"})
+    tracker.listed = [ListedPullRequest(7, tracker.url, "MERGED", body, merge, reflect_run.BRANCH)]
+    with pytest.raises(ValueError, match=f"at commit {merge}: .*not valid YAML"):
+        await run(cfg, ports)
