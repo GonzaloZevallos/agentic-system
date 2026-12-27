@@ -79,8 +79,9 @@ def refusal(
 
 def substituted(numbers: Sequence[int], replaced: Sequence[Mapping[str, object]]) -> list[int]:
     """`numbers` with each replaced part's successor in its place: a record's `issue` becomes
-    its `by`, in one pass. A record that is not a map with an int `issue` and `by` is ignored, and
-    a `replaced` that is not a sequence reads as none: it never raises."""
+    its `by`, in one pass, and the first record per `issue` wins, as in the document reader. A
+    record that is not a map with an int `issue` and `by` is ignored, and a `replaced` that is
+    not a sequence reads as none: it never raises."""
     successors: dict[int, int] = {}
     for record in replaced if isinstance(replaced, Sequence) else ():
         if not isinstance(record, Mapping):
@@ -88,5 +89,5 @@ def substituted(numbers: Sequence[int], replaced: Sequence[Mapping[str, object]]
         issue, by = record.get("issue"), record.get("by")
         # `type(...) is int`: a bool is an int to `isinstance` and is not an issue number.
         if type(issue) is int and type(by) is int:
-            successors[issue] = by
+            successors.setdefault(issue, by)
     return [successors.get(number, number) for number in numbers]

@@ -93,6 +93,11 @@ def test_substituted_puts_each_successor_in_place_in_one_pass() -> None:
     assert reroot.substituted([3, 1, 2], replaced) == [3, 2, 9]
 
 
+def test_substituted_keeps_the_first_record_of_an_issue_as_the_document_reader_does() -> None:
+    replaced = [{"issue": 1, "by": 7}, {"issue": 1, "by": 8}]
+    assert reroot.substituted([1], replaced) == [7]
+
+
 @pytest.mark.parametrize(
     "record",
     [
