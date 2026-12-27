@@ -875,6 +875,16 @@ def test_a_completed_old_leaf_never_makes_the_parent_abandoned():
     assert ports.tracker.comment_on_issue_calls == 0
 
 
+def test_an_abandoned_successor_is_escalated_under_its_own_number():
+    # The old leaf completed: only the successor's verdict counts.
+    ports = replaced_ports(NOT_PLANNED, old=COMPLETED)
+
+    assert judge(ports) == ["agentic: split: GH-5: part 2 abandoned, escalated"]
+
+    ((_, text),) = ports.tracker.commented_issues
+    assert f"Part 2 (#{SUCCESSOR}) of this split was abandoned" in text
+
+
 def test_dependents_are_re_pointed_to_the_successor_of_the_last_part():
     ports = replaced_ports(OPEN, **{"7": "Blocked by: #5\n\nbody"})
 
