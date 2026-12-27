@@ -449,10 +449,11 @@ def item_data(item: Item) -> dict[str, Any]:
     return data
 
 
-def render_file(playbook: Playbook) -> str:
-    """The playbook file's text: deterministic, so a diff shows only the delta."""
+def render_file(playbook: Playbook, invalid: Sequence[Invalid] = ()) -> str:
+    """The playbook file's text: deterministic, so a diff shows only the delta. The entries
+    a tolerant read skipped (`invalid`) go back after the valid items, as they were loaded."""
     text: str = yaml.safe_dump(
-        {"items": [item_data(i) for i in playbook.items]},
+        {"items": [*(item_data(i) for i in playbook.items), *(e.raw for e in invalid)]},
         sort_keys=False,
         allow_unicode=True,
         default_flow_style=False,
@@ -495,6 +496,55 @@ class Invalid:
     position: int
     reason: Reason
     raw: object
+
+
+@dataclass(frozen=True)
+class Reserved:
+    """What the skipped and the archived entries of a role still protect: `ids` are never
+    assigned again, `lessons` (normalised) are never added or reworded into."""
+
+    ids: frozenset[str] = frozenset()
+    lessons: frozenset[str] = frozenset()
+
+
+_READABLE_NUMBER = re.compile("[0-9]{1,9}")
+
+
+def raw_id_and_lesson(raw: object) -> tuple[str, str]:
+    """The id and the lesson of `Invalid.raw`, each empty when unreadable: an id is text
+    whose tail is at most 9 ASCII digits, a lesson any text that is not blank, whether or not
+    `lesson_refusal` would take it. Never raises: `raw` is whatever the YAML held."""
+    if not isinstance(raw, dict):
+        return "", ""
+    item_id, lesson = raw.get("id"), raw.get("lesson")
+    if not (isinstance(item_id, str) and _READABLE_NUMBER.fullmatch(item_id.rpartition("-")[2])):
+        item_id = ""
+    if not (isinstance(lesson, str) and lesson.strip()):
+        lesson = ""
+    return item_id, lesson
+
+
+def reserved_for(
+    slug: str,
+    invalid: Sequence[Invalid],
+    archived: Sequence[Archived],
+    invalid_archived: Sequence[Invalid],
+) -> Reserved:
+    """What the role `slug` may not take again, from the skipped entries of its playbook
+    (`invalid`) and the whole archive. Ids: those of its skipped entries and of every
+    archived row. Lessons: only skipped entries', since an add restores a valid archived row
+    by matching its lesson. A skipped entry of the playbook is the role's whatever its id
+    says; a skipped archived row is the role of its id, or every role's when its id names
+    none."""
+    own = [raw_id_and_lesson(e.raw) for e in invalid]
+    shelved = [raw_id_and_lesson(e.raw) for e in invalid_archived]
+    ids = [a.item.id for a in archived] + [item_id for item_id, _ in (*own, *shelved)]
+    lessons = [lesson for _, lesson in own]
+    for item_id, lesson in shelved:
+        role = item_id.rpartition("-")[0]
+        if role == slug or role not in PLAYBOOK_ROLES:
+            lessons.append(lesson)
+    return Reserved(frozenset(i for i in ids if i), frozenset(normalise(t) for t in lessons if t))
 
 
 @dataclass(frozen=True)
@@ -733,6 +783,8 @@ class Refusal:
 
 
 _NO_COUNTS: Mapping[str, int] = MappingProxyType({})
+_NOTHING_RESERVED = Reserved()
+_RESERVED_LESSON = "the lesson belongs to an entry that was not read"
 
 
 @dataclass(frozen=True)
@@ -772,6 +824,7 @@ class _Shelves:
     candidates: tuple[Pending, ...]
     archived: tuple[Archived, ...]
     high_water: int
+    reserved_lessons: frozenset[str] = frozenset()
     demotions: tuple[Demotion, ...] = ()
     capped: tuple[Delta, ...] = ()
 
@@ -789,6 +842,7 @@ def apply(
     role_tasks_since: Mapping[str, int] = _NO_COUNTS,
     score: Callable[[Item], int] | None = None,
     facts: CitationFacts | None = None,
+    reserved: Reserved = _NOTHING_RESERVED,
 ) -> Applied:
     """Fold `deltas` into `playbook`, one at a time, each against the playbook the
     earlier ones left. Never mutates, never touches an item a delta does not name.
@@ -798,12 +852,16 @@ def apply(
     fits; when it cannot fit it waits in `candidates` and the playbook stays as it was.
     `role_tasks_since` also decides whether a merge may reword (`in_grace`; an id it lacks is
     out of grace for a merge); `facts` is what `citation_missing` reads, `None` when the task
-    store was not read."""
+    store was not read. `reserved` is what entries outside `playbook` still protect: no add
+    takes one of its ids, and no add or merge rewording repeats one of its lessons. It does
+    not count towards the cap."""
     if facts is not None:
         closed = frozenset(t for t, e in evidence.items() if e.closed)
         facts = replace(facts, tasks=facts.tasks | closed)
-    high_water = _highest(i.id for i in (*playbook.items, *(a.item for a in archived)))
-    current = _Shelves(playbook, tuple(candidates), tuple(archived), high_water)
+    high_water = _highest(
+        (*(i.id for i in playbook.items), *(a.item.id for a in archived), *reserved.ids)
+    )
+    current = _Shelves(playbook, tuple(candidates), tuple(archived), high_water, reserved.lessons)
     applied: list[Delta] = []
     refused: list[Refusal] = []
     held: list[Delta] = []
@@ -883,6 +941,8 @@ def _apply_one(
         if lesson != target.lesson:
             if _is_rejected(rejected, delta.slug, target.category, lesson):
                 return "the lesson was rejected before"
+            if normalise(lesson) in shelves.reserved_lessons:
+                return _RESERVED_LESSON
             twin = next(
                 (
                     i
@@ -936,6 +996,8 @@ def _add(
     lesson = delta.lesson.strip()
     if _is_rejected(rejected, delta.slug, delta.category, lesson):
         return "the lesson was rejected before"
+    if normalise(lesson) in shelves.reserved_lessons:
+        return _RESERVED_LESSON
     cited = tuple(dict.fromkeys(delta.tasks))
     checked = _evidence_check(delta.slug, delta.category, cited, evidence, lesson, delta.decision)
     if checked.why:
