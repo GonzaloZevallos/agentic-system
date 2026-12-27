@@ -33,7 +33,7 @@ import anyio
 
 from agentic.shared.configuration import Configuration
 
-from ..domain import rules
+from ..domain import restart, rules
 from ..domain.task import (
     INTEGRATION,
     FindingRecord,
@@ -171,6 +171,7 @@ async def run_one(
         return unavailable, None
     findings, _ = rules.lower_landing_blocks(output.data["findings"])
     findings, _ = rules.lower_unbacked_blocks(findings)
+    findings, _ = restart.verified_markers(findings, restart.citable(state))
     record = _record(
         subtask_id,
         head,

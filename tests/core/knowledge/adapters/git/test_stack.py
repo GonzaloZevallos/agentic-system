@@ -175,6 +175,16 @@ def test_a_broken_delivery_checks_at_the_base_is_an_error_naming_key_and_source(
         GitStack(product).delivery_checks(base)
 
 
+def test_full_on_ci_is_read_from_the_commit_asked(product):
+    declared = (
+        'checks:\n  tests: pytest\naffected_checks:\n  tests: "pytest --base {base}"\nci: [ci-ok]\n'
+    )
+    base = commit_stack(product, declared + "full_on_ci: [tests]\n")
+    commit_stack(product, declared)
+    assert GitStack(product).full_on_ci(base) == ("tests",)
+    assert GitStack(product).full_on_ci("HEAD") == ()
+
+
 def test_merge_inert_is_read_from_the_revision_asked(product):
     with_key = commit_stack(
         product,
@@ -315,6 +325,16 @@ def test_an_invalid_risk_area_is_an_error_naming_the_key(product):
     )
     with pytest.raises(ValueError, match=r"stack.yaml: .*`risk_areas`"):
         GitStack(product).risk_areas(base)
+
+
+def test_security_paths_are_read_from_the_revision_asked(product):
+    with_key = commit_stack(
+        product, "checks:\n  tests: pytest\nsecurity_paths:\n  secrets: [ops/vault/*]\n"
+    )
+    without = commit_stack(product, "checks:\n  tests: pytest\n")
+
+    assert GitStack(product).security_paths(with_key) == {"secrets": ("ops/vault/*",)}
+    assert GitStack(product).security_paths(without) == {}
 
 
 def test_adr_naming_is_read_from_the_revision_asked(product):
@@ -713,9 +733,11 @@ READS_KNOWN = {
     "rerun_checks": "a form of a check that the full run on the integrated head covers",
     "ci_covers": "re-checked at merge: the covering CI job must be green",
     "ci_dispatch": "only picks which workflow judges a head",
+    "full_on_ci": "only names checks whose full form CI, which it requires, runs on the head",
     "api_break_line": "an obligation: the line a pull request body must carry",
     "check_budgets": "an obligation: a time bound compared on the full run",
     "risk_areas": "an obligation: more areas of risk for the PjM to classify",
+    "security_paths": "an obligation: it only adds areas to a security review",
     "generated": "excludes paths from a size budget, never from a check",
     "verifications": "an obligation: a long run a Developer must complete",
     "check_timeouts": "qualifies an obligation: the wall a check may take",

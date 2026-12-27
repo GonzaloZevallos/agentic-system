@@ -581,6 +581,43 @@ def test_a_restarted_task_whose_live_document_lost_the_old_flakes_contributes_no
     assert documents.flakes_since(datetime(2000, 1, 1, tzinfo=UTC)) == {}
 
 
+# --- status (GH-1554) -------------------------------------------------------------------
+
+
+def test_status_reads_the_status_of_a_document(tmp_path):
+    documents = FilesystemTaskDocuments(tmp_path)
+    documents.save(_doc(status="split"))
+
+    assert documents.status("T-1") == "split"
+
+
+def test_status_of_a_missing_document_is_none(tmp_path):
+    assert FilesystemTaskDocuments(tmp_path).status("T-1") is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["---\n: : [unclosed\n---\n", "---\n- status\n- split\n---\n"],
+    ids=["broken yaml", "frontmatter is a list"],
+)
+def test_status_of_a_document_that_cannot_be_parsed_is_none(tmp_path, text):
+    documents = FilesystemTaskDocuments(tmp_path)
+    path = documents.path_for("T-1")
+    path.parent.mkdir(parents=True)
+    path.write_text(text, encoding="utf-8")
+
+    assert documents.status("T-1") is None
+
+
+def test_status_that_is_not_a_string_is_none(tmp_path):
+    documents = FilesystemTaskDocuments(tmp_path)
+    path = documents.path_for("T-1")
+    path.parent.mkdir(parents=True)
+    path.write_text("---\nid: T-1\nstatus: 7\n---\n", encoding="utf-8")
+
+    assert documents.status("T-1") is None
+
+
 def test_a_ci_escalation_entry_with_its_timing_and_jobs_round_trips_unchanged(tmp_path):
     """GH-467: the CI timing of a `no_verdict` escalation (jobs included) survives a save and a
     load, and a record carrying one writes back exactly what it was given."""

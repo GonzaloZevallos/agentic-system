@@ -1,5 +1,6 @@
 """The drawing policy of the definition interview (GH-766 part 3b): which check each seat gets,
-which departures an accepted answer raises, and how they reach the state.
+what the interviewee is told it owes, which departures an accepted answer raises, and how they
+reach the state.
 
 `interview.py` only calls this module. `check_for` is the only place that composes
 `drawing.interviewer_check` and `drawing.interview_check` for a role; which seat gets which
@@ -65,6 +66,14 @@ def check_for(
             owed,
         )
     )
+
+
+def marked_line_for(role: Role, design: Design | None, visible: Sequence[int]) -> str:
+    """The line `role`'s prompt ends with so it knows which questions `check_for` will ask a
+    check of, "" without a design or for a seat that is not the interviewee."""
+    if design is None or drawing.DRAWING_SEATS.get(role.slug) != "interviewee":
+        return ""
+    return drawing.marked_line(visible)
 
 
 @dataclass

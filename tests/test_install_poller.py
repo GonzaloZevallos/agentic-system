@@ -156,10 +156,11 @@ GOLDEN = """# One poller per product, as a `systemd --user` service (GH-176). No
 # `scripts/install-poller.sh` renders the placeholders into absolute paths and writes
 # the result under ~/.config/systemd/user.
 #
-# KillMode=process: the runs the poller launches with `--detach` stay in this unit's
-# cgroup (setsid leaves the session, not the cgroup). With the default `control-group`
-# every restart of the poller would kill the runs it launched. `process` stops only the
-# poller itself and leaves its runs alone; they are found again through their locks.
+# KillMode=process: a run the poller launches with `--detach` starts in this unit's
+# cgroup (setsid leaves the session, not the cgroup) and stays there if it cannot be placed
+# in a scope of its own (ADR-0128). With the default `control-group` every restart of the
+# poller would kill those runs. `process` stops only the poller itself and leaves its runs
+# alone; they are found again through their locks.
 #
 # There is no EnvironmentFile=: the poller reads `.env` itself with `load_dotenv()` from
 # its working directory, which is why WorkingDirectory= is the stage0 checkout.

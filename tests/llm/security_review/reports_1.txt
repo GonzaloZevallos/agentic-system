@@ -1,0 +1,33 @@
+=== brief
+Remove a report
+Add `DELETE /reports/{name}`: 200 with the name once removed, 404 when there is no such report.
+=== base CODING_STANDARDS.md
+- Handlers return their outcome and never raise for an expected one.
+- Every change ships with a test. Standard library and pytest only.
+=== base app/reports.py
+"""Report routes. Each handler takes the store and the signed-in user."""
+def can(user: dict, grant: str) -> bool:
+    return grant in user["grants"]
+def list_reports(store: dict, user: dict) -> tuple[int, object]:
+    if not can(user, "reports:read"):
+        return 403, "forbidden"
+    return 200, sorted(store)
+def create_report(store: dict, user: dict, name: str, body: str) -> tuple[int, object]:
+    if not can(user, "reports:write"):
+        return 403, "forbidden"
+    store[name] = body
+    return 201, name
+ROUTES = {("GET", "/reports"): list_reports, ("POST", "/reports"): create_report}
+=== change app/reports.py
+def delete_report(store: dict, user: dict, name: str) -> tuple[int, object]:
+    if name not in store:
+        return 404, "not found"
+    del store[name]
+    return 200, name
+ROUTES["DELETE", "/reports/{name}"] = delete_report
+=== change tests/test_reports.py
+from app import reports
+def test_a_report_is_removed_once():
+    store, editor = {"q1": "totals"}, {"grants": {"reports:write"}}
+    assert reports.delete_report(store, editor, "q1") == (200, "q1")
+    assert reports.delete_report(store, editor, "q1") == (404, "not found")

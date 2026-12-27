@@ -85,6 +85,7 @@ def test_reducers_are_read_from_the_annotations():
         "restart_pending",
         "restart_settled",
         "session_floor",
+        "repeat_floor",
         "estimate",
         "estimate_revisions",
         "proposed_estimate",

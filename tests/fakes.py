@@ -38,6 +38,7 @@ from agentic.core.process.application.ports import (
     CiLogs,
     CommandResult,
     Commands,
+    CpuPlacement,
     DesignDirectionJudge,
     DesignDirectionReader,
     DesignDirectionUnreadable,
@@ -60,6 +61,7 @@ from agentic.core.process.application.ports import (
     IssueState,
     LaunchAttempt,
     ListedPullRequest,
+    LiveTasks,
     LoadReader,
     Mail,
     MasterHealthStore,
@@ -77,6 +79,7 @@ from agentic.core.process.application.ports import (
     PerfLock,
     PerfRunner,
     Ports,
+    Presence,
     ProcessReaper,
     ProductKnowledge,
     ProductStack,
@@ -87,6 +90,7 @@ from agentic.core.process.application.ports import (
     RepoOrigin,
     RiskArea,
     RoleRunner,
+    RunLimitStore,
     RunRegistration,
     RunStopped,
     SampleApp,
@@ -98,6 +102,7 @@ from agentic.core.process.application.ports import (
     SpecValidator,
     StackHint,
     StopFlag,
+    StoredLimits,
     TaskDocuments,
     Tracker,
     Upstream,
@@ -138,9 +143,11 @@ from agentic.core.process.domain.reaping import ReapedProcess
 from agentic.core.process.domain.roles import PROMPTS_DIR, ROLES, Role
 from agentic.core.process.domain.rules import MergeFailure
 from agentic.core.process.domain.run_check import Verification
+from agentic.core.process.domain.run_limit import AutomaticLimit, ManualLimit
 from agentic.core.process.domain.scratch import OwnerKind, SpaceReading
+from agentic.core.process.domain.security_surface import SecurityArea
 from agentic.core.process.domain.size_budget import NumstatRow
-from agentic.core.process.domain.spec_brief import DRAFT_BLOCK, SPEC_BLOCKS, block_name_ok
+from agentic.core.process.domain.spec_brief import SPEC_BLOCKS, STANDALONE_BLOCKS, block_name_ok
 from agentic.core.process.domain.spec_delivery import SpecCause, SpecContract
 from agentic.core.process.domain.stall import ChildActivity
 from agentic.core.process.domain.suppressions import Forbidden
@@ -313,6 +320,14 @@ class MemoryDocuments:
                 found[task_id] = list(raw)
         return found
 
+    def status(self, task_id: str) -> str | None:
+        """Over `load`, so a double whose `load` raises answers None as the adapter does."""
+        try:
+            status = (self.load(task_id) or {}).get("status")
+        except (OSError, ValueError):
+            return None
+        return status if isinstance(status, str) else None
+
     def load(self, task_id: str) -> dict[str, object] | None:
         mine = [s for s in self.saved if s["id"] == task_id]
         if not mine:
@@ -464,7 +479,9 @@ class MemoryPrompts:
         self.overrides = overrides
         self.blocks: dict[str, str | OSError | ValueError] = {} if blocks is None else blocks
         self._shipped = (
-            frozenset({*SPEC_BLOCKS.values(), DRAFT_BLOCK}) if blocks is None else frozenset()
+            frozenset({*SPEC_BLOCKS.values(), *STANDALONE_BLOCKS})
+            if blocks is None
+            else frozenset()
         )
         self.block_calls: list[str] = []
         self._read: dict[str, tuple[str, Path] | OSError | UnicodeDecodeError] = {}
@@ -579,6 +596,7 @@ class MemoryStack:
         affected_fallback: tuple[str, ...] = (),
         performance: dict[str, Scenario] | None = None,
         delivery_checks: tuple[str, ...] = (),
+        full_on_ci: tuple[str, ...] = (),
         rerun_checks: dict[str, RerunForm] | None = None,
         merge_inert: tuple[str, ...] = (),
         check_budgets: dict[str, float] | None = None,
@@ -636,6 +654,8 @@ class MemoryStack:
         self.declared_affected_fallback = affected_fallback
         # Empty is a product with no tiers: every delivery runs all of `checks`.
         self.declared_delivery_checks = delivery_checks
+        # Empty is a product that declares no `full_on_ci`.
+        self.declared_full_on_ci = full_on_ci
         # Empty is a product with no failed-tests-only form (ADR-0066), the gate of today.
         self.declared_rerun_checks = {} if rerun_checks is None else rerun_checks
         # Empty is a product with no `ci_covers` (GH-453): nothing is ever deferred. A test
@@ -666,6 +686,11 @@ class MemoryStack:
         # text makes `risk_areas` raise it as a `ValueError`, the way a broken key does.
         self.declared_risk_areas = risk_areas
         self.risk_areas_error: str | None = None
+        # GH-1585: the product's `security_paths`, none by default; `security_paths_at` overrides
+        # it for one revision and `security_paths_error` is raised as given.
+        self.declared_security_paths: Mapping[SecurityArea, tuple[str, ...]] = {}
+        self.security_paths_at: dict[str, Mapping[SecurityArea, tuple[str, ...]]] = {}
+        self.security_paths_error: Exception | None = None
         # GH-611: how the product names its ADRs, by revision (`adr_naming_at` overrides the
         # default for one), and each revision asked: a test counts the reads.
         self.declared_adr_naming = adr_naming
@@ -711,6 +736,10 @@ class MemoryStack:
     def delivery_checks(self, revision: str) -> tuple[str, ...]:
         # Not tracked in `revisions` either, `witness`'s own reason.
         return self.declared_delivery_checks
+
+    def full_on_ci(self, revision: str) -> tuple[str, ...]:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        return self.declared_full_on_ci
 
     def rerun_checks(self, revision: str) -> dict[str, RerunForm]:
         # Not tracked in `revisions` either, `witness`'s own reason.
@@ -771,6 +800,12 @@ class MemoryStack:
     def merge_disjoint(self, revision: str) -> bool:
         # Not tracked in `revisions` either, `witness`'s own reason.
         return self.declared_merge_disjoint
+
+    def security_paths(self, revision: str) -> Mapping[SecurityArea, tuple[str, ...]]:
+        # Not tracked in `revisions` either, `witness`'s own reason.
+        if self.security_paths_error is not None:
+            raise self.security_paths_error
+        return self.security_paths_at.get(revision, self.declared_security_paths)
 
     def risk_areas(self, revision: str) -> tuple[RiskArea, ...]:
         # Not tracked in `revisions` either, `witness`'s own reason.
@@ -1011,6 +1046,8 @@ class MemoryWorkspace:
         self.uncommitted: set[Path] = set()
         # Paths with no `.git` (`is_checkout` is True for every other one, GH-824).
         self.not_checkouts: set[Path] = set()
+        # Paths whose HEAD is on no ref (`head_on_a_ref` is True for every other one).
+        self.off_refs: set[Path] = set()
         # ADR-0065: the tree a checkout holds (scripted per path; `tree:<path>` otherwise),
         # the setup-tree records `record_setup_tree` made and each call in order.
         self.trees: dict[Path, str] = {}
@@ -1382,6 +1419,9 @@ class MemoryWorkspace:
 
     def is_committed(self, path: Path) -> bool:
         return path not in self.uncommitted
+
+    def head_on_a_ref(self, path: Path) -> bool:
+        return path not in self.off_refs
 
     def merge(
         self, path: Path, branch: str, message: str | None = None
@@ -2046,6 +2086,7 @@ class MemoryTracker:
         self.merge_method = "squash"
         self.merge_error: str | None = None
         self.merge_failure: MergeFailure | None = None
+        self.merge_sent = True  # GH-1518: `False` is the adapter's `repo view` 5xx
         self.events: list[str] = []
         # GH-203: `open_pull_request` raises `ValueError` (`gh`'s own failure shape) for its
         # first N calls, and `comment` raises it for as many as it is told to.
@@ -2144,7 +2185,9 @@ class MemoryTracker:
         self.merge_methods.append(method)
         if self.merge_error is not None:
             if self.merge_failure is not None:
-                raise MergeCallFailed(self.merge_failure, self.merge_error)
+                raise MergeCallFailed(
+                    self.merge_failure, self.merge_error, merge_sent=self.merge_sent
+                )
             raise ValueError(self.merge_error)
         return self.merge_method
 
@@ -2439,6 +2482,27 @@ class MemoryGithubCache:
         self.puts.append((entry, now))
         if etag_cache.storable(entry):
             self.entries[entry.key] = (entry, now)
+
+
+class MemoryRunLimitStore:
+    """GH-1636: the run limits in memory. A test presets the automatic value, which the port
+    cannot write, and the notes a damaged file would give."""
+
+    def __init__(
+        self, *, automatic: AutomaticLimit | None = None, notes: tuple[str, ...] = ()
+    ) -> None:
+        self.manual: ManualLimit | None = None
+        self.automatic = automatic
+        self.notes = notes
+
+    def read(self) -> StoredLimits:
+        return StoredLimits(self.manual, self.automatic, self.notes)
+
+    def set_manual(self, limit: ManualLimit) -> None:
+        self.manual = limit
+
+    def clear_manual(self) -> None:
+        self.manual = None
 
 
 class MemoryRunRegistry:
@@ -3080,6 +3144,23 @@ class FakeFreeSpace:
         return self.by_path[max(containing, key=lambda p: len(p.parts))]
 
 
+class FakePresenceReader:
+    """A `PresenceReader` that answers the reading it was given."""
+
+    def __init__(self, presence: Presence) -> None:
+        self.presence = presence
+
+    def read(self) -> Presence:
+        return self.presence
+
+
+class NoCpuPlacement:
+    """A `CpuPlacement` that changes nothing and answers placed."""
+
+    def lower(self) -> str | None:
+        return None
+
+
 class FakeReaper:
     """GH-282: records every reap it was asked for, as `(scope, task_id, run, token)`, and
     answers the tuple it was configured with, the same for every scope, never touching a
@@ -3412,6 +3493,9 @@ def memory_ports(
     origin: RepoOrigin | None = None,
     gh_calls: GhCallLog | None = None,
     github_budget: GithubBudget | None = None,
+    live: LiveTasks | None = None,
+    cpu_placement: CpuPlacement | None = None,
+    run_limits_store: RunLimitStore | None = None,
 ) -> Ports:
     return Ports(
         runner=runner if runner is not None else ScriptedRunner(),
@@ -3428,6 +3512,10 @@ def memory_ports(
         reaper=reaper if reaper is not None else FakeReaper(),
         check_scheduler=check_scheduler if check_scheduler is not None else FakeCheckScheduler(),
         gh_calls=gh_calls if gh_calls is not None else NullGhCallLog(),
+        cpu_placement=cpu_placement if cpu_placement is not None else NoCpuPlacement(),
+        run_limits_store=(
+            run_limits_store if run_limits_store is not None else MemoryRunLimitStore()
+        ),
         limits=limits if limits is not None else RunLimits(),
         now=now if now is not None else stepping_now(),
         perf_runner=perf_runner,
@@ -3464,6 +3552,7 @@ def memory_ports(
         notify_settings=notify_settings,
         origin=origin,
         github_budget=github_budget,
+        live=live,
     )
 
 
@@ -3569,6 +3658,7 @@ def planned(
             "test_lines": test_lines,
             "ci_required": [],
             "ci_none_reason": "The issue requires no external check.",
+            "security_surfaces": [],
             **({"tracker_items": [dict(i) for i in tracker_items]} if tracker_items else {}),
         },
         cost,
@@ -3599,6 +3689,7 @@ def planned_tracker_only(
             "test_lines": 0,
             "ci_required": [],
             "ci_none_reason": "The work is on the tracker.",
+            "security_surfaces": [],
             "tracker_items": [dict(i) for i in items],
         },
         cost,
@@ -3661,6 +3752,7 @@ def planned_parts(
             "test_lines": test_lines,
             "ci_required": [],
             "ci_none_reason": "The issue requires no external check.",
+            "security_surfaces": [],
         },
         cost,
         2,
@@ -3700,8 +3792,10 @@ def reviewed(
     category: str = "spec-behaviour",
     findings: list[dict[str, str]] | None = None,
     settled: Sequence[object] = (),
+    security_findings: list[dict[str, str]] | None = None,
 ) -> RawResult:
-    """The verdict is derived: a return is a review with a blocking finding."""
+    """The verdict is derived: a return is a review with a blocking finding. `security_findings`
+    is what a review of a change with a security surface also answers; absent by default."""
     if findings is None:
         findings = [finding(category=category, claim=reason)] if kind == "returned" else []
     return RawResult(
@@ -3710,6 +3804,7 @@ def reviewed(
             "reason": reason,
             "findings": findings,
             "settled": list(settled),
+            **({} if security_findings is None else {"security_findings": security_findings}),
         },
         cost,
         3,

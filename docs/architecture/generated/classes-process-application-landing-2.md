@@ -14,6 +14,7 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
   - [application: reflection (parte 2)](classes-process-application-reflection-2.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
   - [application: support (parte 10)](classes-process-application-support-10.md)
+  - [application: support (parte 11)](classes-process-application-support-11.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
   - [application: support (parte 3)](classes-process-application-support-3.md)
   - [application: support (parte 4)](classes-process-application-support-4.md)
@@ -25,10 +26,11 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
 
 ```mermaid
 classDiagram
-    class landing_sync__Carried["Carried"]
     class landing_sync__HeadContext["HeadContext"]
     class landing_sync__Merges["Merges"]
     class landing_sync__ResumeContext["ResumeContext"]
+    class landing_sync__ResumeNotRegistered["ResumeNotRegistered"]
+    class landing_sync__ResumeNotStarted["ResumeNotStarted"]
     class landing_sync__SettleContext["SettleContext"]
     class merge__MergeResult["MergeResult"]
     class merge_trust_gate__HeldResult["HeldResult"]

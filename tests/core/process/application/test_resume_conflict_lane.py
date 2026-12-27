@@ -21,6 +21,10 @@ from tests.fakes import memory_ports
 PULL_REQUEST = "https://github.com/o/r/pull/1422"
 UPSTREAM = "c" * 40
 INSTRUCTION = f"merge {UPSTREAM} into the branch and resolve the conflicts"
+ENDED_AND_REOPENED = (
+    "GH-12: its run had ended (ready_for_review) and its document was reopened under its "
+    "pull request: resuming from the document"
+)
 
 
 class _Saver:
@@ -113,20 +117,57 @@ async def test_the_lane_child_resumes_a_delivered_run_from_the_document(
     state = _document(*landing)
     cfg = cli.Configuration(product_dir=tmp_path)
 
-    with pytest.raises(cli.CannotStart, match=r"is not paused: its run ended \(ready_for_review\)"):
-        await cli._resume("GH-12", cfg, _ports(state), dry_run=True, checkpointer=_Saver())
+    await cli._resume("GH-12", cfg, _ports(state), dry_run=True, checkpointer=_Saver())
+
+    plain = capsys.readouterr().out
+    assert ENDED_AND_REOPENED in plain
+    assert "from:      document" in plain
 
     await cli._resume(
         "GH-12", cfg, _ports(state), from_document=True, dry_run=True, checkpointer=_Saver()
     )
 
-    assert "from:      document" in capsys.readouterr().out
+    named = capsys.readouterr().out
+    assert ENDED_AND_REOPENED not in named  # the flag says it already
+    assert "from:      document" in named
     resumption = _prepare(state)
     assert resumption.target == "integrate"
     unit = resumption.resumed["subtasks"]["integration"]
     assert unit["status"] == "returned"
     assert UPSTREAM in unit["reason"]
     assert resumption.resumed["landing"][-1]["upstream"] == UPSTREAM  # never rewritten
+
+
+@pytest.mark.anyio
+async def test_an_ended_run_with_an_open_head_pass_resumes_from_the_document(
+    tmp_path, capsys, monkeypatch
+):
+    monkeypatch.setattr(cli, "graph", _Graph())
+    state = _document(_head("fix", resolved_at=None))
+    cfg = cli.Configuration(product_dir=tmp_path)
+
+    await cli._resume("GH-12", cfg, _ports(state), dry_run=True, checkpointer=_Saver())
+
+    out = capsys.readouterr().out
+    assert ENDED_AND_REOPENED in out
+    assert "from:      document" in out
+
+
+@pytest.mark.parametrize("documented", [True, False], ids=["not_reopened", "no_document"])
+@pytest.mark.anyio
+async def test_an_ended_run_with_nothing_reopened_is_still_not_paused(
+    documented, tmp_path, capsys, monkeypatch
+):
+    monkeypatch.setattr(cli, "graph", _Graph())
+    closed = _document(_head(), _lane(closed=True), integration="approved")
+    ports = _ports(closed) if documented else memory_ports()
+    cfg = cli.Configuration(product_dir=tmp_path)
+
+    with pytest.raises(cli.CannotStart) as refused:
+        await cli._resume("GH-12", cfg, ports, dry_run=True, checkpointer=_Saver())
+
+    assert str(refused.value) == "GH-12 is not paused: its run ended (ready_for_review)"
+    assert capsys.readouterr().out == ""
 
 
 def test_a_closed_lane_entry_with_a_reopened_unit_resumes():

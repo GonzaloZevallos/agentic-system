@@ -285,6 +285,19 @@ def test_a_markable_flag_passed_to_the_composition_reaches_the_commands(tmp_path
         ports.commands.run(product, "echo hi", timeout_s=10)
 
 
+def test_the_role_runner_gets_the_runs_flag_and_none_for_a_flag_that_never_sets(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(preflight, "CHECKOUT", a_repository(tmp_path / "system"))
+    product = a_repository(tmp_path / "product")
+    cfg = Configuration(product_dir=product)
+    stop = EventStopFlag()
+
+    assert composition.default_ports(cfg, stop).runner.stop_flag is stop
+    assert composition.default_ports(cfg).runner.stop_flag is None
+    assert composition.default_ports(cfg, NullStopFlag()).runner.stop_flag is None
+
+
 def _retry_of(tmp_path, monkeypatch, **kwargs):
     monkeypatch.setattr(preflight, "CHECKOUT", a_repository(tmp_path / "system"))
     product = a_repository(tmp_path / "product")

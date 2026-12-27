@@ -2,10 +2,11 @@
 # `scripts/install-poller.sh` renders the placeholders into absolute paths and writes
 # the result under ~/.config/systemd/user.
 #
-# KillMode=process: the runs the poller launches with `--detach` stay in this unit's
-# cgroup (setsid leaves the session, not the cgroup). With the default `control-group`
-# every restart of the poller would kill the runs it launched. `process` stops only the
-# poller itself and leaves its runs alone; they are found again through their locks.
+# KillMode=process: a run the poller launches with `--detach` starts in this unit's
+# cgroup (setsid leaves the session, not the cgroup) and stays there if it cannot be placed
+# in a scope of its own (ADR-0128). With the default `control-group` every restart of the
+# poller would kill those runs. `process` stops only the poller itself and leaves its runs
+# alone; they are found again through their locks.
 #
 # There is no EnvironmentFile=: the poller reads `.env` itself with `load_dotenv()` from
 # its working directory, which is why WorkingDirectory= is the stage0 checkout.
@@ -15,8 +16,9 @@
 ##   of an explicit stage0 in WorkingDirectory= and ExecStart=, it does not resolve it).
 ## - At the start of a round the poller re-execs onto the resolved real path of that
 ##   link (reexec_due, ADR-0098), so a rotation takes hold without restarting the unit.
-## - KillMode=process keeps the live runs on their own stage0: the poller restarting on a
-##   new stage0 does not touch them.
+## - KillMode=process still matters for runs that could not be placed in a scope of
+##   agentic.slice (ADR-0128): it keeps them alive, on their own stage0, when the poller
+##   restarts on a new stage0. Placed runs are outside this unit.
 [Unit]
 Description=agentic poller for @PRODUCT_DIR@
 StartLimitIntervalSec=0

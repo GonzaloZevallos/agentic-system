@@ -19,6 +19,7 @@ classDiagram
     class filesystem__notified__FilesystemNotified["FilesystemNotified"]
     class filesystem__perf_lock__FilesystemPerfLock["FilesystemPerfLock"]
     class filesystem__prompts__FilesystemPrompts["FilesystemPrompts"]
+    class filesystem__run_limit_store__FilesystemRunLimitStore["FilesystemRunLimitStore"]
     class filesystem__run_registry__FilesystemRunRegistry["FilesystemRunRegistry"]
     class filesystem__scratch__FilesystemScratch["FilesystemScratch"]
     class filesystem__stage0_store__FilesystemStage0Store["FilesystemStage0Store"]

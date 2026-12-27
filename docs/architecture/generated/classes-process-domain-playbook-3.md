@@ -1,0 +1,59 @@
+Esta página muestra las clases públicas de los módulos del grupo `playbook` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 3 de 3, con las clases en orden alfabético por módulo y clase.
+
+- Padre: [Clases de domain](classes-process-domain.md)
+- Hermanas:
+  - [domain: checks (parte 1)](classes-process-domain-checks-1.md)
+  - [domain: checks (parte 2)](classes-process-domain-checks-2.md)
+  - [domain: checks (parte 3)](classes-process-domain-checks-3.md)
+  - [domain: checks (parte 4)](classes-process-domain-checks-4.md)
+  - [domain: checks (parte 5)](classes-process-domain-checks-5.md)
+  - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
+  - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
+  - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
+  - [domain: landing (parte 4)](classes-process-domain-landing-4.md)
+  - [domain: machine (parte 1)](classes-process-domain-machine-1.md)
+  - [domain: machine (parte 2)](classes-process-domain-machine-2.md)
+  - [domain: machine (parte 3)](classes-process-domain-machine-3.md)
+  - [domain: machine (parte 4)](classes-process-domain-machine-4.md)
+  - [domain: machine (parte 5)](classes-process-domain-machine-5.md)
+  - [domain: machine (parte 6)](classes-process-domain-machine-6.md)
+  - [domain: machine (parte 7)](classes-process-domain-machine-7.md)
+  - [domain: machine (parte 8)](classes-process-domain-machine-8.md)
+  - [domain: playbook (parte 1)](classes-process-domain-playbook-1.md)
+  - [domain: playbook (parte 2)](classes-process-domain-playbook-2.md)
+  - [domain: roles (parte 1)](classes-process-domain-roles-1.md)
+  - [domain: roles (parte 2)](classes-process-domain-roles-2.md)
+  - [domain: roles (parte 3)](classes-process-domain-roles-3.md)
+  - [domain: roles (parte 4)](classes-process-domain-roles-4.md)
+  - [domain: roles (parte 5)](classes-process-domain-roles-5.md)
+  - [domain: roles (parte 6)](classes-process-domain-roles-6.md)
+  - [domain: state (parte 1)](classes-process-domain-state-1.md)
+  - [domain: state (parte 10)](classes-process-domain-state-10.md)
+  - [domain: state (parte 11)](classes-process-domain-state-11.md)
+  - [domain: state (parte 12)](classes-process-domain-state-12.md)
+  - [domain: state (parte 2)](classes-process-domain-state-2.md)
+  - [domain: state (parte 3)](classes-process-domain-state-3.md)
+  - [domain: state (parte 4)](classes-process-domain-state-4.md)
+  - [domain: state (parte 5)](classes-process-domain-state-5.md)
+  - [domain: state (parte 6)](classes-process-domain-state-6.md)
+  - [domain: state (parte 7)](classes-process-domain-state-7.md)
+  - [domain: state (parte 8)](classes-process-domain-state-8.md)
+  - [domain: state (parte 9)](classes-process-domain-state-9.md)
+
+```mermaid
+classDiagram
+    class playbook_branch__Lease["Lease"]
+    class playbook_branch__Stop["Stop"]
+    class playbook_candidates__Add["Add"]
+    class playbook_candidates__Candidate["Candidate"]
+    class playbook_candidates__Entry["Entry"]
+    class playbook_candidates__Ledger["Ledger"]
+    class playbook_candidates__Record["Record"]
+    class playbook_land__Failed["Failed"]
+    class playbook_land__LandAttempt["LandAttempt"]
+    class playbook_land__Merge["Merge"]
+    class playbook_land__Refuse["Refuse"]
+    class playbook_land__Wait["Wait"]
+    class playbook_similarity__Lesson["Lesson"]
+    playbook_candidates__Candidate --> playbook_candidates__Record
+```

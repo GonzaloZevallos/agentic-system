@@ -28,7 +28,9 @@ never launched, the contract `ShellCommands` has: before it makes the scratch or
 anything, right after the launch (the stop's own reap ran before this `Popen` and could not see
 the command, so the runner kills and reaps it), when `communicate` returned, and when a timeout
 met a stop. The `finally` runs for it too: the group is killed, the mark and the checkout are
-reaped and the scratch is removed before the exception leaves.
+reaped and the scratch is removed before the exception leaves. A command that SIGTERM ended
+(`-15`, `143`) while the flag is still unset may be a shutdown's doing, so `run` waits up to
+2 s for the flag before it answers (`stop.was_stopped`, GH-1622).
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ from uuid import uuid4
 from ...application.ports import LoadReader, ProcessReaper, RunStopped, StopFlag
 from ...domain import performance, reaping
 from .load_reader import ShellLoadReader
+from .stop import was_stopped
 
 # How long to wait for the output of a command already killed.
 _DRAIN_S = 5.0
@@ -104,7 +107,7 @@ class PerfShellRunner:
                 return performance.Run(
                     None, process.returncode or -1, True, before, self._load.one_minute()
                 )
-            if self._stop.is_set():
+            if was_stopped(process.returncode, self._stop):
                 raise RunStopped
             return performance.Run(
                 performance.parse_line(output or ""),

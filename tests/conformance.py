@@ -13,6 +13,7 @@ outside mypy's scope, so they are named by file and class, never by line.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from datetime import timedelta
 from pathlib import Path
 from typing import NamedTuple
 
@@ -26,6 +27,7 @@ from agentic.core.process.application.ports import (
     CheckScheduler,
     CiLogs,
     Commands,
+    CpuPlacement,
     DesignDirectionJudge,
     DesignDirectionReader,
     ExperimentFile,
@@ -43,12 +45,15 @@ from agentic.core.process.application.ports import (
     PerfLock,
     PerfRunner,
     Ports,
+    Presence,
+    PresenceReader,
     ProcessReaper,
     ProductKnowledge,
     ProductStack,
     Prompts,
     RepoOrigin,
     RoleRunner,
+    RunLimitStore,
     RunRegistry,
     RunStopped,
     SampleApp,
@@ -79,6 +84,7 @@ from tests.fakes import (
     FakeOrigin,
     FakePerfLock,
     FakePerfRunner,
+    FakePresenceReader,
     FakeReaper,
     FakeSpecReader,
     FakeSpecValidator,
@@ -91,12 +97,14 @@ from tests.fakes import (
     MemoryInbox,
     MemoryKnowledge,
     MemoryPrompts,
+    MemoryRunLimitStore,
     MemoryRunRegistry,
     MemorySampleApp,
     MemoryScratch,
     MemoryStack,
     MemoryTracker,
     MemoryWorkspace,
+    NoCpuPlacement,
     ScriptedRunner,
 )
 
@@ -138,6 +146,9 @@ _label_timeline: LabelTimeline = FakeLabelTimeline()
 _format_filer: FormatFiler = FakeFormatFiler()
 _format_fixes: FormatFixReads = FakeFormatFixReads()
 _repo_origin: RepoOrigin = FakeOrigin()
+_cpu_placement: CpuPlacement = NoCpuPlacement()
+_presence_reader: PresenceReader = FakePresenceReader(Presence(timedelta(), False, False))
+_run_limit_store: RunLimitStore = MemoryRunLimitStore()
 
 
 def ports_of_doubles() -> Ports:
@@ -156,6 +167,8 @@ def ports_of_doubles() -> Ports:
         reaper=_reaper,
         check_scheduler=_check_scheduler,
         gh_calls=_gh_call_log,
+        cpu_placement=_cpu_placement,
+        run_limits_store=_run_limit_store,
         limits=RunLimits(),
         check_results=_check_results,
         scratch=_scratch,
@@ -206,6 +219,9 @@ COVERED: dict[str, type] = {
     "FormatFiler": FakeFormatFiler,
     "FormatFixReads": FakeFormatFixReads,
     "RepoOrigin": FakeOrigin,
+    "CpuPlacement": NoCpuPlacement,
+    "PresenceReader": FakePresenceReader,
+    "RunLimitStore": MemoryRunLimitStore,
 }
 
 
@@ -232,6 +248,11 @@ UNCOVERED: dict[str, Uncovered] = {
     "BoardSchema": Uncovered(
         (("tests/core/process/application/test_board_schema_port.py", "StandInBoardSchema"),),
         "no adapter yet (GhBoardSchema is #1200): a stand-in beside the port's own test",
+    ),
+    "BatchGit": Uncovered(
+        (("agentic/core/process/adapters/git/batch_git.py", "GitBatch"),),
+        "no fake implements it yet: nothing reads the port, and the real adapter is its only "
+        "implementation",
     ),
     "BudgetStore": Uncovered(
         (("agentic/core/process/adapters/filesystem/budget_store.py", "FilesystemBudgetStore"),),
@@ -322,6 +343,11 @@ UNCOVERED: dict[str, Uncovered] = {
         _INLINE_UNIMPLEMENTED,
     ),
     "Activity": Uncovered((_NOTIFIER_STAND_IN,), _INLINE_UNIMPLEMENTED),
+    "LiveTasks": Uncovered(
+        (("agentic/core/process/adapters/filesystem/documents.py", "FilesystemTaskDocuments"),),
+        "no fake implements it yet: the poll round reads the port, and the real adapter is its "
+        "only implementation",
+    ),
     "IssueReadCache": Uncovered(
         (("agentic/core/process/adapters/filesystem/issue_cache.py", "FilesystemIssueReadCache"),),
         "nothing reads the port yet (GH-1239 part 3 wires it): the only implementation is the "

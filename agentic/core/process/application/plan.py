@@ -36,6 +36,7 @@ from ..domain import (
     schemas,
     size_budget,
     spec_assumptions,
+    surface_derivation,
     task_path,
     tracker_items,
 )
@@ -317,7 +318,13 @@ async def _interview_and_plan(
     delivered = apply(
         patch,
         _delivered(
-            cfg, output, written, spec.author.name, floored, plan_revision.revised_from(state)
+            cfg,
+            output,
+            written,
+            spec.author.name,
+            floored,
+            plan_revision.revised_from(state),
+            stored_surfaces=state.get("security_surfaces", []),
         ),
     )
     delivered = _covered(state, apply(delivered, gate) if gate else delivered, floored)
@@ -599,7 +606,13 @@ def _steps(
     ) -> TaskState:
         floor = judged.floor if isinstance(judged.floor, _Floored) else None
         fresh = _delivered(
-            cfg, judged.output, written, section, floor, plan_revision.revised_from(current)
+            cfg,
+            judged.output,
+            written,
+            section,
+            floor,
+            plan_revision.revised_from(current),
+            stored_surfaces=current.get("security_surfaces", []),
         )
         patch = {**base, **fresh, "sections": {**base.get("sections", {}), **fresh["sections"]}}
         if "ci_required" in base and "ci_required" not in fresh:
@@ -652,7 +665,13 @@ async def _plan_cold(
     delivered = _joined(
         carried or {},
         _delivered(
-            cfg, output, written, spec.author.name, floored, plan_revision.revised_from(state)
+            cfg,
+            output,
+            written,
+            spec.author.name,
+            floored,
+            plan_revision.revised_from(state),
+            stored_surfaces=state.get("security_surfaces", []),
         ),
     )
     delivered = _covered(state, apply(delivered, gate) if gate else delivered, floored)
@@ -795,7 +814,15 @@ async def _plan_with_critic(
     gate = _spec_gate(state, final, name, ports.now())
     if _escalated(gate):
         return finish(state, apply(apply(carried, written), gate or {}), ports)
-    delivered = _delivered(cfg, final, written, name, floored, plan_revision.revised_from(state))
+    delivered = _delivered(
+        cfg,
+        final,
+        written,
+        name,
+        floored,
+        plan_revision.revised_from(state),
+        stored_surfaces=state.get("security_surfaces", []),
+    )
     if gate:
         delivered = apply(delivered, gate)
     route_state: TaskState = {"plan_route": {**recorded, "critic": critic_state}}
@@ -842,6 +869,8 @@ def _delivered(
     section: str,
     floored: _Floored | None = None,
     revising: Mapping[str, Subtask] | None = None,
+    *,
+    stored_surfaces: object,
 ) -> TaskState:
     """What a successful plan call adds to its own patch, on either path: the subtasks,
     the invariants, the integration brief, the estimate (ADR-0054), the status -- or, for a
@@ -859,8 +888,16 @@ def _delivered(
 
     `floored` is set when the system raised the estimate (GH-529): the Tech Lead's own figure
     is kept as `declared_usd` and its section says so; it is `None`, and the document
-    unchanged, for a plan that cleared both floors."""
+    unchanged, for a plan that cleared both floors.
+
+    `stored_surfaces` is the security declaration the task already holds; it has no default, so
+    no caller can forget it and lose an area (GH-1579)."""
     if output is not None:
+        # The union, never a replacement: a re-plan or a carve-out remainder may describe only
+        # the pending work. A plan record saved before the field has none to add.
+        written["security_surfaces"] = surface_derivation.union(
+            stored_surfaces, output.data.get("security_surfaces", [])
+        )
         written["invariants"] = output.data["invariants"]
         written["integration_brief"] = output.data["integration"].strip()
         if output.data.get("performance"):

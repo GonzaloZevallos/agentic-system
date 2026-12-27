@@ -1,4 +1,4 @@
-Esta página muestra las clases públicas de los módulos del grupo `support` de `agentic.core.process.application` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 8 de 10, con las clases en orden alfabético por módulo y clase.
+Esta página muestra las clases públicas de los módulos del grupo `support` de `agentic.core.process.application` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 8 de 11, con las clases en orden alfabético por módulo y clase.
 
 - Padre: [Clases de application](classes-process-application.md)
 - Hermanas:
@@ -15,6 +15,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
   - [application: reflection (parte 2)](classes-process-application-reflection-2.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
   - [application: support (parte 10)](classes-process-application-support-10.md)
+  - [application: support (parte 11)](classes-process-application-support-11.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
   - [application: support (parte 3)](classes-process-application-support-3.md)
   - [application: support (parte 4)](classes-process-application-support-4.md)
@@ -25,28 +26,28 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__RiskArea["RiskArea"]
+    class ports__RoleRunner["RoleRunner"]
+    class ports__RunLimitStore["RunLimitStore"]
+    class ports__RunLock["RunLock"]
+    class ports__RunProcess["RunProcess"]
+    class ports__RunRegistration["RunRegistration"]
+    class ports__RunRegistry["RunRegistry"]
+    class ports__RunStopped["RunStopped"]
+    class ports__SampleApp["SampleApp"]
+    class ports__SampleAppHandle["SampleAppHandle"]
+    class ports__SchemaGuard["SchemaGuard"]
     class ports__Scratch["Scratch"]
     class ports__SentEntry["SentEntry"]
     class ports__SentMemory["SentMemory"]
     class ports__SpecReader["SpecReader"]
-    class ports__SpecUnreadable["SpecUnreadable"]
-    class ports__SpecValidator["SpecValidator"]
-    class ports__StackHint["StackHint"]
-    class ports__Stage0Candidate["Stage0Candidate"]
-    class ports__Stage0Escalation["Stage0Escalation"]
-    class ports__Stage0Store["Stage0Store"]
-    class ports__Stage0Users["Stage0Users"]
-    class ports__StopFlag["StopFlag"]
-    class ports__SystemRepo["SystemRepo"]
-    class ports__TaskDocuments["TaskDocuments"]
-    class ports__Tracker["Tracker"]
-    ports__SystemRepo --> ports__Tracker
 ```
 
 ## Relaciones con otras páginas
 
-- [application: support (parte 4)](classes-process-application-support-4.md)
-  - `ports.SystemRepo` se asocia con `ports.Inbox`
-- [application: support (parte 6)](classes-process-application-support-6.md)
-  - `ports.Ports` se asocia con `ports.TaskDocuments`
-  - `ports.Ports` se asocia con `ports.Tracker`
+- [application: support (parte 10)](classes-process-application-support-10.md)
+  - `run_role.GuardChain` agrega a `ports.SchemaGuard`
+- [application: support (parte 7)](classes-process-application-support-7.md)
+  - `ports.Ports` se asocia con `ports.RoleRunner`
+  - `ports.Ports` se asocia con `ports.RunLimitStore`
+  - `ports.Ports` se asocia con `ports.SampleApp`

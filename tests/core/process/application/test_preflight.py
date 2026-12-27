@@ -665,6 +665,22 @@ def test_a_broken_delivery_checks_also_refuses_at_a_tasks_base(stage0):
         declared_stack(replace(ports, stack=BrokenDeliveryChecksStack()), "abc123")
 
 
+class BrokenFullOnCiStack(MemoryStack):
+    """A stack whose base names a `full_on_ci` check without `ci`, read by the real domain
+    function, so the message is the one a product would see."""
+
+    def full_on_ci(self, revision: str) -> tuple[str, ...]:
+        return stack.full_on_ci(
+            {"checks": {"tests": "pytest"}, "full_on_ci": ["tests"]}, "stack.yaml"
+        )
+
+
+def test_a_broken_full_on_ci_refuses_at_a_tasks_base(stage0):
+    ports = ports_where(**{str(stage0): "/r/.git", str(PRODUCT): "/other/.git"})
+    with pytest.raises(ValueError, match=r"`full_on_ci` requires `ci`"):
+        declared_stack(replace(ports, stack=BrokenFullOnCiStack()), "abc123")
+
+
 def test_a_stack_with_delivery_checks_passes_preflight(stage0):
     ports = ports_where(**{str(stage0): "/r/.git", str(PRODUCT): "/other/.git"})
     stack = MemoryStack(delivery_checks=("tests",))
@@ -870,6 +886,27 @@ def test_an_invalid_risk_areas_declaration_refuses_before_spending(stage0):
     with pytest.raises(ValueError, match=r"under `risk_areas`"):
         preflight(Configuration(product_dir=PRODUCT), replace(ports, stack=stack_))
     with pytest.raises(ValueError, match=r"under `risk_areas`"):
+        declared_stack(replace(ports, stack=stack_), "abc123")
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ({"billing": ["src/*"]}, "'billing' under `security_paths` is not a security area"),
+        ({"secrets": ["a[b"]}, "not a usable glob"),
+    ],
+    ids=["unknown-area", "invalid-glob"],
+)
+def test_a_broken_security_paths_declaration_refuses_before_spending(stage0, raw, message):
+    ports = ports_where(**{str(stage0): "/r/.git", str(PRODUCT): "/other/.git"})
+    with pytest.raises(ValueError) as broken:
+        stack.security_paths({"security_paths": raw}, "stack.yaml")
+    stack_ = MemoryStack()
+    stack_.security_paths_error = broken.value
+
+    with pytest.raises(ValueError, match=message):
+        preflight(Configuration(product_dir=PRODUCT), replace(ports, stack=stack_))
+    with pytest.raises(ValueError, match=message):
         declared_stack(replace(ports, stack=stack_), "abc123")
 
 
@@ -1134,7 +1171,7 @@ def test_preflight_refuses_a_missing_file_of_a_filesystem_table(stage0, tmp_path
         preflight(Configuration(product_dir=PRODUCT), ports)
 
 
-def test_preflight_passes_with_the_five_shipped_blocks(tmp_path):
+def test_preflight_passes_with_the_shipped_blocks(tmp_path):
     ports = memory_ports(prompts=FilesystemPrompts(tmp_path))
     assert ports.prompts.spec_block_names() == (
         "copy_review",
@@ -1143,8 +1180,18 @@ def test_preflight_passes_with_the_five_shipped_blocks(tmp_path):
         "pm_draft",
         "pm_final",
         "review",
+        "security_review",
     )
     module.refuse_unservable_spec_blocks(ports)
+
+
+def test_preflight_refuses_a_missing_security_block(tmp_path):
+    system = tmp_path / "system"
+    (system / "spec").mkdir(parents=True)
+    (system / "spec" / "pm_draft.md").write_text("Fine.", encoding="utf-8")
+    ports = memory_ports(prompts=FilesystemPrompts(tmp_path / "product", system, blocks={}))
+    with pytest.raises(ValueError, match="spec block security_review: missing"):
+        module.refuse_unservable_spec_blocks(ports)
 
 
 def test_preflight_refuses_an_overlay_block_that_would_read_a_placeholder(tmp_path):

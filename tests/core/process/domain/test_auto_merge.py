@@ -808,3 +808,157 @@ def test_the_gain_probe_is_not_wanted_for_a_fresh_green_ci_that_merges_on_its_ow
     )
     assert rules.auto_merge_decision(facts) == MergeDecision("merge", None)
     assert rules.gain_probe_wanted(facts) is False
+
+
+# --- GH-1518: `gh_transient` has its own counter, delay and bound ------------------------------
+
+TRANSIENT_AT = NOW.isoformat()
+
+
+@pytest.mark.parametrize(
+    ("transients", "seconds"), [(0, 60), (1, 120), (2, 240), (4, 960), (5, 1800), (500, 1800)]
+)
+def test_the_transient_delay_doubles_and_is_capped(transients, seconds):
+    assert rules.transient_merge_delay(transients) == seconds
+
+
+def _written(old: object, failure: rules.MergeFailure, head: str = HEAD) -> dict[str, object]:
+    return rules.merge_failure_record(old, head, failure, NOW)
+
+
+BOTH = {"head": HEAD, "count": 2, "failure": "gh_rejected", "transient": 3, "transient_at": "t"}
+
+
+@pytest.mark.parametrize(
+    ("old", "failure", "new"),
+    [
+        (None, "gh_rejected", {"count": 1}),
+        (None, "gh_transient", {"count": 0, "transient": 1, "transient_at": TRANSIENT_AT}),
+        ("x", "gh_transient", {"count": 0, "transient": 1, "transient_at": TRANSIENT_AT}),
+        ({"head": HEAD, "count": "2"}, "gh_rejected", {"count": 1}),
+        (BOTH, "gh_rejected", {"count": 3, "transient": 3, "transient_at": "t"}),
+        (BOTH, "no_merge_method", {"count": 3, "transient": 3, "transient_at": "t"}),
+        (BOTH, "gh_transient", {"count": 2, "transient": 4, "transient_at": TRANSIENT_AT}),
+        ({**BOTH, "head": "c" * 40}, "gh_rejected", {"count": 1, "transient_at": "t"}),
+        (
+            {**BOTH, "head": "c" * 40},
+            "gh_transient",
+            {"count": 0, "transient": 1, "transient_at": TRANSIENT_AT},
+        ),
+    ],
+)
+def test_the_record_writer_counts_by_the_tables_and_keeps_what_it_does_not_own(old, failure, new):
+    assert _written(old, failure) == {"head": HEAD, "failure": failure, **new}
+
+
+def test_the_record_writer_keeps_an_unknown_key_of_the_old_record():
+    assert _written({**BOTH, "extra": 1}, "gh_rejected")["extra"] == 1
+
+
+def _read(record: object, after_s: float | None = 30, head: str = HEAD):
+    now = None if after_s is None else NOW + timedelta(seconds=after_s)
+    return rules.merge_failure_facts(record, head, now)
+
+
+def _counters(failures=0, failure=None, transient=0, since=None):
+    return {
+        "merge_failures": failures,
+        "merge_failure": failure,
+        "merge_transient": transient,
+        "merge_transient_since_s": since,
+    }
+
+
+MINE = {"head": HEAD, "count": 0, "failure": "gh_transient", "transient": 2}
+
+
+@pytest.mark.parametrize(
+    ("record", "read"),
+    [
+        (None, _counters()),
+        ({"head": HEAD, "count": 2, "failure": "gh_rejected"}, _counters(2, "gh_rejected")),
+        ({**MINE, "transient_at": TRANSIENT_AT}, _counters(0, "gh_transient", 2, 30)),
+        (
+            {**MINE, "transient_at": "2026-10-06T12:00:00"},
+            _counters(0, "gh_transient", 2, 30),
+        ),
+        ({**MINE, "transient_at": "soon"}, _counters(0, "gh_transient", 2)),
+        ({**MINE, "transient_at": 7}, _counters(0, "gh_transient", 2)),
+        ({**MINE, "transient": "2"}, _counters(0, "gh_transient")),
+        ({**MINE, "transient": -1}, _counters(0, "gh_transient")),
+        ({**MINE, "head": "c" * 40, "transient_at": TRANSIENT_AT}, _counters(since=30)),
+    ],
+    ids=[
+        "none",
+        "old-shape",
+        "pending",
+        "naive-instant",
+        "unparseable",
+        "not-a-string",
+        "transient-not-int",
+        "transient-negative",
+        "other-head",
+    ],
+)
+def test_the_record_reader_defaults_and_reads_the_age_whatever_the_head(record, read):
+    assert _read(record) == read
+
+
+def test_the_record_reader_reads_the_counters_without_an_instant():
+    assert _read({**MINE, "transient_at": TRANSIENT_AT}, after_s=None) == _counters(
+        0, "gh_transient", 2
+    )
+
+
+@pytest.mark.parametrize(
+    ("transient", "since", "left"),
+    [(0, None, None), (1, None, None), (0, 0, 60), (1, 0, 120), (1, 119, 1), (1, 120, None)],
+)
+def test_the_seconds_left_of_the_delay(transient, since, left):
+    facts = _facts(merge_transient=transient, merge_transient_since_s=since)
+    assert rules.merge_delay_left(facts) == left
+
+
+def test_the_transient_bound_is_its_own():
+    assert not rules.merge_transient_spent(_facts(merge_transient=rules.MERGE_TRANSIENT_MAX - 1))
+    assert rules.merge_transient_spent(_facts(merge_transient=rules.MERGE_TRANSIENT_MAX))
+    assert rules.MERGE_TRANSIENT_MAX == 6
+    assert rules.UNCOUNTED_MERGE_FAILURES == {"gh_transient"}
+
+
+PENDING = {"merge_transient": 1, "merge_transient_since_s": 119.0}
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {},
+        {"checks_passed": None},
+        {"ci_required": ("web",)},
+        {"merge_failures": rules.MERGE_CALLS_MAX - 1},
+    ],
+    ids=["would-merge", "would-run-checks", "would-wait-ci", "count-not-spent"],
+)
+def test_a_pending_delay_is_a_wait_before_any_check_or_ci(over):
+    assert rules.auto_merge_decision(_facts(**PENDING, **over)) == MergeDecision("wait", None)
+
+
+def test_the_delay_ends_in_a_merge():
+    assert rules.auto_merge_decision(
+        _facts(merge_transient=1, merge_transient_since_s=120.0)
+    ) == MergeDecision("merge", None)
+
+
+@pytest.mark.parametrize(
+    ("over", "reason"),
+    [
+        ({"merge_transient": rules.MERGE_TRANSIENT_MAX}, "merge_failed"),
+        ({"merge_failures": rules.MERGE_CALLS_MAX}, "merge_failed"),
+        ({"conflicts": True}, "merge_conflict"),
+    ],
+    ids=["transient-spent", "count-spent", "conflict-wins"],
+)
+def test_a_refusal_wins_over_the_pending_delay(over, reason):
+    assert rules.auto_merge_decision(_facts(**{**PENDING, **over})) == MergeDecision(
+        "refuse", reason
+    )

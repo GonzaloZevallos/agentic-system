@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from agentic.core.process.domain.merge_probe import MergeProbe, parse_merge_tree
+from agentic.core.process.domain.merge_probe import MergeProbe, merged_tree, parse_merge_tree
 
 OID = b"38275dc509c1f3a1a03fc7cee7d3718100bd39fe"
 
@@ -142,3 +142,36 @@ def test_truncated_or_unstructured_output_is_unknown_never_empty(stdout):
 
 def test_a_clean_exit_with_more_than_the_tree_id_is_unknown():
     assert parse_merge_tree(ONE_FILE, 0) == MergeProbe(False, None)
+
+
+def test_a_clean_merge_gives_the_merged_tree():
+    assert merged_tree(CLEAN, 0) == "e2136bebc204a914ad89a046276032a02b4976b7"
+
+
+@pytest.mark.parametrize(
+    ("stdout", "exit_code"),
+    [
+        (ONE_FILE, 1),
+        (CLEAN, 1),
+        (b"", 0),
+        (OID, 0),
+        (b"not a tree id\x00", 0),
+        (CLEAN + b"a.txt\x00", 0),
+        (ONE_FILE, 0),
+        (b"\xff\x00", 0),
+        (CLEAN, 129),
+    ],
+    ids=[
+        "conflict-with-an-oid",
+        "oid-only-on-a-conflict-exit",
+        "empty",
+        "no-nul",
+        "bad-oid",
+        "trailing-field",
+        "trailing-messages",
+        "not-utf8",
+        "old-git",
+    ],
+)
+def test_no_tree_comes_from_anything_but_a_clean_merge_read_in_full(stdout, exit_code):
+    assert merged_tree(stdout, exit_code) is None

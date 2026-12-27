@@ -20,9 +20,11 @@ graph TD
     g_pkg__application["application (paquete)"]
     g_pkg__domain["domain (paquete)"]
     m_adapters__shell__commands["adapters.shell.commands"]
+    m_adapters__shell__cpu_placement["adapters.shell.cpu_placement"]
     m_adapters__shell__inhibitor["adapters.shell.inhibitor"]
     m_adapters__shell__load_reader["adapters.shell.load_reader"]
     m_adapters__shell__perf_runner["adapters.shell.perf_runner"]
+    m_adapters__shell__presence["adapters.shell.presence"]
     m_adapters__shell__reaper["adapters.shell.reaper"]
     m_adapters__shell__sample_app["adapters.shell.sample_app"]
     m_adapters__shell__stage0_candidate["adapters.shell.stage0_candidate"]
@@ -30,9 +32,13 @@ graph TD
     m_adapters__shell__commands --> g_pkg__agentic__shared
     m_adapters__shell__commands --> g_pkg__application
     m_adapters__shell__commands --> g_pkg__domain
+    m_adapters__shell__commands --> m_adapters__shell__stop
     m_adapters__shell__perf_runner --> g_pkg__application
     m_adapters__shell__perf_runner --> g_pkg__domain
     m_adapters__shell__perf_runner --> m_adapters__shell__load_reader
+    m_adapters__shell__perf_runner --> m_adapters__shell__stop
+    m_adapters__shell__presence --> g_pkg__application
+    m_adapters__shell__presence --> g_pkg__domain
     m_adapters__shell__reaper --> g_pkg__domain
     m_adapters__shell__sample_app --> g_pkg__agentic__shared
     m_adapters__shell__sample_app --> g_pkg__application
@@ -41,4 +47,5 @@ graph TD
     m_adapters__shell__stage0_candidate --> g_pkg__agentic__shared
     m_adapters__shell__stage0_candidate --> g_pkg__application
     m_adapters__shell__stage0_candidate --> g_pkg__domain
+    m_adapters__shell__stop --> g_pkg__application
 ```

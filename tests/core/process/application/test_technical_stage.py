@@ -121,6 +121,7 @@ async def test_plan_repairs_a_markdown_missing_the_subtasks_heading(cfg):
             "test_lines": 10,
             "ci_required": [],
             "ci_none_reason": "The issue requires no external check.",
+            "security_surfaces": [],
         },
         0.3,
         2,

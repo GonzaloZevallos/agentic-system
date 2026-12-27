@@ -196,11 +196,13 @@ dueños de una tarea** pueden pedir reintentos.
   `pkg/cmd/api/api.go`: `serverError = fmt.Sprintf("HTTP %d", resp.StatusCode)`), la captura
   `gh: Not Found (HTTP 404)` de gh 2.100.0, y el `non-200 OK status code: 502` de GH-374.
   Son tres dígitos exactos; cualquier otro texto no es un estado y falla de inmediato.
+  (GH-1517 agrega una cuarta forma: [adenda GH-1517](#adenda-gh-1517).)
 - **502, 503 y 504 se reintentan.** `GH_TRANSIENT_STATUSES = {502, 503, 504}`: un gateway que
   falla, no una respuesta a la pregunta. Con esto `GhTracker` y todo llamador con política
   reintentan también 503 y 504; sin política nada cambia. 503 y 504 salen de la fuente
   citada, no de una falla capturada; si `gh` cambia su texto, no se reintenta (el lado
-  seguro). `GH_TRANSIENT_MARKERS` se conserva.
+  seguro). `GH_TRANSIENT_MARKERS` se conserva. (GH-1517 suma el 500:
+  [adenda GH-1517](#adenda-gh-1517).)
 - **Sufijo `(HTTP nnn)`.** Cuando hay estado, el mensaje de rechazo (también el
   `ValueError` sin política) y el de agotamiento terminan en ` (HTTP nnn)`, y la excepción lo
   trae en `status` (`TrackerRefused` y todo `TrackerCallFailed`; `None` por defecto). Nada
@@ -356,3 +358,20 @@ mecanismo en `_poll`.
 
 El latch ya tiene lector: el riesgo "el latch queda marcado sin lector" de la adenda GH-1157
 deja de valer.
+
+## Adenda (GH-1517)
+
+- **Qué se reintenta.** `GH_TRANSIENT_STATUSES = {500, 502, 503, 504}`. El 500 entra porque es
+  una falla del servidor y no una respuesta sobre el pedido. No hay una falla capturada: sale
+  de las formas de la fuente. El reintento cubre las lecturas y las escrituras con política,
+  con el mismo riesgo de duplicado que ya se aceptó para el 502. `_gh` no reintenta nunca.
+- **Formas que lee `http_status`.** `gh: HTTP nnn`, `(HTTP nnn)`, `non-200 OK status code: nnn`
+  y la forma pelada `HTTP nnn` seguida de `:` o ` (http`, leída solo al principio de una
+  línea. La pelada sale de la fuente, no de una captura: go-gh v2.16.0 (el de gh 2.100.0),
+  `pkg/api/errors.go`, `HTTPError.Error()`, que gh imprime sin prefijo
+  (`internal/ghcmd/cmd.go`, `printError`).
+- **Consecuencia.** Las fallas en la forma pelada, 4xx incluidos, ahora tienen estado y el
+  sufijo ` (HTTP nnn)`. Los 4xx no se reintentan.
+
+Qué clase de merge produce un 5xx está en ADR-0045,
+[adenda GH-1517](0045-el-poller-mergea-solo-lo-aprobado-y-verde.md#adenda-2026-12-24-un-5xx-de-github-al-mergear-es-gh_transient-gh-1517).

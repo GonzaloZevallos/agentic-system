@@ -14,6 +14,7 @@ Esta página muestra las clases públicas de los módulos del grupo `lifecycle` 
   - [application: reflection (parte 2)](classes-process-application-reflection-2.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
   - [application: support (parte 10)](classes-process-application-support-10.md)
+  - [application: support (parte 11)](classes-process-application-support-11.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
   - [application: support (parte 3)](classes-process-application-support-3.md)
   - [application: support (parte 4)](classes-process-application-support-4.md)
@@ -33,9 +34,10 @@ classDiagram
     class dry_run__DryRunLog["DryRunLog"]
     class dry_run__DryRunRefused["DryRunRefused"]
     class dry_run__ReadOnly["ReadOnly"]
+    class effective_limit__EffectiveLimit["EffectiveLimit"]
+    class effective_limit__LimitSetting["LimitSetting"]
     class notify__NotifyCarry["NotifyCarry"]
     class poll__Abandoned["Abandoned"]
     class poll__BudgetCarry["poll.BudgetCarry"]
     class poll__CiRound["CiRound"]
-    class poll__ConflictLanes["ConflictLanes"]
 ```

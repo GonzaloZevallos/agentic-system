@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import replace
 
-from ..domain import presubmit, run_check
+from ..domain import check_runs, presubmit, run_check
 from ..domain.presubmit import CheckResult, GateForm, tail
 from ..domain.run_check import (
     CheckRun,
@@ -26,7 +26,7 @@ from ..domain.run_check import (
     resolve_wall,
 )
 from .ports import GitError
-from .presubmit import CheckoutPresubmit, ForwardForm, stop_if_abandoned
+from .presubmit import CheckoutPresubmit, SingleRun, stop_if_abandoned
 
 
 def resolved_walls(
@@ -41,6 +41,39 @@ def resolved_walls(
     `ceiling` raises `WallOverCeiling` here too, so it is never clipped on the way to a run."""
     declared = {name: v.wall_s for name, v in verifications.items()} | dict(check_timeouts)
     return {name: resolve_wall(name, declared, check_timeout_s, ceiling) for name in declared}
+
+
+def hand_run_refusal(
+    command: str,
+    *,
+    checks: Mapping[str, str],
+    delivery: Collection[str],
+    affected: Mapping[str, str],
+    verifications: Collection[str],
+    red: Collection[str],
+    base: str,
+    full_on_ci: Collection[str] = (),
+    has_tool: bool,
+) -> str | None:
+    """The Bash hook's share of `run_check.suite_refusal`: why an exact call of a declared full
+    command is refused, or None to let it run. Without a `run_check` tool (`has_tool` false) it
+    answers only for a check whose full form is left to CI (`full_on_ci`)."""
+    found = check_runs.match(command, checks)
+    if found is None or found.check is None:
+        return None
+    if not has_tool and not run_check.left_to_ci_listed(found.check, full_on_ci, affected):
+        return None
+    return run_check.suite_refusal(
+        found.check,
+        delivery=delivery,
+        affected=affected,
+        verifications=verifications,
+        red=red,
+        base=base,
+        stores=None,
+        full_on_ci=full_on_ci,
+        has_tool=has_tool,
+    )
 
 
 class RunCheck:
@@ -95,6 +128,20 @@ class RunCheck:
     @property
     def verification_names(self) -> tuple[str, ...]:
         return tuple(self.verifications)
+
+    @property
+    def full_on_ci_names(self) -> tuple[str, ...]:
+        """The checks whose full form this tool never runs, sorted: CI does."""
+        plan = self.gate.affected
+        if plan is None:
+            return ()
+        return tuple(
+            sorted(
+                name
+                for name in plan.full_on_ci
+                if run_check.left_to_ci_listed(name, plan.full_on_ci, plan.commands)
+            )
+        )
 
     @property
     def timeout_s(self) -> float:
@@ -159,6 +206,7 @@ class RunCheck:
                 red=self._red(),
                 base=self._base,
                 stores=committed and clean,
+                full_on_ci=self.full_on_ci_names,
             )
         ) is not None:
             return CheckRun(name, refused=refused)
@@ -183,25 +231,27 @@ class RunCheck:
                 gate._run_witness(gate.witness, abandoned) if gate.witness is not None else None
             )
             workers = gate.whole_share()
-            planned: presubmit.PlannedForm | None = None
-            rows: list[CheckResult] = []
             if verification is not None:
-                row = gate._run(name, command, workers, None, abandoned)
+                # A verification has no plan: one run, and its retry is its own command.
+                first = gate._run(name, command, workers, None, abandoned)
+                single = SingleRun(presubmit.UNPLANNED, [first], command, None)
             else:
-                planned, rows = self._planned_rows(name, command, head, pending, workers, abandoned)
-                row = presubmit.final_results(rows)[-1]
+                single = gate.run_single(name, command, head, pending, workers, abandoned)
+            rows = single.rows
+            row = presubmit.final_results(rows)[-1]
             after = self._read_load() if measured else None
             outcome: Outcome | None = None
             retry: Retry | None = None
             if self._classified(name):
-                settled, outcome, retry = self._settle(name, command, row, workers, abandoned)
+                settled, outcome, retry = self._settle(name, single, row, workers, abandoned)
                 if settled is not row:
-                    rows, row = [*rows, settled], settled
+                    # A check left to CI is judged by its retry alone.
+                    kept = [] if single.planned.left_to_ci else rows
+                    rows, row = [*kept, settled], settled
         stop_if_abandoned(abandoned)  # no call is recorded, no pass stored, for nobody awaiting it
         if verification is not None:
             return self._verified(name, row, witness_reason, outcome, (before, after), retry)
-        assert planned is not None
-        form = gate.form_of(planned, rows)
+        form = gate.form_of(single.planned, rows)
         if form["mode"] == "full" and row["passed"]:
             # Only the tool releases a check from `stuck_full`, and only on a passing full row.
             gate.stuck_full.discard(name)
@@ -214,7 +264,9 @@ class RunCheck:
         # Past a fingerprint the gate's `_may_write` is the record and the drift rule in one:
         # which of the two refused is only read back for the reason the tool reports.
         recorded = not fingerprinted or workspace.setup_tree(gate.path) is not None
+        undecided = presubmit.decided_nothing(row)
         reason = run_check.unrecorded_reason(
+            undecided=undecided,
             passed=passed,
             reused=reused,
             committed=committed,
@@ -243,6 +295,7 @@ class RunCheck:
                 unrecorded=reason,
                 witness=self._witness_line(witness_reason),
                 form=form,
+                undecided=undecided,
             ),
             row,
             outcome,
@@ -264,30 +317,6 @@ class RunCheck:
             return None, False, False
         return pending, not pending, True
 
-    def _planned_rows(
-        self,
-        name: str,
-        command: str,
-        head: str,
-        pending: tuple[str, ...] | None,
-        workers: int | None,
-        abandoned: Callable[[], bool] | None = None,
-    ) -> tuple[presubmit.PlannedForm, list[CheckResult]]:
-        """What a declared check was planned to run and the rows it ran. Under a plan, the
-        gate's own `_planned_rows` (the affected form, then the full one on a red); without
-        one, the full command once. The changed paths come only from the gate's `_paths`."""
-        gate = self.gate
-        plan = gate.affected
-        if plan is None:
-            return presubmit.UNPLANNED, [gate._run(name, command, workers, None, abandoned)]
-        paths = gate._paths(plan, head, pending)
-        planned = presubmit.plan_form(
-            name, paths, plan.fallback, plan.commands, frozenset(gate.stuck_full)
-        )
-        # The tool never advances the base (`advance_base` is the gate's): always the plan's.
-        forward = ForwardForm(planned, plan.base, paths)
-        return planned, gate._planned_rows(name, command, forward, plan, workers, abandoned)
-
     def _classified(self, name: str) -> bool:
         ready = self.gate.readiness
         return ready is not None and name in ready.exits
@@ -308,15 +337,17 @@ class RunCheck:
     def _settle(
         self,
         name: str,
-        command: str,
+        ran: SingleRun,
         first: CheckResult,
         workers: int | None,
         abandoned: Callable[[], bool] | None = None,
-    ) -> tuple[CheckResult, Outcome, Retry | None]:
+    ) -> tuple[CheckResult, Outcome | None, Retry | None]:
         """What a command with a declared `not_ready_exit` came to. A `not_ready` first row is
         run once more in this same call, judged by the gate's own `flake_verdict`; the pair is
         never recorded as a flake. A second `not_ready` is `unverified`: the machine could not
-        say, which is neither a pass nor a red."""
+        say, which is neither a pass nor a red. A row that decided nothing has no outcome."""
+        if presubmit.decided_nothing(first):
+            return first, None, None
         if not first.get("not_ready", False):
             return first, Outcome.PASSED if first["passed"] else Outcome.FAILED, None
         # The first run is kept as a `Retry`: the second run's figures replace it in the row,
@@ -324,7 +355,9 @@ class RunCheck:
         spent = Retry(
             first.get("duration_s", 0.0), first.get("load_before"), first.get("load_after")
         )
-        again = self.gate._execute(name, command, workers, None, abandoned)
+        again = self.gate.retry_single(name, ran, workers, abandoned)
+        if presubmit.decided_nothing(again):
+            return again, None, spent
         if presubmit.flake_verdict(first, again) == "flake":
             return again, Outcome.PASSED, spent
         failed = Outcome.UNVERIFIED if again.get("not_ready", False) else Outcome.FAILED

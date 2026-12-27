@@ -14,6 +14,7 @@ Esta página muestra las clases públicas de los módulos del grupo `reflection`
   - [application: reflection (parte 1)](classes-process-application-reflection-1.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
   - [application: support (parte 10)](classes-process-application-support-10.md)
+  - [application: support (parte 11)](classes-process-application-support-11.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
   - [application: support (parte 3)](classes-process-application-support-3.md)
   - [application: support (parte 4)](classes-process-application-support-4.md)
@@ -25,11 +26,12 @@ Esta página muestra las clases públicas de los módulos del grupo `reflection`
 
 ```mermaid
 classDiagram
-    class plan_carve_out__PlanSteps["PlanSteps"]
     class reflect__Fact["Fact"]
     class reflect__Reflected["Reflected"]
     class reflect_run__Known["Known"]
+    class reflect_run__Loaded["Loaded"]
     class reflect_run__Outcome["Outcome"]
+    class reflect_run__Skipped["Skipped"]
     class split_sweep__RepointResult["RepointResult"]
     class stack_review__StackReview["StackReview"]
     class stage0_escalation__Stage0Escalation["Stage0Escalation"]

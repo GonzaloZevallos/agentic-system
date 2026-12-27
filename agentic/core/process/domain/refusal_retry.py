@@ -29,7 +29,8 @@ FIX: Final[Mapping[RefusalRule, str]] = {
         "split proposed."
     ),
     "visible_without_drawing_check": (
-        "Declare the drawing check the visible work needs, or mark the work as not visible."
+        "Add to `drawing_checks` one entry with `subject: question` and `ref: Q<n>` for each "
+        "question the detail names."
     ),
     "drawing_path_undeclared": "Use only drawing paths that the product's design declares.",
     "parts_when_fits": "The plan fits in one task: return it without parts.",

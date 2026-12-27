@@ -1,10 +1,11 @@
 """The keys of `stack.yaml` that speak of a check's time and readiness, and the one function that
 checks the names they use (ADR-0065, addendum GH-451).
 
-`check_budgets` (GH-365), `check_timeouts`, `not_ready_exit` and `verifications` live here, apart
-from `stack.py`, which reads the file and hands each parser the pieces it needs: the declared
-value, the names that exist and whether `delivery_checks` is declared. The parsers are pure and
-know nothing of the file's other keys, so this module imports nothing of `stack.py`. Every key
+`check_budgets` (GH-365), `check_timeouts`, `not_ready_exit`, `verifications` and `full_on_ci` live
+here, apart from `stack.py`, which reads the file and hands each parser the pieces it needs: the
+declared value, the names that exist and whether the key it requires (`delivery_checks`, `ci`) is
+declared. The parsers are pure and know nothing of the file, so this module imports nothing of
+`stack.py`. Every key
 that names a check or a verification validates it with `require_declared`, so the refusal reads
 the same wherever it comes from."""
 
@@ -23,15 +24,56 @@ EXIT_CODE_MAX = 255
 EMPTY_DECLARATION = "is declared empty; leave the key out to declare none"
 
 
-def require_declared(name: object, key: str, known: Iterable[str], source: object) -> None:
-    """Refuse a `name` under `key` that is not among the declared `known` names, the one
-    wording every key that names a check or a verification shares."""
+def require_declared(
+    name: object, key: str, known: Iterable[str], source: object, *, section: str = "checks"
+) -> None:
+    """Refuse a `name` under `key` that is not among the `known` names declared under
+    `section`, the one wording every key that names a check or a verification shares."""
     names = list(known)
     if name not in names:
         raise ValueError(
-            f"{source}: {name!r} under `{key}` is not a check declared under `checks`; "
+            f"{source}: {name!r} under `{key}` is not a check declared under `{section}`; "
             f"expected one of {', '.join(names)}"
         )
+
+
+def parse_full_on_ci(
+    found: object,
+    source: object,
+    known: Iterable[str],
+    affected: Iterable[str],
+    *,
+    ci_declared: bool,
+) -> tuple[str, ...]:
+    """The checks whose full form CI runs, on the integrated head: stripped, in declared order.
+    `found` is the declared value, non-empty by now; `known` are the names under `checks`,
+    `affected` those under `affected_checks` and `ci_declared` whether the product declares
+    `ci`, which the key requires. The refusals come in that order: the shape, `ci`,
+    `affected_checks`, then name by name."""
+    if not isinstance(found, list):
+        raise ValueError(f"{source}: expected `full_on_ci`, a list of check names")
+    names: list[str] = []
+    for item in found:
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError(f"{source}: expected non-blank check names under `full_on_ci`")
+        names.append(item.strip())
+    if not ci_declared:
+        raise ValueError(
+            f"{source}: `full_on_ci` requires `ci`: it names the checks whose full form CI runs"
+        )
+    affected_names = list(affected)
+    if not affected_names:
+        raise ValueError(
+            f"{source}: `full_on_ci` requires `affected_checks`: each name under `full_on_ci` "
+            "needs an affected-only form there"
+        )
+    known_names = list(known)
+    for position, name in enumerate(names):
+        if name in names[:position]:
+            raise ValueError(f"{source}: {name!r} is declared twice under `full_on_ci`")
+        require_declared(name, "full_on_ci", known_names, source)
+        require_declared(name, "full_on_ci", affected_names, source, section="affected_checks")
+    return tuple(names)
 
 
 def finite_positive(value: object) -> float | None:

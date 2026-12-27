@@ -35,6 +35,7 @@ from . import (
     presubmit,
     restart,
     retakes,
+    security_surface,
     size_budget,
     stacking,
     task_path,
@@ -136,18 +137,18 @@ from .task import (
     timeout_rows,
 )
 
+# Defined in `task`, which `restart` can import; re-exported, callers ask for it through `rules`.
+from .task import UNSTAGEABLE as UNSTAGEABLE
+
 # The return-limit decision and the count it reads live in `restart` (GH-593); every caller asks
 # them through `rules`, like any other rule.
 on_return_limit = restart.on_return_limit
 remaining_changes = restart.remaining_changes
+repeated_return = restart.repeated_return
 ESCALATION_PROMPTS = escalation_prompts.ESCALATION_PROMPTS
 
 # The category the system stamps on PM's returns of the PRD (ADR-0016).
 PRD_RETURN: ChangeCategory = "definition"
-
-# The paths the system keeps on the machine and never stages on a delivery branch: the task
-# documents, the run records, the logs and the worktrees. Closed: the one place that names them.
-UNSTAGEABLE = (".agentic/tasks/", ".agentic/runs/", ".agentic/logs/", ".agentic/worktrees/")
 
 
 def unstageable(relative: str) -> bool:
@@ -183,17 +184,20 @@ def record_return(state: TaskState, pair: Pair, *, category: str | None = None) 
 
 
 def change_entry(
-    pair: Pair, category: ChangeCategory, reason: str, attempt: int = 1
+    pair: Pair, category: ChangeCategory, reason: str, attempt: int = 1, version: int = 1
 ) -> ChangesRequested:
     """One entry of the return history: who returned, in which category, and the reason,
     so README §3's "same motive between the same roles" is computable. `attempt` (GH-593) is
-    written only above 1, on a return of a restarted attempt (`restart.attempt`). A `category` no
+    written only above 1, on a return of a restarted attempt (`restart.attempt`). `version`
+    (GH-1489), the review pass that returned, is written only above 1 too. A `category` no
     finding can return a subtask with (`task.returns`) is a `ValueError`."""
     if not returns(category):
         raise ValueError(f"a {category!r} finding returns no subtask: it has no change entry")
     entry: ChangesRequested = {"pair": pair.key, "category": category, "reason": reason}
     if attempt > 1:
         entry["attempt"] = attempt
+    if version > 1:
+        entry["version"] = version
     return entry
 
 
@@ -255,6 +259,36 @@ def lower_landing_blocks(
                 "verified at landing"
             )
             item = {**item, "reported_severity": item["severity"], "severity": "observation"}
+        settled.append(item)
+    return settled, lowered
+
+
+_ATTACK_PATH = ("attacker", "sends", "gets")
+
+
+def lower_unattacked(
+    items: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """The security findings with every one that lacks an attack path made an `observation`
+    when it was `blocking` or `important`, and a line for each. A blank or all-spaces
+    `attacker`, `sends` or `gets` is a missing path; `reported_severity` keeps what the
+    reviewer said, and one already there is kept. The lines are built from the area, the
+    severity and the field names alone, never from the finding's detail. It runs on the
+    `security_findings` items, before their conversion to rows, which drops the path, and
+    before `lower_unbacked_blocks`."""
+    settled, lowered = [], []
+    for item in items:
+        blank = [name for name in _ATTACK_PATH if not item[name].strip()]
+        if blank and item["severity"] != "observation":
+            lowered.append(
+                f"security ({item['area']}) {item['severity']} lowered to observation: "
+                f"no attack path ({', '.join(blank)})"
+            )
+            item = {
+                **item,
+                "reported_severity": item.get("reported_severity", item["severity"]),
+                "severity": "observation",
+            }
         settled.append(item)
     return settled, lowered
 
@@ -332,7 +366,8 @@ def finding_records(
     evidence is either the reviewer's own hunch or a `blocking` the system lowered for
     having none, and neither is something to hand the next role as a live objection.
     Everything else enters `open`; only a reviewer saying so closes it. `reported_severity`
-    is written only when the system lowered the severity, never otherwise."""
+    is written only when the system lowered the severity, never otherwise. `needs_owner` is
+    written for a finding that carries a marker: the caller has already verified it."""
     return [_record(subtask_id, version, item) for item in findings]
 
 
@@ -351,8 +386,12 @@ def _record(subtask_id: str, version: int, item: dict[str, Any]) -> FindingRecor
     }
     if "reported_severity" in item:
         record["reported_severity"] = item["reported_severity"]
+    if "security_area" in item:
+        record["security_area"] = item["security_area"]
     if item.get("landing_checks"):
         record["landing_checks"] = list(item["landing_checks"])
+    if item.get("needs_owner") is not None:
+        record["needs_owner"] = True
     return record
 
 
@@ -416,7 +455,10 @@ def findings_rows(state: TaskState) -> list[FindingRecord]:
 
     A row only a clean restart closed (`restart_settled`, GH-593) reads `dismissed`, never
     `fixed`: the attempt was thrown away, nobody fixed anything, and the findings report
-    must not credit a fix."""
+    must not credit a fix.
+
+    `needs_owner` is on a row that reads `open` when a record of its key that nothing closed
+    or discarded carries it, and on no other row."""
     # A reviewer's word never closes a `full_checks:` row: only `full_checks_settles` does.
     settled = {
         norm
@@ -451,29 +493,43 @@ def findings_rows(state: TaskState) -> list[FindingRecord]:
         )
         return record["subtask"] in bars and record["version"] < bars[record["subtask"]]
 
+    def closed_by_word(record: FindingRecord, key: tuple[str, str]) -> bool:
+        """A reviewer, an approval or a check closed this record."""
+        return (
+            _covered(record, key, approved)
+            or qa_settles(record, qa_approved)
+            or full_checks_settles(record, green)
+            or (key in plan_settled and record["version"] < plan_settled[key])
+        )
+
     def closed(row: FindingRecord, key: tuple[str, str]) -> FindingStatus:
         """`fixed` when a reviewer, an approval or a check closed the row, `dismissed` when the
         only thing that closed it is a restart discarding its subtask's attempt, `open` else."""
         if _norm(row["location"]) in settled:
             return "fixed"
         records = open_records[key]
-        by_word = [
-            _covered(record, key, approved)
-            or qa_settles(record, qa_approved)
-            or full_checks_settles(record, green)
-            or (key in plan_settled and record["version"] < plan_settled[key])
-            for record in records
-        ]
+        by_word = [closed_by_word(record, key) for record in records]
         if not all(word or discarded(record) for word, record in zip(by_word, records)):
             return "open"
         return "fixed" if any(by_word) else "dismissed"
 
-    return [
-        {**row, "status": status}
-        if row["status"] == "open" and (status := closed(row, key)) != "open"
-        else row
-        for key, row in rows.items()
-    ]
+    def folded(key: tuple[str, str], row: FindingRecord) -> FindingRecord:
+        if row["status"] == "open" and (status := closed(row, key)) != "open":
+            row = {**row, "status": status}
+        live = open_records[key] if row["status"] == "open" else []
+        return _marked(row, (r for r in live if not (closed_by_word(r, key) or discarded(r))))
+
+    return [folded(key, row) for key, row in rows.items()]
+
+
+def _marked(row: FindingRecord, live: Iterable[FindingRecord]) -> FindingRecord:
+    """`row` with `needs_owner` exactly when one of its `live` records has it: its base is
+    the first record, which may be one that no longer counts."""
+    out = row.copy()
+    out.pop("needs_owner", None)
+    if any("needs_owner" in record for record in live):
+        out["needs_owner"] = True
+    return out
 
 
 def qa_approved_version(state: TaskState) -> int:
@@ -1366,10 +1422,39 @@ def setup_unprepared(
     }
 
 
-def limit_reached(pair: Pair, limit: int, reason: str) -> str:
+def limit_reached(
+    pair: Pair, limit: int, reason: str, *, rows: Iterable[Mapping[str, object]]
+) -> str:
     """The escalation text when `pair` used up its returns: the pair, the limit and the
-    verifier's reason, written for the human."""
-    return f"{pair.key} hit {limit} returns: {reason}"
+    verifier's reason, written for the human.
+
+    The text is public. `rows` is the task's raw `findings`: with a `security` row among
+    them, at any status, severity or subtask, the areas stand in for `reason`, which may
+    quote it."""
+    return f"{pair.key} hit {limit} returns: {security_surface.security_reason(rows) or reason}"
+
+
+def return_repeated(
+    pair: Pair,
+    keys: Sequence[tuple[str, str]],
+    reason: str,
+    *,
+    rows: Sequence[Mapping[str, object]] = (),
+    task_id: str = "",
+) -> str:
+    """The escalation text when `pair` returned the same findings again (GH-1489): the pair,
+    each repeated `(file, category)` once, in order, and the verifier's reason.
+
+    A `security` key never prints its file: after the others comes the public text of each
+    `security` row in `rows`, once. `reason` is not sanitised here: the caller passes one
+    that is safe to publish."""
+    security = security_surface.SECURITY_CATEGORY
+    named = [f"{file} ({kind})" for file, kind in dict.fromkeys(keys) if kind != security]
+    shown = [security_surface.public_text(row, task_id) for row in rows]
+    if not any(shown) and any(kind == security for _, kind in keys):
+        shown = [security_surface.public_text({"category": security}, task_id)]
+    named += dict.fromkeys(text for text in shown if text is not None)
+    return f"{pair.key} returned the same findings again: {', '.join(named)}. {reason}"
 
 
 # The motive of a failed attempt (issue #66; `docs/product/role-failures.md`): "the
@@ -1599,12 +1684,13 @@ def motive(text: str, reason: FailureReason) -> str:
     return _elide(normalized)
 
 
-_LIMIT_REACHED = re.compile(r"^(.+?) hit \d+ returns: ")
+_LIMIT_REACHED = re.compile(r"^(.+?) (?:hit \d+ returns|returned the same findings again): ")
 
 
 def pair_at_limit(reason: str | None) -> str | None:
-    """The key of the pair whose limit an escalation reason reports, the one whose
-    counter the human's answer resets (README.md, 3); None for any other escalation.
+    """The key of the pair whose limit an escalation reason reports (`limit_reached`), or that
+    returned the same findings again (`return_repeated`, GH-1489): the one whose counter the
+    human's answer resets (README.md, 3); None for any other escalation.
 
     Parses the text; kept as the fallback `returns_pair` uses for a document written
     before `escalation_class` existed (ADR-0003, addendum)."""
@@ -2122,13 +2208,44 @@ def ci_dispatch_ref(task_id: str) -> str:
     return f"{CI_DISPATCH_REF_PREFIX}{task_id}"
 
 
+_BATCH_DISPATCH_PREFIX = "batch-"
+_BATCH_DISPATCH_ID = re.compile(rf"{_BATCH_DISPATCH_PREFIX}(GH-[0-9]+)")
+
+
+def batch_dispatch_id(owner_task_id: str) -> str:
+    """The name, under the dispatch namespace, of the ref a landing batch's head is published
+    to: one per owner task (the batch's first member), so its next batch overwrites it. The
+    full ref is `ci_dispatch_ref` of it."""
+    return f"{_BATCH_DISPATCH_PREFIX}{owner_task_id}"
+
+
+def batch_dispatch_owner(name: str) -> str | None:
+    """The inverse of `batch_dispatch_id`: the owner task id of `name`, or `None` when `name`
+    is not exactly a batch name."""
+    found = _BATCH_DISPATCH_ID.fullmatch(name)
+    return found.group(1) if found else None
+
+
+def dispatch_ref_owner(name: str) -> str:
+    """The id of the task that judges a listed dispatch name: the owner of a batch name, else
+    the name itself, which is a task id."""
+    return batch_dispatch_owner(name) or name
+
+
 def stale_ci_dispatch_refs(
-    task_ids: Sequence[str], live_ids: Collection[str], ended_ids: Collection[str]
+    names: Sequence[str], live_ids: Collection[str], ended_ids: Collection[str]
 ) -> tuple[str, ...]:
-    """The task ids among `task_ids` whose dispatch ref the poller may delete, in input
-    order: the same rule as `stale_ci_refs` (no live run AND the task ended; an escalated
-    task and an orphan are kept)."""
-    return tuple(t for t in task_ids if t not in live_ids and t in ended_ids)
+    """The names among `names` (task ids or batch names) whose dispatch ref the poller may
+    delete, in input order: the same rule as `stale_ci_refs` (no live run AND the task ended;
+    an escalated task and an orphan are kept). A batch name is judged by the task that owns
+    it, and a live run of either the name or the owner keeps it."""
+    return tuple(
+        name
+        for name in names
+        if name not in live_ids
+        and (owner := dispatch_ref_owner(name)) not in live_ids
+        and owner in ended_ids
+    )
 
 
 def stale_ci_refs(
@@ -3284,7 +3401,9 @@ def full_checks_return(
         patch["changes_requested"] = record_return(state, pair)
         patch["change_history"] = [change_entry(pair, "process-suite-red", reason)]
     else:
-        said = limit_reached(pair, limit, f"{reason} {repeat}" if repeat else reason)
+        # `rows=()`: code built this reason from check names, a short sha and `repeat`, never
+        # from a reviewer's text.
+        said = limit_reached(pair, limit, f"{reason} {repeat}" if repeat else reason, rows=())
         stopped = logged({**escalation("returns", said)}, at=at)
         patch = {**patch, **stopped, "status": WAITING_ON_HUMAN}
     return patch
@@ -3508,7 +3627,8 @@ def combined_return(state: TaskState, patches: Mapping[Verifier, TaskState]) -> 
     With several returners the target is returned by the first (`returned_by`) with the others
     in `returned_with`, its `reason` each returner's own prefixed by the verifier's name. Any
     escalating patch escalates the whole, with the class of the first one and a text that
-    carries every returner's reason; the others' deltas are kept, a pair that returned without
+    carries every returner's reason, or the security areas in place of each when the task has a
+    `security` row; the others' deltas are kept, a pair that returned without
     reaching its limit keeps its increment. `pending_close_docs` is whatever `final_validation`
     left, and any return clears it."""
     ordered = [(name, patches[name]) for name in VERIFIER_ORDER if name in patches]
@@ -3540,12 +3660,16 @@ def combined_return(state: TaskState, patches: Mapping[Verifier, TaskState]) -> 
         alone = merged["subtasks"][target].copy()
         del alone["returned_with"]
         merged["subtasks"] = {**merged["subtasks"], target: alone}
+    # Public, unlike the units' reasons. The rows of `state` and the ones this set just raised.
+    areas = security_surface.security_reason(
+        [*state.get("findings", []), *merged.get("findings", [])]
+    )
     for name, patch in ordered:
         if not (text := patch.get("escalated")):
             continue
         for other, _, entry, _ in returns:
-            reason = entry.get("reason", "")
-            if other != name and reason not in text:
+            reason = areas or entry.get("reason", "")
+            if other != name and (areas or reason not in text):
                 text = f"{text}\n\n{other}: {reason}"
         merged |= escalation(
             patch.get("escalation_class") or "failure", text, spec=state.get("spec")
@@ -3952,6 +4076,14 @@ def resumed(
     decided = bool(decision and decision.strip())
     if decided:
         patch["sections"] = {HUMAN: human_section(state, reason, decision or "")}
+        # The decision buys one more pass (GH-1489): no return so far is the previous one of a
+        # repeat. Counted in review runs, not finding versions, which other verifiers number.
+        if floor := {
+            unit: passes
+            for unit in state.get("subtasks", {})
+            if (passes := next_version(state, review_section(unit)) - 1)
+        }:
+            patch["repeat_floor"] = floor
     pending = list(state.get("tracker_human", []))
     if not pending:
         patch["tracker_human"] = []
@@ -6357,9 +6489,10 @@ def poll_plan(
     needs a human now, same as any other escalation, and must not freeze every launch
     in the product until one acts. A retake spends a slot exactly as a resume does, and
     never changes the rule above: a waiting resume still blocks every launch.
-    `available_slots` already reflects the machine-wide cap
-    (`AGENTIC_MAX_CONCURRENT_RUNS`) minus every run alive right now, counted by the
-    caller; this function never reads the registry itself.
+    `available_slots` already reflects the machine-wide effective run limit (Límite en
+    vigor: a manual value, else a fresh automatic one, else the setting) minus every run
+    alive right now, counted by the caller; this function never reads the registry or the
+    limit store itself.
 
     `merges` (GH-178) are the issues `rules.auto_merge_decision` found ready to merge or
     to check. A merge child runs no model, so `counts_against_cap` is false for it: it takes
@@ -6701,14 +6834,96 @@ MERGE_ATTEMPTS_MAX = 3
 # round would call `gh pr merge` again.
 MERGE_CALLS_MAX = 3
 
-MergeFailure = Literal["no_merge_method", "gh_unavailable", "gh_unreadable", "gh_rejected"]
+MergeFailure = Literal[
+    "no_merge_method", "gh_unavailable", "gh_unreadable", "gh_rejected", "gh_transient"
+]
 """Why a `Tracker.merge` call failed, a closed set decided where the error is raised (the
-adapter, never by reading `gh`'s stderr): `no_merge_method` the repository allows none,
-`gh_unavailable` the CLI is not installed, `gh_unreadable` its answer about the
-repository's settings could not be read, `gh_rejected` `gh pr merge` itself failed."""
+adapter, which reads nothing of `gh`'s text but the HTTP status): `no_merge_method` the
+repository allows none, `gh_unavailable` the CLI is not installed, `gh_unreadable` its
+answer about the repository's settings could not be read, or the call gave no answer (a
+timeout, the rate limit, no connection), `gh_rejected` `gh pr merge` itself failed,
+`gh_transient` GitHub answered either call with a server error (500 or more)."""
 
 # A class that repeating cannot change costs one call, not `MERGE_CALLS_MAX`.
 TERMINAL_MERGE_FAILURES: frozenset[MergeFailure] = frozenset({"no_merge_method"})
+
+# A class that says nothing about the pull request (GH-1518) spends none of `MERGE_CALLS_MAX`:
+# it has its own counter, spaced by `transient_merge_delay` and bounded by `MERGE_TRANSIENT_MAX`.
+UNCOUNTED_MERGE_FAILURES: frozenset[MergeFailure] = frozenset({"gh_transient"})
+MERGE_TRANSIENT_MAX = 6
+
+
+def transient_merge_delay(transients: int) -> int:
+    """Seconds between the last recorded transient and the next merge call: 60 doubled once
+    per transient, capped at 1800. The exponent is capped too, past which the cap decides."""
+    return min(60 * (1 << min(transients, 5)), 1800)
+
+
+def _stored_count(value: object) -> int:
+    return value if isinstance(value, int) and value >= 0 else 0
+
+
+def merge_failure_record(
+    old: object, head: str, failure: MergeFailure, at: datetime
+) -> dict[str, object]:
+    """The only writer of the document's `merge_failures` record: `old` with the failed merge
+    call of `head` at `at` added. The tables alone choose the counter: an uncounted class adds
+    one to `transient` and stamps `transient_at`, keeping `count`; a terminal one spends
+    `count`, any other adds one to it, both keeping `transient` and `transient_at`. A new head
+    resets both counters and keeps `transient_at`. A key with no value is left out."""
+    record = dict(old) if isinstance(old, Mapping) else {}
+    same_head = record.get("head") == head
+    count = _stored_count(record.get("count")) if same_head else 0
+    stored_transient = record.pop("transient", None)
+    transient = _stored_count(stored_transient) if same_head else 0
+    if failure in UNCOUNTED_MERGE_FAILURES:
+        transient += 1
+        record["transient_at"] = at.isoformat()
+    elif failure in TERMINAL_MERGE_FAILURES:
+        count = MERGE_CALLS_MAX
+    else:
+        count += 1
+    record.update(head=head, count=count, failure=failure)
+    if transient:
+        record["transient"] = transient
+    return record
+
+
+class MergeFailureFacts(TypedDict):
+    """The `MergeFacts` fields read off a `merge_failures` record."""
+
+    merge_failures: int
+    merge_failure: MergeFailure | None
+    merge_transient: int
+    merge_transient_since_s: float | None
+
+
+def merge_failure_facts(
+    record: object, pr_head: str | None, now: datetime | None
+) -> MergeFailureFacts:
+    """The only reader of the `merge_failures` record. The counters and the class count only
+    for `pr_head`; the seconds since `transient_at` are read whatever the head, so a new one
+    does not end the delay. No `now`, or an absent or unparseable `transient_at`, is no age
+    (no delay); an instant without a timezone reads as UTC."""
+    stored: Mapping[str, object] = record if isinstance(record, Mapping) else {}
+    mine = stored.get("head") == pr_head
+    failure = next((f for f in get_args(MergeFailure) if f == stored.get("failure")), None)
+    anchor = stored.get("transient_at")
+    since: float | None = None
+    if now is not None and isinstance(anchor, str):
+        try:
+            then = datetime.fromisoformat(anchor)
+        except ValueError:
+            pass
+        else:
+            since = (now - (then if then.tzinfo else then.replace(tzinfo=UTC))).total_seconds()
+    return {
+        "merge_failures": _stored_count(stored.get("count")) if mine else 0,
+        "merge_failure": failure if mine else None,
+        "merge_transient": _stored_count(stored.get("transient")) if mine else 0,
+        "merge_transient_since_s": since,
+    }
+
 
 MERGE_FAILURE_ADVICE: dict[MergeFailure, str] = {
     "gh_rejected": (
@@ -6720,6 +6935,10 @@ MERGE_FAILURE_ADVICE: dict[MergeFailure, str] = {
     ),
     "gh_unavailable": "`gh` is not installed where the poller runs.",
     "gh_unreadable": "`gh` could not read the repository's merge settings.",
+    "gh_transient": (
+        "GitHub answered with a server error, so the code is not at fault; the approved "
+        "pull request can be merged by hand."
+    ),
 }
 
 # For a document whose stored class is missing or invalid.
@@ -6968,7 +7187,10 @@ class MergeFacts:
     before any worktree exists, the verb after); `current_master` is `None` when the
     upstream sha could not be read. `merge_failures` counts the failed merge calls on this
     head and `merge_failure` is the last one's class, which only the refusal comment reads
-    (GH-196). The `ci_*` facts (GH-216) are read only when `ci_required`, the check names
+    (GH-196). `merge_transient` (GH-1518) counts the uncounted ones on this head and
+    `merge_transient_since_s` is the seconds since the last of them on any head (None: none);
+    all four come from `merge_failure_facts`. The `ci_*` facts
+    (GH-216) are read only when `ci_required`, the check names
     the product declares as its merge gate, is not empty: `ci_head` is the commit the CI
     report was read for, `ci_verdict` its classification (`ci.ci_state`), `ci_unreadable`
     the closed cause when it could not be read, `ci_fresh` whether it ran on a tree holding
@@ -7047,6 +7269,8 @@ class MergeFacts:
     thread_unread: bool = False
     merge_failures: int = 0
     merge_failure: MergeFailure | None = None
+    merge_transient: int = 0
+    merge_transient_since_s: float | None = None
     ci_required: tuple[str, ...] = ()
     ci_head: str | None = None
     ci_verdict: ci.CiVerdict | None = None
@@ -7253,8 +7477,9 @@ class MergeDecision:
     """`merge`: call `Tracker.merge`. `run_checks`: the recorded checks do not cover this
     head on this master and attempts remain. `ci_run` (GH-463): the same for a product that
     declares `ci:`, where the answer is one fresh GitHub run of the head on the current master
-    and never a local check. `wait`: the CI is not decidable yet; nothing
-    is refused, counted or written, and the next round asks again. `refuse`: leave it,
+    and never a local check. `wait`: the CI is not decidable yet, or a transient merge delay is
+    pending (`merge_delay_left` tells them apart); nothing is refused, counted or written, and
+    the next round asks again. `refuse`: leave it,
     `reason` says why."""
 
     kind: Literal["merge", "run_checks", "ci_run", "wait", "refuse"]
@@ -7458,6 +7683,32 @@ def _drawing_covers(facts: MergeFacts) -> bool:
     return drawing_settles(record, facts.close_docs, facts.pr_head, facts.drawing_screens_due)
 
 
+def merge_transient_spent(facts: MergeFacts) -> bool:
+    """Whether this head spent its `MERGE_TRANSIENT_MAX` transient merge failures."""
+    return facts.merge_transient >= MERGE_TRANSIENT_MAX
+
+
+def merge_delay_left(facts: MergeFacts) -> float | None:
+    """The seconds left of the transient merge delay, or None when nothing is pending."""
+    return _delay_left(facts.merge_transient, facts.merge_transient_since_s)
+
+
+def recorded_delay_left(record: object, now: datetime) -> float | None:
+    """`merge_delay_left` as a `merge_failures` record alone tells it, read for the record's own
+    head, for a caller that has not read the pull request. A head that moved since can only make
+    this longer than the decision's, never shorter."""
+    head = record.get("head") if isinstance(record, Mapping) else None
+    facts = merge_failure_facts(record, head, now)
+    return _delay_left(facts["merge_transient"], facts["merge_transient_since_s"])
+
+
+def _delay_left(transients: int, since_s: float | None) -> float | None:
+    if since_s is None:
+        return None
+    left = transient_merge_delay(transients) - since_s
+    return left if left > 0 else None
+
+
 def auto_merge_decision(facts: MergeFacts) -> MergeDecision:
     """The one place the conditions of an automatic merge live (GH-178, ADR-0045); no
     adapter, CLI or poller re-derives any of them. Checked in this order and refused at the
@@ -7469,7 +7720,8 @@ def auto_merge_decision(facts: MergeFacts) -> MergeDecision:
     `open_findings`, `eval_set_unreadable`, `eval_set`, `stacking.refusal` (only when `stack` is
     not `None`: `stack_parent_unmerged`, `stack_restack_due` or `stack_base_orphaned`, GH-855; a
     task that is not stacked is decided as it always was), `merge_conflict` (only when
-    `conflicts is True`; unread or clean change nothing), `merge_failed`, then, only when the
+    `conflicts is True`; unread or clean change nothing), `merge_failed` (either bound spent),
+    a `wait` while a transient merge delay is pending (GH-1518), then, only when the
     product declares its CI or the plan requires checks (`ci_required`): `ci_unreadable`, a `wait`
     for a head that is not the reviewed one, `ci_failed` and
     `ci_missing` -- or, when GitHub reads the head as conflicting and no required check has a
@@ -7489,8 +7741,9 @@ def auto_merge_decision(facts: MergeFacts) -> MergeDecision:
     fact, so nothing is run for a pull request that is refused anyway, and a run is asked
     for only when the recorded one does not cover this head on this master. `attempts`
     bounds those runs per head (`MERGE_ATTEMPTS_MAX`), here and nowhere else; `merge_failures`
-    bounds the failed merge calls per head (`MERGE_CALLS_MAX`), here and nowhere else, ahead
-    of the checks so a spent head is not sent back to run them when master moves. The class
+    bounds the failed merge calls per head (`MERGE_CALLS_MAX`) and `merge_transient` the
+    transient ones (`MERGE_TRANSIENT_MAX`), here and nowhere else, ahead of the checks so a
+    spent head is not sent back to run them when master moves. The class
     of the last failure (`merge_failure`) is never read."""
     if facts.status != "ready_for_review":
         return MergeDecision("refuse", "not_ready")
@@ -7535,8 +7788,10 @@ def auto_merge_decision(facts: MergeFacts) -> MergeDecision:
         return MergeDecision("refuse", stacked)
     if facts.conflicts is True:
         return MergeDecision("refuse", "merge_conflict")
-    if facts.merge_failures >= MERGE_CALLS_MAX:
+    if facts.merge_failures >= MERGE_CALLS_MAX or merge_transient_spent(facts):
         return MergeDecision("refuse", "merge_failed")
+    if merge_delay_left(facts) is not None:
+        return MergeDecision("wait", None)
     if facts.ci_required:
         gate = _ci_gate(facts)
         if gate is not None and gate.kind != "merge":

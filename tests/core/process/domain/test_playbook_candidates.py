@@ -6,6 +6,7 @@ Seam: `agentic.core.process.domain.playbook_candidates`."""
 from __future__ import annotations
 
 import pytest
+import yaml
 
 from agentic.core.process.domain import playbook as pb
 from agentic.core.process.domain import playbook_candidates as pc
@@ -76,16 +77,25 @@ def test_a_marker_over_an_unreadable_block_is_no_candidate_and_never_raises(tail
 # ---- what people refused --------------------------------------------------------------
 
 
+def reading(book: pb.Playbook, *skipped: object) -> pb.Reading:
+    invalid = (pb.Invalid("", n, "wrong_type", raw) for n, raw in enumerate(skipped, 1))
+    return pb.Reading(book, tuple(invalid))
+
+
 def at_merge(**playbooks: pb.Playbook):
-    def read(commit: str, slug: str) -> pb.Playbook:
-        return playbooks.get(f"{slug}@{commit}", pb.Playbook(slug))
+    def read(commit: str, slug: str) -> pb.Reading:
+        return reading(playbooks.get(f"{slug}@{commit}", pb.Playbook(slug)))
 
     return read
 
 
+def no_rows(commit: str) -> tuple[pb.Invalid, ...]:
+    return ()
+
+
 def test_a_pr_closed_unmerged_refuses_every_add_and_its_tasks_count_as_reflected():
     closed = candidate("CLOSED", add(), add(OTHER), tasks={"GH-1": 0.4, "GH-2": 0.5})
-    rejected = pc.rejected_from([closed], at_merge())
+    rejected = pc.rejected_from([closed], at_merge(), no_rows)
     assert [r.lesson for r in rejected] == [pb.normalise(LESSON), pb.normalise(OTHER)]
     assert pc.reflected_from([closed]) == {"GH-1": 0.4, "GH-2": 0.5}
 
@@ -93,7 +103,7 @@ def test_a_pr_closed_unmerged_refuses_every_add_and_its_tasks_count_as_reflected
 def test_a_merged_pr_refuses_only_the_add_absent_from_the_file_at_its_merge_commit():
     merged = candidate("MERGED", add(), add(OTHER), commit="abc")
     kept = playbook_with("developer", LESSON.upper())  # normalised: still the same lesson
-    rejected = pc.rejected_from([merged], at_merge(**{"developer@abc": kept}))
+    rejected = pc.rejected_from([merged], at_merge(**{"developer@abc": kept}), no_rows)
     assert [r.lesson for r in rejected] == [pb.normalise(OTHER)]
 
 
@@ -102,12 +112,12 @@ def test_a_lesson_retired_by_a_later_pr_is_not_a_refusal_of_the_one_that_added_i
     later = candidate("MERGED", commit="def", tasks={"GH-9": 0.1})
     # At the first PR's merge commit the lesson was there; at `def` (and HEAD) it is gone.
     read = at_merge(**{"developer@abc": playbook_with("developer", LESSON)})
-    assert pc.rejected_from([first, later], read) == []
+    assert pc.rejected_from([first, later], read, no_rows) == []
 
 
 def test_an_open_pr_refuses_nothing_and_a_merged_one_without_a_commit_neither():
-    assert pc.rejected_from([candidate("OPEN", add())], at_merge()) == []
-    assert pc.rejected_from([candidate("MERGED", add(), commit="")], at_merge()) == []
+    assert pc.rejected_from([candidate("OPEN", add())], at_merge(), no_rows) == []
+    assert pc.rejected_from([candidate("MERGED", add(), commit="")], at_merge(), no_rows) == []
 
 
 def test_rejected_lessons_merge_once_and_survive_the_file_round_trip():
@@ -418,8 +428,8 @@ def test_in_prompt_since_is_the_first_merge_whose_playbook_holds_the_id():
     dates = {"c1": "2026-10-01", "c2": "2026-10-10", "c3": "2026-10-20"}
     books["c3"] = books["c2"]
 
-    def at(commit: str, slug: str) -> pb.Playbook:
-        return books[commit]
+    def at(commit: str, slug: str) -> pb.Reading:
+        return reading(books[commit])
 
     got = pc.in_prompt_since(
         "developer-2", [merged("c3"), merged("c2"), merged("c1")], at, dates.get
@@ -439,8 +449,8 @@ def test_in_prompt_since_ignores_unmerged_prs_and_merges_before_a_restore():
         merged("c2"),
     ]
 
-    def at(commit: str, slug: str) -> pb.Playbook:
-        return book
+    def at(commit: str, slug: str) -> pb.Reading:
+        return reading(book)
 
     assert pc.in_prompt_since("developer-1", prs[:2], at, dates.get) is None
     assert pc.in_prompt_since("developer-1", prs, at, dates.get) == "2026-10-01"
@@ -500,3 +510,209 @@ def test_a_demoted_at_seen_that_is_not_a_count_is_refused(bad):
     text = pc.render_candidates([pending]) + f"  demoted_at_seen: {bad}\n"
     with pytest.raises(ValueError):
         pc.parse_candidates(text)
+
+
+# ---- the tolerant readers (GH-1650) ---------------------------------------------------
+
+ROW = {
+    "slug": "developer",
+    "category": "standard-other",
+    "lesson": LESSON,
+    "confidence": "high",
+    "seen_in": ["GH-1"],
+}
+NO_SLUG = {k: v for k, v in ROW.items() if k != "slug"}
+
+
+@pytest.mark.parametrize(
+    ("row", "reason", "cause"),
+    [
+        ("text", "not_a_mapping", "string indices must be integers, not 'str'"),
+        (["a"], "not_a_mapping", "list indices must be integers or slices, not str"),
+        (None, "not_a_mapping", "'NoneType' object is not subscriptable"),
+        (NO_SLUG, "missing_key", "'slug'"),
+        ({**ROW, "seen_in": 5}, "wrong_type", "'int' object is not iterable"),
+        ({**ROW, "confidence": "sure"}, "unknown_confidence", "confidence sure is unknown"),
+        ({**ROW, "lesson": "a `b`"}, "lesson_refused", "the lesson contains a backtick"),
+        ({**ROW, "category": "vibes"}, "unknown_category", "category vibes is unknown"),
+        ({**ROW, "demoted_at_seen": -1}, "bad_count", "demoted_at_seen -1 is not a count"),
+        (
+            {**ROW, "confidence": "sure", "lesson": "a `b`"},
+            "unknown_confidence",
+            "confidence sure is unknown",
+        ),
+    ],
+)
+def test_both_candidate_readers_reject_the_same_row(row, reason, cause):
+    text = yaml.safe_dump({"candidates": [ROW, row]})
+    with pytest.raises(ValueError) as raised:
+        pc.parse_candidates(text)
+    assert str(raised.value) == f"candidates.yaml: a malformed entry ({cause})"
+    rows, invalid = pc.read_candidates(text)
+    assert rows == pc.parse_candidates(yaml.safe_dump({"candidates": [ROW]}))
+    assert invalid == (pb.Invalid("", 2, reason, row),)
+
+
+def test_a_candidate_is_named_by_its_position_even_when_it_carries_an_id():
+    row = {**ROW, "id": "developer-7", "category": "vibes"}
+    (skipped,) = pc.read_candidates(yaml.safe_dump({"candidates": [row]}))[1]
+    assert (skipped.id, skipped.position) == ("", 1)
+
+
+SHELVED = {
+    "reason": "stale",
+    "archived_at": "2026-10-20",
+    "id": "developer-1",
+    "lesson": LESSON,
+    "category": "standard-other",
+    "since": "empty",
+    "seen_in": ["GH-1"],
+    "added_at": "2026-10-05",
+}
+
+
+@pytest.mark.parametrize(
+    ("row", "item_id", "reason", "message"),
+    [
+        ("text", "", "not_a_mapping", "archived.yaml: an entry is not a mapping"),
+        (
+            {**SHELVED, "bogus": 1},
+            "developer-1",
+            "unknown_key",
+            "playbook developer: item developer-1 has unknown key bogus",
+        ),
+        (
+            {**SHELVED, "category": "vibes"},
+            "developer-1",
+            "unknown_category",
+            "playbook developer: item developer-1: category vibes is unknown",
+        ),
+        (
+            {**SHELVED, "id": "pm-1", "lesson": "a `b`"},
+            "",
+            "lesson_refused",
+            "playbook pm: item pm-1: the lesson contains a backtick",
+        ),
+    ],
+)
+def test_both_archived_readers_reject_the_same_row_and_keep_it_whole(row, item_id, reason, message):
+    text = yaml.safe_dump({"archived": [SHELVED, row]})
+    with pytest.raises(ValueError) as raised:
+        pc.parse_archived(text)
+    assert str(raised.value) == message
+    rows, invalid = pc.read_archived(text)
+    assert rows == pc.parse_archived(yaml.safe_dump({"archived": [SHELVED]}))
+    assert invalid == (pb.Invalid(item_id, 2, reason, row),)
+
+
+def test_archived_ids_may_repeat_in_both_readers():
+    text = yaml.safe_dump({"archived": [SHELVED, SHELVED]})
+    assert pc.read_archived(text) == (pc.parse_archived(text), ())
+    assert len(pc.parse_archived(text)) == 2
+
+
+@pytest.mark.parametrize(
+    ("key", "readers"),
+    [
+        ("candidates", (pc.parse_candidates, pc.read_candidates)),
+        ("archived", (pc.parse_archived, pc.read_archived)),
+    ],
+)
+def test_a_file_level_fault_raises_in_both_readers_of_a_file(key, readers):
+    for text in (f"{key}: [unclosed", "- a\n", f"{key}: nope\n", "other: []\n"):
+        for reader in readers:
+            with pytest.raises(ValueError, match=f"{key}.yaml"):
+                reader(text)
+
+
+# ---- skipped entries: present, preserved, never counted (GH-1651) --------------------------
+
+
+def skipped_rows(*raws: object) -> tuple[pb.Invalid, ...]:
+    return tuple(pb.Invalid("", n, "wrong_type", raw) for n, raw in enumerate(raws, 1))
+
+
+def refused_at_merge(skipped: tuple[object, ...] = (), rows: tuple[object, ...] = ()) -> list[str]:
+    """The lessons refused of a merged PR that added `LESSON` and `OTHER` for the developer,
+    whose file at the merge holds `skipped` and `candidates.yaml` `rows`."""
+    merged = candidate("MERGED", add(), add(OTHER), commit="abc")
+    refused = pc.rejected_from(
+        [merged],
+        lambda _commit, slug: reading(pb.Playbook(slug), *skipped),
+        lambda _commit: skipped_rows(*rows),
+    )
+    return [r.lesson for r in refused]
+
+
+@pytest.mark.parametrize("where", ["skipped", "rows"])
+def test_a_lesson_a_skipped_entry_holds_at_the_merge_is_not_a_refusal(where):
+    raw = {"id": "developer-1", "slug": "developer", "lesson": f"  {LESSON.upper()} "}
+    assert refused_at_merge(**{where: (raw,)}) == [pb.normalise(OTHER)]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ["text", None, ["a"], {}, {"id": 5}, {"id": "developer-²"}, {"lesson": ["a list"]}],
+)
+def test_a_skipped_playbook_entry_with_no_readable_lesson_protects_its_role(raw):
+    assert refused_at_merge(skipped=(raw,)) == []
+
+
+@pytest.mark.parametrize(
+    ("row", "protects"),
+    [
+        ({"slug": "developer"}, True),
+        ({"slug": "tech_lead"}, False),
+        ({"slug": "nobody"}, True),
+        ({"slug": ["developer"]}, True),
+        ({"slug": 5, "lesson": "  "}, True),
+        ({}, True),
+        ("text", True),
+        (None, True),
+        ({"slug": "developer", "lesson": "Some other lesson."}, False),
+    ],
+)
+def test_a_skipped_candidate_with_no_readable_lesson_protects_the_role_of_its_slug(row, protects):
+    assert (refused_at_merge(rows=(row,)) == []) is protects
+
+
+def test_candidates_at_a_merge_are_read_only_for_an_add_the_playbook_does_not_hold_once_each():
+    asked: list[str] = []
+
+    def rows(commit: str) -> tuple[pb.Invalid, ...]:
+        asked.append(commit)
+        return ()
+
+    held = {"developer@abc": playbook_with("developer", LESSON)}
+    prs = [
+        candidate("MERGED", add(), commit="abc"),
+        candidate("MERGED", add(OTHER), add("A third lesson."), commit="def"),
+        candidate("CLOSED", add(), commit="ghi"),
+    ]
+    refused = pc.rejected_from(prs, at_merge(**held), rows)
+    assert asked == ["def"] and len(refused) == 3
+
+
+def test_in_prompt_since_counts_valid_items_only():
+    raw = {"id": "developer-1", "lesson": LESSON}
+
+    def at(commit: str, slug: str) -> pb.Reading:
+        return reading(pb.Playbook(slug), raw)
+
+    assert pc.in_prompt_since("developer-1", [merged("c1")], at, lambda _c: "2026-10-01") is None
+
+
+def test_the_candidate_and_archive_renderers_append_what_was_skipped():
+    pending = pb.Pending("developer", "spec-scope", LESSON, "low", ("GH-1",), (), "d")
+    for render, key, row in (
+        (pc.render_candidates, "candidates", pending),
+        (
+            pc.render_archived,
+            "archived",
+            pb.Archived(playbook_with("developer", "x.").items[0], "stale", "d"),
+        ),
+    ):
+        bad = {"lesson": LESSON, "odd": [1, {"a": None}]}
+        text = render([row], skipped_rows(bad, "text"))
+        assert yaml.safe_load(text)[key] == [*yaml.safe_load(render([row]))[key], bad, "text"]
+        assert render([row], ()) == render([row])
