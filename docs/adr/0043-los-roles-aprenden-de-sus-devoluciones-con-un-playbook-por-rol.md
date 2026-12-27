@@ -212,8 +212,15 @@ Con default conocido, la primera fila que aplica:
 | PR indeterminable o head necesario ilegible | `Stop` | no se sabe si el trabajo se publicó |
 | PR abierto o nunca hubo | `keep` | el trabajo sigue vivo |
 | terminado, tip en su head | `replace` | ya se publicó entero |
-| terminado, merge base de tip y head fuera de default | `replace` | el PR no llegó a default |
+| terminado, merge base de tip y head fuera de default | `replace` | la rama arrastra commits del PR que default no tiene |
 | terminado, merge base en default | `keep_and_deliver` | hay commits que ningún PR llevó |
+
+La fila del merge base fuera de default cubre un PR cerrado sin fusionar y también uno fusionado
+con squash o rebase: ahí el contenido sí llegó a default, pero con otros sha. En los dos casos,
+un PR nuevo desde esta rama volvería a proponer esos commits. El reemplazo archiva además los
+commits locales que no están en el head, o sea que ningún PR llevó: quedan en la rama archivada
+(`archive/playbook-<tip>`, el nombre que hoy usa `reflect_run.reflect`) y a la rama nueva solo
+pasa lo que `rebuild_ledger` toma de su ledger.
 
 Sin default conocido: PR indeterminable, `Stop`; abierto o nunca hubo, `keep`. Terminado, la
 primera fila: `fetch_failed` o sin sha, `Stop`; head no leído, `needs_head`, o ilegible,
