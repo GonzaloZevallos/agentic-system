@@ -36,6 +36,7 @@ classDiagram
     class issue_reads__CachedIssueStates["CachedIssueStates"]
     class issue_reads__ServedRound["ServedRound"]
     class plan_carve_out__Judged["Judged"]
+    class plan_carve_out__PlanSteps["PlanSteps"]
     issue_reads__ServedRound --> issue_reads__CachedIssueStates
 ```
 
