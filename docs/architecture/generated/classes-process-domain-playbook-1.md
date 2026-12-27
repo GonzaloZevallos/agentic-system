@@ -52,6 +52,7 @@ classDiagram
     class playbook__CitationFacts["CitationFacts"]
     class playbook__Delta["Delta"]
     class playbook__Demotion["Demotion"]
+    class playbook__Evidence["Evidence"]
     playbook__Demotion --> playbook__Delta
 ```
 

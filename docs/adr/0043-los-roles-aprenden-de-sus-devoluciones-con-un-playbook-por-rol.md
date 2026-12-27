@@ -160,20 +160,29 @@ de etapas, roles), que siguen siendo propuestas para el humano.
   el mismo paso de ids duplicados. Una falla del archivo entero levanta en los dos. El
   prompt usa `read` (`FilesystemPrompts.playbook`) y nombra por stderr cada entrada salteada
   con `playbook.report_line`: archivo, id o posición y un código de `playbook.Reason`.
+- **La reflexión lee tolerante y reescribe.** `reflect_run.load_playbooks` y las lecturas de
+  los commits de fusión usan `playbook.read`, `playbook_candidates.read_candidates` y
+  `read_archived`. Reescribir tras esa lectura es seguro porque toda escritura lleva las
+  entradas inválidas, iguales como datos. Lo salteado no cuenta como ausente: su id y su
+  lección quedan reservados (`playbook.reserved_for`; un candidato inválido no reserva nada)
+  y una lección presente pero inválida en el commit de fusión no se anota como rechazada. La
+  secuencia está en `docs/architecture/flujos/reflexion.md`.
 - **Qué sigue estricto.** El aterrizaje (`playbook_land.content_verdict`) responde
-  `invalid`, y `reflect_run` no reescribe desde una lectura parcial, que perdería la entrada.
-  `reflected.yaml` y `rejected.yaml` son la memoria de lo pagado y lo rechazado y no admiten
-  lectura parcial. `playbook_candidates.read_candidates` y `read_archived` no tienen quien
-  los llame hasta la parte 2 de GH-1646.
+  `invalid`. `reflected.yaml` y `rejected.yaml` son la memoria de lo pagado y lo rechazado y
+  no admiten lectura parcial.
 - **El poller lanza también cuando no puede leer.** Si `reflect_run.pending` levanta un
   error de los que `poll.reflect_lines` ya atrapaba, lanza el mismo `reflect --all` y nombra
   la clase del error. Enmienda la frase de arriba «el poller lo llama tras los cierres, solo
   cuando el producto tiene tareas elegibles», la cota diaria de «Costo» (pasa a contar los
   ciclos que lanzaron un hijo) y la de ADR-0056 «lanza `reflect` cuando `pending` no está
   vacío».
-- **Límites conocidos, sin backoff.** Un ítem malo en un commit de fusión viejo lanza en cada
-  ronda, hasta la parte 2, un hijo que falla, con su log y sus lecturas de `gh`. Por el
-  código de `reflect_run.gather` y `_todo` (no se corrió), ese hijo falla antes de llamar al
-  modelo. Una falla transitoria de `gh` en `pending` también lanza un hijo. Una fecha
+- **Límites conocidos, sin backoff.** Un ítem malo en un commit de fusión viejo ya no lanza
+  en cada ronda un hijo que falla; una falla del archivo entero en ese commit sí, con su log
+  y sus lecturas de `gh`. Por el código de `reflect_run.gather` y `_todo` (no se corrió), ese
+  hijo falla antes de llamar al modelo. Una entrada salteada puede pasar inadvertida: solo la
+  nombra una línea en stderr. Una falla del archivo entero, incluida la del playbook o el
+  `candidates.yaml` de un commit de fusión viejo, detiene toda reflexión hasta que una
+  persona actúa. La segunda entrada de un id duplicado pasa a ser válida cuando la primera
+  sale. Una falla transitoria de `gh` en `pending` también lanza un hijo. Una fecha
   imposible sin comillas (`2026-13-01`) hace levantar a `yaml.safe_load`, así que falla el
   archivo entero.

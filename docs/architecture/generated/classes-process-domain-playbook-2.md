@@ -41,7 +41,6 @@ Esta página muestra las clases públicas de los módulos del grupo `playbook` d
 
 ```mermaid
 classDiagram
-    class playbook__Evidence["Evidence"]
     class playbook__Invalid["Invalid"]
     class playbook__Item["Item"]
     class playbook__MalformedEntry["MalformedEntry"]
@@ -50,8 +49,10 @@ classDiagram
     class playbook__Reading["Reading"]
     class playbook__Refusal["Refusal"]
     class playbook__Rejected["Rejected"]
+    class playbook__Reserved["Reserved"]
     class playbook__Scored["Scored"]
     class playbook__ScoredTask["ScoredTask"]
+    class playbook_candidates__Add["Add"]
     playbook__Reading --> playbook__Playbook
     playbook__Scored --> playbook__Playbook
 ```

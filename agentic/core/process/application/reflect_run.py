@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import re
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -45,6 +46,44 @@ INTRO = (
 
 
 @dataclass(frozen=True)
+class Skipped:
+    """An entry a tolerant read skipped, and where: the file's name and, for one read at an
+    old merge commit, that commit."""
+
+    file: str
+    entry: pb.Invalid
+    commit: str = ""
+
+
+@dataclass(frozen=True)
+class Loaded:
+    """The playbooks by slug, the candidates and the archive as one ref holds them, each
+    with the entries its read skipped."""
+
+    playbooks: Mapping[str, pb.Reading]
+    candidates: tuple[pb.Pending, ...]
+    invalid_candidates: tuple[pb.Invalid, ...]
+    archived: tuple[pb.Archived, ...]
+    invalid_archived: tuple[pb.Invalid, ...]
+
+    @property
+    def skipped(self) -> tuple[Skipped, ...]:
+        by_file = (
+            *((pc.playbook_file(slug), r.invalid) for slug, r in self.playbooks.items()),
+            (pc.CANDIDATES_FILE, self.invalid_candidates),
+            (pc.ARCHIVED_FILE, self.invalid_archived),
+        )
+        return tuple(Skipped(Path(f).name, e) for f, invalid in by_file for e in invalid)
+
+    def reserved(self) -> dict[str, pb.Reserved]:
+        """What each role may not take again (`playbook.reserved_for`)."""
+        return {
+            slug: pb.reserved_for(slug, r.invalid, self.archived, self.invalid_archived)
+            for slug, r in self.playbooks.items()
+        }
+
+
+@dataclass(frozen=True)
 class Known:
     """What earlier runs left behind, from every place that says so."""
 
@@ -54,6 +93,8 @@ class Known:
     listed: list[ListedPullRequest]
     branch_ledger: pc.Ledger = field(default_factory=pc.Ledger)
     head_ledger: pc.Ledger = field(default_factory=pc.Ledger)
+    # The entries the reads at old merge commits skipped.
+    skipped: tuple[Skipped, ...] = ()
 
     @property
     def open_pr(self) -> ListedPullRequest | None:
@@ -77,19 +118,64 @@ def _read(ports: Ports, ref: str, relative: str) -> str:
     return ports.workspace.show(ref, relative) or ""
 
 
-def _at_merge(ports: Ports) -> Callable[[str, str], pb.Playbook]:
-    """`slug`'s playbook as the file stood at `commit`."""
+def load_playbooks(ports: Ports, ref: str) -> Loaded:
+    """Every role's playbook, `candidates.yaml` and `archived.yaml` at `ref`, read
+    tolerantly: a bad entry is skipped and kept apart, a file that is not one still raises
+    `ValueError`."""
+    playbooks = {
+        slug: pb.read(_read(ports, ref, pc.playbook_file(slug)), slug)
+        for slug in sorted(pb.PLAYBOOK_ROLES)
+    }
+    candidates, invalid_candidates = pc.read_candidates(_read(ports, ref, pc.CANDIDATES_FILE))
+    archived, invalid_archived = pc.read_archived(_read(ports, ref, pc.ARCHIVED_FILE))
+    return Loaded(
+        playbooks, tuple(candidates), invalid_candidates, tuple(archived), invalid_archived
+    )
 
-    def playbook_at_merge(commit: str, slug: str) -> pb.Playbook:
-        return pb.parse(_read(ports, commit, pc.playbook_file(slug)), slug)
+
+@contextmanager
+def _naming(commit: str) -> Iterator[None]:
+    """A file-level fault of a read at `commit` says which commit."""
+    try:
+        yield
+    except ValueError as error:
+        raise ValueError(f"at commit {commit}: {error}") from error
+
+
+def _at_merge(ports: Ports, skipped: list[Skipped]) -> Callable[[str, str], pb.Reading]:
+    """`slug`'s playbook as the file stood at `commit`, read tolerantly: what it skips is
+    added to `skipped`. A file that is not a playbook raises, naming the commit."""
+
+    def playbook_at_merge(commit: str, slug: str) -> pb.Reading:
+        file = pc.playbook_file(slug)
+        with _naming(commit):
+            reading = pb.read(_read(ports, commit, file), slug)
+        skipped.extend(Skipped(Path(file).name, e, commit) for e in reading.invalid)
+        return reading
 
     return playbook_at_merge
+
+
+def _candidates_at_merge(
+    ports: Ports, skipped: list[Skipped]
+) -> Callable[[str], tuple[pb.Invalid, ...]]:
+    """The rows of `candidates.yaml` skipped at `commit`, also added to `skipped`."""
+
+    def rows_at_merge(commit: str) -> tuple[pb.Invalid, ...]:
+        with _naming(commit):
+            _, invalid = pc.read_candidates(_read(ports, commit, pc.CANDIDATES_FILE))
+        name = Path(pc.CANDIDATES_FILE).name
+        skipped.extend(Skipped(name, e, commit) for e in invalid)
+        return invalid
+
+    return rows_at_merge
 
 
 def gather(cfg: Configuration, ports: Ports) -> Known:
     """Records at `HEAD`, on the candidate branch and in the blocks of every candidate PR,
     whatever its state. A record that cannot be read raises `ValueError`: the verb does not
-    guess what was already paid for."""
+    guess what was already paid for. A bad entry of a playbook or `candidates.yaml` at a
+    merge commit is not such a record: it is skipped and listed in `Known.skipped`."""
     listed = ports.tracker.list_pull_requests()
     candidates = [
         (pr, pc.Candidate(pr.state, pr.merge_commit, record))
@@ -108,9 +194,11 @@ def gather(cfg: Configuration, ports: Ports) -> Known:
     branch_ledger, branch_rejected = at(BRANCH) if on_branch else (pc.Ledger(), [])
 
     only = [c for _, c in candidates]
-    rejected = pc.merge_rejected(
-        head_rejected, branch_rejected, pc.rejected_from(only, _at_merge(ports))
+    skipped: list[Skipped] = []
+    refused = pc.rejected_from(
+        only, _at_merge(ports, skipped), _candidates_at_merge(ports, skipped)
     )
+    rejected = pc.merge_rejected(head_rejected, branch_rejected, refused)
     return Known(
         ledger=pc.merge_ledgers([head_ledger, branch_ledger], only),
         rejected=rejected,
@@ -118,6 +206,7 @@ def gather(cfg: Configuration, ports: Ports) -> Known:
         listed=listed,
         branch_ledger=branch_ledger,
         head_ledger=head_ledger,
+        skipped=tuple(skipped),
     )
 
 
@@ -313,12 +402,14 @@ def _ended(document: Mapping[str, Any]) -> str:
 
 def _stamp_prompt_dates(
     ports: Ports, known: Known, playbooks: Mapping[str, pb.Playbook]
-) -> dict[str, pb.Playbook]:
+) -> tuple[dict[str, pb.Playbook], tuple[Skipped, ...]]:
     """Give every item that has been in a prompt its `in_prompt_since`: the merge date of
     the first merged candidate PR whose playbook at the merge commit holds the item's id.
-    Done before a run changes anything, so a bump of the run cannot hide the merge."""
+    Done before a run changes anything, so a bump of the run cannot hide the merge. Also
+    returns the entries those reads skipped."""
     merged = [c for _, c in known.candidates if c.state == "MERGED"]
-    at_merge = _at_merge(ports)
+    skipped: list[Skipped] = []
+    at_merge = _at_merge(ports, skipped)
 
     def date(commit: str) -> str:
         return ports.workspace.commit_date(commit) or ""
@@ -338,7 +429,19 @@ def _stamp_prompt_dates(
             for item in playbook.items
         )
         stamped[slug] = pb.Playbook(slug, items)
-    return stamped
+    return stamped, tuple(skipped)
+
+
+def _say_skipped(skipped: Sequence[Skipped]) -> None:
+    """One stderr line per skipped entry: per file, id or position, and reason. The first
+    one given wins, so the current files go first."""
+    lines: dict[tuple[str, str | int, str], str] = {}
+    for one in skipped:
+        key = (one.file, one.entry.id or one.entry.position, one.entry.reason)
+        where = f"{one.file} at {one.commit}" if one.commit else one.file
+        lines.setdefault(key, pb.report_line(where, one.entry))
+    for line in lines.values():
+        print(line, file=sys.stderr)
 
 
 def _archive_stale(
@@ -433,6 +536,7 @@ async def reflect(
     started = known.ledger.started_at or since or threshold or now
     batch = todo[: cfg.reflect_max_tasks_per_run]
     if not first and not batch and not _unfiled(known.ledger.tasks):
+        _say_skipped(known.skipped)
         return Outcome(0, 0)
 
     replace_branch = known.stale
@@ -448,13 +552,13 @@ async def reflect(
         [known.branch_ledger if reuse else pc.Ledger(), known.ledger],
         [c for _, c in known.candidates],
     )
-    read = {
-        slug: pb.parse(_read(ports, BRANCH, pc.playbook_file(slug)), slug)
-        for slug in sorted(pb.PLAYBOOK_ROLES)
-    }
-    playbooks = _stamp_prompt_dates(ports, known, read)
-    candidates = tuple(pc.parse_candidates(_read(ports, BRANCH, pc.CANDIDATES_FILE)))
-    archived = tuple(pc.parse_archived(_read(ports, BRANCH, pc.ARCHIVED_FILE)))
+    loaded = load_playbooks(ports, BRANCH)
+    read = {slug: reading.playbook for slug, reading in loaded.playbooks.items()}
+    playbooks, in_history = _stamp_prompt_dates(ports, known, read)
+    _say_skipped((*loaded.skipped, *known.skipped, *in_history))
+    candidates, archived = loaded.candidates, loaded.archived
+    # Built once, from what the run began with: an id restored in the batch stays reserved.
+    reserved = loaded.reserved()
     before = (dict(read), candidates, archived)
     tasks = dict(base.tasks)
     reflected = 0
@@ -473,6 +577,7 @@ async def reflect(
                 archived=archived,
                 gate=gate,
                 decisions=before_entry.decisions if before_entry else 0,
+                reserved=reserved,
             )
         except (OSError, GitError) as exc:
             # The environment failed, not the model: no entry, no attempt. The documents
@@ -505,11 +610,14 @@ async def reflect(
 
     for slug, current in playbooks.items():
         if current != before[0][slug]:
-            _write(checkout.path, pc.playbook_file(slug), pb.render_file(current))
+            text = pb.render_file(current, loaded.playbooks[slug].invalid)
+            _write(checkout.path, pc.playbook_file(slug), text)
     if candidates != before[1]:
-        _write(checkout.path, pc.CANDIDATES_FILE, pc.render_candidates(candidates))
+        text = pc.render_candidates(candidates, loaded.invalid_candidates)
+        _write(checkout.path, pc.CANDIDATES_FILE, text)
     if archived != before[2]:
-        _write(checkout.path, pc.ARCHIVED_FILE, pc.render_archived(archived))
+        text = pc.render_archived(archived, loaded.invalid_archived)
+        _write(checkout.path, pc.ARCHIVED_FILE, text)
     _write(checkout.path, pc.LEDGER_FILE, pc.render_ledger(ledger))
     _write(checkout.path, pc.REJECTED_FILE, pc.render_rejected(known.rejected))
     sha = ports.workspace.commit_all(checkout.path, _message(reflected, first))

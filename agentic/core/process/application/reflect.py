@@ -23,6 +23,7 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from types import MappingProxyType
 from typing import Any
 
 from agentic.shared.configuration import Configuration
@@ -54,6 +55,7 @@ _TITLES = {
     "human_decision": "Human decisions",
 }
 _RANK = {"blocking": 0, "important": 1, "observation": 2}
+_NONE_RESERVED: Mapping[str, pb.Reserved] = MappingProxyType({})
 # A finding teaches only while it is the branch's or the plan's own: `outside` is nobody's
 # lesson, and a `dismissed` one was not a fault.
 _LEARNABLE_SCOPES = ("subtask", "plan")
@@ -342,18 +344,24 @@ async def reflect_task(
     archived: Sequence[pb.Archived] = (),
     gate: pc.Gate = "review",
     decisions: int = 0,
+    reserved: Mapping[str, pb.Reserved] = _NONE_RESERVED,
 ) -> Reflected:
     """Reflect on one closed task. `playbooks` is each role's current playbook by slug
     (a role missing from it has an empty one), `rejected` what people refused before, and
     `now` what a new item records as `added_at`. `candidates` and `archived` are the lists
-    `playbook.apply` promotes from and restores out of; the result carries them back. `gate`
+    `playbook.apply` promotes from and restores out of; the result carries them back.
+    `reserved` is, by slug, what `apply` may not take again (`playbook.Reserved`). `gate`
     is the door the task came through (the `review` gate reads the four sources; `decision`,
     only the human's decisions) and `decisions` how many `### Decision` blocks an earlier
     reflection of it already read."""
-    shelves = (tuple(candidates), tuple(archived))
+    shelves = (tuple(candidates), tuple(archived), reserved)
     return await _reflect(
         cfg, ports, document, (gate, decisions), playbooks, rejected, now, shelves
     )
+
+
+# The candidates, the archive and what each role has reserved, as one run hands them on.
+_Lists = tuple[tuple[pb.Pending, ...], tuple[pb.Archived, ...], Mapping[str, pb.Reserved]]
 
 
 async def _reflect(
@@ -364,7 +372,7 @@ async def _reflect(
     playbooks: Mapping[str, pb.Playbook],
     rejected: Sequence[pb.Rejected],
     now: str,
-    shelves: tuple[tuple[pb.Pending, ...], tuple[pb.Archived, ...]],
+    shelves: _Lists,
 ) -> Reflected:
     task_id = str(document.get("id") or "")
     gate, decisions = door
@@ -406,11 +414,11 @@ def _fold(
     playbooks: Mapping[str, pb.Playbook],
     rejected: Sequence[pb.Rejected],
     now: str,
-    shelves: tuple[tuple[pb.Pending, ...], tuple[pb.Archived, ...]],
+    shelves: _Lists,
 ) -> Reflected:
     task_id = str(document.get("id") or "")
     gate, decisions = door
-    candidates, archived = shelves
+    candidates, archived, reserved = shelves
     deltas = [
         pb.Delta(
             op=d["op"],
@@ -458,6 +466,7 @@ def _fold(
             now=now,
             candidates=candidates,
             archived=archived,
+            reserved=reserved.get(slug, pb.Reserved()),
         )
         candidates, archived = outcome.candidates, outcome.archived
         applied.extend(outcome.applied)
