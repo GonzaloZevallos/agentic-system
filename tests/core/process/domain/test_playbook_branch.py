@@ -8,6 +8,7 @@ from __future__ import annotations
 import pytest
 
 from agentic.core.process.domain import playbook_branch as pbr
+from agentic.core.process.domain import playbook_candidates as pc
 
 TIP = "a" * 40
 SHA = "b" * 40
@@ -21,9 +22,7 @@ def head(tip_in_head="no", base_in_start="yes"):
 
 
 def local(upstream=DEFAULT, *, tip=TIP, tip_in_start="no", pull="finished", head=None):
-    return pbr.local_verdict(
-        tip=tip, tip_in_start=tip_in_start, pull=pull, head=head, **upstream
-    )
+    return pbr.local_verdict(tip=tip, tip_in_start=tip_in_start, pull=pull, head=head, **upstream)
 
 
 def reason(verdict) -> str:
@@ -296,3 +295,148 @@ def test_t3_with_no_sha_the_tip_counts_as_not_contained(contained):
 
 def test_t3_an_undetermined_pull_request_stops():
     assert "pull request" in reason(deliver(pull="unknown", contained="yes"))
+
+
+# ---- the ledger after a replacement -----------------------------------------------------
+
+DONE = pc.Entry(cost_usd=1.0)
+WAITING = pc.Entry(cost_usd=0.5, attempts=1)
+
+
+def ledger(entries: dict[str, pc.Entry]) -> pc.Ledger:
+    return pc.Ledger(tasks=entries)
+
+
+def rebuild(*, new_tip=None, finished=None, main=None, blocks=None, archived=None):
+    records = [pc.Candidate("MERGED", "", pc.Record(blocks or {}))]
+    return pbr.rebuild_ledger(
+        new_tip=new_tip or pc.Ledger(),
+        finished_head=finished or pc.Ledger(),
+        main_head=main or pc.Ledger(),
+        candidates=records,
+        archived=archived or pc.Ledger(),
+    )
+
+
+def test_a_published_done_entry_beats_a_local_waiting_one():
+    result, omitted = rebuild(main=ledger({"GH-1": DONE}), archived=ledger({"GH-1": WAITING}))
+    assert result.tasks == {"GH-1@review": DONE}
+    assert omitted == ()
+
+
+def test_the_published_sources_are_read_in_order_new_tip_head_main():
+    newest = pc.Entry(cost_usd=3.0)
+    result, _ = rebuild(
+        new_tip=ledger({"GH-1": newest}), finished=ledger({"GH-1": DONE, "GH-2": DONE})
+    )
+    assert result.tasks == {"GH-1@review": newest, "GH-2@review": DONE}
+
+
+def test_a_local_waiting_entry_survives_when_nothing_published_is_done():
+    result, omitted = rebuild(archived=ledger({"GH-1": WAITING}))
+    assert result.tasks == {"GH-1@review": WAITING}
+    assert omitted == ()
+
+
+def test_a_local_done_entry_with_only_a_published_waiting_one_is_omitted():
+    result, omitted = rebuild(main=ledger({"GH-1": WAITING}), archived=ledger({"GH-1": DONE}))
+    assert result.tasks == {"GH-1@review": WAITING}
+    assert omitted == ("GH-1@review",)
+
+
+def test_a_local_done_entry_published_nowhere_is_omitted():
+    result, omitted = rebuild(archived=ledger({"GH-1": DONE}))
+    assert result.tasks == {}
+    assert omitted == ("GH-1@review",)
+
+
+def test_a_key_known_only_from_a_block_takes_the_local_entry():
+    full = pc.Entry(cost_usd=2.0, applied=({"op": "add"},), decisions=2)
+    result, omitted = rebuild(blocks={"GH-1": 2.0}, archived=ledger({"GH-1": full}))
+    assert result.tasks == {"GH-1@review": full}
+    assert omitted == ()
+
+
+def test_a_key_known_only_from_a_block_keeps_it_over_a_local_waiting_entry():
+    result, omitted = rebuild(blocks={"GH-1": 2.0}, archived=ledger({"GH-1": WAITING}))
+    assert result.tasks == {"GH-1@review": pc.Entry(cost_usd=2.0)}
+    assert omitted == ()
+
+
+@pytest.mark.parametrize("attempts", [0, 1])
+def test_more_decisions_read_locally_is_omitted(attempts):
+    held = pc.Entry(cost_usd=1.0, attempts=attempts, decisions=1)
+    result, omitted = rebuild(
+        main=ledger({"GH-1@decision": held}),
+        archived=ledger({"GH-1@decision": pc.Entry(cost_usd=1.0, decisions=2)}),
+    )
+    assert result.tasks == {"GH-1@decision": held}
+    assert omitted == ("GH-1@decision",)
+
+
+@pytest.mark.parametrize("local_entry", [DONE, WAITING, pc.Entry(failed="boom")])
+def test_an_entry_held_at_the_tip_is_never_omitted(local_entry):
+    result, omitted = rebuild(
+        new_tip=ledger({"GH-1": DONE}), archived=ledger({"GH-1": local_entry})
+    )
+    assert result.tasks == {"GH-1@review": DONE}
+    assert omitted == ()
+
+
+def test_a_waiting_entry_held_at_the_tip_stays_held():
+    result, _ = rebuild(new_tip=ledger({"GH-1": WAITING}))
+    assert result.tasks == {"GH-1@review": WAITING}
+
+
+def test_a_clamped_waiting_entry_with_no_published_one_carries_no_decisions_and_is_omitted():
+    local_entry = pc.Entry(cost_usd=0.7, attempts=2, decisions=2, applied=({"op": "add"},))
+    result, omitted = rebuild(archived=ledger({"GH-1@decision": local_entry}))
+    assert result.tasks == {"GH-1@decision": pc.Entry(cost_usd=0.7, attempts=2)}
+    assert omitted == ("GH-1@decision",)
+
+
+def test_a_clamped_waiting_entry_keeps_the_published_applied_and_decisions():
+    published = pc.Entry(cost_usd=0.1, attempts=1, decisions=1, applied=({"op": "add"},))
+    result, omitted = rebuild(
+        main=ledger({"GH-1@decision": published}),
+        archived=ledger({"GH-1@decision": pc.Entry(cost_usd=0.7, attempts=2, decisions=2)}),
+    )
+    carried = pc.Entry(cost_usd=0.7, attempts=2, decisions=1, applied=({"op": "add"},))
+    assert result.tasks == {"GH-1@decision": carried}
+    assert omitted == ("GH-1@decision",)
+
+
+def test_the_counters_come_only_from_published_sources():
+    published = pc.Ledger("2026-10-01", {}, summaries=1, summarised=10)
+    local_ledger = pc.Ledger("2026-09-01", {}, summaries=9, summarised=90)
+    result, _ = rebuild(main=published, archived=local_ledger)
+    assert (result.started_at, result.summaries, result.summarised) == ("2026-10-01", 1, 10)
+
+
+# ---- the batch still due ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("spelling", ["GH-1", "GH-1@review"])
+def test_a_review_key_drops_when_done_in_either_spelling(spelling):
+    batch = [("GH-1", 0), ("GH-1@review", 0), ("GH-2", 0)]
+    assert pbr.keys_still_due(batch, ledger({spelling: DONE})) == ["GH-2"]
+
+
+def test_a_key_that_waits_for_a_retry_is_still_due():
+    assert pbr.keys_still_due([("GH-1", 0)], ledger({"GH-1": WAITING})) == ["GH-1"]
+
+
+def test_the_batch_never_gains_a_key():
+    assert pbr.keys_still_due([], ledger({"GH-1": DONE})) == []
+
+
+@pytest.mark.parametrize(("count", "due"), [(1, []), (2, []), (3, ["GH-1@decision"])])
+def test_a_done_decision_key_drops_only_when_its_decisions_are_covered(count, due):
+    held = ledger({"GH-1@decision": pc.Entry(decisions=2)})
+    assert pbr.keys_still_due([("GH-1@decision", count)], held) == due
+
+
+def test_a_done_review_key_does_not_drop_the_decision_key():
+    batch = [("GH-1@decision", 0)]
+    held = ledger({"GH-1@review": DONE})
+    assert pbr.keys_still_due(batch, held) == ["GH-1@decision"]

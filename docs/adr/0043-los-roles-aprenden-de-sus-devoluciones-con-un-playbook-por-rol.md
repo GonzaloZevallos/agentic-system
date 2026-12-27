@@ -186,3 +186,99 @@ de etapas, roles), que siguen siendo propuestas para el humano.
   sale. Una falla transitoria de `gh` en `pending` también lanza un hijo. Una fecha
   imposible sin comillas (`2026-13-01`) hace levantar a `yaml.safe_load`, así que falla el
   archivo entero.
+
+## Adenda (GH-1659): las reglas del estado de la rama `agentic/playbook`
+
+La rama nunca se pone al día con default después de que su PR se fusiona. Esta parte agrega
+las reglas y la parte 2 las conecta. Viven en
+`agentic/core/process/domain/playbook_branch.py`, sin I/O.
+
+- **Tablas de decisión puras**, para que el orden de las filas viva en un solo lugar.
+- **Hechos de tres valores** (`Containment` de `domain/ci.py`): una lectura fallida nunca
+  pasa por un «no» y no reemplaza la rama; da `Stop` con su motivo.
+- **`needs_head`**: «no leído» no es «ilegible» (`HeadUnreadable`); el head del PR se lee
+  solo cuando una fila lo necesita, sin meter un callable en el dominio.
+- **Default conocido**: solo con `ref != "HEAD"`, sha y `fetch_failed` falso sobre la
+  respuesta de `Workspace.upstream()` (`application/ports.py`, `Upstream`). Si no, no hay
+  fast-forward ni lease por «está en default».
+
+### Rama local (`local_verdict`)
+
+Con default conocido, la primera fila que aplica:
+
+| Hechos | Veredicto | Por qué |
+|---|---|---|
+| tip en default | `fast_forward` | no hay nada que perder y no hace falta el PR |
+| PR indeterminable o head necesario ilegible | `Stop` | no se sabe si el trabajo se publicó |
+| PR abierto o nunca hubo | `keep` | el trabajo sigue vivo |
+| terminado, tip en su head | `replace` | ya se publicó entero |
+| terminado, merge base de tip y head fuera de default | `replace` | el PR no llegó a default |
+| terminado, merge base en default | `keep_and_deliver` | hay commits que ningún PR llevó |
+
+Sin default conocido: PR indeterminable, `Stop`; abierto o nunca hubo, `keep`. Terminado, la
+primera fila: `fetch_failed` o sin sha, `Stop`; head no leído, `needs_head`, o ilegible,
+`Stop`; tip igual a `HEAD`, `keep`; tip en el head, `replace`; tip en `HEAD`, `replace`; merge
+base fuera de `HEAD`, `replace`; merge base en `HEAD`, `keep_and_deliver`. Una rama cuyo tip
+es el commit del que partiría el reemplazo no se reemplaza, y sin ese commit tampoco.
+
+### Tip remoto (`remote_verdict`)
+
+| Hechos, en orden | Veredicto | Por qué |
+|---|---|---|
+| ausente o ancestro del tip local | `push` | no se pisa nada |
+| no se pudo traer | `Stop` | un sha ilegible no es descartable ni «adelantado» |
+| en default conocido o en el head del PR terminado | `Lease` sobre ese sha | ya está publicado |
+| adelante, PR abierto | `fast_forward_then_push` | son commits del PR vivo |
+| divergido, PR abierto | `merge_then_push` | se conservan los dos lados |
+| adelante o divergido sin PR abierto | `Stop` | nadie responde por esos commits |
+
+### Entrega (`delivery`)
+
+El punto de partida es default si se conoce, si no el sha de `upstream()`. Sin sha, el tip
+cuenta como no contenido. Con PR indeterminable, `Stop`. El `Stop` de la tabla remota gana.
+
+| Hechos | Push | PR | Por qué |
+|---|---|---|---|
+| PR abierto, tips distintos | sí | actualizar el cuerpo | hay commits nuevos |
+| PR abierto, tips iguales | no | nada | ya está entregado |
+| sin PR abierto, contenido | no | nada | no hay nada que entregar |
+| sin PR abierto, no contenido, tips distintos | sí | abrir | falta publicar |
+| sin PR abierto, no contenido, tips iguales | no | abrir | falta solo el PR |
+
+Las tablas remota y de entrega toman el tip local **después** de actuar sobre la tabla local:
+sus hechos se calculan con la rama ya movida. Antes de preguntar ancestría hay que traer el
+sha, porque `GitWorkspace.is_ancestor` responde `False` para un objeto ausente. Sin ancestro
+común, `GitWorkspace.merge_base` levanta y el hecho llega como `unknown`.
+
+### El ledger tras un reemplazo (`rebuild_ledger`)
+
+La base es `playbook_candidates.merge_ledgers` sobre el ledger del tip nuevo, el del head del
+PR terminado, el del `HEAD` principal y los bloques de PR: gana la primera fuente, así que
+ninguna clave del tip sobre el que se escribe se pierde. De la rama archivada solo entran las
+entradas que esperan reintento (`Entry.waits_retry`) y no están hechas en la base, y la
+entrada completa y hecha de una clave que la base conoce solo por un bloque, que no trae más
+que el costo. Los contadores salen solo de las fuentes publicadas. Las claves omitidas se
+calculan contra el ledger devuelto, por hechas y por `decisions`, para poder nombrarlas.
+
+`keys_still_due` deja del lote lo que falta: una clave `@review` sale si está hecha, una
+`@decision` solo si además sus `decisions` cubren las del documento. El lote nunca crece.
+
+### Dos diferencias con el texto del issue
+
+- La entrada en espera que se traslada toma `decisions` y `applied` de la base (0 y vacío si
+  no hay). `decisions` es la cuenta de la última lectura buena: si esa lectura solo existe en
+  la rama archivada, conservarla saltearía esa decisión y la lección se perdería.
+- Sin default conocido, un PR terminado sin sha de `upstream()` detiene: no hay commit del que
+  partiría el reemplazo.
+
+### Demoras y riesgos conocidos
+
+Una lección que nunca llegó a un PR nunca se anota como rechazada. Los commits sin entregar, y
+un PR que no se pudo abrir, esperan a la próxima tarea recién cerrada.
+
+- Un commit fallido deja el worktree sucio y las corridas siguientes fallan hasta limpiarlo.
+- Un ledger ilegible en una rama vieja detiene la corrida antes de la puesta al día.
+- Un conflicto real con ediciones del dueño hace fallar cada corrida hasta que se resuelva.
+- Una tarea omitida se paga dos veces y puede abrir dos veces una lección del sistema.
+- Un fetch fallido que `GitWorkspace.upstream` informa como `HEAD` todavía puede reemplazar
+  desde un `HEAD` viejo: no se pierde trabajo, pero el PR nuevo puede tener conflictos.

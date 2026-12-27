@@ -65,6 +65,7 @@ files = [
     "agentic/shared",
     "agentic/core/measurement/domain",
     "agentic/core/knowledge/domain",
+    # Covers domain/playbook_branch.py (GH-1659): listing that file too is "Duplicate module".
     "agentic/core/process/domain",
     "agentic/core/knowledge/adapters",
     "agentic/core/measurement/adapters",

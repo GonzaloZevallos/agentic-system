@@ -256,6 +256,7 @@ CLUSTERS: Mapping[str, str] = {
     "domain.plan_settlement": "landing",
     "domain.plan_view": "landing",
     "domain.playbook": "playbook",
+    "domain.playbook_branch": "playbook",
     "domain.playbook_candidates": "playbook",
     "domain.playbook_land": "playbook",
     "domain.playbook_similarity": "playbook",

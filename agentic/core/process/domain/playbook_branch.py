@@ -16,9 +16,11 @@ Two things the caller must do:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from typing import Literal
 
+from . import playbook_candidates as pc
 from .ci import Containment
 
 # The branch's newest pull request: `finished` is merged or closed, `never` there was none,
@@ -138,7 +140,9 @@ def local_verdict(
     if head.base_in_start == "no":
         return "replace"
     if head.base_in_start == "unknown":
-        return Stop("it cannot be told whether the merge base of tip and head is in the start point")
+        return Stop(
+            "it cannot be told whether the merge base of tip and head is in the start point"
+        )
     return "keep_and_deliver"
 
 
@@ -227,3 +231,64 @@ def delivery(
     if contained == "unknown":
         return Stop("it cannot be told whether the branch tip is in the start point")
     return Delivery(differ, "open")
+
+
+def rebuild_ledger(
+    *,
+    new_tip: pc.Ledger,
+    finished_head: pc.Ledger,
+    main_head: pc.Ledger,
+    candidates: Sequence[pc.Candidate],
+    archived: pc.Ledger,
+) -> tuple[pc.Ledger, tuple[str, ...]]:
+    """The ledger to write after a replacement, and the keys it omits.
+
+    The base is what the published sources say (`merge_ledgers`: the new tip, the finished
+    pull request's head, the main HEAD, then the PR blocks). From the archived local
+    branch's ledger, per key:
+
+    1. in a published ledger and done in the base: the base wins;
+    2. known only from a PR block: a done local entry is taken whole;
+    3. local waiting for a retry and not done in the base: carried with its cost and
+       attempts, but the base's `decisions` and `applied`, so that a decision read only on
+       the archived branch is read again;
+    4. anything else is not carried.
+
+    Omitted: done locally and not done in the result, or more decisions read locally than the
+    result records. A carried waiting key can also be omitted. The counters and `started_at`
+    are the base's."""
+    published = (new_tip, finished_head, main_head)
+    base = pc.merge_ledgers(published, candidates)
+    in_files = {pc.normal_key(key) for source in published for key in source.tasks}
+    local = {pc.normal_key(key): entry for key, entry in archived.tasks.items()}
+    tasks = dict(base.tasks)
+    for key, entry in local.items():
+        held = tasks.get(key)
+        if held is not None and key not in in_files:
+            if not entry.waits_retry:
+                tasks[key] = entry
+        elif entry.waits_retry and (held is None or held.waits_retry):
+            seen = held or pc.Entry()
+            tasks[key] = replace(entry, decisions=seen.decisions, applied=seen.applied)
+    result = replace(base, tasks=tasks)
+    done, read = result.done_keys, result.decisions_read
+    omitted = tuple(
+        key
+        for key, entry in local.items()
+        if (not entry.waits_retry and key not in done) or entry.decisions > read.get(key, 0)
+    )
+    return result, omitted
+
+
+def keys_still_due(batch: Sequence[tuple[str, int]], ledger: pc.Ledger) -> list[str]:
+    """The keys of `batch`, pairs of `(key, decision count of its document)`, that the synced
+    `ledger` leaves to reflect, as passed and in order. A review key drops when it is done; a
+    decision key only when it is done and the ledger read at least that many decisions."""
+    done, read = ledger.done_keys, ledger.decisions_read
+    due: list[str] = []
+    for key, decisions in batch:
+        normal = pc.normal_key(key)
+        gate = pc.split_key(key)[1]
+        if normal not in done or (gate == "decision" and read[normal] < decisions):
+            due.append(key)
+    return due
