@@ -53,6 +53,7 @@ classDiagram
     class playbook__Delta["Delta"]
     class playbook__Demotion["Demotion"]
     class playbook__Evidence["Evidence"]
+    class playbook__Invalid["Invalid"]
     playbook__Demotion --> playbook__Delta
 ```
 

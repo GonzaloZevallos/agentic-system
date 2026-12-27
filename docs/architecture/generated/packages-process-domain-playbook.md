@@ -22,6 +22,7 @@ graph TD
     g_domain__state["state (grupo)"]
     m_domain__board_schema["domain.board_schema"]
     m_domain__playbook["domain.playbook"]
+    m_domain__playbook_branch["domain.playbook_branch"]
     m_domain__playbook_candidates["domain.playbook_candidates"]
     m_domain__playbook_land["domain.playbook_land"]
     m_domain__playbook_similarity["domain.playbook_similarity"]
@@ -29,6 +30,8 @@ graph TD
     m_domain__board_schema --> g_domain__landing
     m_domain__playbook --> g_domain__roles
     m_domain__playbook --> g_domain__state
+    m_domain__playbook_branch --> g_domain__checks
+    m_domain__playbook_branch --> m_domain__playbook_candidates
     m_domain__playbook_candidates --> g_domain__roles
     m_domain__playbook_candidates --> g_domain__state
     m_domain__playbook_candidates --> m_domain__playbook
