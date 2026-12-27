@@ -362,3 +362,22 @@ def test_carve_out_pending_reads_a_carve_record() -> None:
     closed: CarveRecord = {**open_record, "outcome": "applied"}
     assert carve_out.carve_out_pending({"carve_out": open_record})
     assert not carve_out.carve_out_pending({"carve_out": closed})
+
+
+def test_follow_up_body_without_lineage_is_the_body_as_it_was() -> None:
+    body = carve_out.follow_up_body(
+        "Model text.", [_b()], 720, "Context line", "change", task_id="GH-719"
+    )
+    assert body == (
+        "Model text.\n\n## Carved-out steps\n\n### b: B\n\nBuild b, which fixes the parser."
+        "\n\nInvariants:\n- b is pure\n\nKind: change\n\nContext line\n\nBlocked by: #720"
+        "\n\n<!-- agentic-carve-out: GH-719 of #720 -->"
+    )
+
+
+def test_follow_up_body_ends_with_the_lineage_it_is_given() -> None:
+    lineage = "<!-- agentic-reroot: #40 count 1 -->"
+    body = carve_out.follow_up_body(
+        "Model text.", [_b()], 720, "Context line", "change", task_id="GH-719", lineage=lineage
+    )
+    assert body.endswith(f"{carve_out.marker('GH-719', 720)}\n\n{lineage}")

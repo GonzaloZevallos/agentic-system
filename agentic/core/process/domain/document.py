@@ -50,6 +50,7 @@ from .task import (
     HoldCause,
     Letter,
     RefusalRule,
+    ReplacedPart,
     RoleRun,
     assumption_text,
 )
@@ -145,6 +146,7 @@ RECORD_KEYS: frozenset[str] = frozenset(
         "stack_pauses",
         "worktree_release_lapse",
         "stack_unfetchable",
+        "replaced_parts",
     }
 )
 _LANDING_PLACEHOLDER = "<landing-flow-line>"
@@ -167,6 +169,7 @@ _FLOW_KEYS = (
     "stack_unfetchable",
     "worktree_release_lapse",
     "closed_by_slices",
+    "replaced_parts",
 )
 
 
@@ -541,6 +544,27 @@ def _format_released(raw: object) -> list[FormatReleased]:
     ]
 
 
+def _replaced_parts(raw: object) -> list[ReplacedPart]:
+    """The stored `replaced_parts` without the entries that are not whole, in order: an entry is
+    whole when it is a map whose `part`, `issue` and `by` are positive ints (a `bool` is not one).
+    The first entry per `issue` wins. Anything that is not a list reads as none. Never raises:
+    the poller loads every document with no `except`."""
+    kept: dict[int, ReplacedPart] = {}
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, Mapping):
+            continue
+        part, issue, by = item.get("part"), item.get("issue"), item.get("by")
+        # `type(...) is int`: a bool is an int to `isinstance` and is not a number here.
+        if (
+            type(part) is int
+            and type(issue) is int
+            and type(by) is int
+            and min(part, issue, by) > 0
+        ):
+            kept.setdefault(issue, ReplacedPart(part=part, issue=issue, by=by))
+    return list(kept.values())
+
+
 def _pause_entry(raw: object) -> object:
     """A stored `pause_log` entry; a failure entry whose `rule` is not a `RefusalRule` loses
     that key alone (GH-1019), every other entry is kept as it was."""
@@ -659,6 +683,11 @@ def from_frontmatter(data: dict[str, Any], source: object = "document") -> dict[
             state["format_released"] = released
         else:
             del state["format_released"]
+    if "replaced_parts" in state:
+        if replaced := _replaced_parts(state["replaced_parts"]):
+            state["replaced_parts"] = replaced
+        else:
+            del state["replaced_parts"]
     # The design direction gate's record and cause: read tolerantly, one that is not whole reads
     # as absent.
     if "design_direction" in state:
@@ -831,6 +860,8 @@ def render(
         # The objects escalation (GH-1296), raw like the record above: `rules.objects_escalated`
         # judges the same record after a reload as before it.
         **({"objects_pause": p} if (p := state.get("objects_pause")) is not None else {}),
+        # The replaced parts of a split, which the split sweep follows to their successors.
+        **({"replaced_parts": _LANDING_PLACEHOLDER} if state.get("replaced_parts") else {}),
         # The split sweep's own record (GH-619), ISO UTC strings, each written only when set.
         **({"split_repointed_at": s} if (s := state.get("split_repointed_at")) else {}),
         **({"split_closed_at": s} if (s := state.get("split_closed_at")) else {}),

@@ -270,6 +270,7 @@ CLUSTERS: Mapping[str, str] = {
     "domain.refusal": "machine",
     "domain.refusal_retry": "machine",
     "domain.regenerate": "machine",
+    "domain.reroot": "landing",
     "domain.restart": "state",
     "domain.retakes": "machine",
     "domain.returns": "state",

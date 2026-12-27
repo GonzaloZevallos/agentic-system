@@ -1,4 +1,4 @@
-Esta página muestra las clases públicas de los módulos del grupo `state` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 8 de 11, con las clases en orden alfabético por módulo y clase.
+Esta página muestra las clases públicas de los módulos del grupo `state` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 8 de 12, con las clases en orden alfabético por módulo y clase.
 
 - Padre: [Clases de domain](classes-process-domain.md)
 - Hermanas:
@@ -31,6 +31,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
   - [domain: state (parte 1)](classes-process-domain-state-1.md)
   - [domain: state (parte 10)](classes-process-domain-state-10.md)
   - [domain: state (parte 11)](classes-process-domain-state-11.md)
+  - [domain: state (parte 12)](classes-process-domain-state-12.md)
   - [domain: state (parte 2)](classes-process-domain-state-2.md)
   - [domain: state (parte 3)](classes-process-domain-state-3.md)
   - [domain: state (parte 4)](classes-process-domain-state-4.md)
@@ -41,6 +42,13 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__FormatHold["FormatHold"]
+    class task__FormatIssueRecord["FormatIssueRecord"]
+    class task__FormatReleased["FormatReleased"]
+    class task__FullCheckEntry["FullCheckEntry"]
+    class task__FullChecksJob["FullChecksJob"]
+    class task__FullChecksRead["FullChecksRead"]
+    class task__FullChecksRecord["FullChecksRecord"]
     class task__GateRecord["GateRecord"]
     class task__HeadYield["HeadYield"]
     class task__HungEntry["HungEntry"]
@@ -48,18 +56,12 @@ classDiagram
     class task__LandedSlice["LandedSlice"]
     class task__LandedSliceRef["LandedSliceRef"]
     class task__LandingEntry["LandingEntry"]
-    class task__LaneAdmitted["LaneAdmitted"]
-    class task__LaneMerge["LaneMerge"]
-    class task__LapsePauseEntry["LapsePauseEntry"]
-    class task__MergeCiRecord["MergeCiRecord"]
-    class task__MergeConflictRecord["MergeConflictRecord"]
-    class task__MergeOutcome["MergeOutcome"]
-    class task__MergeRefusalRecord["MergeRefusalRecord"]
-    class task__ObjectsPause["ObjectsPause"]
 ```
 
 ## Relaciones con otras páginas
 
 - [domain: state (parte 11)](classes-process-domain-state-11.md)
+  - `task.TaskState` se asocia con `task.FullChecksRecord`
   - `task.TaskState` se asocia con `task.InterviewStats`
-  - `task.TaskState` se asocia con `task.ObjectsPause`
+- [domain: state (parte 5)](classes-process-domain-state-5.md)
+  - `task.FullChecksJob` hereda de `task.CiLogRecord`

@@ -11,6 +11,7 @@ Not covered: keys `render` writes that `TaskState` does not declare (the reverse
 
 import ast
 import importlib
+import json
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal
@@ -248,6 +249,7 @@ FIXTURES: dict[str, object] = {
         "issue_url": PR,
         "outcome": "applied",
     },
+    "replaced_parts": [{"part": 2, "issue": 9, "by": 30}],
     "split_repointed_at": NOW,
     "split_closed_at": NOW,
     "split_abandoned_at": "2026-11-19T10:00:00Z",
@@ -430,6 +432,7 @@ CLOSURE_KEYS: dict[str, object] = {
     "stack_unfetchable": {"head": OTHER_SHA, "since": "2026-11-19T10:00:00+00:00"},
     "worktree_release_lapse": {"at": "2026-11-19T10:00:00Z", "cause": "os_error"},
     "closed_by_slices": ["https://github.com/acme/shop/pull/9"],
+    "replaced_parts": [{"part": 2, "issue": 9, "by": 31}],
     "split_repointed_at": "2026-11-19T10:00:00Z",
     "split_closed_at": "2026-11-19T11:00:00Z",
     "split_abandoned_at": "2026-11-19T12:00:00Z",
@@ -623,6 +626,7 @@ def test_a_spec_survives_with_the_commit_the_guard_moves():
         ("stack_unfetchable", None),
         ("worktree_release_lapse", {}),
         ("closed_by_slices", []),
+        ("replaced_parts", []),
         ("split_repointed_at", None),
         ("split_closed_at", ""),
         ("split_abandoned_at", None),
@@ -638,3 +642,36 @@ def test_a_key_added_by_this_task_writes_nothing_when_unset(key: str, unset: obj
     text = document.render({**BASE, key: unset})
     assert text == document.render(BASE)
     assert key not in document.parse(text)
+
+
+WHOLE = {"part": 2, "issue": 9, "by": 30}
+
+
+@pytest.mark.parametrize(
+    ("stored", "read"),
+    [
+        ("9 by 30", None),
+        (7, None),
+        (WHOLE, None),
+        (["x", 9, None, [9, 30]], None),
+        ([{"issue": 9, "by": 30}], None),
+        ([{"part": 2, "by": 30}], None),
+        ([{"part": 2, "issue": 9}], None),
+        ([{**WHOLE, "part": True}], None),
+        ([{**WHOLE, "issue": True}], None),
+        ([{**WHOLE, "by": True}], None),
+        ([{**WHOLE, "part": 0}], None),
+        ([{**WHOLE, "issue": 0}], None),
+        ([{**WHOLE, "by": -1}], None),
+        ([{**WHOLE, "by": "30"}], None),
+        ([{**WHOLE, "issue": [9]}], None),
+        (["x", WHOLE], [WHOLE]),
+        ([WHOLE, {"part": 1, "issue": 9, "by": 40}], [WHOLE]),
+        ([{**WHOLE, "note": "by hand"}], [WHOLE]),
+    ],
+)
+def test_a_malformed_replaced_parts_entry_is_dropped_at_load(stored: object, read: object):
+    # Edited by hand: `render` never writes these.
+    edited = json.dumps(stored)
+    text = document.render(BASE).replace("---\n", f"---\nreplaced_parts: {edited}\n", 1)
+    assert document.parse(text).get("replaced_parts") == read

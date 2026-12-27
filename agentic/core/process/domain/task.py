@@ -511,6 +511,15 @@ class DirectionVerdict:
 ASSUMPTION_MAX_CHARS = 240
 
 
+class ReplacedPart(TypedDict):
+    """One replaced part of a split: `issue` is the replaced leaf's issue number, `by` its
+    successor's, and `part` the part number, kept for audit only."""
+
+    part: int
+    issue: int
+    by: int
+
+
 class AssumptionRow(TypedDict):
     """One delivery assumption (GH-594): the role that made it and its canonical text."""
 
@@ -2875,6 +2884,9 @@ class TaskState(TaskInput, total=False):
     split_repointed_at: NotRequired[str]
     split_closed_at: NotRequired[str]
     split_abandoned_at: NotRequired[str]
+    # The parts of a split that were replaced by another issue. `split_sweep.part_numbers` reads
+    # it, so the re-point and the parent's verdict follow the successor. Nothing writes it yet.
+    replaced_parts: NotRequired[list[ReplacedPart]]
     # A human decided the task builds whole although its estimate does not fit; the plan
     # check then accepts a plan that does not fit and refuses a split one.
     fit_waived: Annotated[bool, last]

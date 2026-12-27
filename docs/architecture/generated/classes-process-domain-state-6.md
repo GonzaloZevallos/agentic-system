@@ -1,4 +1,4 @@
-Esta página muestra las clases públicas de los módulos del grupo `state` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 6 de 11, con las clases en orden alfabético por módulo y clase.
+Esta página muestra las clases públicas de los módulos del grupo `state` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 6 de 12, con las clases en orden alfabético por módulo y clase.
 
 - Padre: [Clases de domain](classes-process-domain.md)
 - Hermanas:
@@ -31,6 +31,7 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
   - [domain: state (parte 1)](classes-process-domain-state-1.md)
   - [domain: state (parte 10)](classes-process-domain-state-10.md)
   - [domain: state (parte 11)](classes-process-domain-state-11.md)
+  - [domain: state (parte 12)](classes-process-domain-state-12.md)
   - [domain: state (parte 2)](classes-process-domain-state-2.md)
   - [domain: state (parte 3)](classes-process-domain-state-3.md)
   - [domain: state (parte 4)](classes-process-domain-state-4.md)
@@ -41,6 +42,11 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
+    class task__CiTiming["CiTiming"]
+    class task__CloseDocs["CloseDocs"]
+    class task__DepartureAnswer["DepartureAnswer"]
+    class task__DepartureRecord["DepartureRecord"]
+    class task__DependencyState["DependencyState"]
     class task__DesignAnswerRecord["DesignAnswerRecord"]
     class task__DesignDirectionRecord["DesignDirectionRecord"]
     class task__DesignItemRecord["DesignItemRecord"]
@@ -50,19 +56,9 @@ classDiagram
     class task__DirectionVerdict["DirectionVerdict"]
     class task__DrawingChecksRecord["DrawingChecksRecord"]
     class task__DrawingEscalation["DrawingEscalation"]
-    class task__DrawingEscalationPatch["DrawingEscalationPatch"]
-    class task__DrawingRow["DrawingRow"]
-    class task__EarlySplitRow["EarlySplitRow"]
-    class task__EscalationPatch["EscalationPatch"]
-    class task__EscalationPauseEntry["EscalationPauseEntry"]
-    class task__EstimateRecord["EstimateRecord"]
-    task__DrawingEscalationPatch --> task__DrawingEscalation
-    task__DrawingEscalationPatch --|> task__EscalationPatch
 ```
 
 ## Relaciones con otras páginas
 
-- [domain: state (parte 4)](classes-process-domain-state-4.md)
-  - `spec_route.SpecRefusalPatch` hereda de `task.EscalationPatch`
-- [domain: state (parte 9)](classes-process-domain-state-9.md)
-  - `task.PlanHeld` se asocia con `task.EstimateRecord`
+- [domain: state (parte 7)](classes-process-domain-state-7.md)
+  - `task.DrawingEscalationPatch` se asocia con `task.DrawingEscalation`
