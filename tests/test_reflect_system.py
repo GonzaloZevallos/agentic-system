@@ -229,3 +229,22 @@ def test_a_task_closed_by_its_slices_is_not_a_decision_to_reflect_on(tmp_path):
         "GH-7", {"delivery_outcome": None, "closed_by_slices": ["https://x/pull/3"]}
     )
     assert reflect_run.pending(cfg, ports) == []
+
+
+async def test_a_lesson_still_unfiled_opens_no_pull_request_for_a_branch_default_holds(tmp_path):
+    root, cfg, ports, tracker = product(tmp_path, 1)
+    git(root, "push", "-qu", "origin", "main")
+    ports.runner.queues["reflector"] = [reflection(system_delta("GH-1"), cost=0.1)]
+    system, system_tracker = system_repo()
+    system_tracker.open_issue_fails_on = {0, 1}
+    await run(cfg, ports, system)
+    merged = git(root, "rev-parse", reflect_run.BRANCH)
+    git(root, "push", "-q", "origin", f"{reflect_run.BRANCH}:main")
+    git(root, "push", "-q", "origin", "--delete", reflect_run.BRANCH)
+
+    outcome = await run(cfg, ports, system)
+
+    assert outcome.url == "" and len(tracker.pull_requests) == 1
+    assert git(root, "rev-parse", reflect_run.BRANCH) == merged
+    assert git(root, "ls-remote", "--heads", "origin", reflect_run.BRANCH) == ""
+    assert system_tracker.opened_issues == []

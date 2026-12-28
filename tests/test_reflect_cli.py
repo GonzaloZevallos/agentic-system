@@ -18,7 +18,13 @@ from agentic.core.process.adapters.filesystem.documents import FilesystemTaskDoc
 from agentic.core.process.adapters.filesystem.prompts import FilesystemPrompts
 from agentic.core.process.adapters.git.workspace import GitWorkspace
 from agentic.core.process.application import reflect_run
-from agentic.core.process.application.ports import ListedPullRequest, Ports
+from agentic.core.process.application.ports import (
+    BranchPullRequest,
+    GitError,
+    ListedPullRequest,
+    Ports,
+)
+from agentic.core.process.domain import playbook as pb
 from agentic.core.process.domain import playbook_candidates as pc
 from agentic.core.process.domain.ci import CiReport
 from agentic.shared.configuration import Configuration
@@ -230,3 +236,421 @@ async def test_a_replaced_candidate_branch_is_pushed_on_a_lease_at_the_tip_remot
     listed(root, tracker, "CLOSED")
     await cli._reflect(cfg, ports, None, "2026-10-01")
     assert tips == [first] and leases == [None, first]
+
+
+# ---- the playbook branch is brought up to date before a run (GH-1660) ---------------------
+
+PLAYBOOK = "agentic/playbook"
+FIRST = "Run every declared check before delivering, not only the single test file."
+SECOND = "Quote the failing command and its output when you report a check."
+SINCE = "2026-10-01"
+
+
+class FailingPush(GitWorkspace):
+    failures = 1
+
+    def push(self, branch, *, lease=None):
+        if self.failures:
+            self.failures -= 1
+            raise GitError("push refused")
+        super().push(branch, lease=lease)
+
+
+def tracked(tmp_path: Path, tasks: int, *, upstream: bool = True, per_run: int = 1):
+    """`product` with one task per run and, with `upstream`, a `main` that tracks the remote,
+    so the default branch is known."""
+    root, cfg, ports, tracker = product(tmp_path, tasks)
+    if upstream:
+        git(root, "push", "-qu", "origin", "main")
+    cfg = cfg.model_copy(update={"reflect_max_tasks_per_run": per_run})
+    workspace = ports.workspace
+    assert isinstance(workspace, GitWorkspace)
+    return root, cfg, dataclasses.replace(ports, pending_paths=workspace), tracker
+
+
+def on_default(root: Path, files: dict[str, str]) -> str:
+    """Commit `files` on the remote's default branch only: the local `main` stays behind."""
+    before = git(root, "rev-parse", "HEAD")
+    for relative, text in files.items():
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    git(root, "add", "--", *files)
+    git(root, "commit", "-qm", "on default")
+    head = git(root, "rev-parse", "HEAD")
+    git(root, "push", "-q", "origin", "HEAD:main")
+    git(root, "reset", "-q", "--hard", before)
+    return head
+
+
+def commit_on_playbook(root: Path, files: dict[str, str]) -> str:
+    git(root, "checkout", "-q", PLAYBOOK)
+    for relative, text in files.items():
+        (root / relative).write_text(text, encoding="utf-8")
+    git(root, "commit", "-qam", "edit on the playbook branch")
+    head = git(root, "rev-parse", "HEAD")
+    git(root, "checkout", "-q", "main")
+    return head
+
+
+async def reflect(cfg: Configuration, ports: Ports, task_id: str | None = None):
+    return await reflect_run.reflect(
+        cfg,
+        ports,
+        now="2026-11-01T00:00:00.000+00:00",
+        summarise=lambda *_: ("summary", []),
+        since=SINCE,
+        task_id=task_id,
+    )
+
+
+def lessons(ports: Ports, *texts: str) -> None:
+    queue = [reflection({**add_delta("GH-1"), "lesson": text}, cost=0.3) for text in texts]
+    assert isinstance(ports.runner, ScriptedRunner)
+    ports.runner.queues["reflector"] = queue
+
+
+def ledger_at(root: Path, ref: str = PLAYBOOK) -> pc.Ledger:
+    return pc.parse_ledger(git(root, "show", f"{ref}:{pc.LEDGER_FILE}"))
+
+
+def refused_at(root: Path) -> list[str]:
+    text = git(root, "show", f"{PLAYBOOK}:{pc.REJECTED_FILE}")
+    return [r.lesson for r in pc.parse_rejected(text)]
+
+
+def is_in(root: Path, sha: str, ref: str = PLAYBOOK) -> bool:
+    command = ["git", "merge-base", "--is-ancestor", sha, ref]
+    return subprocess.run(command, cwd=root, capture_output=True).returncode == 0
+
+
+def archives(root: Path) -> list[str]:
+    return git(root, "branch", "--list", "archive/playbook-*", "--format=%(refname)").split()
+
+
+def pull_request(tracker: MemoryTracker, state: str, commit: str = "") -> ListedPullRequest:
+    body = tracker.pull_requests[-1][2]
+    return ListedPullRequest(7, tracker.url, state, body, commit, PLAYBOOK)
+
+
+async def test_a_branch_behind_default_after_its_merge_starts_the_run_from_default(
+    tmp_path,
+):
+    root, cfg, ports, tracker = tracked(tmp_path, 2)
+    await reflect(cfg, ports)
+    file = pc.playbook_file("developer")
+    fixed = git(root, "show", f"{PLAYBOOK}:{file}")
+    commit_on_playbook(root, {file: fixed.replace("items:", "items:\n- {bogus: 1}")})
+    before = git(root, "rev-parse", "HEAD")
+    git(root, "merge", "-q", "--no-ff", "-m", "merge the playbook PR", PLAYBOOK)
+    merge = git(root, "rev-parse", "HEAD")
+    git(root, "push", "-q", "origin", "main")
+    git(root, "reset", "-q", "--hard", before)
+    git(root, "checkout", "-q", merge)
+    (root / file).write_text(fixed + "\n", encoding="utf-8")
+    git(root, "commit", "-qam", "fix the item")
+    default = git(root, "rev-parse", "HEAD")
+    git(root, "push", "-q", "origin", "HEAD:main")
+    git(root, "checkout", "-q", "main")
+    list_with_head(root, tracker, pull_request(tracker, "MERGED", merge))
+
+    await reflect(cfg, ports)
+
+    assert git(root, "rev-parse", f"{PLAYBOOK}~1") == default
+    assert set(ledger_at(root).tasks) == {"GH-1@review", "GH-2@review"}
+    assert "bogus" not in git(root, "show", f"{PLAYBOOK}:{file}")
+    assert "bogus" not in tracker.pull_requests[-1][2]
+    assert not archives(root)
+
+
+async def test_local_commits_beyond_a_closed_head_are_archived_and_their_task_reflected_again(
+    tmp_path, capsys
+):
+    root, cfg, ports, tracker = tracked(tmp_path, 3)
+    lessons(ports, FIRST)
+    await reflect(cfg, ports)
+    head = git(root, "rev-parse", PLAYBOOK)
+    list_with_head(root, tracker, pull_request(tracker, "OPEN"))
+    lessons(ports, SECOND)
+    failing = dataclasses.replace(ports, workspace=FailingPush(root, cfg.git_identity))
+    with pytest.raises(GitError):
+        await reflect(cfg, failing)
+    local = git(root, "rev-parse", PLAYBOOK)
+    tracker.listed = [dataclasses.replace(tracker.listed[0], state="CLOSED")]
+    assert head != local
+    lessons(ports, FIRST, SECOND)
+    capsys.readouterr()
+
+    outcome = await reflect(cfg, ports)
+
+    assert "omitted: GH-2@review" in capsys.readouterr().err
+    assert [git(root, "rev-parse", a) for a in archives(root)] == [local]
+    assert set(ledger_at(root).tasks) == {"GH-1@review", "GH-3@review"}
+    assert refused_at(root) == [FIRST.lower()] and outcome.left == 0
+    record = pc.parse_block(tracker.pull_requests[-1][2])
+    assert record is not None and FIRST.lower() not in [a.lesson for a in record.adds]
+
+    list_with_head(root, tracker, pull_request(tracker, "OPEN"))
+    await reflect(cfg, ports)
+    assert "GH-2@review" in ledger_at(root).tasks
+    assert refused_at(root) == [FIRST.lower()]
+
+
+async def test_what_only_default_holds_survives_and_its_task_is_not_asked_again(tmp_path):
+    root, cfg, ports, tracker = tracked(tmp_path, 2, per_run=2)
+    started = "2026-09-01T00:00:00+00:00"
+    held = pc.Ledger(started, {"GH-9@review": pc.Entry(0.1), "GH-1@review": pc.Entry(0.2)})
+    refusal = pb.Rejected("developer", "standard-other", SECOND.lower())
+    default = on_default(
+        root,
+        {
+            pc.LEDGER_FILE: pc.render_ledger(held),
+            pc.REJECTED_FILE: pc.render_rejected([refusal]),
+        },
+    )
+    lessons(ports, FIRST)
+
+    outcome = await reflect(cfg, ports)
+
+    assert isinstance(ports.runner, ScriptedRunner) and len(ports.runner.calls) == 1
+    assert (outcome.reflected, outcome.left) == (1, 0)
+    ledger = ledger_at(root)
+    assert ledger.started_at == started
+    assert set(ledger.tasks) == {"GH-9@review", "GH-1@review", "GH-2@review"}
+    assert refused_at(root) == [SECOND.lower()]
+    assert git(root, "rev-parse", f"{PLAYBOOK}~1") == default
+    record = pc.parse_block(tracker.pull_requests[-1][2])
+    assert record is not None and list(record.tasks) == ["GH-2@review"]
+
+
+async def test_a_batch_default_already_holds_commits_nothing_and_asks_no_model(tmp_path):
+    root, cfg, ports, tracker = tracked(tmp_path, 1)
+    held = pc.Ledger("2026-09-01T00:00:00+00:00", {"GH-1@review": pc.Entry(0.2)})
+    default = on_default(root, {pc.LEDGER_FILE: pc.render_ledger(held)})
+
+    outcome = await reflect(cfg, ports)
+
+    assert (outcome.reflected, outcome.left, outcome.url) == (0, 0, "")
+    assert git(root, "rev-parse", PLAYBOOK) == default
+    assert isinstance(ports.runner, ScriptedRunner) and ports.runner.calls == []
+    assert tracker.pull_requests == []
+    assert not ports.workspace.checkout_path("playbook").exists()
+
+
+async def test_a_merge_commit_only_the_remote_has_is_fetched_before_it_is_read(tmp_path):
+    root, cfg, ports, tracker = tracked(tmp_path, 2)
+    await reflect(cfg, ports)
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", str(tmp_path / "origin.git"), str(other))
+    git(other, "checkout", "-q", "-b", "squashed", f"origin/{PLAYBOOK}")
+    git(other, "commit", "-qm", "squash", "--allow-empty")
+    merge = git(other, "rev-parse", "HEAD")
+    git(other, "push", "-q", "origin", "squashed")
+    listed(root, tracker, "MERGED")
+    tracker.listed = [dataclasses.replace(tracker.listed[0], merge_commit="0" * 40)]
+
+    with pytest.raises(ValueError, match=f"at commit {'0' * 40}: .*cannot be fetched"):
+        await reflect(cfg, ports)
+    assert refused_at(root) == []
+
+    tracker.listed = [dataclasses.replace(tracker.listed[0], merge_commit=merge)]
+    await reflect(cfg, ports)
+    assert refused_at(root) == []
+
+
+async def test_a_replacement_with_nothing_left_to_reflect_still_writes_its_waiting_retry(
+    tmp_path,
+):
+    root, cfg, ports, tracker = tracked(tmp_path, 2)
+    assert isinstance(ports.runner, ScriptedRunner)
+    ports.runner.queues["reflector"] = [RuntimeError("down")]
+    await reflect(cfg, ports, task_id="GH-1")
+    retry = ledger_at(root).tasks["GH-1@review"]
+    listed(root, tracker, "CLOSED")
+    held = pc.Ledger("2026-09-01T00:00:00+00:00", {"GH-2@review": pc.Entry(0.2)})
+    default = on_default(root, {pc.LEDGER_FILE: pc.render_ledger(held)})
+
+    outcome = await reflect(cfg, ports, task_id="GH-2")
+
+    assert outcome.reflected == 0 and len(ports.runner.calls) == 1
+    assert git(root, "rev-parse", f"{PLAYBOOK}~1") == default
+    kept = ledger_at(root).tasks["GH-1@review"]
+    assert (kept.attempts, kept.cost_usd) == (retry.attempts, retry.cost_usd) and kept.attempts
+    assert len(archives(root)) == 1
+
+
+@pytest.mark.parametrize("upstream", [True, False])
+async def test_two_crashes_before_the_commit_leave_one_archive_and_the_next_run_delivers(
+    tmp_path, monkeypatch, upstream
+):
+    root, cfg, ports, tracker = tracked(tmp_path, 2, upstream=upstream)
+    await reflect(cfg, ports)
+    listed(root, tracker, "CLOSED")
+
+    async def broken(*args, **kwargs):
+        raise KeyError("a bug")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reflect_run, "reflect_task", broken)
+        for _ in range(2):
+            with pytest.raises(KeyError):
+                await reflect(cfg, ports)
+    await reflect(cfg, ports)
+
+    assert len(archives(root)) == 1
+    assert len(tracker.pull_requests) == 2
+    assert set(ledger_at(root).tasks) == {"GH-1@review", "GH-2@review"}
+
+
+@pytest.mark.parametrize("fails", ["push", "open_pull_request"])
+async def test_a_delivery_that_failed_is_made_by_the_next_run_with_nothing_archived(
+    tmp_path, fails
+):
+    root, cfg, ports, tracker = tracked(tmp_path, 2, upstream=False)
+    if fails == "push":
+        first = dataclasses.replace(ports, workspace=FailingPush(root, cfg.git_identity))
+    else:
+        first, tracker.open_failures = ports, 1
+    with pytest.raises((GitError, ValueError)):
+        await reflect(cfg, first)
+    earlier = git(root, "rev-parse", PLAYBOOK)
+
+    await reflect(cfg, ports)
+
+    assert len(tracker.pull_requests) == 1 and not archives(root)
+    assert is_in(root, earlier)
+    assert git(tmp_path / "origin.git", "rev-parse", PLAYBOOK) == git(root, "rev-parse", PLAYBOOK)
+
+
+async def test_a_push_that_failed_after_a_closed_pr_is_delivered_later_without_a_replacement(
+    tmp_path,
+):
+    root, cfg, ports, tracker = tracked(tmp_path, 3)
+    await reflect(cfg, ports)
+    listed(root, tracker, "CLOSED")
+    failing = dataclasses.replace(ports, workspace=FailingPush(root, cfg.git_identity))
+    with pytest.raises(GitError):
+        await reflect(cfg, failing)
+    earlier = git(root, "rev-parse", PLAYBOOK)
+
+    await reflect(cfg, ports)
+
+    assert is_in(root, earlier) and len(archives(root)) == 1
+    assert git(tmp_path / "origin.git", "rev-parse", PLAYBOOK) == git(root, "rev-parse", PLAYBOOK)
+    record = pc.parse_block(tracker.pull_requests[-1][2])
+    assert record is not None and list(record.tasks) == ["GH-2@review", "GH-3@review"]
+
+
+async def test_a_new_pull_request_lists_nothing_default_held_when_the_branch_started(tmp_path):
+    root, cfg, ports, tracker = tracked(tmp_path, 2)
+    add = {"op": "add", "slug": "developer", "category": "standard-other", "lesson": SECOND}
+    held = pc.Ledger("2026-09-01T00:00:00+00:00", {"GH-9@review": pc.Entry(0.1, applied=(add,))})
+    on_default(root, {pc.LEDGER_FILE: pc.render_ledger(held)})
+    lessons(ports, FIRST, FIRST)
+    failing = dataclasses.replace(ports, workspace=FailingPush(root, cfg.git_identity))
+    with pytest.raises(GitError):
+        await reflect(cfg, failing)
+
+    await reflect(cfg, ports)
+
+    record = pc.parse_block(tracker.pull_requests[-1][2])
+    assert record is not None and list(record.tasks) == ["GH-1@review", "GH-2@review"]
+    assert SECOND.lower() not in [a.lesson for a in record.adds]
+
+
+def playbook_worktree(ports: Ports) -> Path:
+    return ports.workspace.task_checkout("playbook").path
+
+
+@pytest.mark.parametrize("detached", [False, True])
+async def test_a_worktree_with_work_in_it_stops_the_run_and_keeps_every_file(tmp_path, detached):
+    root, cfg, ports, tracker = tracked(tmp_path, 2)
+    await reflect(cfg, ports)
+    worktree = playbook_worktree(ports)
+    (worktree / "notes.txt").write_text("mine", encoding="utf-8")
+    if detached:
+        git(worktree, "checkout", "-q", "--detach")
+        git(worktree, "add", "notes.txt")
+        git(worktree, "commit", "-qm", "on no branch")
+    else:
+        (worktree / pc.LEDGER_FILE).write_text("edited", encoding="utf-8")
+    state = git(worktree, "status", "--porcelain"), git(worktree, "rev-parse", "HEAD")
+    named = "on no branch" if detached else f"{pc.LEDGER_FILE}, notes.txt"
+
+    with pytest.raises(ValueError, match=f"{worktree}.*{named}"):
+        await reflect(cfg, ports)
+
+    assert (git(worktree, "status", "--porcelain"), git(worktree, "rev-parse", "HEAD")) == state
+    assert (worktree / "notes.txt").read_text(encoding="utf-8") == "mine"
+    assert isinstance(ports.runner, ScriptedRunner) and len(ports.runner.calls) == 1
+
+
+async def test_a_worktree_that_lost_its_git_file_is_kept_aside_and_the_run_delivers(tmp_path):
+    root, cfg, ports, _tracker = tracked(tmp_path, 2)
+    await reflect(cfg, ports)
+    worktree = playbook_worktree(ports)
+    (worktree / "notes.txt").write_text("mine", encoding="utf-8")
+    (worktree / ".git").unlink()
+
+    outcome = await reflect(cfg, ports)
+
+    assert outcome.reflected == 1
+    [kept] = root.glob(".agentic/kept/playbook/orphaned-*/notes.txt")
+    assert kept.read_text(encoding="utf-8") == "mine"
+
+
+async def test_a_failed_fetch_leaves_the_branch_unsynced_and_says_so(tmp_path, capsys):
+    root, cfg, ports, _tracker = tracked(tmp_path, 2)
+    await reflect(cfg, ports)
+    default = on_default(root, {"other.txt": "moved"})
+    git(root, "remote", "set-url", "--push", "origin", str(tmp_path / "origin.git"))
+    git(root, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    capsys.readouterr()
+
+    await reflect(cfg, ports)
+
+    err = capsys.readouterr().err
+    assert f"{PLAYBOOK} was not synced with default" in err and "fetch failed" in err
+    assert not is_in(root, default)
+
+
+@pytest.mark.parametrize("case", ["listed fork", "unlisted without a block", "unlisted with ours"])
+async def test_only_a_pull_request_of_this_repository_is_the_branchs(tmp_path, case):
+    root, cfg, ports, tracker = tracked(tmp_path, 2)
+    await reflect(cfg, ports)
+    body = tracker.pull_requests[-1][2]
+    state = "OPEN" if case == "unlisted with ours" else "CLOSED"
+    tracker.on_branch[PLAYBOOK] = [BranchPullRequest(9, state, tracker.url)]
+    if case == "listed fork":
+        tracker.listed = [ListedPullRequest(9, tracker.url, state, body, "", PLAYBOOK, True)]
+    if case == "unlisted with ours":
+        tracker.bodies[tracker.url] = body
+
+    await reflect(cfg, ports)
+
+    assert not archives(root) and tracker.ci_reads == []
+    if case == "unlisted with ours":
+        assert len(tracker.pull_requests) == 1 and [n for n, _ in tracker.updated_bodies] == [9]
+    else:
+        assert len(tracker.pull_requests) == 2
+
+
+@pytest.mark.parametrize(
+    "unknown, reason",
+    [("pull request", "cannot be determined"), ("head", "head cannot be read or fetched")],
+)
+async def test_what_cannot_be_read_stops_the_run_before_any_model_call(tmp_path, unknown, reason):
+    root, cfg, ports, tracker = tracked(tmp_path, 2)
+    await reflect(cfg, ports)
+    if unknown == "head":
+        listed(root, tracker, "CLOSED")
+        tracker.ci_answers = {}
+    else:
+        tracker.lookup_error = "gh failed"
+    tip = git(root, "rev-parse", PLAYBOOK)
+
+    with pytest.raises(ValueError, match=reason):
+        await reflect(cfg, ports)
+
+    assert git(root, "rev-parse", PLAYBOOK) == tip and not archives(root)
+    assert isinstance(ports.runner, ScriptedRunner) and len(ports.runner.calls) == 1
