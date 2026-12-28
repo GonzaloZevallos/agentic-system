@@ -514,8 +514,19 @@ def _file_system(system: SystemRepo | None, tasks: dict[str, pc.Entry]) -> None:
         tasks[key] = replace(entry, applied=done)
 
 
-def _bring_up_to_date(ports: Ports, verdict: reflect_branch.Verdict) -> Checkout:
-    """Carry the verdict out on the local branch and return its clean worktree."""
+def _merge(ports: Ports, checkout: Checkout, sha: str) -> None:
+    tip = ports.workspace.full_head(checkout.path)
+    if refusal := ports.workspace.merge(checkout.path, sha):
+        raise reflect_branch.BranchStop(
+            f"{BRANCH} at {tip} could not be brought up to {sha}: {refusal.reason}"
+        )
+
+
+def _bring_up_to_date(
+    ports: Ports, verdict: reflect_branch.Verdict
+) -> tuple[Checkout, reflect_branch.Verdict]:
+    """Carry the verdicts out on the local branch, then on the remote's; returns its clean
+    worktree."""
     if verdict.archive:
         ports.workspace.rename_branch(BRANCH, verdict.archive)
     start = verdict.start
@@ -524,12 +535,11 @@ def _bring_up_to_date(ports: Ports, verdict: reflect_branch.Verdict) -> Checkout
     )
     reflect_branch.require_clean(ports, checkout.path)
     if verdict.action == "fast_forward" and start:
-        if refusal := ports.workspace.merge(checkout.path, start):
-            raise reflect_branch.BranchStop(
-                f"{BRANCH} at {verdict.tip} could not be fast-forwarded to {start}: "
-                f"{refusal.reason}"
-            )
-    return checkout
+        _merge(ports, checkout, start)
+    verdict, remote, action = reflect_branch.remote_of(ports, verdict, checkout.path, BRANCH)
+    if remote and action in ("fast_forward_then_push", "merge_then_push"):
+        _merge(ports, checkout, remote)
+    return checkout, verdict
 
 
 def _ledger_at(ports: Ports, ref: str) -> pc.Ledger:
@@ -593,28 +603,22 @@ def _deliver(
     verdict: reflect_branch.Verdict,
     checkout: Checkout,
     *,
-    committed: bool,
     summary: str,
     record: pc.Record,
 ) -> str:
     """Push the branch and open or update its pull request; returns its URL, if any."""
-    open_pr = verdict.open_pr
-    if open_pr is not None:
-        push, opens = committed, False
-    else:
-        answer = reflect_branch.delivery_of(ports, verdict, checkout.path)
-        push, opens = answer.push, answer.pull_request == "open"
-    if push:
+    answer, lease = reflect_branch.delivery_of(ports, verdict, checkout.path, BRANCH)
+    if answer.push:
         # The playbook branch is the system's own (ADR-0043): its replace is not a
-        # `push_plan` decision, it leases on whatever the remote holds now.
-        lease = ports.workspace.remote_tip(checkout.path, BRANCH) if verdict.lease else None
+        # `push_plan` decision.
         ports.workspace.push(BRANCH, lease=lease)
-    if opens:
+    if answer.pull_request == "open":
         body = _body(INTRO, summary, record)
         return ports.tracker.open_pull_request(TASK_ID, BRANCH, TITLE, body)
+    open_pr = verdict.open_pr
     if open_pr is None:
         return ""
-    if committed:
+    if answer.pull_request == "update_body":
         text = open_pr.body.partition(pc.MARKER)[0].rstrip() or INTRO
         ports.tracker.update_pull_request_body(open_pr.number, _body(text, summary, record))
     return open_pr.url
@@ -647,7 +651,7 @@ async def reflect(
     if reflect_branch.worktree_to_release(ports, TASK_ID):
         _say_reaped(release_task(ports, TASK_ID))
     verdict = reflect_branch.decide(ports, cfg.product_dir, BRANCH, known.listed)
-    checkout = _bring_up_to_date(ports, verdict)
+    checkout, verdict = _bring_up_to_date(ports, verdict)
     synced, rejected = _synced(ports, known, verdict)
     elsewhere = _recorded_elsewhere(cfg, ports, known, verdict)
     batch, todo = _still_due(batch, synced), _still_due(todo, synced)
@@ -655,7 +659,7 @@ async def reflect(
     if idle and synced.started_at and not verdict.archive:
         _say_skipped(known.skipped)
         record = _record(synced, elsewhere)
-        url = _deliver(ports, verdict, checkout, committed=False, summary="", record=record)
+        url = _deliver(ports, verdict, checkout, summary="", record=record)
         _say_reaped(release_task(ports, TASK_ID))
         return Outcome(0, len(todo), url)
 
@@ -728,12 +732,10 @@ async def reflect(
         _write(checkout.path, pc.ARCHIVED_FILE, text)
     _write(checkout.path, pc.LEDGER_FILE, pc.render_ledger(ledger))
     _write(checkout.path, pc.REJECTED_FILE, pc.render_rejected(rejected))
-    sha = ports.workspace.commit_all(checkout.path, _message(reflected, first))
+    ports.workspace.commit_all(checkout.path, _message(reflected, first))
 
     record = _record(ledger, elsewhere)
-    url = _deliver(
-        ports, verdict, checkout, committed=sha is not None, summary=summary, record=record
-    )
+    url = _deliver(ports, verdict, checkout, summary=summary, record=record)
     _say_reaped(release_task(ports, TASK_ID))
     return Outcome(reflected, max(len(todo) - reflected, 0), url)
 

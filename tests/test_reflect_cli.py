@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -235,7 +236,7 @@ async def test_a_replaced_candidate_branch_is_pushed_on_a_lease_at_the_tip_remot
     first = git(root, "rev-parse", "agentic/playbook")
     listed(root, tracker, "CLOSED")
     await cli._reflect(cfg, ports, None, "2026-10-01")
-    assert tips == [first] and leases == [None, first]
+    assert tips == [None, None, first, first] and leases == [None, first]
 
 
 # ---- the playbook branch is brought up to date before a run (GH-1660) ---------------------
@@ -287,7 +288,8 @@ def commit_on_playbook(root: Path, files: dict[str, str]) -> str:
     git(root, "checkout", "-q", PLAYBOOK)
     for relative, text in files.items():
         (root / relative).write_text(text, encoding="utf-8")
-    git(root, "commit", "-qam", "edit on the playbook branch")
+    git(root, "add", "--", *files)
+    git(root, "commit", "-qm", "edit on the playbook branch")
     head = git(root, "rev-parse", "HEAD")
     git(root, "checkout", "-q", "main")
     return head
@@ -522,10 +524,11 @@ async def test_a_delivery_that_failed_is_made_by_the_next_run_with_nothing_archi
     assert git(tmp_path / "origin.git", "rev-parse", PLAYBOOK) == git(root, "rev-parse", PLAYBOOK)
 
 
+@pytest.mark.parametrize("upstream", [True, False])
 async def test_a_push_that_failed_after_a_closed_pr_is_delivered_later_without_a_replacement(
-    tmp_path,
+    tmp_path, upstream
 ):
-    root, cfg, ports, tracker = tracked(tmp_path, 3)
+    root, cfg, ports, tracker = tracked(tmp_path, 3, upstream=upstream)
     await reflect(cfg, ports)
     listed(root, tracker, "CLOSED")
     failing = dataclasses.replace(ports, workspace=FailingPush(root, cfg.git_identity))
@@ -603,8 +606,10 @@ async def test_a_failed_fetch_leaves_the_branch_unsynced_and_says_so(tmp_path, c
     root, cfg, ports, _tracker = tracked(tmp_path, 2)
     await reflect(cfg, ports)
     default = on_default(root, {"other.txt": "moved"})
-    git(root, "remote", "set-url", "--push", "origin", str(tmp_path / "origin.git"))
-    git(root, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    # Only the fetch of default fails, on a locked tracking ref it has to move: the remote
+    # still answers for the playbook branch.
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (root / ".git/refs/remotes/origin/main.lock").write_text("", encoding="utf-8")
     capsys.readouterr()
 
     await reflect(cfg, ports)
@@ -653,4 +658,162 @@ async def test_what_cannot_be_read_stops_the_run_before_any_model_call(tmp_path,
         await reflect(cfg, ports)
 
     assert git(root, "rev-parse", PLAYBOOK) == tip and not archives(root)
+    assert isinstance(ports.runner, ScriptedRunner) and len(ports.runner.calls) == 1
+
+
+def edit_remote(tmp_path: Path, files: dict[str, str]) -> str:
+    """Commit `files` on the remote's playbook branch, as someone editing the pull request."""
+    other = tmp_path / "editor"
+    if not other.exists():
+        git(tmp_path, "clone", "-q", str(tmp_path / "origin.git"), str(other))
+    git(other, "fetch", "-q", "origin")
+    git(other, "checkout", "-q", "-B", PLAYBOOK, f"origin/{PLAYBOOK}")
+    for relative, text in files.items():
+        (other / relative).write_text(text, encoding="utf-8")
+    git(other, "add", "--", *files)
+    git(other, "commit", "-qm", "edit on the pull request")
+    git(other, "push", "-q", "origin", PLAYBOOK)
+    return git(other, "rev-parse", "HEAD")
+
+
+class Recording(GitWorkspace):
+    """Keeps the lease of every push."""
+
+    def __init__(self, root: Path, cfg: Configuration) -> None:
+        super().__init__(root, cfg.git_identity)
+        self.leases: list[str | None] = []
+
+    def push(self, branch, *, lease=None):
+        self.leases.append(lease)
+        super().push(branch, lease=lease)
+
+
+@pytest.mark.parametrize("unpushed", [False, True])
+async def test_a_remote_edit_of_an_open_pull_request_is_included_and_pushed_without_a_lease(
+    tmp_path, unpushed
+):
+    root, cfg, ports, tracker = tracked(tmp_path, 2)
+    await reflect(cfg, ports)
+    tracker.listed = [pull_request(tracker, "OPEN")]
+    edit = edit_remote(tmp_path, {"theirs.txt": "theirs"})
+    mine = git(root, "rev-parse", PLAYBOOK)
+    if unpushed:
+        mine = commit_on_playbook(root, {"mine.txt": "mine"})
+    spy = Recording(root, cfg)
+
+    await reflect(cfg, dataclasses.replace(ports, workspace=spy))
+
+    origin = tmp_path / "origin.git"
+    assert is_in(origin, edit) and is_in(origin, mine) and spy.leases == [None]
+    assert git(origin, "rev-parse", PLAYBOOK) == git(root, "rev-parse", PLAYBOOK)
+    assert set(ledger_at(root).tasks) == {"GH-1@review", "GH-2@review"}
+    assert [number for number, _ in tracker.updated_bodies] == [7]
+
+
+@pytest.mark.parametrize("local_branch", [True, False])
+async def test_a_remote_edit_squash_merged_leaves_the_next_run_starting_from_default(
+    tmp_path, local_branch
+):
+    """Without the local branch only the remote's verdict needs the pull request's head."""
+    root, cfg, ports, tracker = tracked(tmp_path, 2)
+    await reflect(cfg, ports)
+    edit = edit_remote(tmp_path, {"theirs.txt": "theirs"})
+    other = tmp_path / "editor"
+    git(other, "checkout", "-q", "-B", "main", "origin/main")
+    git(other, "merge", "-q", "--squash", PLAYBOOK)
+    git(other, "commit", "-qm", "squash the playbook PR")
+    default = git(other, "rev-parse", "HEAD")
+    git(other, "push", "-q", "origin", "main")
+    tracker.listed = [pull_request(tracker, "MERGED", default)]
+    tracker.ci_answers = {tracker.url: CiReport(edit, None, None, None, ())}
+    if not local_branch:
+        git(root, "branch", "-qD", PLAYBOOK)
+
+    await reflect(cfg, ports)
+
+    assert git(root, "rev-parse", f"{PLAYBOOK}~1") == default
+    assert git(root, "show", f"{PLAYBOOK}:theirs.txt") == "theirs"
+    assert git(tmp_path / "origin.git", "rev-parse", PLAYBOOK) == git(root, "rev-parse", PLAYBOOK)
+    assert tracker.ci_reads == [tracker.url]
+
+
+class MovingRemote(GitWorkspace):
+    """Someone pushes to the playbook branch right after the first read of the remote."""
+
+    def __init__(self, root: Path, cfg: Configuration, move: Callable[[], str]) -> None:
+        super().__init__(root, cfg.git_identity)
+        self.move = move
+        self.moved: list[str] = []
+
+    def remote_tip(self, path, branch, *, bounded=False):
+        tip = super().remote_tip(path, branch, bounded=bounded)
+        if not self.moved:
+            self.moved.append(self.move())
+        return tip
+
+
+async def test_a_remote_that_moves_during_the_run_is_not_overwritten_and_the_next_run_delivers(
+    tmp_path,
+):
+    root, cfg, ports, tracker = tracked(tmp_path, 3)
+    await reflect(cfg, ports)
+    tracker.listed = [pull_request(tracker, "OPEN")]
+    moving = MovingRemote(root, cfg, lambda: edit_remote(tmp_path, {"theirs.txt": "theirs"}))
+    origin = tmp_path / "origin.git"
+
+    with pytest.raises(ValueError, match="moved during the run"):
+        await reflect(cfg, dataclasses.replace(ports, workspace=moving))
+
+    [edit] = moving.moved
+    stranded = git(root, "rev-parse", PLAYBOOK)
+    assert git(origin, "rev-parse", PLAYBOOK) == edit
+    assert "GH-2@review" in ledger_at(root).tasks and not tracker.updated_bodies
+
+    await reflect(cfg, ports)
+
+    assert is_in(origin, edit) and is_in(origin, stranded)
+
+
+async def test_a_remote_edit_that_conflicts_with_an_unpushed_commit_stops_the_run(tmp_path):
+    root, cfg, ports, tracker = tracked(tmp_path, 2)
+    await reflect(cfg, ports)
+    tracker.listed = [pull_request(tracker, "OPEN")]
+    edit = edit_remote(tmp_path, {"note.txt": "theirs"})
+    mine = commit_on_playbook(root, {"note.txt": "mine"})
+
+    with pytest.raises(ValueError, match=f"{mine}.*{edit}"):
+        await reflect(cfg, ports)
+
+    assert git(tmp_path / "origin.git", "rev-parse", PLAYBOOK) == edit
+    assert git(root, "rev-parse", PLAYBOOK) == mine
+    assert isinstance(ports.runner, ScriptedRunner) and len(ports.runner.calls) == 1
+
+
+class UnreadableRemote(GitWorkspace):
+    def remote_tip(self, path, branch, *, bounded=False):
+        raise GitError("ls-remote failed")
+
+
+@pytest.mark.parametrize(
+    "case, reason",
+    [("edited after it closed", "no open pull request"), ("unreadable", "ls-remote failed")],
+)
+async def test_a_remote_that_may_not_be_touched_stops_the_run_before_any_model_call(
+    tmp_path, case, reason
+):
+    root, cfg, ports, tracker = tracked(tmp_path, 2)
+    await reflect(cfg, ports)
+    origin = tmp_path / "origin.git"
+    if case == "unreadable":
+        unreadable = UnreadableRemote(root, cfg.git_identity)
+        ports = dataclasses.replace(ports, workspace=unreadable)
+    else:
+        listed(root, tracker, "CLOSED")
+        edit_remote(tmp_path, {"theirs.txt": "theirs"})
+    held = git(origin, "rev-parse", PLAYBOOK)
+
+    with pytest.raises(ValueError, match=reason):
+        await reflect(cfg, ports)
+
+    assert git(origin, "rev-parse", PLAYBOOK) == held
     assert isinstance(ports.runner, ScriptedRunner) and len(ports.runner.calls) == 1

@@ -1,5 +1,5 @@
-"""What `reflect` reads before it touches the playbook branch (ADR-0043): the upstream, the
-branch's pull request and the worktree. `domain/playbook_branch.py` decides over those facts;
+"""What `reflect` reads about the playbook branch (ADR-0043): the upstream, the branch's
+pull request, the worktree and the remote. `domain/playbook_branch.py` decides over those facts;
 `reflect_run.reflect` carries the answer out. Every case that must leave the branch alone
 raises `BranchStop`."""
 
@@ -7,13 +7,13 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..domain import playbook_branch as rules
 from ..domain import playbook_candidates as pc
-from ..domain.ci import CiUnreadable
-from .ports import GitError, ListedPullRequest, Ports
+from ..domain.ci import CiUnreadable, Containment
+from .ports import GitError, ListedPullRequest, Ports, Upstream
 
 
 class BranchStop(ValueError):
@@ -22,15 +22,19 @@ class BranchStop(ValueError):
 
 @dataclass(frozen=True)
 class Verdict:
-    start: str | None  # `upstream().sha`: where a new branch starts
-    default: str | None  # the same sha, only when it is known to be the default branch
+    upstream: Upstream
+    default: str | None  # its sha, only when it is known to be the default branch
     pull: rules.PullState
     pull_request: ListedPullRequest | None  # the branch's newest one
-    lease: bool  # the push replaces what the remote holds
     tip: str | None = None  # the branch before anything moves; `None`: there is no branch
     action: rules.LocalAction | None = None
     head: str | None = None  # the finished pull request's head, when a row needed it
     archive: str | None = None  # the name the branch is kept under: it is replaced
+
+    @property
+    def start(self) -> str | None:
+        """Where a new branch starts."""
+        return self.upstream.sha
 
     @property
     def open_pr(self) -> ListedPullRequest | None:
@@ -89,10 +93,10 @@ def decide(ports: Ports, root: Path, branch: str, listed: Sequence[ListedPullReq
     pull, request = _pull_request(ports, branch, listed)
     if pull == "unknown":
         raise BranchStop(f"the pull request of {branch} cannot be determined")
-    start, lease = upstream.sha, pull == "finished"
+    start = upstream.sha
     short = ports.workspace.branch_head(branch)
     if short is None:
-        return Verdict(start, default, pull, request, lease)
+        return Verdict(upstream, default, pull, request)
     tip = ports.workspace.full_sha(root, f"refs/heads/{branch}")
     tip_in_start = ports.workspace.contains(start, tip) if start else "unknown"
 
@@ -117,7 +121,7 @@ def decide(ports: Ports, root: Path, branch: str, listed: Sequence[ListedPullReq
     if isinstance(action, rules.Stop):
         raise BranchStop(f"{branch} was left as it is: {action.reason}")
     archive = f"archive/playbook-{short}" if action == "replace" else None
-    return Verdict(start, default, pull, request, lease, tip, action, head, archive)
+    return Verdict(upstream, default, pull, request, tip, action, head, archive)
 
 
 def _pull_request(
@@ -174,17 +178,63 @@ def shared_base(ports: Ports, root: Path, branch: str, default: str) -> str:
         raise BranchStop(f"{branch} and default cannot be compared: {error}") from error
 
 
-def delivery_of(ports: Ports, verdict: Verdict, path: Path) -> rules.Delivery:
-    """What to do with a branch that has no open pull request, at its tip after the commit."""
-    tip = ports.workspace.full_head(path)
-    start = verdict.start
+def remote_of(
+    ports: Ports, verdict: Verdict, path: Path, branch: str
+) -> tuple[Verdict, str | None, rules.RemoteAction | rules.Lease]:
+    """One read of the remote's tip and what `remote_verdict` says of it, against the local
+    tip at `path`. The verdict returned holds the pull request's head once it was read."""
+    try:
+        remote = ports.workspace.remote_tip(path, branch)
+    except GitError as error:
+        raise BranchStop(f"the remote tip of {branch} cannot be read: {error}") from error
+    tip, start = ports.workspace.full_head(path), verdict.start
+
+    def contains(head: str | None, master: str | None) -> Containment:
+        return ports.workspace.contains(head, master) if head and master else "no"
+
+    def judge(
+        in_head: Containment | rules.HeadUnreadable | None,
+    ) -> rules.RemoteAction | rules.Lease | rules.Stop:
+        return rules.remote_verdict(
+            remote=remote,
+            ref=verdict.upstream.ref,
+            sha=start,
+            fetch_failed=verdict.upstream.fetch_failed,
+            remote_in_tip=contains(tip, remote),
+            remote_in_default=contains(start, remote),
+            tip_in_remote=contains(remote, tip),
+            pull=verdict.pull,
+            remote_in_head=in_head,
+        )
+
+    answer = judge(contains(verdict.head, remote) if verdict.head else None)
+    if answer == "needs_head" and verdict.pull_request:
+        verdict = replace(verdict, head=_head(ports, verdict.pull_request.url))
+        answer = judge(contains(verdict.head, remote) if verdict.head else rules.HeadUnreadable())
+    if isinstance(answer, rules.Stop):
+        raise BranchStop(f"{branch} was left as it is: {answer.reason}")
+    return verdict, remote, answer
+
+
+def delivery_of(
+    ports: Ports, verdict: Verdict, path: Path, branch: str
+) -> tuple[rules.Delivery, str | None]:
+    """The second read of the remote, at the tip after the commit: what to push and do with
+    the pull request, and the sha to lease the push on, `None` for a plain one."""
+    _, remote, action = remote_of(ports, verdict, path, branch)
+    if isinstance(action, str) and action != "push":
+        raise BranchStop(
+            f"{branch} moved during the run, to {remote}: the commits stay local and the next "
+            "run includes it"
+        )
+    tip, start = ports.workspace.full_head(path), verdict.start
     answer = rules.delivery(
         tip=tip,
-        remote=None,  # the remote is not read yet: asked as if it had no such branch
+        remote=remote,
         pull=verdict.pull,
         sha=start,
         tip_in_start=ports.workspace.contains(start, tip) if start else "no",
     )
     if isinstance(answer, rules.Stop):
         raise BranchStop(answer.reason)
-    return answer
+    return answer, action.sha if isinstance(action, rules.Lease) else None
