@@ -24,9 +24,11 @@ from ..domain import playbook as pb
 from ..domain import playbook_candidates as pc
 from ..domain import rules
 from ..domain import system_lessons as sl
+from ..domain.playbook_branch import keys_still_due, rebuild_ledger
 from ..domain.reaping import ReapedProcess
+from . import reflect_branch
 from .closed import closed_documents as closed_documents  # re-exported: plan.py reads it here
-from .ports import GitError, ListedPullRequest, Ports
+from .ports import Checkout, GitError, ListedPullRequest, Ports
 from .ports import (
     SystemRepo as SystemRepo,
 )  # re-exported: cli.py and the reflect tests read it here
@@ -96,16 +98,6 @@ class Known:
     # The entries the reads at old merge commits skipped.
     skipped: tuple[Skipped, ...] = ()
 
-    @property
-    def open_pr(self) -> ListedPullRequest | None:
-        return next((pr for pr in self.listed if pr.branch == BRANCH and pr.state == "OPEN"), None)
-
-    @property
-    def stale(self) -> bool:
-        """The branch exists and every pull request it ever had is closed or merged."""
-        mine = [pr for pr in self.listed if pr.branch == BRANCH]
-        return bool(mine) and not any(pr.state == "OPEN" for pr in mine)
-
 
 @dataclass(frozen=True)
 class Outcome:
@@ -116,6 +108,13 @@ class Outcome:
 
 def _read(ports: Ports, ref: str, relative: str) -> str:
     return ports.workspace.show(ref, relative) or ""
+
+
+def _read_at_merge(ports: Ports, commit: str, relative: str) -> str:
+    """A merge commit this clone lacks is fetched, never read as an empty file."""
+    if not ports.workspace.fetch_commit(commit):
+        raise ValueError("the commit cannot be fetched")
+    return _read(ports, commit, relative)
 
 
 def load_playbooks(ports: Ports, ref: str) -> Loaded:
@@ -149,7 +148,7 @@ def _at_merge(ports: Ports, skipped: list[Skipped]) -> Callable[[str, str], pb.R
     def playbook_at_merge(commit: str, slug: str) -> pb.Reading:
         file = pc.playbook_file(slug)
         with _naming(commit):
-            reading = pb.read(_read(ports, commit, file), slug)
+            reading = pb.read(_read_at_merge(ports, commit, file), slug)
         skipped.extend(Skipped(Path(file).name, e, commit) for e in reading.invalid)
         return reading
 
@@ -163,7 +162,7 @@ def _candidates_at_merge(
 
     def rows_at_merge(commit: str) -> tuple[pb.Invalid, ...]:
         with _naming(commit):
-            _, invalid = pc.read_candidates(_read(ports, commit, pc.CANDIDATES_FILE))
+            _, invalid = pc.read_candidates(_read_at_merge(ports, commit, pc.CANDIDATES_FILE))
         name = Path(pc.CANDIDATES_FILE).name
         skipped.extend(Skipped(name, e, commit) for e in invalid)
         return invalid
@@ -515,6 +514,112 @@ def _file_system(system: SystemRepo | None, tasks: dict[str, pc.Entry]) -> None:
         tasks[key] = replace(entry, applied=done)
 
 
+def _bring_up_to_date(ports: Ports, verdict: reflect_branch.Verdict) -> Checkout:
+    """Carry the verdict out on the local branch and return its clean worktree."""
+    if verdict.archive:
+        ports.workspace.rename_branch(BRANCH, verdict.archive)
+    start = verdict.start
+    checkout = ports.workspace.task_checkout(
+        TASK_ID, start=None if start is None else lambda: start
+    )
+    reflect_branch.require_clean(ports, checkout.path)
+    if verdict.action == "fast_forward" and start:
+        if refusal := ports.workspace.merge(checkout.path, start):
+            raise reflect_branch.BranchStop(
+                f"{BRANCH} at {verdict.tip} could not be fast-forwarded to {start}: "
+                f"{refusal.reason}"
+            )
+    return checkout
+
+
+def _ledger_at(ports: Ports, ref: str) -> pc.Ledger:
+    return pc.parse_ledger(_read(ports, ref, pc.LEDGER_FILE))
+
+
+def _synced(
+    ports: Ports, known: Known, verdict: reflect_branch.Verdict
+) -> tuple[pc.Ledger, list[pb.Rejected]]:
+    """The ledger and the refusals once the branch has moved: what its tip holds is kept."""
+    at_tip = _ledger_at(ports, BRANCH)
+    refused = pc.parse_rejected(_read(ports, BRANCH, pc.REJECTED_FILE))
+    rejected = pc.merge_rejected(known.rejected, refused)
+    candidates = [c for _, c in known.candidates]
+    if not (verdict.archive and verdict.head and verdict.tip):
+        return pc.merge_ledgers([at_tip, known.ledger], candidates), rejected
+    # `known.ledger` already holds the replaced branch's: only the rebuild may take from it.
+    ledger, omitted = rebuild_ledger(
+        new_tip=at_tip,
+        finished_head=_ledger_at(ports, verdict.head),
+        main_head=known.head_ledger,
+        candidates=candidates,
+        archived=_ledger_at(ports, verdict.tip),
+    )
+    print(
+        f"agentic: reflect: {BRANCH} was replaced and kept as {verdict.archive}; "
+        f"omitted: {', '.join(omitted) or 'nothing'}",
+        file=sys.stderr,
+    )
+    return ledger, rejected
+
+
+def _recorded_elsewhere(
+    cfg: Configuration, ports: Ports, known: Known, verdict: reflect_branch.Verdict
+) -> set[str]:
+    """The tasks another place already records, so this pull request's block leaves them."""
+    open_number = verdict.open_pr.number if verdict.open_pr else None
+    out = {
+        pc.normal_key(task)
+        for pr, candidate in known.candidates
+        if pr.number != open_number
+        for task in candidate.record.tasks
+    }
+    out |= set(known.head_ledger.tasks)
+    if verdict.default:
+        base = reflect_branch.shared_base(ports, cfg.product_dir, BRANCH, verdict.default)
+        out |= set(_ledger_at(ports, base).tasks)
+    return out
+
+
+def _still_due(doors: Sequence[Door], ledger: pc.Ledger) -> list[Door]:
+    """The doors the synced `ledger` still leaves to reflect."""
+    keys = [pc.ledger_key(str(d["id"]), gate) for d, gate in doors]
+    counts = [pc.decision_count(d) for d, _ in doors]
+    due = set(keys_still_due(list(zip(keys, counts, strict=True)), ledger))
+    return [door for door, key in zip(doors, keys, strict=True) if key in due]
+
+
+def _deliver(
+    ports: Ports,
+    verdict: reflect_branch.Verdict,
+    checkout: Checkout,
+    *,
+    committed: bool,
+    summary: str,
+    record: pc.Record,
+) -> str:
+    """Push the branch and open or update its pull request; returns its URL, if any."""
+    open_pr = verdict.open_pr
+    if open_pr is not None:
+        push, opens = committed, False
+    else:
+        answer = reflect_branch.delivery_of(ports, verdict, checkout.path)
+        push, opens = answer.push, answer.pull_request == "open"
+    if push:
+        # The playbook branch is the system's own (ADR-0043): its replace is not a
+        # `push_plan` decision, it leases on whatever the remote holds now.
+        lease = ports.workspace.remote_tip(checkout.path, BRANCH) if verdict.lease else None
+        ports.workspace.push(BRANCH, lease=lease)
+    if opens:
+        body = _body(INTRO, summary, record)
+        return ports.tracker.open_pull_request(TASK_ID, BRANCH, TITLE, body)
+    if open_pr is None:
+        return ""
+    if committed:
+        text = open_pr.body.partition(pc.MARKER)[0].rstrip() or INTRO
+        ports.tracker.update_pull_request_body(open_pr.number, _body(text, summary, record))
+    return open_pr.url
+
+
 async def reflect(
     cfg: Configuration,
     ports: Ports,
@@ -539,19 +644,21 @@ async def reflect(
         _say_skipped(known.skipped)
         return Outcome(0, 0)
 
-    replace_branch = known.stale
-    if replace_branch:
-        # The previous pull request is over: its branch is kept aside, a fresh one starts
-        # from the default branch with everything the old blocks remembered.
-        head = ports.workspace.branch_head(BRANCH) or "old"
+    if reflect_branch.worktree_to_release(ports, TASK_ID):
         _say_reaped(release_task(ports, TASK_ID))
-        ports.workspace.rename_branch(BRANCH, f"archive/playbook-{head}")
-    checkout = ports.workspace.task_checkout(TASK_ID)
-    reuse = not replace_branch
-    base = pc.merge_ledgers(
-        [known.branch_ledger if reuse else pc.Ledger(), known.ledger],
-        [c for _, c in known.candidates],
-    )
+    verdict = reflect_branch.decide(ports, cfg.product_dir, BRANCH, known.listed)
+    checkout = _bring_up_to_date(ports, verdict)
+    synced, rejected = _synced(ports, known, verdict)
+    elsewhere = _recorded_elsewhere(cfg, ports, known, verdict)
+    batch, todo = _still_due(batch, synced), _still_due(todo, synced)
+    idle = not batch and not _unfiled(synced.tasks)
+    if idle and synced.started_at and not verdict.archive:
+        _say_skipped(known.skipped)
+        record = _record(synced, elsewhere)
+        url = _deliver(ports, verdict, checkout, committed=False, summary="", record=record)
+        _say_reaped(release_task(ports, TASK_ID))
+        return Outcome(0, len(todo), url)
+
     loaded = load_playbooks(ports, BRANCH)
     read = {slug: reading.playbook for slug, reading in loaded.playbooks.items()}
     playbooks, in_history = _stamp_prompt_dates(ports, known, read)
@@ -560,7 +667,7 @@ async def reflect(
     # Built once, from what the run began with: an id restored in the batch stays reserved.
     reserved = loaded.reserved()
     before = (dict(read), candidates, archived)
-    tasks = dict(base.tasks)
+    tasks = dict(synced.tasks)
     reflected = 0
     for document, gate in batch:
         key = pc.ledger_key(str(document["id"]), gate)
@@ -571,7 +678,7 @@ async def reflect(
                 ports,
                 {**document, "status": "closed"},
                 playbooks,
-                known.rejected,
+                rejected,
                 now=now,
                 candidates=candidates,
                 archived=archived,
@@ -597,7 +704,8 @@ async def reflect(
     _file_system(system, tasks)
     documents = _documents(ports, None)
     archived = _archive_stale(documents, tasks, playbooks, archived, now)
-    ledger = pc.Ledger(started, tasks, base.summaries, base.summarised)
+    started = synced.started_at or started
+    ledger = pc.Ledger(started, tasks, synced.summaries, synced.summarised)
 
     summary = ""
     if pc.summary_due(ledger.since_summary):
@@ -619,22 +727,13 @@ async def reflect(
         text = pc.render_archived(archived, loaded.invalid_archived)
         _write(checkout.path, pc.ARCHIVED_FILE, text)
     _write(checkout.path, pc.LEDGER_FILE, pc.render_ledger(ledger))
-    _write(checkout.path, pc.REJECTED_FILE, pc.render_rejected(known.rejected))
+    _write(checkout.path, pc.REJECTED_FILE, pc.render_rejected(rejected))
     sha = ports.workspace.commit_all(checkout.path, _message(reflected, first))
 
-    open_pr = known.open_pr
-    url = open_pr.url if open_pr else ""
-    if sha is not None or open_pr is None:
-        # The playbook branch is the system's own (ADR-0043): its replace is not a
-        # `push_plan` decision, it leases on whatever the remote holds now.
-        lease = ports.workspace.remote_tip(checkout.path, BRANCH) if replace_branch else None
-        ports.workspace.push(BRANCH, lease=lease)
-    record = _record(ledger, known)
-    if open_pr is None:
-        url = ports.tracker.open_pull_request(TASK_ID, BRANCH, TITLE, _body(INTRO, summary, record))
-    elif sha is not None:
-        text = open_pr.body.partition(pc.MARKER)[0].rstrip() or INTRO
-        ports.tracker.update_pull_request_body(open_pr.number, _body(text, summary, record))
+    record = _record(ledger, elsewhere)
+    url = _deliver(
+        ports, verdict, checkout, committed=sha is not None, summary=summary, record=record
+    )
     _say_reaped(release_task(ports, TASK_ID))
     return Outcome(reflected, max(len(todo) - reflected, 0), url)
 
@@ -659,19 +758,12 @@ def _body(text: str, summary: str, record: pc.Record) -> str:
     return "\n\n".join(parts) + "\n"
 
 
-def _record(ledger: pc.Ledger, known: Known) -> pc.Record:
+def _record(ledger: pc.Ledger, elsewhere: set[str]) -> pc.Record:
     """What this PR carries: the tasks no other place already had, and the adds they made."""
-    open_number = known.open_pr.number if known.open_pr else None
-    elsewhere = {
-        pc.normal_key(task)
-        for pr, candidate in known.candidates
-        if pr.number != open_number
-        for task in candidate.record.tasks
-    }
     mine = {
         task: entry
         for task, entry in ledger.tasks.items()
-        if task not in elsewhere and task not in known.head_ledger.tasks and not entry.waits_retry
+        if task not in elsewhere and not entry.waits_retry
     }
     adds = tuple(
         pc.Add(raw["slug"], raw.get("category", ""), pb.normalise(raw.get("lesson", "")))

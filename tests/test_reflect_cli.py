@@ -20,6 +20,7 @@ from agentic.core.process.adapters.git.workspace import GitWorkspace
 from agentic.core.process.application import reflect_run
 from agentic.core.process.application.ports import ListedPullRequest, Ports
 from agentic.core.process.domain import playbook_candidates as pc
+from agentic.core.process.domain.ci import CiReport
 from agentic.shared.configuration import Configuration
 from tests.core.process.application.test_reflect import reflection
 from tests.fakes import MemoryTracker, ScriptedRunner, memory_ports
@@ -102,9 +103,16 @@ def product(tmp_path: Path, tasks: int) -> tuple[Path, Configuration, Ports, Mem
     return root, cfg, ports, tracker
 
 
-def listed(tracker: MemoryTracker, state: str, branch: str = "agentic/playbook") -> None:
+def list_with_head(root: Path, tracker: MemoryTracker, *pulls: ListedPullRequest) -> None:
+    """List `pulls`, each with the playbook branch's tip as the head GitHub reports."""
+    tracker.listed = list(pulls)
+    head = git(root, "rev-parse", "agentic/playbook")
+    tracker.ci_answers = {pr.url: CiReport(head, None, None, None, ()) for pr in pulls}
+
+
+def listed(root: Path, tracker: MemoryTracker, state: str) -> None:
     branch_name, _, body = tracker.pull_requests[-1]
-    tracker.listed = [ListedPullRequest(7, tracker.url, state, body, "", branch_name)]
+    list_with_head(root, tracker, ListedPullRequest(7, tracker.url, state, body, "", branch_name))
 
 
 async def test_the_cap_reflects_five_of_eight_and_leaves_the_default_branch_and_documents_alone(
@@ -155,7 +163,7 @@ async def test_a_pr_closed_unmerged_is_never_asked_twice_and_its_lesson_is_refus
     await cli._reflect(cfg, ports, None, "2026-10-01")
     calls = len(ports.runner.calls)
     assert calls == 5
-    listed(tracker, "CLOSED")  # the person closed the candidate without merging
+    listed(root, tracker, "CLOSED")  # the person closed the candidate without merging
     await cli._reflect(cfg, ports, None, "2026-10-01")
     assert "reflected 3, 0 left for the next run" in capsys.readouterr().out.splitlines()[-2]
     assert len(ports.runner.calls) == calls + 3  # GH-6..8 only
@@ -219,6 +227,6 @@ async def test_a_replaced_candidate_branch_is_pushed_on_a_lease_at_the_tip_remot
     await cli._reflect(cfg, ports, None, "2026-10-01")
     assert leases == [None]
     first = git(root, "rev-parse", "agentic/playbook")
-    listed(tracker, "CLOSED")
+    listed(root, tracker, "CLOSED")
     await cli._reflect(cfg, ports, None, "2026-10-01")
     assert tips == [first] and leases == [None, first]
