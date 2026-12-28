@@ -37,6 +37,7 @@ classDiagram
     class issue_reads__ServedRound["ServedRound"]
     class plan_carve_out__Judged["Judged"]
     class plan_carve_out__PlanSteps["PlanSteps"]
+    class reflect__Fact["Fact"]
     issue_reads__ServedRound --> issue_reads__CachedIssueStates
 ```
 

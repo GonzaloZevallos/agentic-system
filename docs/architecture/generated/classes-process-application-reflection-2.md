@@ -26,8 +26,9 @@ Esta página muestra las clases públicas de los módulos del grupo `reflection`
 
 ```mermaid
 classDiagram
-    class reflect__Fact["Fact"]
     class reflect__Reflected["Reflected"]
+    class reflect_branch__BranchStop["BranchStop"]
+    class reflect_branch__Verdict["Verdict"]
     class reflect_run__Known["Known"]
     class reflect_run__Loaded["Loaded"]
     class reflect_run__Outcome["Outcome"]
