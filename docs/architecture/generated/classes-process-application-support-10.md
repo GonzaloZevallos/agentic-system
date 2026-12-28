@@ -51,6 +51,8 @@ classDiagram
   - `landing_plan.LandingContext` se asocia con `ports.Upstream`
 - [application: reflection (parte 1)](classes-process-application-reflection-1.md)
   - `plan_carve_out.Judged` se asocia con `run_role.Output`
+- [application: reflection (parte 2)](classes-process-application-reflection-2.md)
+  - `reflect_branch.Verdict` se asocia con `ports.Upstream`
 - [application: support (parte 11)](classes-process-application-support-11.md)
   - `run_role.PromptFailure` hereda de `run_role.Escalating`
   - `run_role.RoleFailure` hereda de `run_role.Escalating`

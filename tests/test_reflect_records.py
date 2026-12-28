@@ -20,7 +20,7 @@ from agentic.core.process.domain import playbook as pb
 from agentic.core.process.domain import playbook_candidates as pc
 from tests.core.process.application.test_reflect import reflection
 from tests.fakes import ScriptedRunner, memory_ports
-from tests.test_reflect_cli import add_delta, git, product
+from tests.test_reflect_cli import add_delta, git, list_with_head, product
 
 pytestmark = pytest.mark.anyio
 
@@ -144,7 +144,8 @@ async def test_only_reflected_tasks_of_the_role_age_an_item(tmp_path, closed, ar
     await run(cfg, ports)
     _, _, body = tracker.pull_requests[-1]
     commit = _put_playbook(root, "merge the playbook PR")
-    tracker.listed = [ListedPullRequest(7, tracker.url, "MERGED", body, commit, reflect_run.BRANCH)]
+    merged = ListedPullRequest(7, tracker.url, "MERGED", body, commit, reflect_run.BRANCH)
+    list_with_head(root, tracker, merged)
     await run(cfg, ports)  # reflects the one task left, then ages the item
     developer = pb.parse(at_branch(root, pc.playbook_file("developer")), "developer")
     assert (developer.items == ()) is archived
@@ -170,7 +171,7 @@ async def test_an_item_that_stopped_applying_is_archived_only_after_its_pr_merge
         _put_playbook(root, "item on the open branch")
         git(root, "checkout", "-q", "main")
         pull = ListedPullRequest(7, tracker.url, "OPEN", body, "", reflect_run.BRANCH)
-    tracker.listed = [pull]
+    list_with_head(root, tracker, pull)
     await run(cfg, ports)
     developer = pb.parse(at_branch(root, pc.playbook_file("developer")), "developer")
     if merged:
@@ -394,10 +395,11 @@ async def test_a_lesson_invalid_at_the_merge_is_not_refused_and_is_named_with_wh
     later = _commit_records(root)
     if not still_there:
         _commit_records(root, developer="items: []\n")
-    tracker.listed = [
+    pulls = [
         ListedPullRequest(n, tracker.url, "MERGED", body, commit, reflect_run.BRANCH)
         for n, commit in ((7, merge), (8, later))
     ]
+    list_with_head(root, tracker, *pulls)
     capsys.readouterr()
 
     await run(cfg, ports)
