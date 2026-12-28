@@ -39,3 +39,8 @@ classDiagram
     class stage0_failure__SmokeFailurePolicy["SmokeFailurePolicy"]
     class worktree_sweep__SweepCarry["SweepCarry"]
 ```
+
+## Relaciones con otras páginas
+
+- [application: support (parte 10)](classes-process-application-support-10.md)
+  - `reflect_branch.Verdict` se asocia con `ports.Upstream`
