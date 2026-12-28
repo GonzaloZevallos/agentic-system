@@ -140,6 +140,7 @@ from agentic.core.process.domain.presubmit import (
     RerunForm,
 )
 from agentic.core.process.domain.reaping import ReapedProcess
+from agentic.core.process.domain.reflection_health import ReflectionHealth
 from agentic.core.process.domain.roles import PROMPTS_DIR, ROLES, Role
 from agentic.core.process.domain.rules import MergeFailure
 from agentic.core.process.domain.run_check import Verification
@@ -3336,6 +3337,30 @@ class FakeLandRecord:
     def save(self, product: str, attempt: LandAttempt) -> None:
         self.saved.append((product, attempt))
         self.attempts[product] = attempt
+
+
+class FakeReflectionRecord:
+    """The reflection health record, in memory: one per product, `saved` keeps every record it
+    was given. With `save_error`, `save` raises it and keeps nothing."""
+
+    def __init__(
+        self,
+        records: dict[str, ReflectionHealth] | None = None,
+        *,
+        save_error: OSError | None = None,
+    ) -> None:
+        self.records: dict[str, ReflectionHealth] = dict(records or {})
+        self.saved: list[tuple[str, ReflectionHealth]] = []
+        self.save_error = save_error
+
+    def load(self, product: str) -> ReflectionHealth | None:
+        return self.records.get(product)
+
+    def save(self, product: str, health: ReflectionHealth) -> None:
+        if self.save_error is not None:
+            raise self.save_error
+        self.saved.append((product, health))
+        self.records[product] = health
 
 
 _INSTANTS = ("at", "started_at", "ended_at")

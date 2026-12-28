@@ -268,6 +268,7 @@ CLUSTERS: Mapping[str, str] = {
     "domain.rate_limit": "machine",
     "domain.rate_limit_wait": "machine",
     "domain.reaping": "machine",
+    "domain.reflection_health": "playbook",
     "domain.refusal": "machine",
     "domain.refusal_retry": "machine",
     "domain.regenerate": "machine",

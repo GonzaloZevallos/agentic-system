@@ -42,8 +42,6 @@ Esta página muestra las clases públicas de los módulos del grupo `playbook` d
 
 ```mermaid
 classDiagram
-    class playbook_branch__Lease["Lease"]
-    class playbook_branch__Stop["Stop"]
     class playbook_candidates__Add["Add"]
     class playbook_candidates__Candidate["Candidate"]
     class playbook_candidates__Entry["Entry"]
@@ -55,5 +53,7 @@ classDiagram
     class playbook_land__Refuse["Refuse"]
     class playbook_land__Wait["Wait"]
     class playbook_similarity__Lesson["Lesson"]
+    class reflection_health__ReflectionHealth["ReflectionHealth"]
+    class reflection_health__Verdict["Verdict"]
     playbook_candidates__Candidate --> playbook_candidates__Record
 ```

@@ -42,7 +42,6 @@ Esta página muestra las clases públicas de los módulos del grupo `playbook` d
 
 ```mermaid
 classDiagram
-    class playbook__Item["Item"]
     class playbook__MalformedEntry["MalformedEntry"]
     class playbook__Pending["Pending"]
     class playbook__Playbook["Playbook"]
@@ -55,6 +54,8 @@ classDiagram
     class playbook_branch__Delivery["Delivery"]
     class playbook_branch__HeadFacts["HeadFacts"]
     class playbook_branch__HeadUnreadable["HeadUnreadable"]
+    class playbook_branch__Lease["Lease"]
+    class playbook_branch__Stop["Stop"]
     playbook__Reading --> playbook__Playbook
     playbook__Scored --> playbook__Playbook
 ```
@@ -63,5 +64,4 @@ classDiagram
 
 - [domain: playbook (parte 1)](classes-process-domain-playbook-1.md)
   - `playbook.Applied` se asocia con `playbook.Playbook`
-  - `playbook.Archived` se asocia con `playbook.Item`
   - `playbook.Refusal` se asocia con `playbook.Delta`
