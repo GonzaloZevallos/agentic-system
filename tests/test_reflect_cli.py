@@ -8,6 +8,7 @@ Seam: `agentic.cli reflect (agentic reflect verb)`, `_reflect` over real ports."
 from __future__ import annotations
 
 import dataclasses
+import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -561,6 +562,17 @@ async def test_a_new_pull_request_lists_nothing_default_held_when_the_branch_sta
     assert SECOND.lower() not in [a.lesson for a in record.adds]
 
 
+async def test_a_retry_default_holds_is_listed_once_it_succeeds(tmp_path):
+    root, cfg, ports, tracker = tracked(tmp_path, 1)
+    held = pc.Ledger("2026-09-01T00:00:00+00:00", {"GH-1@review": pc.Entry(0.1, attempts=1)})
+    on_default(root, {pc.LEDGER_FILE: pc.render_ledger(held)})
+
+    await reflect(cfg, ports)
+
+    record = pc.parse_block(tracker.pull_requests[-1][2])
+    assert record is not None and list(record.tasks) == ["GH-1@review"]
+
+
 def playbook_worktree(ports: Ports) -> Path:
     return ports.workspace.task_checkout("playbook").path
 
@@ -589,7 +601,7 @@ async def test_a_worktree_with_work_in_it_stops_the_run_and_keeps_every_file(tmp
 
 
 async def test_a_worktree_that_lost_its_git_file_is_kept_aside_and_the_run_delivers(tmp_path):
-    root, cfg, ports, _tracker = tracked(tmp_path, 2)
+    root, cfg, ports, tracker = tracked(tmp_path, 2)
     await reflect(cfg, ports)
     worktree = playbook_worktree(ports)
     (worktree / "notes.txt").write_text("mine", encoding="utf-8")
@@ -600,15 +612,36 @@ async def test_a_worktree_that_lost_its_git_file_is_kept_aside_and_the_run_deliv
     assert outcome.reflected == 1
     [kept] = root.glob(".agentic/kept/playbook/orphaned-*/notes.txt")
     assert kept.read_text(encoding="utf-8") == "mine"
+    assert len(tracker.pull_requests) == 2
+    assert git(tmp_path / "origin.git", "rev-parse", PLAYBOOK) == git(root, "rev-parse", PLAYBOOK)
+
+
+async def test_a_worktree_folder_deleted_by_hand_does_not_block_a_replacement(tmp_path):
+    root, cfg, ports, tracker = tracked(tmp_path, 2)
+    await reflect(cfg, ports)
+    listed(root, tracker, "CLOSED")
+    shutil.rmtree(playbook_worktree(ports))
+
+    outcome = await reflect(cfg, ports)
+
+    assert outcome.reflected == 1 and len(archives(root)) == 1
 
 
 async def test_a_failed_fetch_leaves_the_branch_unsynced_and_says_so(tmp_path, capsys):
     root, cfg, ports, _tracker = tracked(tmp_path, 2)
     await reflect(cfg, ports)
-    default = on_default(root, {"other.txt": "moved"})
+    # The last fetch saw a default that holds the branch and is ahead of the local `main`.
+    git(root, "push", "-q", "origin", f"{PLAYBOOK}:main")
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", "-b", "main", str(tmp_path / "origin.git"), str(other))
+    git(other, "commit", "-qm", "merged since", "--allow-empty")
+    git(other, "push", "-q", "origin", "HEAD:main")
+    git(root, "fetch", "-q", "origin")
+    default = git(root, "rev-parse", "origin/main")
+    git(other, "commit", "-qm", "never fetched", "--allow-empty")
+    git(other, "push", "-q", "origin", "HEAD:main")
     # Only the fetch of default fails, on a locked tracking ref it has to move: the remote
     # still answers for the playbook branch.
-    git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
     (root / ".git/refs/remotes/origin/main.lock").write_text("", encoding="utf-8")
     capsys.readouterr()
 
@@ -628,7 +661,7 @@ async def test_only_a_pull_request_of_this_repository_is_the_branchs(tmp_path, c
     tracker.on_branch[PLAYBOOK] = [BranchPullRequest(9, state, tracker.url)]
     if case == "listed fork":
         tracker.listed = [ListedPullRequest(9, tracker.url, state, body, "", PLAYBOOK, True)]
-    if case == "unlisted with ours":
+    if case != "unlisted without a block":
         tracker.bodies[tracker.url] = body
 
     await reflect(cfg, ports)
@@ -674,6 +707,28 @@ def edit_remote(tmp_path: Path, files: dict[str, str]) -> str:
     git(other, "commit", "-qm", "edit on the pull request")
     git(other, "push", "-q", "origin", PLAYBOOK)
     return git(other, "rev-parse", "HEAD")
+
+
+async def test_the_records_a_remote_edit_added_are_read_after_it_is_merged(tmp_path):
+    root, cfg, ports, tracker = tracked(tmp_path, 3)
+    await reflect(cfg, ports)
+    tracker.listed = [pull_request(tracker, "OPEN")]
+    held = ledger_at(root)
+    held.tasks["GH-2@review"] = pc.Entry(0.2)
+    refusal = pb.Rejected("developer", "standard-other", SECOND.lower())
+    edit_remote(
+        tmp_path,
+        {
+            pc.LEDGER_FILE: pc.render_ledger(held),
+            pc.REJECTED_FILE: pc.render_rejected([refusal]),
+        },
+    )
+
+    await reflect(cfg.model_copy(update={"reflect_max_tasks_per_run": 2}), ports)
+
+    assert isinstance(ports.runner, ScriptedRunner) and len(ports.runner.calls) == 2
+    assert set(ledger_at(root).tasks) == {"GH-1@review", "GH-2@review", "GH-3@review"}
+    assert refused_at(root) == [SECOND.lower()]
 
 
 class Recording(GitWorkspace):
@@ -812,8 +867,10 @@ async def test_a_remote_that_may_not_be_touched_stops_the_run_before_any_model_c
         edit_remote(tmp_path, {"theirs.txt": "theirs"})
     held = git(origin, "rev-parse", PLAYBOOK)
 
-    with pytest.raises(ValueError, match=reason):
+    with pytest.raises(ValueError, match=reason) as stopped:
         await reflect(cfg, ports)
 
+    assert all(a.removeprefix("refs/heads/") in str(stopped.value) for a in archives(root))
+    assert len(archives(root)) == (case == "edited after it closed")
     assert git(origin, "rev-parse", PLAYBOOK) == held
     assert isinstance(ports.runner, ScriptedRunner) and len(ports.runner.calls) == 1

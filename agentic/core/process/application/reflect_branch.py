@@ -43,9 +43,12 @@ class Verdict:
 
 def worktree_to_release(ports: Ports, task_id: str) -> bool:
     """Whether the playbook worktree is a valid, clean checkout, safe to release. A folder
-    that is not a valid one is left for `task_checkout`, which moves it aside."""
+    that is not a valid one is left for `task_checkout`, which moves it aside; one deleted by
+    hand is pruned, or git would refuse to add the worktree again."""
     path = ports.workspace.checkout_path(task_id)
     if not ports.workspace.is_checkout(path):
+        if not path.exists():
+            ports.workspace.prune()
         return False
     try:
         pending = _pending(ports, path)
@@ -212,7 +215,9 @@ def remote_of(
         verdict = replace(verdict, head=_head(ports, verdict.pull_request.url))
         answer = judge(contains(verdict.head, remote) if verdict.head else rules.HeadUnreadable())
     if isinstance(answer, rules.Stop):
-        raise BranchStop(f"{branch} was left as it is: {answer.reason}")
+        kept = f"; the replaced branch is kept as {verdict.archive}" if verdict.archive else ""
+        left = "was not pushed" if verdict.archive else "was left as it is"
+        raise BranchStop(f"{branch} {left}: {answer.reason}{kept}")
     return verdict, remote, answer
 
 

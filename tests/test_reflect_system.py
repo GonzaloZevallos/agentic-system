@@ -248,3 +248,4 @@ async def test_a_lesson_still_unfiled_opens_no_pull_request_for_a_branch_default
     assert git(root, "rev-parse", reflect_run.BRANCH) == merged
     assert git(root, "ls-remote", "--heads", "origin", reflect_run.BRANCH) == ""
     assert system_tracker.opened_issues == []
+    assert system_tracker.open_issue_calls == 2  # the second run tried again

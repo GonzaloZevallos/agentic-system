@@ -93,7 +93,6 @@ class Known:
     rejected: list[pb.Rejected]
     candidates: list[tuple[ListedPullRequest, pc.Candidate]]
     listed: list[ListedPullRequest]
-    branch_ledger: pc.Ledger = field(default_factory=pc.Ledger)
     head_ledger: pc.Ledger = field(default_factory=pc.Ledger)
     # The entries the reads at old merge commits skipped.
     skipped: tuple[Skipped, ...] = ()
@@ -203,7 +202,6 @@ def gather(cfg: Configuration, ports: Ports) -> Known:
         rejected=rejected,
         candidates=candidates,
         listed=listed,
-        branch_ledger=branch_ledger,
         head_ledger=head_ledger,
         skipped=tuple(skipped),
     )
@@ -583,11 +581,17 @@ def _recorded_elsewhere(
         if pr.number != open_number
         for task in candidate.record.tasks
     }
-    out |= set(known.head_ledger.tasks)
+    out |= _recorded(known.head_ledger)
     if verdict.default:
         base = reflect_branch.shared_base(ports, cfg.product_dir, BRANCH, verdict.default)
-        out |= set(_ledger_at(ports, base).tasks)
+        out |= _recorded(_ledger_at(ports, base))
     return out
+
+
+def _recorded(ledger: pc.Ledger) -> set[str]:
+    """The tasks `ledger` records. A retry still due is in no block yet, so whoever reflects
+    it lists it."""
+    return {task for task, entry in ledger.tasks.items() if not entry.waits_retry}
 
 
 def _still_due(doors: Sequence[Door], ledger: pc.Ledger) -> list[Door]:
