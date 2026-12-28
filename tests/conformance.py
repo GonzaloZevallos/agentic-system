@@ -51,6 +51,7 @@ from agentic.core.process.application.ports import (
     ProductKnowledge,
     ProductStack,
     Prompts,
+    ReflectionRecord,
     RepoOrigin,
     RoleRunner,
     RunLimitStore,
@@ -86,6 +87,7 @@ from tests.fakes import (
     FakePerfRunner,
     FakePresenceReader,
     FakeReaper,
+    FakeReflectionRecord,
     FakeSpecReader,
     FakeSpecValidator,
     FakeStopFlag,
@@ -142,6 +144,7 @@ _gh_call_log: GhCallLog = InProcessGhCallLog()
 _board: Board = FakeBoard()
 _board_sent: BoardSent = FakeBoardSent()
 _land_record: LandRecord = FakeLandRecord()
+_reflection_record: ReflectionRecord = FakeReflectionRecord()
 _label_timeline: LabelTimeline = FakeLabelTimeline()
 _format_filer: FormatFiler = FakeFormatFiler()
 _format_fixes: FormatFixReads = FakeFormatFixReads()
@@ -215,6 +218,7 @@ COVERED: dict[str, type] = {
     "Board": FakeBoard,
     "BoardSent": FakeBoardSent,
     "LandRecord": FakeLandRecord,
+    "ReflectionRecord": FakeReflectionRecord,
     "LabelTimeline": FakeLabelTimeline,
     "FormatFiler": FakeFormatFiler,
     "FormatFixReads": FakeFormatFixReads,

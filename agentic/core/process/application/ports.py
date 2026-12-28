@@ -42,6 +42,7 @@ from ..domain.playbook_land import LandAttempt
 from ..domain.presubmit import ApiBreakLine, CheckResult, CiCover, CiDispatch, RerunForm
 from ..domain.rate_limit_wait import RateLimitReading
 from ..domain.reaping import ReapedProcess
+from ..domain.reflection_health import ReflectionHealth
 from ..domain.roles import Role
 from ..domain.rules import Commit, LandWait, MergeFailure, RunKind, SpendRun, motive
 from ..domain.run_check import Verification
@@ -393,6 +394,16 @@ class LandRecord(Protocol):
     def load(self, product: str) -> LandAttempt | None: ...
 
     def save(self, product: str, attempt: LandAttempt) -> None: ...
+
+
+class ReflectionRecord(Protocol):
+    """The reflection health of a product, kept outside every checkout so it survives a stage0
+    rotation. A record that is missing, unreadable or of another version loads as `None`; a
+    save that cannot write raises `OSError`."""
+
+    def load(self, product: str) -> ReflectionHealth | None: ...
+
+    def save(self, product: str, health: ReflectionHealth) -> None: ...
 
 
 @dataclass(frozen=True)
