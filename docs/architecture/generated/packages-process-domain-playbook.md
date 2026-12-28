@@ -26,6 +26,7 @@ graph TD
     m_domain__playbook_candidates["domain.playbook_candidates"]
     m_domain__playbook_land["domain.playbook_land"]
     m_domain__playbook_similarity["domain.playbook_similarity"]
+    m_domain__reflection_health["domain.reflection_health"]
     m_domain__system_lessons["domain.system_lessons"]
     m_domain__board_schema --> g_domain__landing
     m_domain__playbook --> g_domain__roles
@@ -38,5 +39,6 @@ graph TD
     m_domain__playbook_land --> g_domain__checks
     m_domain__playbook_land --> m_domain__playbook
     m_domain__playbook_land --> m_domain__playbook_candidates
+    m_domain__reflection_health --> g_domain__checks
     m_domain__system_lessons --> m_domain__playbook
 ```

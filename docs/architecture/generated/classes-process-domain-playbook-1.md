@@ -55,6 +55,8 @@ classDiagram
     class playbook__Demotion["Demotion"]
     class playbook__Evidence["Evidence"]
     class playbook__Invalid["Invalid"]
+    class playbook__Item["Item"]
+    playbook__Archived --> playbook__Item
     playbook__Demotion --> playbook__Delta
 ```
 
@@ -62,5 +64,4 @@ classDiagram
 
 - [domain: playbook (parte 2)](classes-process-domain-playbook-2.md)
   - `playbook.Applied` se asocia con `playbook.Playbook`
-  - `playbook.Archived` se asocia con `playbook.Item`
   - `playbook.Refusal` se asocia con `playbook.Delta`

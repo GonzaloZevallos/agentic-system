@@ -26,6 +26,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__SpecReader["SpecReader"]
     class ports__SpecUnreadable["SpecUnreadable"]
     class ports__SpecValidator["SpecValidator"]
     class ports__StackHint["StackHint"]
@@ -40,7 +41,6 @@ classDiagram
     class ports__Tracker["Tracker"]
     class ports__TrackerCallFailed["TrackerCallFailed"]
     class ports__TrackerRateLimited["TrackerRateLimited"]
-    class ports__TrackerRefused["TrackerRefused"]
     ports__SystemRepo --> ports__Tracker
     ports__TrackerRateLimited --|> ports__TrackerCallFailed
 ```

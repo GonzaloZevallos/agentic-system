@@ -106,6 +106,8 @@ etiqueta a un issue, y arranca el tiempo de entrega; la cumple
 `agentic/core/process/adapters/github/label_timeline.py:GhLabelTimeline`, que ante cualquier
 falla devuelve `None`.
 
+`ReflectionRecord` tampoco es campo de `Ports`: guarda por producto la racha de reflexiones fallidas, que clasifica `agentic/core/process/domain/reflection_health.py`, en un JSON que escribe `agentic/core/process/adapters/reflection_record.py`; nadie lo llama todavía.
+
 Los puertos de la rotación de stage0 (GH-632) tampoco son campos de `Ports`: los recibe
 `agentic/core/process/application/stage0_rotate.py:rotate` como parámetros, y nadie lo llama
 aún; los adaptadores por ahora son `agentic/core/process/adapters/git/master_window.py:GitMasterWindow`,

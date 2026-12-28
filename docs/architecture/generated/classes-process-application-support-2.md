@@ -47,7 +47,7 @@ classDiagram
 
 - [application: support (parte 1)](classes-process-application-support-1.md)
   - `ports.AttemptFailed` se asocia con `ports.CheckRuns`
-- [application: support (parte 10)](classes-process-application-support-10.md)
+- [application: support (parte 11)](classes-process-application-support-11.md)
   - `run_role.Output` se asocia con `ports.CheckRuns`
 - [application: support (parte 7)](classes-process-application-support-7.md)
   - `ports.Ports` se asocia con `ports.CheckScheduler`

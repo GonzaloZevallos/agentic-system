@@ -21,6 +21,7 @@ classDiagram
     class offline__GithubCalled["GithubCalled"]
     class offline__NoGithub["NoGithub"]
     class playbook_land_record__FilesystemLandRecord["FilesystemLandRecord"]
+    class reflection_record__FilesystemReflectionRecord["FilesystemReflectionRecord"]
     class telemetry__NoTelemetry["NoTelemetry"]
     class telemetry__RoleSpan["RoleSpan"]
     class telemetry__Telemetry["Telemetry"]

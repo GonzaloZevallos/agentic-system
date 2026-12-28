@@ -39,8 +39,8 @@ classDiagram
     class ports__QueueEntry["QueueEntry"]
     class ports__RateLimitWatch["RateLimitWatch"]
     class ports__RawResult["RawResult"]
+    class ports__ReflectionRecord["ReflectionRecord"]
     class ports__RemergeDiffUnsupported["RemergeDiffUnsupported"]
-    class ports__RepoOrigin["RepoOrigin"]
     ports__Ports --> ports__ProcessReaper
     ports__Ports --> ports__ProductKnowledge
     ports__Ports --> ports__ProductStack
