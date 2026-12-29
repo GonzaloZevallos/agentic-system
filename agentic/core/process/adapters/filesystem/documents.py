@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import copy
+import fcntl
 import os
 import stat
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
@@ -316,14 +317,23 @@ class FilesystemTaskDocuments:
                     del self._entries[task_id]
                     self._admitted -= entry.size
 
-    def record_closure(self, task_id: str, values: dict[str, str]) -> Path:
+    def record_closure(self, task_id: str, values: Mapping[str, object]) -> Path:
         """Line-level edit of the closure keys into the document already on disk
         (`document.record_closure`'s own docstring): never through `save`, which would
         re-render `system_commit` from today's sha and `plugins` from today's submodule
-        and falsify the provenance of a finished Corrida (ADR-0001)."""
+        and falsify the provenance of a finished Corrida (ADR-0001).
+
+        An exclusive `flock` on the sidecar `<document>.lock` is held around the read and
+        the write, so two callers do not lose each other's key; `save` does not take it.
+        It blocks with no timeout, and the sidecar is never unlinked: two callers would
+        then lock different files. A missing document raises `FileNotFoundError` and
+        leaves no sidecar."""
         path = self.path_for(task_id)
-        raw = path.read_text(encoding="utf-8")
-        path.write_text(document.record_closure(raw, values), encoding="utf-8")
+        path.stat()  # before the sidecar is created
+        with open(path.with_name(f"{path.name}.lock"), "a", encoding="utf-8") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            raw = path.read_text(encoding="utf-8")
+            path.write_text(document.record_closure(raw, values), encoding="utf-8")
         return path
 
     def text(self, task_id: str) -> str | None:
