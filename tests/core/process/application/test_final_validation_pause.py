@@ -13,7 +13,7 @@ from agentic.core.process.application.ports import AttemptFailed, Ports
 from agentic.core.process.application.verifiers import verify
 from agentic.core.process.domain import rules
 from agentic.core.process.domain.design import Design
-from agentic.core.process.domain.roles import PM_FINAL, UX_LEAD_FINAL
+from agentic.core.process.domain.roles import PM_FINAL, UI_LEAD_FINAL, UX_LEAD_FINAL
 from agentic.core.process.domain.task import WAITING_ON_HUMAN, TaskState, apply
 from agentic.shared.configuration import Configuration
 from tests.fakes import (
@@ -21,6 +21,7 @@ from tests.fakes import (
     MemoryStack,
     MemoryWorkspace,
     ScriptedRunner,
+    design_findings,
     memory_ports,
 )
 
@@ -144,5 +145,30 @@ async def test_a_ux_lead_that_pauses_ends_the_pass_with_its_reason(pause, condit
         assert "account_limit" in [entry.get("value") for entry in patch["pause_log"]]
     assert UX_LEAD_FINAL.name not in after["sections"]
     assert PM_FINAL.name not in after["sections"]
+    assert not patch.get("pending_close_docs")
+    assert rules.final_validation_due(after)
+
+
+async def test_a_ui_lead_that_pauses_keeps_the_ux_lead_delivery_and_skips_pm():
+    item = {"kind": "observation", "step": "Home", "text": "tight spacing"}
+    runner = ScriptedRunner(
+        ux_lead_final=[design_findings("approved", items=[item], cost=0.3)],
+        ui_lead_final=[AttemptFailed("the harness broke")] * 2,
+    )
+    state = state_of()
+
+    patch = await run_verifiers(state, ports_of(runner))
+
+    after = apply(state, patch)
+    assert runner.slugs == [UX_LEAD_FINAL.slug] + [UI_LEAD_FINAL.slug] * 2
+    assert after["status"] == WAITING_ON_HUMAN
+    assert patch["escalation_class"] == "failure"
+    assert UI_LEAD_FINAL.name in patch["escalated"]
+    assert UX_LEAD_FINAL.name in after["sections"]
+    assert [run["role"] for run in patch["runs"]] == [UX_LEAD_FINAL.name]
+    assert patch["cost_usd"] == pytest.approx(0.3)
+    assert patch["design_items"] == [{"role_slug": UX_LEAD_FINAL.slug, **item, "step": "final"}]
+    assert PM_FINAL.name not in after["sections"]
+    assert patch["close_docs"] is None
     assert not patch.get("pending_close_docs")
     assert rules.final_validation_due(after)

@@ -83,8 +83,9 @@ async def final_validation(
     """The `checkout` is the verifier set's (GH-469): resolved once by `verifiers.verify`.
     An approval with capability files does not write or commit them: it leaves them owed in
     `pending_close_docs` on the reviewed head, and `commit_close_docs` commits them once the
-    whole set has judged the same head."""
+    whole set has judged the same head. A lead that returns nothing ends the pass."""
     task = checkout
+    received = state  # `finish` applies the patch itself: the early returns go over this one
     design_block = ports.stack.design(task_base(state, ports))
     reviewed = _reviewed_head(state)
     # Read before the app starts and before any lead runs: a `GitError` stops the run here.
@@ -97,7 +98,7 @@ async def final_validation(
             state, cfg, ports, task.path, (design_block, due, comparable), started, text
         )
         if ux_output is None:
-            return finish(state, apply(patch, {"close_docs": None}), ports)
+            return finish(received, apply(patch, {"close_docs": None}), ports)
         patch = apply(patch, _design_items_patch(UX_LEAD_FINAL.slug, ux_output))
         state = apply(state, patch)
 
@@ -112,6 +113,8 @@ async def final_validation(
         # Every run starts without the previous run's record: the capability files it
         # committed are replaced, never accumulated, and a failed run leaves none claimed.
         patch = apply(patch, {"close_docs": None})
+        if design_output is None:
+            return finish(received, patch, ports)
         if design_block is not None:
             drawing_patch, returned = _drawing_patch(
                 state, cfg, ports, task.path, reviewed, due, comparable, (ux_output, design_output)
