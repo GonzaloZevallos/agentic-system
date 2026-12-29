@@ -9,7 +9,12 @@ import pytest
 
 from agentic.core.process.domain import ci_rerun
 from agentic.core.process.domain.ci import JobLog, JobLogCause
-from agentic.core.process.domain.presubmit import FAILED_IDS_ARG_BYTES, RerunForm
+from agentic.core.process.domain.ci_rerun_record import (
+    CiRerunOutcome,
+    CiRerunReason,
+    CiRerunRecord,
+)
+from agentic.core.process.domain.presubmit import FAILED_IDS_ARG_BYTES, CheckResult, RerunForm
 from agentic.core.process.domain.task import INTEGRATION
 
 HEAD = "a" * 40
@@ -229,3 +234,142 @@ def test_a_plan_with_nothing_to_run_never_says_the_gate_did_not_run_it(
     record = ci_rerun.verdict(built, HEAD)
     assert record["reasons"] == reasons
     assert record["outcomes"] == outcomes
+
+
+ASKED = ("t.py::a", "t.py::b")
+
+
+def row(output: str = "", *, passed: bool = False, **flags: bool) -> CheckResult:
+    result = CheckResult(name="tests", command="run-failed", passed=passed, output=output)
+    if flags.get("timed_out"):
+        result["timed_out"] = True
+    if flags.get("not_ready"):
+        result["not_ready"] = True
+    return result
+
+
+@pytest.mark.parametrize(
+    ("ran", "expected"),
+    [
+        (row(passed=True), ("passed", "passed")),
+        (row(failures("t.py::a"), timed_out=True), ("timed_out", "timed_out")),
+        (row(failures("t.py::a"), not_ready=True), ("not_ready", "not_ready")),
+        (row(failures("t.py::b")), ("no_result", "failed")),
+        (row(failures("t.py::a", "t.py::b", "t.py::x")), ("failed", "failed")),
+        (row("collection error"), ("no_result", "no_result")),
+        (row(failures("t.py::nobody-asked")), ("no_result", "no_result")),
+    ],
+    ids=["green", "timed-out", "not-ready", "one-named", "all-named", "none-named", "unasked"],
+)
+def test_a_command_row_is_judged_per_asked_id(ran: CheckResult, expected: tuple[str, ...]) -> None:
+    assert ci_rerun.judge(ASKED, ran, FORM.test_id) == dict(zip(ASKED, expected, strict=True))
+
+
+# Three runnable ids under two checks, beside one unusable id and one unread log.
+MIXED = ci_rerun.CiRerunPlan(
+    "ci",
+    {"tests": ("t.py::a", "t.py::b"), "other": ("t.py::o",)},
+    {"unusable_id": 1, "no_log": 1},
+    False,
+)
+SETTLED = {"unusable_id": 1, "no_log": 1}
+
+
+@pytest.mark.parametrize(
+    ("gate", "outcomes", "reasons"),
+    [
+        pytest.param(None, {"not_run": 4}, {"gate_not_run": 3}, id="no-verdict"),
+        pytest.param(
+            ci_rerun.GateVerdict(
+                HEAD,
+                {
+                    "tests": {"t.py::a": "passed", "t.py::b": "failed"},
+                    "other": {"t.py::o": "time_limit"},
+                },
+            ),
+            {"passed": 1, "failed": 1, "not_run": 2},
+            {"time_limit": 1},
+            id="same-head",
+        ),
+        pytest.param(
+            ci_rerun.GateVerdict(HEAD, {"tests": {"t.py::a": "no_result"}}),
+            {"not_run": 4},
+            {"no_result": 1, "gate_not_run": 2},
+            id="partial",
+        ),
+        pytest.param(
+            ci_rerun.GateVerdict("b" * 40, {"tests": {"t.py::a": "passed"}}),
+            {"not_run": 4},
+            {"gate_not_run": 3},
+            id="another-head",
+        ),
+    ],
+)
+def test_the_verdict_takes_the_gates_results_for_the_delivered_head_alone(
+    gate: ci_rerun.GateVerdict | None, outcomes: dict[str, int], reasons: dict[str, int]
+) -> None:
+    record = ci_rerun.verdict(MIXED, HEAD, gate=gate)
+    assert record["outcomes"] == outcomes
+    assert record["reasons"] == {**SETTLED, **reasons}
+    assert "t.py" not in str(record)
+
+
+def recorded(
+    outcomes: dict[CiRerunOutcome, int], reasons: dict[CiRerunReason, int]
+) -> CiRerunRecord:
+    return CiRerunRecord(
+        head=HEAD, source="ci", outcomes=outcomes, reasons=reasons, incomplete=False
+    )
+
+
+RAN = "c" * 40
+CLOSING = [
+    "Passed means the command exited 0; a test skipped or deselected here counts too.",
+    f"GitHub ran `{RAN}` and this gate ran `{HEAD}`: the changes between them may also be why a "
+    "test passes here.",
+]
+
+
+def test_the_lines_with_a_passed_id_close_with_what_passed_means_and_both_heads() -> None:
+    record = recorded({"passed": 2, "failed": 1}, {})
+    passed, failed, *closing = ci_rerun.section_lines(record, RAN)
+    assert "2 " in passed
+    assert "failed on GitHub, passed here: flaky test or environment difference" in passed
+    assert "1 " in failed and "still fail here" in failed and "still pushed" in failed
+    assert closing == CLOSING
+
+
+def test_each_reason_of_an_id_not_run_is_one_line_with_its_count() -> None:
+    reasons: dict[CiRerunReason, int] = {
+        "ambiguous": 2,
+        "unusable_id": 3,
+        "no_result": 4,
+        "timed_out": 5,
+        "not_ready": 6,
+        "time_limit": 7,
+        "gate_not_run": 8,
+    }
+    lines = ci_rerun.section_lines(recorded({"not_run": 35}, reasons), RAN)
+    assert len(lines) == len(set(lines)) == len(reasons)
+    for line, count in zip(lines, reasons.values(), strict=True):
+        assert f" {count} " in f" {line} "
+        assert "could not run here: " in line
+        assert "passed" not in line
+
+
+@pytest.mark.parametrize(
+    ("reason", "says"),
+    [
+        ("no_log", "CI log(s)"),
+        ("no_ids", "CI log(s)"),
+        ("no_form", "No rerun form takes test ids"),
+    ],
+)
+def test_a_reason_that_counts_no_tests_never_presents_its_count_as_tests(
+    reason: CiRerunReason, says: str
+) -> None:
+    (line,) = ci_rerun.section_lines(recorded({}, {reason: 1}), RAN)
+    assert says in line
+    assert "could not run here" in line
+    assert "test(s)" not in line
+    assert "passed" not in line
