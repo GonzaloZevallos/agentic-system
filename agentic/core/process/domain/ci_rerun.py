@@ -1,9 +1,12 @@
-"""Which tests of a red CI `full_checks` can be run here, decided from the logs the caller read
-and the product's rerun forms. Pure: nothing runs and no port is read."""
+"""The rules about the tests of a red CI `full_checks`: which can be run here, decided from the
+logs the caller read and the product's rerun forms, what the row of a command that ran them means,
+what is finally recorded and what the Developer's section says of it. Pure: nothing runs and no
+port is read."""
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 from . import ci, presubmit, rules
 from .ci_rerun_record import CiRerunOutcome, CiRerunReason, CiRerunRecord, CiRerunSource
@@ -11,6 +14,39 @@ from .task import TaskState
 
 # The reasons that count logs or the plan itself, never ids.
 _NOT_IDS: frozenset[CiRerunReason] = frozenset({"no_log", "no_ids", "no_form"})
+# How an argument starts when a test runner reads it as an option or as a file of more
+# arguments, not as a test: `shlex.quote` keeps it one word and no more. Refused here, on the
+# ids a CI log gave: `presubmit.expandable` also rules the gate's own rerun of a red check.
+_NOT_A_TEST = ("-", "@")
+
+PASSED_MEANS = "Passed means the command exited 0; a test skipped or deselected here counts too."
+BETWEEN_HEADS = (
+    "GitHub ran `{ran}` and this gate ran `{here}`: the changes between them may also be why a "
+    "test passes here."
+)
+_PASSED_LINE = (
+    "{count} test(s) failed on GitHub, passed here: flaky test or environment difference."
+)
+_FAILED_LINE = "{count} test(s) failed on GitHub and still fail here; the delivery is still pushed."
+_NOT_RUN_LINE = "{count} test(s) failed on GitHub and could not run here: "
+# `no_log` and `no_ids` count logs and `no_form` is always 1: none of those is a number of tests.
+_REASON_LINES: Mapping[CiRerunReason, str] = {
+    "no_log": "{count} CI log(s) were not read: the tests they name could not run here.",
+    "no_ids": "No test id was found in {count} CI log(s): what failed there could not run here.",
+    "no_form": (
+        "No rerun form takes test ids, so the tests that failed on GitHub could not run here."
+    ),
+    "ambiguous": _NOT_RUN_LINE + "more than one rerun form claims the id.",
+    "unusable_id": _NOT_RUN_LINE + "the id cannot be written into a rerun command.",
+    "no_result": _NOT_RUN_LINE + "the command failed without naming the test.",
+    "timed_out": _NOT_RUN_LINE + "the command timed out.",
+    "not_ready": _NOT_RUN_LINE + "the command found the machine not ready.",
+    "time_limit": _NOT_RUN_LINE + "the time limit for these reruns was reached.",
+    "gate_not_run": _NOT_RUN_LINE + "the delivery gate did not run it.",
+}
+
+# What the gate concluded about one asked id.
+CiRerunResult = Literal["passed", "failed", "no_result", "timed_out", "not_ready", "time_limit"]
 
 
 @dataclass(frozen=True)
@@ -23,6 +59,17 @@ class CiRerunPlan:
     runnable: Mapping[str, tuple[str, ...]]
     reasons: Mapping[CiRerunReason, int]
     incomplete: bool
+    # The commit GitHub ran, in memory only.
+    ran_head: str = ""
+
+
+@dataclass(frozen=True)
+class GateVerdict:
+    """What the gate concluded on one `head`: the result of each asked id, by check. An id with
+    none was not run."""
+
+    head: str
+    results: Mapping[str, Mapping[str, CiRerunResult]]
 
 
 def due(state: TaskState, unit: str) -> CiRerunSource | None:
@@ -118,7 +165,8 @@ def _runnable(
     claimed: Mapping[str, Mapping[str, None]], reasons: Counter[CiRerunReason]
 ) -> dict[str, tuple[str, ...]]:
     """The ids of each check that may be run, counting the rest into `reasons`: an id two forms
-    claim, one `expandable` refuses, and all of a check whose quoted list is too long."""
+    claim, one `expandable` refuses, one that starts like `_NOT_A_TEST`, and all of a check whose
+    quoted list is too long."""
     owners = Counter(item for ids in claimed.values() for item in ids)
     ambiguous = sum(1 for count in owners.values() if count > 1)
     if ambiguous:
@@ -126,7 +174,11 @@ def _runnable(
     runnable: dict[str, tuple[str, ...]] = {}
     for name, ids in claimed.items():
         alone = [item for item in ids if owners[item] == 1]
-        fit = tuple(item for item in alone if presubmit.expandable([item]))
+        fit = tuple(
+            item
+            for item in alone
+            if presubmit.expandable([item]) and not item.startswith(_NOT_A_TEST)
+        )
         unusable = len(alone) - len(fit)
         if fit and not presubmit.ids_fit(fit):
             unusable, fit = len(alone), ()
@@ -137,19 +189,65 @@ def _runnable(
     return runnable
 
 
-def verdict(plan: CiRerunPlan, head: str) -> CiRerunRecord:
-    """The record of `plan` about the delivered `head`. What the plan settled keeps its counts,
-    and every runnable id is `gate_not_run`: nothing has run it."""
-    reasons = dict(plan.reasons)
-    waiting = sum(len(ids) for ids in plan.runnable.values())
-    if waiting:
-        reasons["gate_not_run"] = waiting
-    ids = sum(count for reason, count in reasons.items() if reason not in _NOT_IDS)
-    outcomes: dict[CiRerunOutcome, int] = {"not_run": ids} if ids else {}
+def judge(
+    asked: Sequence[str], row: presubmit.CheckResult, test_id: str
+) -> dict[str, CiRerunResult]:
+    """What `row`, the one command that carried the `asked` ids, says of each. `passed` means
+    that command exited 0, and nothing more: a test it skipped or deselected counts too. A red
+    command proves only the failures it names, read with the form's `test_id`."""
+    if row.get("timed_out", False):
+        return dict.fromkeys(asked, "timed_out")
+    if row.get("not_ready", False):
+        return dict.fromkeys(asked, "not_ready")
+    if row["passed"]:
+        return dict.fromkeys(asked, "passed")
+    named = set(presubmit.failed_ids(row["output"], test_id))
+    return {item: "failed" if item in named else "no_result" for item in asked}
+
+
+def verdict(plan: CiRerunPlan, head: str, *, gate: GateVerdict | None = None) -> CiRerunRecord:
+    """The record of `plan` about the delivered `head`. What the plan settled keeps its counts.
+    A runnable id takes its result from `gate` when that is about `head`, and is `gate_not_run`
+    otherwise."""
+    results = gate.results if gate is not None and gate.head == head else {}
+    reasons: Counter[CiRerunReason] = Counter(plan.reasons)
+    outcomes: Counter[CiRerunOutcome] = Counter()
+    for check, ids in plan.runnable.items():
+        for item in ids:
+            match results.get(check, {}).get(item):
+                case "passed" | "failed" as outcome:
+                    outcomes[outcome] += 1
+                case None:
+                    reasons["gate_not_run"] += 1
+                case reason:
+                    reasons[reason] += 1
+    not_run = sum(count for reason, count in reasons.items() if reason not in _NOT_IDS)
+    if not_run:
+        outcomes["not_run"] = not_run
     return {
         "head": head,
         "source": plan.source,
-        "outcomes": outcomes,
-        "reasons": reasons,
+        "outcomes": dict(outcomes),
+        "reasons": dict(reasons),
         "incomplete": plan.incomplete,
     }
+
+
+def section_lines(record: CiRerunRecord, ran_head: str) -> list[str]:
+    """What the Developer's section says of the final `record`: one line per outcome and reason,
+    with its count and no test id. `not_run` is told by its reasons. `ran_head` is the commit
+    GitHub ran. When some id passed, the block closes with what that does and does not say."""
+    outcomes = record["outcomes"]
+    lines = [
+        line.format(count=outcomes[outcome])
+        for outcome, line in (("passed", _PASSED_LINE), ("failed", _FAILED_LINE))
+        if outcome in outcomes
+    ]
+    lines += [
+        line.format(count=record["reasons"][reason])
+        for reason, line in _REASON_LINES.items()
+        if reason in record["reasons"]
+    ]
+    if "passed" in outcomes:
+        lines += [PASSED_MEANS, BETWEEN_HEADS.format(ran=ran_head, here=record["head"])]
+    return lines

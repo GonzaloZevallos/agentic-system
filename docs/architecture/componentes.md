@@ -53,14 +53,20 @@ vocabulario está en `agentic/core/process/CONTEXT.md`.
   `agentic/core/process/domain/master_gain.py:matches` (ADR-0124). Todavía no lo llama nadie.
   Cuando el CI rojo de `full_checks` reabre a un Developer,
   `agentic/core/process/domain/ci_rerun.py` decide desde los logs ya leídos cuáles de los tests
-  que fallaron se podrían correr acá con las formas de `rerun_checks` (`due`, `reads_logs`,
-  `build_plan`) y los cuenta (`verdict`); no corre nada ni lee puertos. Lo llama
-  `agentic/core/process/application/ci_rerun.py` desde `develop`: `excerpt_and_plan` arma el
-  plan con los mismos logs que el extracto del Developer, leídos una sola vez por
-  `agentic/core/process/application/ci_excerpt.py:developer_excerpt_and_logs`, y `recorded`
-  anota los conteos en la corrida del Developer que entregó. Las palabras cerradas y la forma del registro, solo de conteos, están en
-  `agentic/core/process/domain/ci_rerun_record.py`, que no importa ni `task` ni `rules` para que
-  `RoleRun.ci_rerun` lo tipe sin ciclo.
+  que fallaron se pueden correr acá con las formas de `rerun_checks` (`due`, `reads_logs`,
+  `build_plan`), juzga la fila de cada comando (`judge`), arma el registro final (`verdict`) y
+  sus líneas (`section_lines`); no corre nada ni lee puertos. Lo usa
+  `agentic/core/process/application/ci_rerun.py`: `excerpt_and_plan` arma el plan con los
+  mismos logs que el extracto del Developer, leídos una sola vez por
+  `agentic/core/process/application/ci_excerpt.py:developer_excerpt_and_logs`, y `run_ids`
+  corre un comando por chequeo, solo con esos ids. La puerta de entrega
+  (`agentic/core/process/application/presubmit.py:CheckoutPresubmit`) los corre bajo su cupo,
+  después de los chequeos declarados, también si salieron rojos, y no los corre si el testigo
+  del checkout no coincidió; `run_check` no los corre. Después de la entrega, `recorded` anota
+  los conteos en la corrida del Developer y saca de ese mismo registro las líneas que abren su
+  sección. Nada de esto bloquea una entrega. Las palabras cerradas y la forma del registro,
+  solo de conteos, están en `agentic/core/process/domain/ci_rerun_record.py`, que no importa
+  ni `task` ni `rules` para que `RoleRun.ci_rerun` lo tipe sin ciclo.
 - `application/`: un caso de uso por nodo (`classify`, `define`, `plan`, `develop`, `review`,
   `integrate`, `deliver`, `escalate`...), más `poll`, `landing`, `merge` y `resume`. Reciben
   `Configuration` y `Ports`.
