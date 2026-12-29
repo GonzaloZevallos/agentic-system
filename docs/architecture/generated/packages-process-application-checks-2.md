@@ -46,6 +46,7 @@ graph TD
     m_application__merge_trust_cover --> g_application__landing
     m_application__merge_trust_cover --> g_application__support
     m_application__merge_trust_cover --> g_pkg__domain
+    m_application__presubmit --> g_application__checks__1
     m_application__presubmit --> g_application__support
     m_application__presubmit --> g_pkg__agentic__shared
     m_application__presubmit --> g_pkg__domain
