@@ -184,3 +184,27 @@ parte terminal. El cuerpo no se edita.
   razón.
 - **Registros viejos:** `depends_on_reasons` y `overlap_risk` son opcionales en `PartRecord`. Un
   registro anterior a esta adenda se carga y se reanuda igual, y no se valida de nuevo al partir.
+
+## Adenda (2026-12-29): una parte al tope de profundidad se juzga por lo que declara (GH-1674)
+
+- **Decisión:** una parte a profundidad `rules.MAX_SPLIT_DEPTH` se juzga con razón 1,0
+  (`size_budget.NO_MARGIN`): lo declarado, tal como está escrito. Entran como mucho 15 archivos
+  a mano, 400 líneas a mano y 600 líneas de tests (`size_budget.max_declarable`); se sigue
+  pidiendo una estimación honesta. La razón se elige en un solo lugar, `rules.part_size_ratio`,
+  con el marcador propio de la tarea, y la leen el prompt, el chequeo del plan, el ajuste de la
+  parte y el resto de un carve-out (`application/plan.py`).
+- **Por qué:** esa parte ya no puede partirse, así que el margen de `UNPROVEN_RATIO` no la
+  mandaba a partir: solo la frenaba con la pregunta al humano (`rules.part_over_line`), aun
+  cuando entraba según lo declarado.
+- **Qué no cambia:** los topes de `size_budget`, el límite de costo y la referencia del historial
+  (`rules.estimate_fits`), `MAX_SPLIT_DEPTH` y los hijos de una división a profundidad 1, que se
+  siguen juzgando con la razón del historial al declararse (`schemas.parts_check`) porque esa
+  división todavía se puede rearmar.
+- **Textos:** `schemas.plan_fits` deja `judged_size` en `None` con `NO_MARGIN`, así que
+  `rules.fit_figures_text` no cita un tamaño juzgado; `size_budget.budget_text` dice que las
+  cifras se juzgan como están escritas. Una razón probada `(1.0, 1.0)` es una tupla y conserva el
+  texto anterior.
+- **Registros viejos:** un `carve_out.fit` guardado antes de este cambio puede traer
+  `judged_size`, y se sigue imprimiendo.
+- **Registro:** la parte que se construye así lo anota en `no_size_margin`, para comparar después
+  con lo que de verdad midió.

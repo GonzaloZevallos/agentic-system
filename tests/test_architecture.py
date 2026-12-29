@@ -1097,7 +1097,6 @@ FINDING_READERS: dict[tuple[str, str], str] = {
     (f"{_APP}/landing_fix.py", "_reason_line"): _PUBLIC,
     (f"{_APP}/landing_fix.py", "escalate_ledger"): _PUBLIC,
     (f"{_APP}/merge.py", "_accepted_without_a_fix"): _PUBLIC,
-    (f"{_APP}/plan.py", "_critique_input"): "private: the input of the plan's one revision",
     # QA Performance's own `Row` and output, not finding rows yet.
     (f"{_APP}/qa_performance.py", "_return"): _PUBLIC,
     (
@@ -1122,6 +1121,7 @@ FINDING_READERS: dict[tuple[str, str], str] = {
     (f"{_DOM}/plan_settlement.py", "_earlier_open"): f"{_DOC}, `plan_settled`",
     (f"{_DOM}/plan_settlement.py", "ledger_only"): "private: a boolean",
     (f"{_DOM}/plan_settlement.py", "pending"): f"{_DOC}, `plan_settled`",
+    (f"{_DOM}/plan_view.py", "critique_input"): "private: the input of the plan's one revision",
     (f"{_DOM}/restart.py", "_repeated"): f"{_DOC}, the Restart section of a new attempt",
     (f"{_DOM}/restart.py", "_rows"): f"{_DOC}, the Restart section of a new attempt",
     (

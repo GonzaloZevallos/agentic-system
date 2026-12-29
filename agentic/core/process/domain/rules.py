@@ -21,6 +21,7 @@ from . import (
     adr_dated,
     adr_numbers,
     ci,
+    cost_history,
     design_answer,
     drawing,
     escalation_prompts,
@@ -79,7 +80,7 @@ from .roles import (
     developer_section,
     pair_for,
 )
-from .schemas import LIGHT_SUBTASK_CAP, FitDecision, TaskType
+from .schemas import LIGHT_SUBTASK_CAP, FitDecision, TaskType, plan_fits
 from .scratch import INODE_FLOOR, SpaceReading
 from .size_budget import LEGACY_FILES, UNPROVEN_RATIO, PlanSize
 from .spec_delivery import SpecContract
@@ -8342,6 +8343,26 @@ _PARTS_FIELD = (
 
 def _at_depth_cap(part_of: tuple[str, int, int] | None) -> bool:
     return part_of is not None and part_of[2] >= MAX_SPLIT_DEPTH
+
+
+def part_size_ratio(
+    history: cost_history.History, part_of: tuple[str, int, int] | None
+) -> size_budget.Ratio:
+    """The ratio the declared size of a task is judged at, from its own marker (`part_of`):
+    `size_budget.NO_MARGIN` for a part at the depth cap, which has no split left, and the
+    history's (`cost_history.size_ratio`) for everything else."""
+    if _at_depth_cap(part_of):
+        return size_budget.NO_MARGIN
+    return cost_history.size_ratio(history)
+
+
+def part_fit(
+    data: dict[str, Any],
+    history: cost_history.History,
+    part_of: tuple[str, int, int] | None,
+) -> FitDecision:
+    """Whether a delivered plan fits, at the ratio its task is judged at (`part_size_ratio`)."""
+    return plan_fits(data, history, size_ratio=part_size_ratio(history, part_of))
 
 
 def parts_remedy_text(part_of: tuple[str, int, int] | None) -> str:
