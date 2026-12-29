@@ -205,6 +205,8 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
         # the integrator shares this function and the `run_check` instance below never does.
         advance_base=True,
         green_heads=seeds,
+        # The delivery gate alone runs the tests CI failed: `run_check` never does.
+        ci_plan=rerun_plan,
     )
     # The `run_check` tool (ADR-0065): every declared check, not only the fast tier, over a
     # presubmit of its own that shares the gate's checkout, witness, budget and `Reuse`, so
@@ -376,8 +378,13 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
         checks=presubmit.describe_checks(checks, on_ci=() if fast_names else on_ci),
     )
     if output is not None:
+        # What became of the tests CI failed: written on the run, and said first.
+        patch, lead = ci_rerun.recorded(
+            patch, rerun_plan, delivery_presubmit.ci_verdict, ports, checkout.path
+        )
         record = delivery_presubmit.markdown()
-        lead = [rules.cold_fallback_note()] if output.cold_fallback else []
+        if output.cold_fallback:
+            lead.append(rules.cold_fallback_note())
         if record is not None:
             lead.append(record)
             if fast_names:
@@ -390,7 +397,6 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
         if lead or block:
             text = [*lead, output.text, *([block] if block else [])]
             patch["sections"] = {**patch["sections"], section: "\n\n".join(text)}
-        patch = ci_rerun.recorded(patch, rerun_plan, ports, checkout.path)
     if delivery_presubmit.invocations:
         # Measurement only (like `subtask_id`): read once by the adapter for
         # `agentic.presubmit.checks`/`.duration`, never persisted.
