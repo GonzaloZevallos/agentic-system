@@ -543,7 +543,11 @@ def _after_delivery(
         or not patch.get("subtasks")
     ):
         return patch
-    fit = rules.part_fit(output.data, history, part_of)
+    fit = rules.part_fit(
+        output.data,
+        history,
+        part_of,
+    )
     if fit.fits:
         return patch
     # A plan that is not built leaves nothing alive: no subtasks, no tracker items (GH-798;
