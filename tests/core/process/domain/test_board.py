@@ -129,8 +129,17 @@ def test_the_reason_is_cut_to_200_characters_and_one_line():
     assert got.motivo == f"{board.WAITING_ANSWER}: " + "x" * 200
 
 
+@pytest.mark.parametrize(
+    "issue",
+    [{}, {"closed": True, "closed_at": date(2026, 11, 20)}, {"labels": NEEDS_HUMAN}],
+    ids=["open", "closed", "needs-human"],
+)
+def test_a_rerooted_task_has_no_card_whatever_the_issue_says(issue):
+    assert board.card(_facts(document=_doc("rerooted"), **issue)).etapa is None
+
+
 def test_every_status_is_handled_by_the_tables_or_by_name():
-    named = {"waiting_on_human", "ready_for_review", "split"}
+    named = {"waiting_on_human", "ready_for_review", "split", "rerooted"}
     assert set(get_args(Status)) == named | board._IN_FLIGHT | set(board._ENDS)
 
 

@@ -2691,6 +2691,14 @@ def test_a_completed_split_parent_without_the_record_has_no_merge_recorded(tmp_p
     assert _verdict(tmp_path, ports, 9) == "no_merge_recorded"
 
 
+def test_regression_guard_a_completed_rerooted_blocker_has_no_merge_recorded(tmp_path):
+    """Regression guard, green before GH-1680 too: `rerooted` never resolves a blocker."""
+    ports = memory_ports()
+    ports.tracker.states[9] = IssueState("CLOSED", "COMPLETED", None, None)
+    ports.documents.save({"id": "GH-9", "status": "rerooted"})
+    assert _verdict(tmp_path, ports, 9) == "no_merge_recorded"
+
+
 def test_the_split_record_does_not_resolve_a_document_that_is_not_split(tmp_path):
     ports = memory_ports()
     ports.tracker.states[9] = IssueState("CLOSED", "COMPLETED", None, None)

@@ -84,6 +84,9 @@ Status = Literal[
     # task carrying `evaluation` here instead of `deliver`. An end like `tracker_only`, with
     # no pull request and no tracker write.
     "evaluated",
+    # A part of a split whose work moved to another issue (GH-1454). An end like `split`, with
+    # no pull request. No code writes it yet.
+    "rerooted",
 ]
 WAITING_ON_HUMAN: Status = "waiting_on_human"
 # The system's own subtask: the integrator joins the others on the task branch
@@ -1811,7 +1814,7 @@ class ReleasePatch(TypedDict, total=False):
 class FinishedPatch(TypedDict):
     """The two keys `rules.finished` writes together, spread into a bigger patch literal."""
 
-    status: Literal["discarded", "split", "tracker_only", "evaluated"]
+    status: Literal["discarded", "split", "tracker_only", "evaluated", "rerooted"]
     finished_at: str
 
 
