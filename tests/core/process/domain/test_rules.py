@@ -786,9 +786,15 @@ def test_spent_split_line_has_one_text_in_both_modes():
 
 
 def test_run_ended_is_true_only_for_ready_for_review_discarded_split_and_tracker_only():
-    ended = {"ready_for_review", "discarded", "split", "tracker_only", "evaluated"}
+    ended = {"ready_for_review", "discarded", "split", "tracker_only", "evaluated", "rerooted"}
     for status in get_args(task.Status):
         assert rules.run_ended(status) is (status in ended)
+
+
+def test_finished_ends_a_rerooted_task_and_its_run_is_over():
+    at = "2026-12-29T10:00:00+00:00"
+    assert rules.finished("rerooted", at) == {"status": "rerooted", "finished_at": at}
+    assert rules.run_ended("rerooted") is True
 
 
 # Pause and resume (ADR-0003, addendum).
@@ -4146,6 +4152,25 @@ def test_tracker_only_is_an_end_with_nothing_to_resume():
         rules.finished(cast(Any, "ready_for_review"), "now")
 
 
+def test_a_rerooted_task_with_pending_subtasks_is_read_as_the_end_it_is():
+    state: Any = {"status": "rerooted", "subtasks": {"a": {"status": "pending"}}}
+    assert rules.resumed_status(state) == "rerooted"
+    assert rules.resume_target(state) is None
+
+
+def test_a_rerooted_task_asked_the_fit_question_is_never_planned_again():
+    asked: Any = {"status": "rerooted", "type": "feature", "fit_question": True}
+    resumed = task.apply(asked, rules.resumed(asked, "narrow it", at=_STAMP))
+    assert resumed["plan_due"] is True
+    assert rules.resume_target(resumed) is None
+
+
+@pytest.mark.parametrize("route", ["pm", "developer"])
+def test_a_rerooted_task_is_read_before_a_routed_owner_decision(route):
+    state: Any = {"status": "rerooted", "owner_decision_route": route}
+    assert rules.resume_target(state) is None
+
+
 def test_a_tracker_only_task_paused_after_the_plan_or_on_a_failed_comment_resumes_into_it():
     paused = {
         "status": "waiting_on_human",
@@ -4793,6 +4818,7 @@ def test_the_orphan_statuses_are_the_non_terminal_non_waiting_ones_of_task_statu
         "split",
         "tracker_only",
         "evaluated",
+        "rerooted",
     }
     expected = set(get_args(task.Status)) - ended_or_waiting
     assert set(rules.ORPHANED_STATUSES) == expected
@@ -5129,6 +5155,7 @@ def test_orphaned_and_not_interrupted_statuses_partition_every_status():
         "split",
         "tracker_only",
         "evaluated",
+        "rerooted",
         "waiting_on_human",
     }
 

@@ -825,13 +825,14 @@ def invariants_markdown(state: TaskState) -> str:
 
 
 def finished(
-    status: Literal["discarded", "split", "tracker_only", "evaluated"], at: str
+    status: Literal["discarded", "split", "tracker_only", "evaluated", "rerooted"], at: str
 ) -> FinishedPatch:
     """The patch that ends a task with no delivery: its `status` and `finished_at`, the
     clock the Reflector's decision gate reads (ADR-0056). The only place the key is set."""
-    if status not in ("discarded", "split", "tracker_only", "evaluated"):
+    if status not in ("discarded", "split", "tracker_only", "evaluated", "rerooted"):
         raise ValueError(
-            f"finished_at is for discarded, split, tracker_only and evaluated tasks, not {status}"
+            "finished_at is for discarded, split, tracker_only, evaluated and rerooted tasks, "
+            f"not {status}"
         )
     return {"status": status, "finished_at": at}
 
@@ -3820,14 +3821,22 @@ def after_tracker_only(state: TaskState) -> str | None:
 
 def run_ended(status: Status) -> bool:
     """Whether the Corrida (the whole task, ADR-0003) ended: delivered
-    (`ready_for_review`) or discarded (issue #65). Every other status, including a
+    (`ready_for_review`) or ended with no delivery (`discarded`, issue #65; `split`,
+    `tracker_only`, `evaluated`, `rerooted`). Every other status, including a
     pause on escalation, leaves the Corrida resumable — the checkpoint allows it and
     the system cannot know whether anyone will — so `TaskRun.finish` (ADR-0008,
     2026-09-18 second addendum) does not emit its task gauges for it: a task paused
     twice would otherwise leave two samples of its accumulated total. `"crashed"` is
     not a `Status`: the CLI fabricates it only for its own telemetry when a process
     dies mid-run, so it cannot appear in this predicate's own type."""
-    return status in ("ready_for_review", "discarded", "split", "tracker_only", "evaluated")
+    return status in (
+        "ready_for_review",
+        "discarded",
+        "split",
+        "tracker_only",
+        "evaluated",
+        "rerooted",
+    )
 
 
 # Pause and resume (ADR-0003): an escalation pauses the task; the human's answer resumes
@@ -3849,6 +3858,8 @@ def resumed_status(state: TaskState) -> Status:
         return "discarded"
     if state.get("status") == "split":
         return "split"  # the same: an end, not a pause
+    if state.get("status") == "rerooted":
+        return "rerooted"  # the same: the work is another issue's now
     if state.get("status") == "tracker_only":
         return "tracker_only"  # the same: the checklist is posted, the human has it
     subtasks = state.get("subtasks", {})
@@ -4478,6 +4489,7 @@ def resume_target(state: TaskState) -> str | None:
     request ends the road unless the head or the conflict lane reopened the stage under it
     (`reopened_under_pr`), or a stopped run
     still owes it the approved head (`publish_owed`, GH-373): that goes to `deliver`. A
+    `rerooted` task has nowhere to go, whatever it owes: its work is another issue's. A
     re-plan owed (`plan_due`, GH-798) goes to `plan`, whatever the status says. An owner decision
     routed (`owner_decision_route`, GH-873) goes back to PM (`define`, never `definition_entry`,
     which would skip PM on `definition_ready`) or to the integration Developer (`integrate`), after
@@ -4489,6 +4501,8 @@ def resume_target(state: TaskState) -> str | None:
             return "deliver"
         if not reopened_under_pr(state):
             return None
+    if state.get("status") == "rerooted":
+        return None  # an end, read before any owed re-plan or routed decision
     if state.get("owner_decision_route") == "pm":
         return "define"
     if state.get("owner_decision_route") == "developer":

@@ -316,6 +316,11 @@ def decision_ids(docs, done=(), **kw) -> list[str]:
     return [d["id"] for d in pc.eligible(docs, done, CLOCK, None, gate="decision", **kw)]
 
 
+def test_the_decision_clock_of_a_rerooted_task_is_its_finished_at():
+    doc = ended("GH-1", "rerooted", finished_at="2026-10-06T00:00:00+00:00")
+    assert pc.clock(doc, "decision") == "2026-10-06T00:00:00+00:00"
+
+
 def test_the_decision_gate_takes_discarded_split_closed_pr_and_closed_escalations():
     docs = [
         ended("GH-1", "discarded", finished_at="2026-10-06T00:00:00+00:00"),
