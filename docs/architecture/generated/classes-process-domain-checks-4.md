@@ -42,6 +42,7 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
 
 ```mermaid
 classDiagram
+    class performance__Result["Result"]
     class performance__Run["Run"]
     class performance__Scenario["Scenario"]
     class presubmit__AffectedPlan["AffectedPlan"]
@@ -54,5 +55,4 @@ classDiagram
     class presubmit__PlannedForm["PlannedForm"]
     class presubmit__RedCheck["RedCheck"]
     class presubmit__RerunForm["RerunForm"]
-    class presubmit__TimeoutFact["TimeoutFact"]
 ```

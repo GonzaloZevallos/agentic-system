@@ -48,12 +48,16 @@ classDiagram
     class ci__HeaderScan["HeaderScan"]
     class ci__JobLog["JobLog"]
     class ci_rerun__CiRerunPlan["CiRerunPlan"]
+    class ci_rerun__GateVerdict["GateVerdict"]
     class ci_rerun_record__CiRerunRecord["CiRerunRecord"]
     class ci_workflow__WorkflowNames["WorkflowNames"]
     class ci_workflow__WrongId["WrongId"]
     class coverage__Entry["Entry"]
     class coverage__Parsed["Parsed"]
     class coverage__Refusal["Refusal"]
-    class coverage__Rejected["Rejected"]
-    coverage__Rejected --> coverage__Refusal
 ```
+
+## Relaciones con otras páginas
+
+- [domain: checks (parte 3)](classes-process-domain-checks-3.md)
+  - `coverage.Rejected` se asocia con `coverage.Refusal`
