@@ -96,6 +96,8 @@ async def final_validation(
         ux_output, patch = await _ux_lead_final(
             state, cfg, ports, task.path, (design_block, due, comparable), started, text
         )
+        if ux_output is None:
+            return finish(state, apply(patch, {"close_docs": None}), ports)
         patch = apply(patch, _design_items_patch(UX_LEAD_FINAL.slug, ux_output))
         state = apply(state, patch)
 
@@ -247,6 +249,8 @@ async def _ux_lead_final(
         prompt=prompt,
         extra_input=direction_facts(text),
     )
+    if output is None:
+        return None, patch
     refusal = _refusal(started)
     if design_block is None or design_block.sample_app is None or refusal is not None:
         note = refusal if refusal is not None else NO_SAMPLE_APP_NOTE
