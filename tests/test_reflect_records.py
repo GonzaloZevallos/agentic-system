@@ -434,20 +434,18 @@ async def test_the_outcome_says_which_return_it_took_and_how_many_tasks_failed(t
     assert (full.read_playbooks, full.failed, full.reflected, full.stopped) == (True, 1, 1, "")
 
 
-@pytest.mark.parametrize("failing", [{"GH-1", "GH-2"}, {"GH-1", "GH-2", "GH-3"}])
-async def test_the_outcome_counts_every_failed_task_of_the_batch(tmp_path, monkeypatch, failing):
+@pytest.mark.parametrize("failing", [2, 3])
+async def test_the_outcome_counts_every_failed_task_of_the_batch(tmp_path, failing):
     _root, cfg, ports, _tracker = product(tmp_path, 3)
-    real = reflect_run.reflect_task
-
-    async def some_fail(cfg, ports, document, *args, **kwargs):
-        result = await real(cfg, ports, document, *args, **kwargs)
-        return replace(result, failed=document["id"] in failing)
-
-    monkeypatch.setattr(reflect_run, "reflect_task", some_fail)
+    assert isinstance(ports.runner, ScriptedRunner)
+    # One call per task: a harness error fails it, and its retry is left to a later run.
+    down = [RuntimeError("down")] * failing
+    ports.runner.queues["reflector"] = [*down, *(reflection() for _ in range(3 - failing))]
 
     outcome = await run(cfg, ports)
 
-    assert (outcome.reflected, outcome.failed) == (3, len(failing))
+    assert (outcome.reflected, outcome.failed) == (3, failing)
+    assert len(ports.runner.calls) == 3
 
 
 async def test_a_return_that_never_loads_the_playbooks_says_so(tmp_path):
