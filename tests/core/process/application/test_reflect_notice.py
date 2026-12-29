@@ -279,7 +279,7 @@ async def test_a_second_save_that_fails_after_the_open_does_not_open_a_second_is
     assert len(world.tracker.opened_issues) == 1
 
 
-async def test_a_second_save_that_fails_after_the_close_keeps_the_debt(capsys):
+async def test_a_second_save_that_fails_after_the_close_keeps_the_debt_for_a_neutral_run(capsys):
     world = seeded(3, pending=False, save_error=OSError("full"), failing_save=2)
     world.shows(7)
 
@@ -287,6 +287,10 @@ async def test_a_second_save_that_fails_after_the_close_keeps_the_debt(capsys):
 
     one_line(capsys, "OSError")
     assert world.tracker.closed_issues == ["GH-7"] and world.health.pending
+    repair(world)
+    world.inbox.refs = []  # the closed issue left the open list
+    await world.run(NEUTRAL)
+    assert world.tracker.closed_issues == ["GH-7"] and not world.health.pending
 
 
 def broken_playbook_error() -> ValueError:
