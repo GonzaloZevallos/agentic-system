@@ -9,6 +9,7 @@ from agentic.core.process.application import resume
 from agentic.core.process.application.ports import BranchPullRequest
 from agentic.core.process.domain import (
     ci,
+    cost_history,
     document,
     footprint,
     landing_order,
@@ -37,6 +38,13 @@ from agentic.core.process.domain.roles import (
 )
 from agentic.core.process.domain.schemas import FitDecision, TaskType
 from agentic.core.process.domain.scratch import INODE_FLOOR, SpaceReading
+from agentic.core.process.domain.size_budget import (
+    NO_MARGIN,
+    PROVEN_PAIRS,
+    UNPROVEN_RATIO,
+    ActualSize,
+    PlanSize,
+)
 from agentic.core.process.domain.task import INTEGRATION, Carried, FailureReason
 from tests.fakes import measured
 
@@ -3619,6 +3627,23 @@ def test_the_parts_wording_of_a_part_at_the_depth_cap_never_offers_parts_as_the_
         assert "ONLY when the" not in text
     assert "subtasks anyway" in rules.parts_remedy_text(part)
     assert "always empty" in rules.parts_field_text(part)
+
+
+def _proven_history() -> cost_history.History:
+    pair = (PlanSize(2, 20, 0), ActualSize(6, 100, 0, 0))
+    return cost_history.History({}, (), (pair,) * PROVEN_PAIRS)
+
+
+@pytest.mark.parametrize("history", [cost_history.History({}, ()), _proven_history()])
+def test_a_part_at_the_depth_cap_is_judged_with_no_margin(history):
+    part = ("GH-316", 2, rules.MAX_SPLIT_DEPTH)
+    assert rules.part_size_ratio(history, part) == NO_MARGIN
+
+
+@pytest.mark.parametrize("part_of", [None, ("GH-316", 2, 1)])
+def test_a_task_that_can_still_split_is_judged_at_the_history_ratio(part_of):
+    assert rules.part_size_ratio(cost_history.History({}, ()), part_of) == UNPROVEN_RATIO
+    assert rules.part_size_ratio(_proven_history(), part_of) == (3.0, 5.0)
 
 
 def test_no_parts_wording_offers_to_build_a_task_whole():

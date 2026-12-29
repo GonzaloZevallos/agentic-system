@@ -254,6 +254,7 @@ FIXTURES: dict[str, object] = {
     "split_closed_at": NOW,
     "split_abandoned_at": "2026-11-19T10:00:00Z",
     "fit_waived": True,
+    "no_size_margin": True,
     "fit_question": True,
     "plan_due": True,
     "actual_files": 4,

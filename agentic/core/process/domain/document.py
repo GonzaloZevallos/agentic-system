@@ -1058,6 +1058,8 @@ def render(
         **({"spec_delivery": True} if spec_delivery.recorded(state) else {}),
         **({"assumptions": e} if (e := state.get("assumptions")) else {}),
         **({"fit_waived": True} if state.get("fit_waived") else {}),
+        # A part at the depth cap admitted without the size margin: written only when true.
+        **({"no_size_margin": True} if state.get("no_size_margin") else {}),
         **({"fit_question": True} if state.get("fit_question") else {}),
         # A re-plan owed after the owner's decision (GH-798): written only when true, so a
         # document without it is byte-identical to one written before; absent reads false.

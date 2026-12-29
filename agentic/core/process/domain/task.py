@@ -2894,6 +2894,10 @@ class TaskState(TaskInput, total=False):
     # A human decided the task builds whole although its estimate does not fit; the plan
     # check then accepts a plan that does not fit and refuses a split one.
     fit_waived: Annotated[bool, last]
+    # A part at the split-depth cap whose plan was built judged at its declared size, without
+    # the size margin. `planned_size` and `actual_size` are the figures to compare; nothing
+    # reads it yet.
+    no_size_margin: Annotated[bool, last]
     # The pause of a part whose plan is over the line (`rules.part_over_line`): the question
     # is "build it whole or stop". Set with the pause, written False when it is answered.
     fit_question: Annotated[bool, last]
