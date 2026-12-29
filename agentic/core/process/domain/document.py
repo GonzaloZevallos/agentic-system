@@ -576,7 +576,7 @@ def _rerooted_as(raw: object) -> RerootedAs | None:
     if not isinstance(raw, Mapping):
         return None
     issue, at = raw.get("issue"), raw.get("at")
-    if type(issue) is not int or issue <= 0 or not _is_text(at):
+    if type(issue) is not int or issue <= 0 or not isinstance(at, str) or not _is_text(at):
         return None
     return RerootedAs(issue=issue, at=at)
 
