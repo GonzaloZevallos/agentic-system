@@ -455,9 +455,7 @@ async def test_a_batch_default_already_holds_returns_without_loading_the_playboo
 
 
 @pytest.mark.parametrize("error", [OSError("/tmp/x"), GitError("secret")])
-async def test_a_batch_stopped_after_a_task_succeeded_names_the_class(
-    tmp_path, monkeypatch, error
-):
+async def test_a_batch_stopped_after_a_task_succeeded_names_the_class(tmp_path, monkeypatch, error):
     _root, cfg, ports, _tracker = product(tmp_path, 2)
     real = reflect_run.reflect_task
     done: list[str] = []

@@ -57,6 +57,49 @@ sequenceDiagram
    `playbook_candidates.py:render_candidates` y `render_archived`, que las conservan iguales
    como datos. Una entrada inválida sola no provoca una reescritura.
 
+## El aviso cuando falla seguido
+
+`agentic/cli.py:_reflect` envuelve la corrida, ya con el lock `playbook` tomado, en
+`application/reflect_notice.py:with_failure_notice`. El resultado o la excepción de la corrida
+salen como entraron.
+
+```mermaid
+sequenceDiagram
+    participant Notice as with_failure_notice
+    participant Run as reflect_run.reflect
+    participant Record as ReflectionRecord
+    participant GitHub
+    Notice->>Run: await the run
+    Run-->>Notice: Outcome or exception
+    Notice->>Record: load, transition, save with the debt
+    opt pending and streak is 0 or at least 3
+        Notice->>GitHub: open_issue_refs, by title and marker
+        alt streak at least 3
+            Notice->>GitHub: update the lowest match or open one
+        else streak 0
+            Notice->>GitHub: close every match
+        end
+        Notice->>Record: save with pending false
+    end
+```
+
+1. **Veredicto.** `domain/reflection_health.py:classify_raised` y `classify_finished` dicen si la
+   corrida falló, funcionó o no prueba nada; lo último usa `Outcome.read_playbooks`,
+   `Outcome.failed` y `Outcome.stopped`. Una `BaseException` pasa sin leer ni escribir el
+   registro.
+2. **Registro.** `reflection_health.py:transition` calcula la racha y la deuda (`pending`), que
+   `adapters/reflection_record.py:FilesystemReflectionRecord` guarda antes de tocar GitHub. La
+   clave es `domain/reaping.py:product_key` del directorio resuelto.
+3. **Issue.** Con deuda, desde `FAILURE_THRESHOLD` fallos se actualiza o se abre, sin etiqueta;
+   con racha 0 se cierran todos los que coinciden. Con racha 1 o 2 no se llama a GitHub. La
+   búsqueda usa `NOTICE_TITLE` y `NOTICE_MARKER`, no el número guardado.
+4. **Deuda.** Solo se borra tras una llamada confirmada o una búsqueda sin nada que cerrar. Si
+   algo del aviso falla, `reflect_notice.py` imprime una línea en stderr con la clase del error y
+   la deuda queda para la próxima corrida.
+
+Los límites conocidos están en la
+[adenda GH-1668 del ADR-0043](../../adr/0043-los-roles-aprenden-de-sus-devoluciones-con-un-playbook-por-rol.md#adenda-gh-1668-el-aviso-cuando-la-reflexión-falla-seguido).
+
 ## Poner al día la rama
 
 Antes de leer los playbooks, `application/reflect_branch.py` junta los hechos,

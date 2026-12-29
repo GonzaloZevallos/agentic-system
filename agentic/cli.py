@@ -81,6 +81,7 @@ from .core.process.adapters.filesystem.heartbeats import FilesystemHeartbeats
 from .core.process.adapters.filesystem.stage0_store import FilesystemStage0Store
 from .core.process.adapters.git.workspace import GitError
 from .core.process.adapters.langgraph.graph import ESCALATE, PIPELINE
+from .core.process.adapters.reflection_record import FilesystemReflectionRecord
 from .core.process.adapters.shell import EventStopFlag, NullStopFlag, inhibitor
 from .core.process.adapters.telemetry import NoTelemetry, Telemetry
 from .core.process.application import (
@@ -119,6 +120,7 @@ from .core.process.application.ports import (
     Ports,
     ProcessReaper,
     RateLimitWatch,
+    ReflectionRecord,
     RunLock,
     RunRegistry,
     RunStopped,
@@ -143,6 +145,7 @@ from .core.process.application.preflight import (
     refuse_its_own_checkout,
     unfixed_stage0,
 )
+from .core.process.application.reflect_notice import with_failure_notice
 from .core.process.application.registration import (
     REGISTER_WAIT_S,
     ResumeStart,
@@ -2024,6 +2027,11 @@ def _registry_for(cfg: Configuration) -> RunRegistry:
     return FilesystemRunRegistry(cfg.run_registry_dir)
 
 
+def _reflection_record_for(cfg: Configuration) -> ReflectionRecord:
+    """Beside the run registry, outside every checkout, so it survives a stage0 rotation."""
+    return FilesystemReflectionRecord(cfg.run_registry_dir.parent)
+
+
 @contextmanager
 def _registered(
     registry: RunRegistry, product: str, task_id: str, kind: rules.RunKind = "role"
@@ -3827,6 +3835,7 @@ async def _reflect(
     since: str | None,
     run_lock: RunLock | None = None,
     system: reflect_run.SystemRepo | None = None,
+    record: ReflectionRecord | None = None,
 ) -> None:
     """`agentic reflect --product-dir D [--issue N | --all] [--since YYYY-MM-DD]` (ADR-0043):
     the reflector over the closed tasks no earlier run reflected on, at most
@@ -3834,25 +3843,34 @@ async def _reflect(
     `agentic/playbook`. Under the run lock keyed `playbook`, so two invocations (the
     poller's and a person's) never reflect on the same task twice. It runs no task and
     writes to none: a reflection that fails is recorded in `reflected.yaml`, never raised
-    into a task."""
+    into a task. Inside the lock, the failure notice (`reflect_notice`) counts the runs that
+    fail in a row and keeps one issue in the product's tracker."""
     if ports.workspace.repository_at(cfg.product_dir) is None:
         raise CannotStart(f"{cfg.product_dir} is not a git repository, or git is not installed")
     lock = run_lock if run_lock is not None else _lock_for(cfg)
+    streaks = record if record is not None else _reflection_record_for(cfg)
+    product = reaping.product_key(str(cfg.product_dir.resolve()))
+
+    async def run() -> reflect_run.Outcome:
+        return await reflect_run.reflect(
+            cfg,
+            ports,
+            now=_now_iso(),
+            summarise=_window_summary,
+            since=since,
+            task_id=task_id,
+            system=system
+            if system is not None
+            else composition.system_repo(
+                composition.write_access(cfg, None, NullStopFlag()),
+                composition.process_call_log(),
+            ),
+        )
+
     try:
         with _locked(lock, reflect_run.TASK_ID):
-            outcome = await reflect_run.reflect(
-                cfg,
-                ports,
-                now=_now_iso(),
-                summarise=_window_summary,
-                since=since,
-                task_id=task_id,
-                system=system
-                if system is not None
-                else composition.system_repo(
-                    composition.write_access(cfg, None, NullStopFlag()),
-                    composition.process_call_log(),
-                ),
+            outcome = await with_failure_notice(
+                run(), streaks, ports.inbox, ports.tracker, product, _now_iso()
             )
     except (ValueError, GitError, OSError) as exc:
         raise CannotStart(f"reflect: {exc}") from exc

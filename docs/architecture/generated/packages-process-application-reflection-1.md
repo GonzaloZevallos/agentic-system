@@ -33,6 +33,7 @@ graph TD
     m_application__plan_carve_out["application.plan_carve_out"]
     m_application__playbook_land["application.playbook_land"]
     m_application__reflect["application.reflect"]
+    m_application__reflect_branch["application.reflect_branch"]
     m_application__board_migrate --> g_application__support
     m_application__board_migrate --> g_pkg__domain
     m_application__board_sync --> g_application__lifecycle
@@ -61,4 +62,6 @@ graph TD
     m_application__reflect --> g_application__support
     m_application__reflect --> g_pkg__agentic__shared
     m_application__reflect --> g_pkg__domain
+    m_application__reflect_branch --> g_application__support
+    m_application__reflect_branch --> g_pkg__domain
 ```
