@@ -312,6 +312,7 @@ def test_the_verdict_takes_the_gates_results_for_the_delivered_head_alone(
     assert record["outcomes"] == outcomes
     assert record["reasons"] == {**SETTLED, **reasons}
     assert "t.py" not in str(record)
+    assert "t.py" not in str(ci_rerun.section_lines(record, RAN))
 
 
 def recorded(
