@@ -6,6 +6,7 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
   - [domain: checks (parte 2)](classes-process-domain-checks-2.md)
   - [domain: checks (parte 3)](classes-process-domain-checks-3.md)
   - [domain: checks (parte 4)](classes-process-domain-checks-4.md)
+  - [domain: checks (parte 5)](classes-process-domain-checks-5.md)
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
@@ -18,8 +19,10 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
   - [domain: machine (parte 5)](classes-process-domain-machine-5.md)
   - [domain: machine (parte 6)](classes-process-domain-machine-6.md)
   - [domain: machine (parte 7)](classes-process-domain-machine-7.md)
+  - [domain: machine (parte 8)](classes-process-domain-machine-8.md)
   - [domain: playbook (parte 1)](classes-process-domain-playbook-1.md)
   - [domain: playbook (parte 2)](classes-process-domain-playbook-2.md)
+  - [domain: playbook (parte 3)](classes-process-domain-playbook-3.md)
   - [domain: roles (parte 1)](classes-process-domain-roles-1.md)
   - [domain: roles (parte 3)](classes-process-domain-roles-3.md)
   - [domain: roles (parte 4)](classes-process-domain-roles-4.md)
@@ -28,6 +31,7 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
   - [domain: state (parte 1)](classes-process-domain-state-1.md)
   - [domain: state (parte 10)](classes-process-domain-state-10.md)
   - [domain: state (parte 11)](classes-process-domain-state-11.md)
+  - [domain: state (parte 12)](classes-process-domain-state-12.md)
   - [domain: state (parte 2)](classes-process-domain-state-2.md)
   - [domain: state (parte 3)](classes-process-domain-state-3.md)
   - [domain: state (parte 4)](classes-process-domain-state-4.md)
@@ -39,6 +43,7 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
 
 ```mermaid
 classDiagram
+    class drawing__Verdicts["Verdicts"]
     class roles__Interview["Interview"]
     class roles__Pair["Pair"]
     class roles__Prompt["Prompt"]
@@ -52,6 +57,7 @@ classDiagram
     class schemas__ConsultationWithAssumptions["ConsultationWithAssumptions"]
     class schemas__CopyDraft["CopyDraft"]
     class schemas__CopyFinding["CopyFinding"]
+    class schemas__CopyReview["CopyReview"]
     roles__Interview --> roles__Role
     roles__Pair --> roles__Role
     schemas__ConsultationWithAssumptions --|> schemas__Consultation
@@ -66,3 +72,4 @@ classDiagram
   - `schemas.Consolidation` hereda de `schemas.RoleOutput`
   - `schemas.Consultation` hereda de `schemas.RoleOutput`
   - `schemas.CopyDraft` hereda de `schemas.RoleOutput`
+  - `schemas.CopyReview` hereda de `schemas.RoleOutput`

@@ -26,7 +26,9 @@ whether it exists at all needs the network this guard refuses to touch.
 import copy
 import os
 import re
+import shlex
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 from typing import Any, get_type_hints
@@ -35,6 +37,7 @@ import pytest
 import yaml
 
 from agentic.core.knowledge.domain import stack, stack_checks
+from agentic.core.process.domain import footprint, presubmit
 from tests.fakes import real_commands
 
 REPO = Path(__file__).resolve().parent.parent
@@ -185,6 +188,93 @@ def test_the_failed_tests_retry_is_serial_in_the_stack_and_in_ci():
     assert not re.search(r"(?:^|\s)-n(?:\s|=|\d|$)|--numprocesses|\{workers\}", form.command)
     retry = [line for line in _pytest_step().splitlines() if "--last-failed" in line]
     assert len(retry) == 1 and not re.search(r"(?:^|\s)-n(?:\s|=|\d|$)", retry[0])
+
+
+def _tests_rerun_form() -> presubmit.RerunForm:
+    return stack.rerun_checks(_stack_data(), STACK_YAML)["tests"]
+
+
+def ids_form_violations(command: str) -> list[str]:
+    """What keeps `command` from rerunning exactly the ids handed to it. The serial half of the
+    contract is `test_the_failed_tests_retry_is_serial_in_the_stack_and_in_ci`."""
+    violations = []
+    token = presubmit.FAILED_IDS_TOKEN
+    if command.count(token) != 1 or token not in command.split():
+        violations.append(f"{token} is not carried once as a standalone word")
+    if '-m "not llm"' not in command:
+        violations.append('-m "not llm" is missing')
+    return violations
+
+
+def test_the_failed_tests_form_carries_the_ids_and_keeps_llm_tests_out():
+    assert ids_form_violations(_tests_rerun_form().command) == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'pytest -m "not llm" --last-failed',
+        'pytest -m "not llm" --deselect={failed_ids}',
+        'pytest -m "not llm" {failed_ids} {failed_ids}',
+        "pytest {failed_ids}",
+    ],
+)
+def test_the_failed_tests_form_guard_rejects_a_command_that_breaks_the_contract(command):
+    assert len(ids_form_violations(command)) == 1
+
+
+def test_a_failed_id_with_spaces_and_a_quote_stays_one_argument_of_the_form():
+    form = _tests_rerun_form()
+    node = "tests/test_a.py::test_x[it's a case]"
+    ids = presubmit.failed_ids(f"FAILED {node} - assert False\n", form.test_id)
+    assert shlex.split(presubmit.rerun_form_command(form, ids)).count(node) == 1
+
+
+_TWO_RED_ONE_GREEN = """import pytest
+
+
+@pytest.mark.parametrize("value", [1], ids=["it's two words"])
+def test_parametrized(value):
+    assert False
+
+
+def test_plain():
+    assert False
+
+
+def test_green():
+    pass
+"""
+
+
+def _pytest_in(project: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
+    """Real pytest in `project`, free of the outer run's options and colours: a coloured
+    `FAILED` line is one `test_id` does not match."""
+    outer = ("PYTEST_ADDOPTS", "FORCE_COLOR", "PY_COLORS")
+    env = {name: value for name, value in os.environ.items() if name not in outer}
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", *args],
+        capture_output=True,
+        text=True,
+        cwd=project,
+        timeout=60,
+        env={**env, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
+    )
+
+
+def test_the_failed_tests_form_reruns_exactly_the_red_tests_with_real_pytest(tmp_path):
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (tmp_path / "test_mod.py").write_text(_TWO_RED_ONE_GREEN, encoding="utf-8")
+    form = _tests_rerun_form()
+    ids = presubmit.failed_ids(_pytest_in(tmp_path, []).stdout, form.test_id)
+    argv = shlex.split(presubmit.rerun_form_command(form, ids))
+    assert argv[:3] == ["uv", "run", "pytest"]
+    rerun = _pytest_in(tmp_path, argv[3:])
+    assert "2 failed" in rerun.stdout and "passed" not in rerun.stdout, rerun.stdout
+    assert set(presubmit.failed_ids(rerun.stdout, form.test_id)) == {
+        "test_mod.py::test_parametrized[it's two words]",
+        "test_mod.py::test_plain",
+    }
 
 
 def test_the_first_run_of_the_ci_step_is_sized_to_four_workers():
@@ -430,6 +520,20 @@ def test_this_repos_stack_loads_through_the_three_footprint_loaders():
     assert stack.footprint_admission(data, STACK_YAML) is True
     assert "hotspots" not in data
     assert "footprint_admission" not in data
+
+
+def test_this_repos_stack_declares_the_complexity_baseline_as_generated():
+    """GH-1439: the baseline is declared before the file exists, so the size budget reads it from
+    the task's base. A glob that matches every path stays refused, and the footprint drops it."""
+    data = yaml.safe_load(STACK_YAML.read_text(encoding="utf-8"))
+    # Built in two pieces, so the guard of `test_affected_tests.py` does not read it as a read.
+    baseline = "scripts/" + "complexity_baseline.json"
+    declared = stack.generated(data, STACK_YAML)
+    assert baseline in declared
+    with pytest.raises(ValueError, match="refused"):
+        stack.generated({**data, "generated": ["**"]}, STACK_YAML)
+    assert footprint.ignored(baseline, declared, ()) is True
+    assert footprint.ignored("scripts/other.json", declared, ()) is False
 
 
 def test_the_declared_delivery_checks_are_this_repos_four_checks_and_docs_in_order():

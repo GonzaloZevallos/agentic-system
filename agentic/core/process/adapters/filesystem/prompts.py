@@ -10,19 +10,20 @@ The constant Spec blocks (ADR-0096, GH-718) are a snapshot the same way: each di
 of the one table, `SPEC_BLOCKS`, is read when the adapter is built, from
 `.agentic/prompts/spec/<name>.md` of the product or else `prompts/spec/<name>.md` of the
 system, and a read error is kept and raised by `spec_block` for that name. A name that fails
-`block_name_ok` is never joined into a path. With the table empty no file under `spec/` is
-opened. `blocks` and `draft_block` (the PM draft block, `None` for none) exist for the tests of the
-adapter; no production code passes them."""
+`block_name_ok` is never joined into a path. The names of `STANDALONE_BLOCKS`, which belong to
+no entry of the table, are read the same way. With both empty no file under `spec/` is opened.
+`blocks` and `standalone` exist for the tests of the adapter; no production code passes them."""
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 
 from ...domain import playbook
 from ...domain.playbook import Playbook
 from ...domain.roles import PROMPTS_DIR, ROLES, Role
-from ...domain.spec_brief import DRAFT_BLOCK, SPEC_BLOCKS, block_name_ok
+from ...domain.spec_brief import SPEC_BLOCKS, STANDALONE_BLOCKS, block_name_ok
 
 OVERLAY_SUBDIR = Path(".agentic/prompts")
 PLAYBOOKS_SUBDIR = Path(".agentic/playbooks")
@@ -35,15 +36,17 @@ class FilesystemPrompts:
         product_dir: Path,
         system_dir: Path = PROMPTS_DIR,
         blocks: Mapping[str, str] = SPEC_BLOCKS,
-        draft_block: str | None = DRAFT_BLOCK,
+        standalone: tuple[str, ...] = STANDALONE_BLOCKS,
     ):
         self.product_dir = product_dir
+        # The skipped playbook entries already named, by (file, position).
+        self._reported: set[tuple[str, int]] = set()
         self._read: dict[str, tuple[str, Path] | OSError | UnicodeDecodeError] = {
             slug: self._snapshot(slug, system_dir) for slug in {role.slug for role in ROLES}
         }
         self._blocks: dict[str, str | OSError | UnicodeDecodeError | ValueError] = {
             name: self._snapshot_block(name, system_dir)
-            for name in set(blocks.values()) | ({draft_block} if draft_block else set())
+            for name in set(blocks.values()) | set(standalone)
         }
 
     def _snapshot_block(
@@ -93,9 +96,10 @@ class FilesystemPrompts:
         return found
 
     def playbook(self, role: Role) -> Playbook:
-        """The role's playbook; empty when the file is absent or the role has none. A
-        file that is not a playbook, or a top-level file that is neither a playbook of
-        a role in the set nor a record, raises `ValueError` (preflight refuses it)."""
+        """The role's playbook; empty when the file is absent or the role has none. A bad
+        item is left out and named once on stderr. A file that is not a playbook, or a
+        top-level file that is neither a playbook of a role in the set nor a record,
+        raises `ValueError` (preflight refuses it)."""
         directory = self.product_dir / PLAYBOOKS_SUBDIR
         self._refuse_strays(directory)
         if role.slug not in playbook.PLAYBOOK_ROLES:
@@ -103,7 +107,13 @@ class FilesystemPrompts:
         source = directory / f"{role.slug}.yaml"
         if not source.exists():
             return Playbook(slug=role.slug)
-        return playbook.parse(source.read_text(encoding="utf-8"), role.slug)
+        reading = playbook.read(source.read_text(encoding="utf-8"), role.slug)
+        for skipped in reading.invalid:
+            key = (source.name, skipped.position)
+            if key not in self._reported:
+                self._reported.add(key)
+                print(playbook.report_line(source.name, skipped), file=sys.stderr)
+        return reading.playbook
 
     @staticmethod
     def _refuse_strays(directory: Path) -> None:

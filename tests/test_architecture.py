@@ -11,12 +11,14 @@ applications; only adapters see adapters and the frameworks. Only the root
 import ast
 import re
 import sys
+from enum import Enum
 from pathlib import Path
 
 import pytest
 
 import agentic
 from tests.docs_scripts import imports
+from tests.remediation import remediation
 
 PACKAGE = Path(agentic.__file__).parent
 OUTSIDE = ("langgraph", "langchain_core", "claude_agent_sdk", "opentelemetry", "subprocess")
@@ -60,33 +62,91 @@ def module_name(path: Path) -> str:
     return ".".join(parts)
 
 
-def violations(path: Path) -> set[str]:
+class Case(Enum):
+    """The ways an import breaks the dependency rule, in the order `classify` checks them."""
+
+    framework_outside_adapters = "framework_outside_adapters"
+    root_import = "root_import"
+    foreign_context = "foreign_context"
+    other_context_adapter = "other_context_adapter"
+    layer_not_allowed = "layer_not_allowed"
+
+
+def classify(name: str, layer: str | None, module: str) -> Case | None:
+    """The rule an import `name` breaks in a file of `module` and `layer`, or `None` when it
+    breaks none. The first match wins; this is the one place that decides the case of an import."""
+    if layer != "adapters" and name.startswith(OUTSIDE):
+        return Case.framework_outside_adapters
+    there = place(name)
+    if there is None:
+        return None
+    other, other_layer = there
+    if other == "root":
+        return Case.root_import
+    if other != module and other not in ALLOWED[module]:
+        return Case.foreign_context
+    if other != module and other_layer == "adapters":
+        return Case.other_context_adapter
+    if other_layer is not None and other_layer not in ALLOWED_LAYERS[layer]:
+        return Case.layer_not_allowed
+    return None
+
+
+def cases_of(path: Path) -> dict[str, Case]:
+    """The imports of `path` that break the rule, each with the case `classify` gives it."""
     here = place(module_name(path))
     if here is None or here[0] == "root":
-        return set()
+        return {}
     module, layer = here
-    bad = set()
+    found: dict[str, Case] = {}
     for name in imports.imports_of(path, PACKAGE.parent):
-        if layer != "adapters" and name.startswith(OUTSIDE):
-            bad.add(name)
-        there = place(name)
-        if there is None:
-            continue
-        other, other_layer = there
-        if other == "root":
-            bad.add(name)
-        elif other != module and other not in ALLOWED[module]:
-            bad.add(name)
-        elif other != module and other_layer == "adapters":
-            bad.add(name)
-        elif other_layer is not None and other_layer not in ALLOWED_LAYERS[layer]:
-            bad.add(name)
-    return bad
+        case = classify(name, layer, module)
+        if case is not None:
+            found[name] = case
+    return found
+
+
+def violations(path: Path) -> set[str]:
+    return set(cases_of(path))
+
+
+# One fix per case: a new case is a new row here, and the test below refuses a missing one.
+DEPENDENCY_FIXES: dict[Case, str] = {
+    Case.framework_outside_adapters: (
+        "move the framework import into an adapter and hand it in through a port"
+    ),
+    Case.root_import: (
+        "take the dependency as a parameter and wire it in composition, never import the root"
+    ),
+    Case.foreign_context: "depend only on the contexts that ALLOWED names for this module",
+    Case.other_context_adapter: (
+        "import the other context's port from its application/ports.py instead of its adapter"
+    ),
+    Case.layer_not_allowed: (
+        "invert the dependency: put a port in the lower layer and have the adapter implement it"
+    ),
+}
+
+
+def dependency_message(offenders: dict[str, set[str]]) -> str:
+    """One remediation line per offending import, the fix chosen by the case `classify` gave."""
+    lines: list[str] = []
+    for relative, names in sorted(offenders.items()):
+        cases = cases_of(PACKAGE / relative)
+        for name in sorted(names):
+            rule = f"{relative} imports {name}, which breaks the dependency rule (ADR-0007)"
+            lines.append(remediation(rule, DEPENDENCY_FIXES[cases[name]]))
+    return "\n".join(lines)
 
 
 def test_every_module_respects_the_dependency_rule():
     hits = {str(p.relative_to(PACKAGE)): violations(p) for p in PACKAGE.rglob("*.py")}
-    assert {k: v for k, v in hits.items() if v} == {}
+    offenders = {k: v for k, v in hits.items() if v}
+    assert offenders == {}, dependency_message(offenders)
+
+
+def test_every_case_of_the_rule_has_a_fix():
+    assert set(DEPENDENCY_FIXES) == set(Case)
 
 
 def test_the_rule_knows_where_things_are():
@@ -146,6 +206,67 @@ def test_the_rule_catches_what_it_promises(tmp_path, monkeypatch, where, source,
     assert bool(violations(path)) is caught, violations(path)
 
 
+GITHUB_RUN = "from agentic.core.process.adapters.github import run"
+# The caught=True pairs of `test_the_rule_catches_what_it_promises`, each with the case its fix is
+# chosen by, and one synthetic pair for the root, which none of them reaches.
+CAUGHT_CASES = [
+    (
+        "core/knowledge/domain/x.py",
+        "from agentic.core.process import adapters",
+        Case.other_context_adapter,
+    ),
+    ("core/knowledge/domain/x.py", "from .. import adapters", Case.layer_not_allowed),
+    ("core/process/domain/x.py", "from .. import application", Case.layer_not_allowed),
+    ("core/process/x.py", "from opentelemetry import trace", Case.framework_outside_adapters),
+    ("core/process/__init__.py", "import langgraph", Case.framework_outside_adapters),
+    (
+        "core/measurement/adapters/x.py",
+        "from agentic.core.process import adapters",
+        Case.other_context_adapter,
+    ),
+    ("core/measurement/adapters/github/x.py", GITHUB_RUN, Case.other_context_adapter),
+    (
+        "core/measurement/adapters/github/x.py",
+        "from ....process.adapters.github import run",
+        Case.other_context_adapter,
+    ),
+    (
+        "core/process/domain/x.py",
+        "from agentic.core.knowledge.domain import flags",
+        Case.foreign_context,
+    ),
+    ("core/process/adapters/x.py", "from agentic.core import knowledge", Case.foreign_context),
+    ("shared/x.py", "from agentic.core.process.domain import task", Case.foreign_context),
+    ("core/process/domain/x.py", "from agentic import cli", Case.root_import),
+]
+
+
+@pytest.mark.parametrize(("where", "source", "expected"), CAUGHT_CASES)
+def test_a_broken_rule_shows_the_fix_of_its_case(tmp_path, monkeypatch, where, source, expected):
+    fake = tmp_path / "agentic"
+    fake.mkdir()
+    monkeypatch.setattr("tests.test_architecture.PACKAGE", fake)
+    path = fake / where
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source + "\n")
+    message = dependency_message({where: violations(path)})
+    assert DEPENDENCY_FIXES[expected] in message
+    assert len(message.splitlines()) == len(violations(path))
+
+
+def test_every_case_of_the_rule_is_reached_by_a_synthetic_import():
+    reached = {
+        classify("opentelemetry", "domain", "process"),
+        classify("agentic.cli", "domain", "process"),
+        classify("agentic.core.knowledge.domain", "domain", "process"),
+        classify("agentic.core.process.adapters", "domain", "knowledge"),
+        classify("agentic.core.knowledge.application", "domain", "knowledge"),
+    }
+    assert reached == set(Case)
+    assert classify("agentic.core.process.domain", "domain", "process") is None
+    assert classify("pydantic", "domain", "process") is None
+
+
 _STARTS_A_PROCESS = re.compile(r"subprocess\.(run|Popen)\b|\bPopen\(")
 
 
@@ -157,10 +278,21 @@ def _starts_own_process(adapter: Path) -> list[str]:
     ]
 
 
+GH_RUN_FIX = "launch gh only through run_gh in the github adapter's run.py"
+
+
+def process_message(offenders: list[str]) -> str:
+    return "\n".join(
+        remediation(f"{name} starts its own process, so its gh call has no time limit", GH_RUN_FIX)
+        for name in offenders
+    )
+
+
 def test_nothing_in_the_github_adapter_starts_a_process_outside_run_py():
     """GH-266: every `gh` call goes through `run.run_gh`, so none can lack a time limit."""
     adapter = Path(agentic.__file__).parent / "core/process/adapters/github"
-    assert _starts_own_process(adapter) == []
+    offenders = _starts_own_process(adapter)
+    assert offenders == [], process_message(offenders)
 
 
 def test_the_process_guard_rejects_a_module_that_starts_its_own(tmp_path):
@@ -169,6 +301,14 @@ def test_the_process_guard_rejects_a_module_that_starts_its_own(tmp_path):
     (tmp_path / "popen.py").write_text("from subprocess import Popen\nPopen(['gh'])\n")
     (tmp_path / "fine.py").write_text("Run = Callable[..., subprocess.CompletedProcess[str]]\n")
     assert _starts_own_process(tmp_path) == ["late.py", "popen.py"]
+
+
+def test_the_process_guard_message_names_its_fix(tmp_path):
+    (tmp_path / "run.py").write_text("subprocess.run(['gh'])\n")  # the one allowed place
+    (tmp_path / "late.py").write_text("import subprocess\nsubprocess.run(['gh'])\n")
+    (tmp_path / "popen.py").write_text("from subprocess import Popen\nPopen(['gh'])\n")
+    (tmp_path / "fine.py").write_text("Run = Callable[..., subprocess.CompletedProcess[str]]\n")
+    assert GH_RUN_FIX in process_message(_starts_own_process(tmp_path))
 
 
 def _run_gh_calls_without_latch(root: Path) -> list[str]:
@@ -185,14 +325,30 @@ def _run_gh_calls_without_latch(root: Path) -> list[str]:
     return found
 
 
+LATCH_FIX = "pass `latch=` to this run_gh call: the RateLimitLatch of the adapter, or None"
+
+
+def latch_message(offenders: list[str]) -> str:
+    return "\n".join(
+        remediation(f"{where} calls run_gh without a latch", LATCH_FIX) for where in offenders
+    )
+
+
 def test_every_run_gh_call_passes_a_latch():
-    assert _run_gh_calls_without_latch(PACKAGE) == []
+    offenders = _run_gh_calls_without_latch(PACKAGE)
+    assert offenders == [], latch_message(offenders)
 
 
 def test_the_latch_guard_rejects_a_call_that_omits_it(tmp_path):
     (tmp_path / "bad.py").write_text("run_gh(run, args, cwd=cwd)\nmod.run_gh(run, args)\n")
     (tmp_path / "good.py").write_text("run_gh(run, args, latch=None)\n")
     assert _run_gh_calls_without_latch(tmp_path) == ["bad.py:1", "bad.py:2"]
+
+
+def test_the_latch_guard_message_names_its_fix(tmp_path):
+    (tmp_path / "bad.py").write_text("run_gh(run, args, cwd=cwd)\nmod.run_gh(run, args)\n")
+    (tmp_path / "good.py").write_text("run_gh(run, args, latch=None)\n")
+    assert LATCH_FIX in latch_message(_run_gh_calls_without_latch(tmp_path))
 
 
 # Invariant 7 (GH-274, ADR-0051): `psycopg` is imported by the Langfuse adapter alone, and the
@@ -457,13 +613,12 @@ def _called_name(node: ast.Call) -> str | None:
     return func.attr if isinstance(func, ast.Attribute) else None
 
 
-def _enclosing_calls(tree: ast.AST) -> list[tuple[str, ast.Call]]:
-    """Every call with the dotted name of the class and function around it ("" at module level)."""
-    found: list[tuple[str, ast.Call]] = []
+def _enclosed_nodes(tree: ast.AST) -> list[tuple[str, ast.AST]]:
+    """Every node with the dotted name of the class and function around it ("" at module level)."""
+    found: list[tuple[str, ast.AST]] = []
 
     def walk(node: ast.AST, scope: tuple[str, ...]) -> None:
-        if isinstance(node, ast.Call):
-            found.append((".".join(scope), node))
+        found.append((".".join(scope), node))
         inner = (
             (*scope, node.name)
             if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef)
@@ -474,6 +629,11 @@ def _enclosing_calls(tree: ast.AST) -> list[tuple[str, ast.Call]]:
 
     walk(tree, ())
     return found
+
+
+def _enclosing_calls(tree: ast.AST) -> list[tuple[str, ast.Call]]:
+    """Every call with the dotted name of the class and function around it ("" at module level)."""
+    return [(scope, node) for scope, node in _enclosed_nodes(tree) if isinstance(node, ast.Call)]
 
 
 def _calls_value(node: ast.Call) -> ast.expr | None:
@@ -542,8 +702,22 @@ def _log_constructions(root: Path, home: tuple[str, str]) -> list[str]:
     return found
 
 
+GH_LITERAL_FIX = (
+    "hand the arguments after gh to run_gh in the github adapter's run.py, the one file that"
+    " names the executable"
+)
+
+
+def literal_message(offenders: list[str]) -> str:
+    return "\n".join(
+        remediation(f"{where} writes a gh argument list outside run.py", GH_LITERAL_FIX)
+        for where in offenders
+    )
+
+
 def test_no_gh_argument_list_is_written_outside_run_py():
-    assert _gh_literals(PACKAGE, GH_HOME) == []
+    offenders = _gh_literals(PACKAGE, GH_HOME)
+    assert offenders == [], literal_message(offenders)
 
 
 def test_the_gh_literal_scan_rejects_a_list_or_tuple_that_starts_with_gh(tmp_path):
@@ -554,8 +728,45 @@ def test_the_gh_literal_scan_rejects_a_list_or_tuple_that_starts_with_gh(tmp_pat
     assert _gh_literals(tmp_path, "run.py") == ["list.py:1", "tuple.py:1"]
 
 
+def test_the_gh_literal_message_names_its_fix(tmp_path):
+    (tmp_path / "run.py").write_text("ARGV = ['gh', 'api']\n")
+    (tmp_path / "list.py").write_text("ARGV = ['gh', 'api']\n")
+    (tmp_path / "tuple.py").write_text("ARGV = ('gh', *rest)\n")
+    (tmp_path / "fine.py").write_text("ARGV = ['git', 'gh']\nNAME = 'gh'\n")
+    assert GH_LITERAL_FIX in literal_message(_gh_literals(tmp_path, "run.py"))
+
+
+LAUNCH_FIX = (
+    "pass `calls=` the process's GhCallLog to this launch, or name its enclosure in"
+    " UNCOUNTED_CALLS with the reason"
+)
+STALE_ENTRY_FIX = "delete that entry from UNCOUNTED_CALLS: nothing in it launches gh uncounted now"
+ADAPTER_FIX = (
+    "build the adapter with `calls=` the GhCallLog that composition's process_call_log makes"
+)
+
+
+def calls_message(offenders: list[str], fix: str) -> str:
+    """One remediation line per problem of `_without_calls`; a stale entry has its own fix."""
+    return "\n".join(
+        remediation(f"{problem} (an allow-list entry that is no longer needed)", STALE_ENTRY_FIX)
+        if problem.startswith("stale allow-list entry")
+        else remediation(f"{problem} is launched or built without the call log", fix)
+        for problem in offenders
+    )
+
+
+def launch_message(offenders: list[str]) -> str:
+    return calls_message(offenders, LAUNCH_FIX)
+
+
+def adapter_message(offenders: list[str]) -> str:
+    return calls_message(offenders, ADAPTER_FIX)
+
+
 def test_every_gh_launch_passes_the_call_log_but_the_ones_named_here():
-    assert _without_calls(PACKAGE, GH_LAUNCHERS, UNCOUNTED_CALLS) == []
+    offenders = _without_calls(PACKAGE, GH_LAUNCHERS, UNCOUNTED_CALLS)
+    assert offenders == [], launch_message(offenders)
 
 
 def test_the_launch_scan_rejects_a_missing_argument_a_literal_none_and_a_stale_entry(tmp_path):
@@ -573,6 +784,19 @@ def test_the_launch_scan_rejects_a_missing_argument_a_literal_none_and_a_stale_e
     ]
 
 
+def test_the_launch_message_names_its_fixes(tmp_path):
+    root = tmp_path / "agentic"
+    root.mkdir()
+    (root / "bad.py").write_text(
+        "def read(run):\n    run_gh(run, ())\n    stream_gh((), calls=None)\n"
+        "    stream_gh((), calls=log)\n"
+    )
+    stale = {("agentic/gone.py", "nobody"): "no longer calls"}
+    message = launch_message(_without_calls(root, GH_LAUNCHERS, stale))
+    assert LAUNCH_FIX in message
+    assert STALE_ENTRY_FIX in message
+
+
 def test_the_launch_scan_lets_an_allowed_enclosure_through(tmp_path):
     root = tmp_path / "agentic"
     root.mkdir()
@@ -581,7 +805,8 @@ def test_the_launch_scan_lets_an_allowed_enclosure_through(tmp_path):
 
 
 def test_every_gh_adapter_is_built_with_the_call_log():
-    assert _without_calls(PACKAGE, GH_ADAPTERS, {}) == []
+    offenders = _without_calls(PACKAGE, GH_ADAPTERS, {})
+    assert offenders == [], adapter_message(offenders)
 
 
 def test_the_adapter_scan_rejects_a_construction_without_the_log(tmp_path):
@@ -594,6 +819,15 @@ def test_the_adapter_scan_rejects_a_construction_without_the_log(tmp_path):
         "agentic/wire.py:1 GhTracker",
         "agentic/wire.py:2 GhInbox",
     ]
+
+
+def test_the_adapter_message_names_its_fix(tmp_path):
+    root = tmp_path / "agentic"
+    root.mkdir()
+    (root / "wire.py").write_text(
+        "a = GhTracker(p)\nb = GhInbox(p, calls=None)\nc = GhBoard(p, calls=log)\n"
+    )
+    assert ADAPTER_FIX in adapter_message(_without_calls(root, GH_ADAPTERS, {}))
 
 
 def test_the_process_log_is_built_only_by_process_call_log():
@@ -839,3 +1073,453 @@ def test_the_lane_mark_scan_rejects_a_module_that_writes_it_and_spares_the_home(
     (home.parent / "bad.py").write_text('x = 1\nentry["conflict_lane"] = True\n')
     (home.parent / "fine.py").write_text('turn = "conflict_lane"\n')
     assert _lane_mark_leaks(package) == ["core/process/domain/bad.py:2"]
+
+
+FINDING_TEXT = ("claim", "location", "evidence")
+_MEASURE = "agentic/core/measurement/domain"
+_APP = "agentic/core/process/application"
+_DOM = "agentic/core/process/domain"
+_DOC = "private: the local task document"
+_PUBLIC = "public: through the renderer"
+# (repo-relative path, dotted function) of every function that reads a finding's `claim`,
+# `location` or `evidence`, with where that text ends. A security detail stays in the local task
+# document, so a new reader says whether its text can leave. The walk cannot see a whole-row
+# dump, a key held in a variable, unpacking, text a caller relays, or a function that calls a
+# renderer and publishes a claim on another line.
+FINDING_READERS: dict[tuple[str, str], str] = {
+    (f"{_MEASURE}/findings_report.py", "_key"): "private: the scorecard's lookup key",
+    (f"{_MEASURE}/shadow_report.py", "_bucket"): "private: a lookup key; only counts leave",
+    (f"{_MEASURE}/shadow_report.py", "_single_review"): "private: a lookup key; only counts leave",
+    (f"{_APP}/copy.py", "_turn"): "private: the input of the copy review's turn",
+    (f"{_APP}/develop.py", "develop"): "private: the names of the checks to open a full run of",
+    (f"{_APP}/landing_fix.py", "_blocking_reason"): _PUBLIC,
+    (f"{_APP}/landing_fix.py", "_followup_body"): _PUBLIC,
+    (f"{_APP}/landing_fix.py", "_reason_line"): _PUBLIC,
+    (f"{_APP}/landing_fix.py", "escalate_ledger"): _PUBLIC,
+    (f"{_APP}/merge.py", "_accepted_without_a_fix"): _PUBLIC,
+    # QA Performance's own `Row` and output, not finding rows yet.
+    (f"{_APP}/qa_performance.py", "_return"): _PUBLIC,
+    (
+        f"{_APP}/qa_performance.py",
+        "_role_blocking",
+    ): "private: claims `_return` joins; limit_reached and combined_return render them publicly",
+    (
+        f"{_APP}/qa_performance.py",
+        "_with_facts",
+    ): "private: not a finding row, the system's measured facts, which an escalation also shows",
+    (
+        f"{_APP}/reflect.py",
+        "_finding_facts",
+    ): "private: the reflector's input, which facts() leaves empty with a security row",
+    (f"{_APP}/review.py", "_return_decision.open_rows"): "private: keys to compare two passes",
+    (f"{_DOM}/ci.py", "_quoted"): "private: whether a run link is already quoted",
+    (f"{_DOM}/copy.py", "_open_copy_rows"): "private: keys of the open copy rows",
+    (f"{_DOM}/copy.py", "_real_key"): "private: a key that drops a repeated copy finding",
+    (f"{_DOM}/copy.py", "copy_records"): f"{_DOC}, its findings table",
+    (f"{_DOM}/copy.py", "current_texts"): "private: the input of the copy review's turn",
+    (f"{_DOM}/owner_decision.py", "_without_full_checks_rows"): "private: a filter by location",
+    (f"{_DOM}/plan_settlement.py", "_earlier_open"): f"{_DOC}, `plan_settled`",
+    (f"{_DOM}/plan_settlement.py", "ledger_only"): "private: a boolean",
+    (f"{_DOM}/plan_settlement.py", "pending"): f"{_DOC}, `plan_settled`",
+    (f"{_DOM}/plan_view.py", "critique_input"): "private: the input of the plan's one revision",
+    (f"{_DOM}/restart.py", "_repeated"): f"{_DOC}, the Restart section of a new attempt",
+    (f"{_DOM}/restart.py", "_rows"): f"{_DOC}, the Restart section of a new attempt",
+    (
+        f"{_DOM}/restart.py",
+        "finding_key",
+    ): "private: a comparison key; return_repeated renders it before it is public",
+    (f"{_DOM}/rules.py", "_approved_versions"): "private: keys of the fold",
+    (f"{_DOM}/rules.py", "_plan_settled_versions"): "private: keys of the fold",
+    (f"{_DOM}/rules.py", "_record"): f"{_DOC}, its findings records",
+    (f"{_DOM}/rules.py", "findings_markdown"): f"{_DOC} and the roles' prompts",
+    (f"{_DOM}/rules.py", "findings_rows"): "private: keys of the fold",
+    (f"{_DOM}/rules.py", "findings_rows.closed"): "private: keys of the fold",
+    (f"{_DOM}/rules.py", "findings_rows.discarded"): "private: keys of the fold",
+    (f"{_DOM}/rules.py", "full_checks_settles"): "private: a boolean",
+    (f"{_DOM}/rules.py", "lower_landing_blocks"): f"{_DOC}, the review's section",
+    (f"{_DOM}/rules.py", "lower_unbacked_blocks"): f"{_DOC}, the review's section",
+    (f"{_DOM}/rules.py", "qa_settles"): "private: a boolean",
+    (f"{_DOM}/rules.py", "settled_on_approval"): f"{_DOC}, `approval_settled`",
+    (f"{_DOM}/rules.py", "system_blocking"): f"{_DOC}, the review's section",
+    (
+        f"{_DOM}/rules.py",
+        "verdict_reason",
+    ): "private: the unit's reason in the local document; public only through limit_reached",
+    (f"{_DOM}/task.py", "timeout_rows"): "private: a key that dedups the timeout rows",
+}
+
+
+def _scoped_nodes(tree: ast.AST) -> list[tuple[str, ast.AST]]:
+    """Every node with the dotted name of the class and function around it ("" at module level)."""
+    found: list[tuple[str, ast.AST]] = []
+
+    def walk(node: ast.AST, scope: tuple[str, ...]) -> None:
+        found.append((".".join(scope), node))
+        inner = (
+            (*scope, node.name)
+            if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef)
+            else scope
+        )
+        for child in ast.iter_child_nodes(node):
+            walk(child, inner)
+
+    walk(tree, ())
+    return found
+
+
+def _is_text_name(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and node.value in FINDING_TEXT
+
+
+def _reads_finding_text(node: ast.AST, methods: set[int]) -> bool:
+    """`x["claim"]`, `x.get("claim")` or `x.claim`; `methods` holds the ids of the nodes that
+    are called, so `store.claim()` is not a read."""
+    if isinstance(node, ast.Subscript):
+        return isinstance(node.ctx, ast.Load) and _is_text_name(node.slice)
+    if isinstance(node, ast.Call):
+        return _called_name(node) == "get" and bool(node.args) and _is_text_name(node.args[0])
+    return (
+        isinstance(node, ast.Attribute)
+        and isinstance(node.ctx, ast.Load)
+        and node.attr in FINDING_TEXT
+        and id(node) not in methods
+    )
+
+
+def _finding_readers(root: Path) -> set[tuple[str, str]]:
+    """The (module, dotted function) pairs under `root` that read a finding's text."""
+    found: set[tuple[str, str]] = set()
+    for path in _python_files(root):
+        relative = f"{root.name}/{path.relative_to(root).as_posix()}"
+        nodes = _scoped_nodes(ast.parse(path.read_text(encoding="utf-8")))
+        methods = {id(node.func) for _, node in nodes if isinstance(node, ast.Call)}
+        found |= {(relative, scope) for scope, node in nodes if _reads_finding_text(node, methods)}
+    return found
+
+
+UNLISTED_FIX = (
+    "add it to FINDING_READERS as `private: <where the text ends>`, or render the text with"
+    " security_surface.public_text before it leaves and list it as `public: through the renderer`"
+)
+
+
+VALUE_FIX = "start the value with `private: ` or `public: `"
+STALE_READER_FIX = "delete that entry from FINDING_READERS"
+RENDERER_FIX = (
+    "call security_surface.public_text, security_reason or limit_reached in that same function,"
+    " or list it as `private: <where the text ends>` if nothing public reads it"
+)
+RENDERERS = ("public_text", "security_reason", "limit_reached")
+EMPTY_ROWS_HOME = ("agentic/core/process/domain/rules.py", "full_checks_return")
+EMPTY_ROWS_FIX = (
+    "pass `rows=` the task's raw finding records; only full_checks_return, whose reason code"
+    " builds, passes an empty one"
+)
+STALE_EMPTY_ROWS_FIX = "move EMPTY_ROWS_HOME to where that call is now, or delete this check"
+
+
+def _calls(root: Path) -> list[tuple[str, str, ast.Call]]:
+    return [
+        (f"{root.name}/{path.relative_to(root).as_posix()}", scope, node)
+        for path in _python_files(root)
+        for scope, node in _enclosing_calls(ast.parse(path.read_text(encoding="utf-8")))
+    ]
+
+
+def _reader_problems(root: Path, allowed: dict[tuple[str, str], str]) -> list[str]:
+    """One remediation line per unlisted reader of `root` and per bad entry of `allowed`."""
+    readers = _finding_readers(root)
+    renders = {(m, s) for m, s, node in _calls(root) if _called_name(node) in RENDERERS}
+    problems = [
+        remediation(f"{module} {scope} reads a finding's text and is not listed", UNLISTED_FIX)
+        for module, scope in sorted(readers - set(allowed))
+    ]
+    for (module, scope), value in sorted(allowed.items()):
+        entry, where = (module, scope), f"{module} {scope}"
+        if entry not in readers:
+            gone = f"{where} is listed but reads no finding's text"
+            problems.append(remediation(gone, STALE_READER_FIX))
+        elif not value.startswith(("private: ", "public: ")):
+            problems.append(remediation(f"{where} has the value {value!r}", VALUE_FIX))
+        elif value.startswith("public: ") and entry not in renders:
+            bare = f"{where} is public and calls no renderer"
+            problems.append(remediation(bare, RENDERER_FIX))
+    return problems
+
+
+def _empty_rows_problems(root: Path) -> list[str]:
+    """`full_checks_return` is the one caller of `limit_reached` that passes a literal empty
+    `rows`: an empty one anywhere else lets a reviewer's text out."""
+    empty = {
+        (module, scope)
+        for module, scope, node in _calls(root)
+        if _called_name(node) == "limit_reached"
+        for kw in node.keywords
+        if kw.arg == "rows" and isinstance(kw.value, ast.List | ast.Tuple) and not kw.value.elts
+    }
+    problems = [
+        remediation(f"{module} {scope} passes an empty rows to limit_reached", EMPTY_ROWS_FIX)
+        for module, scope in sorted(empty - {EMPTY_ROWS_HOME})
+    ]
+    if EMPTY_ROWS_HOME not in empty:
+        gone = f"{' '.join(EMPTY_ROWS_HOME)} no longer passes an empty rows"
+        problems.append(remediation(gone, STALE_EMPTY_ROWS_FIX))
+    return problems
+
+
+def _reader_tree(tmp_path: Path, source: str) -> Path:
+    root = tmp_path / "agentic"
+    root.mkdir(exist_ok=True)
+    (root / "mod.py").write_text(source)
+    return root
+
+
+def test_an_unlisted_reader_fails_for_each_read_form_and_inside_a_nested_function(tmp_path):
+    root = _reader_tree(
+        tmp_path,
+        "def a(row):\n    return row['claim']\n"
+        "def b(row):\n    return f\"{row.get('location')}\"\n"
+        "class C:\n    def c(self, rows):\n        return [r.evidence.strip() for r in rows]\n"
+        "def d():\n    def e(row):\n        return lambda: row['claim']\n",
+    )
+    problems = _reader_problems(root, {})
+    assert [p.split(". Fix: ")[0] for p in problems] == [
+        f"agentic/mod.py {scope} reads a finding's text and is not listed"
+        for scope in ("C.c", "a", "b", "d.e")
+    ]
+    assert all(UNLISTED_FIX in p for p in problems)
+
+
+def test_a_method_call_a_store_and_a_dictionary_key_are_not_reads(tmp_path):
+    root = _reader_tree(
+        tmp_path,
+        "def a(store, tool, row):\n    store.claim(1)\n    tool.evidence()\n"
+        "    row['claim'] = 1\n    row.location = 2\n    return {'claim': 1}\n",
+    )
+    assert _reader_problems(root, {}) == []
+
+
+def test_a_stale_entry_fails(tmp_path):
+    root = _reader_tree(tmp_path, "def a(row):\n    return row\n")
+    assert _reader_problems(root, {("agentic/mod.py", "a"): "private: nowhere"}) == [
+        remediation("agentic/mod.py a is listed but reads no finding's text", STALE_READER_FIX)
+    ]
+
+
+def test_a_value_that_is_neither_private_nor_public_fails(tmp_path):
+    root = _reader_tree(tmp_path, "def a(row):\n    return row['claim']\n")
+    for value in ("goes to the log", "private:the log", "public"):
+        assert _reader_problems(root, {("agentic/mod.py", "a"): value}) == [
+            remediation(f"agentic/mod.py a has the value {value!r}", VALUE_FIX)
+        ]
+
+
+def test_a_public_entry_fails_unless_that_same_function_calls_a_renderer(tmp_path):
+    entry = {("agentic/mod.py", "a"): "public: through the renderer"}
+    root = _reader_tree(
+        tmp_path,
+        "def a(row):\n    def inner():\n        return public_text(row, 'x')\n"
+        "    return row['claim']\n",
+    )
+    assert _reader_problems(root, entry) == [
+        remediation("agentic/mod.py a is public and calls no renderer", RENDERER_FIX)
+    ]
+    for call in (
+        "security_surface.public_text(row, 'x')",
+        "security_reason([row])",
+        "limit_reached(pair, 1, 'x', rows=[row])",
+    ):
+        _reader_tree(tmp_path, f"def a(row):\n    return {call} or row['claim']\n")
+        assert _reader_problems(root, entry) == []
+
+
+def test_only_full_checks_return_may_pass_an_empty_rows_to_limit_reached(tmp_path):
+    root = tmp_path / "agentic"
+    home = root / "core/process/domain/rules.py"
+    home.parent.mkdir(parents=True)
+    home.write_text("def full_checks_return():\n    limit_reached(p, 1, r, rows=())\n")
+    assert _empty_rows_problems(root) == []
+    (root / "other.py").write_text(
+        "def a():\n    rules.limit_reached(p, 1, r, rows=[])\n"
+        "def b(found):\n    limit_reached(p, 1, r, rows=found)\n"
+    )
+    assert _empty_rows_problems(root) == [
+        remediation("agentic/other.py a passes an empty rows to limit_reached", EMPTY_ROWS_FIX)
+    ]
+    home.write_text("")
+    (root / "other.py").write_text("")
+    gone = "agentic/core/process/domain/rules.py full_checks_return no longer passes an empty rows"
+    assert _empty_rows_problems(root) == [remediation(gone, STALE_EMPTY_ROWS_FIX)]
+
+
+def test_every_reader_of_a_finding_s_text_is_listed_with_where_it_ends():
+    offenders = _reader_problems(PACKAGE, FINDING_READERS)
+    assert offenders == [], "\n".join(offenders)
+
+
+def test_no_function_but_full_checks_return_hands_limit_reached_an_empty_rows():
+    offenders = _empty_rows_problems(PACKAGE)
+    assert offenders == [], "\n".join(offenders)
+
+
+# GH-1623: a run's priority has one owner, so nothing else renices or creates a unit.
+PRIORITY_HOME = Path("core") / "process" / "adapters" / "shell" / "cpu_placement.py"
+PRIORITY_CALLS = {"nice", "setpriority"}
+PRIORITY_FIX = "change priority only through the CpuPlacement port, in its adapter"
+
+
+def _changes_priority_or_creates_units(source: str) -> bool:
+    """Whether `source` reaches `os.nice` or `os.setpriority`, however `os` was imported, or
+    names the call that starts a unit."""
+    if "StartTransientUnit" in source:
+        return True
+    nodes = list(ast.walk(ast.parse(source)))
+    os_names = {
+        alias.asname or "os"
+        for node in nodes
+        if isinstance(node, ast.Import)
+        for alias in node.names
+        # `import os.path` binds `os` too, unless it is renamed.
+        if alias.name == "os" or (alias.asname is None and alias.name.startswith("os."))
+    }
+    return any(
+        (
+            isinstance(node, ast.Attribute)
+            and node.attr in PRIORITY_CALLS
+            and isinstance(node.value, ast.Name)
+            and node.value.id in os_names
+        )
+        or (
+            isinstance(node, ast.ImportFrom)
+            and node.module == "os"
+            and any(alias.name in PRIORITY_CALLS for alias in node.names)
+        )
+        for node in nodes
+    )
+
+
+def _priority_offenders(package: Path) -> list[str]:
+    return sorted(
+        str(p.relative_to(package))
+        for p in package.rglob("*.py")
+        if p != package / PRIORITY_HOME
+        and _changes_priority_or_creates_units(p.read_text(encoding="utf-8"))
+    )
+
+
+def priority_message(offenders: list[str]) -> str:
+    return "\n".join(
+        remediation(f"{name} changes CPU priority or creates a systemd unit", PRIORITY_FIX)
+        for name in offenders
+    )
+
+
+def test_only_the_placement_adapter_changes_priority_or_creates_units():
+    offenders = _priority_offenders(PACKAGE)
+    assert offenders == [], priority_message(offenders)
+
+
+def test_the_priority_guard_rejects_any_other_module_that_changes_it(tmp_path):
+    home = tmp_path / PRIORITY_HOME
+    home.parent.mkdir(parents=True)
+    for path, source in (
+        (home, "import os\nos.setpriority(os.PRIO_PROCESS, 1, 10)\nUNIT = 'StartTransientUnit'\n"),
+        (tmp_path / "nicer.py", "import os\nos.nice(10)\n"),
+        (tmp_path / "setter.py", "import os as system\nlower = system.setpriority\n"),
+        (tmp_path / "imported.py", "from os import nice\n"),
+        (tmp_path / "submodule.py", "import os.path\nos.nice(10)\n"),
+        (tmp_path / "unit.py", "ARGV = ['busctl', 'call', 'StartTransientUnit']\n"),
+        (tmp_path / "fine.py", "import os\nos.getpriority(os.PRIO_PROCESS, 0)\nnice = 10\n"),
+    ):
+        path.write_text(source)
+    offenders = _priority_offenders(tmp_path)
+    assert offenders == ["imported.py", "nicer.py", "setter.py", "submodule.py", "unit.py"]
+    assert PRIORITY_FIX in priority_message(offenders)
+
+
+SETTING = "max_concurrent_runs"
+SETTING_READERS = {
+    ("agentic/core/process/application/effective_limit.py", "effective_limit"): (
+        "permanent: the setting is the last fallback of the effective run limit"
+    ),
+    ("agentic/core/measurement/application/eval_commands.py", "_held_by_slot"): (
+        "temporary, #1641: the evaluation launcher does not obey the effective run limit yet"
+    ),
+}
+SETTING_FIX = (
+    "ask effective_limit (process application) for the run limit, which reads the setting as its"
+    " last fallback"
+)
+SETTING_STALE_FIX = "delete that entry from SETTING_READERS: nothing in it reads the setting now"
+
+
+def _reads_setting(node: ast.AST) -> bool:
+    """An attribute load of `.max_concurrent_runs`, or a `getattr` with that literal."""
+    if isinstance(node, ast.Attribute):
+        return node.attr == SETTING and isinstance(node.ctx, ast.Load)
+    return (
+        isinstance(node, ast.Call)
+        and _called_name(node) == "getattr"
+        and any(isinstance(a, ast.Constant) and a.value == SETTING for a in node.args[1:2])
+    )
+
+
+def _setting_reads(root: Path, allowed: dict[tuple[str, str], str]) -> list[str]:
+    """The reads of the concurrency setting under `root` outside the `allowed` (file, function)
+    pairs, and the entries that no longer enclose a read (a stale entry is a violation)."""
+    problems: list[str] = []
+    used: set[tuple[str, str]] = set()
+    for path in _python_files(root):
+        relative = f"{root.name}/{path.relative_to(root).as_posix()}"
+        for scope, node in _enclosed_nodes(ast.parse(path.read_text(encoding="utf-8"))):
+            if not (isinstance(node, ast.expr) and _reads_setting(node)):
+                continue
+            entry = (relative, scope.split(".")[0])
+            if entry in allowed:
+                used.add(entry)
+            else:
+                problems.append(f"{relative}:{node.lineno}")
+    problems += [f"stale allow-list entry {entry}" for entry in sorted(set(allowed) - used)]
+    return problems
+
+
+def setting_message(offenders: list[str]) -> str:
+    return "\n".join(
+        remediation(f"{problem} (an entry that is no longer needed)", SETTING_STALE_FIX)
+        if problem.startswith("stale allow-list entry")
+        else remediation(f"{problem} reads the concurrency setting", SETTING_FIX)
+        for problem in offenders
+    )
+
+
+def test_only_the_effective_limit_reads_the_concurrency_setting():
+    offenders = _setting_reads(PACKAGE, SETTING_READERS)
+    assert offenders == [], setting_message(offenders)
+
+
+def test_the_setting_guard_rejects_an_attribute_read_a_getattr_and_a_stale_entry(tmp_path):
+    root = tmp_path / "agentic"
+    evals = root / "core/measurement/application"
+    evals.mkdir(parents=True)
+    (root / "attribute.py").write_text(
+        "def cap(cfg):\n    return cfg.max_concurrent_runs\n"
+        "def write(cfg):\n    cfg.max_concurrent_runs = 2\n"
+    )
+    (root / "named.py").write_text("CAP = getattr(cfg, 'max_concurrent_runs', 1)\n")
+    (evals / "eval_commands.py").write_text(
+        "def _held_by_slot(cfg):\n    return cfg.max_concurrent_runs\n"
+        "def _launch(cfg):\n    return cfg.max_concurrent_runs\n"
+    )
+    stale = ("agentic/gone.py", "nobody")
+    offenders = _setting_reads(root, SETTING_READERS | {stale: "no longer reads"})
+    assert offenders == [
+        "agentic/attribute.py:2",
+        "agentic/core/measurement/application/eval_commands.py:4",
+        "agentic/named.py:1",
+        "stale allow-list entry ('agentic/core/process/application/effective_limit.py',"
+        " 'effective_limit')",
+        f"stale allow-list entry {stale}",
+    ]
+    message = setting_message(offenders)
+    assert SETTING_FIX in message
+    assert SETTING_STALE_FIX in message

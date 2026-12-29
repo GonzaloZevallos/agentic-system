@@ -526,6 +526,17 @@ def _print_scorecard(product: str, baseline: str, sc: scorecard.Scorecard) -> No
             f"human_wait_h [{cause}]: {_fmt_figure(figure)} (median, n={figure.denominator} of "
             f"{figure.denominator + figure.excluded} tasks)"
         )
+    _print_security(sc)
+
+
+def _print_security(sc: scorecard.Scorecard) -> None:
+    """The security figure (GH-1583), informative. A bucket where no task ran the axis
+    prints nothing: a zero there would read as measured."""
+    if sc.security_axis_tasks:
+        print(
+            f"security findings: {sc.security_findings} in "
+            f"{sc.security_axis_tasks}/{sc.security_tasks} tasks"
+        )
 
 
 def _print_role_usage(
@@ -579,8 +590,9 @@ def _print_path_report(
     product: str, baseline: str, tasks: list[tuple[str, scorecard.TaskFigures]]
 ) -> None:
     """Lead time per `initial_path`, the promotions by kind and the excluded tasks by reason
-    (GH-599). Informative: printed after the verdict, read by nothing that decides it. The
-    figures come from `cycle.path_report`; this only formats them."""
+    (GH-599), then share, cycle hours, cost and promotion rate per `initial_path`.
+    Informative: printed after the verdict, read by nothing that decides it. The figures come
+    from `cycle.path_report`; this only formats them."""
     report = cycle.path_report(figures.path_facts for _, figures in tasks)
     print(f"-- lead time by path -- {product} / {baseline} --")
     for name, row in report.paths.items():
@@ -592,6 +604,20 @@ def _print_path_report(
     print("excluded: " + ", ".join(f"{why}={count}" for why, count in report.exclusions))
     n, m = report.spec_deliveries
     print(f"spec_delivery: {n} of {m}")
+    for name, share in report.shares.items():
+        print(f"path_share [{name}]: {_figure(share.value)} ({share.n} of {share.m} tasks)")
+    for name, middle in report.cycle_s.items():
+        hours = None if middle.median is None else middle.median / 3600
+        print(f"cycle_h [{name}]: {_figure(hours)} (median, n={middle.n} of {middle.m} tasks)")
+    for name, middle in report.cost_usd.items():
+        usd = _figure(middle.median)
+        print(f"cost_usd [{name}]: {usd} (median, n={middle.n} of {middle.m} tasks)")
+    for name, rate in report.promotion_rates.items():
+        print(f"promoted [{name}]: {rate.n} of {rate.m} tasks (rate {_figure(rate.value)})")
+
+
+def _figure(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.4f}"
 
 
 ArmGroup = tuple[str, str, list[tuple[str, scorecard.TaskFigures]]]

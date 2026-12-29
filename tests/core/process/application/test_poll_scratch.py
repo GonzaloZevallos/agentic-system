@@ -353,6 +353,11 @@ def test_the_round_removes_a_dead_old_partition_and_an_old_leftover_and_keeps_a_
     assert [x.name for x in disk.leftovers] == [".youngkey0000.swept-def"]
 
 
+def test_a_rerooted_task_is_ended_only_once_it_has_finished_at():
+    assert scratch_sweep.is_ended({"status": "rerooted", "finished_at": "2026-12-29T10:00:00Z"})
+    assert not scratch_sweep.is_ended({"status": "rerooted"})
+
+
 def test_the_own_partition_is_never_an_orphan_to_the_round():
     ports = memory_ports(scratch=MemoryScratch(), free_space=FakeFreeSpace())
     disk = _disk(ports)

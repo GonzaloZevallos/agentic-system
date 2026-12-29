@@ -40,6 +40,7 @@ graph TD
     m_adapters__filesystem__check_ledger --> g_pkg__domain
     m_adapters__filesystem__check_results --> g_pkg__domain
     m_adapters__filesystem__documents --> g_pkg__adapters
+    m_adapters__filesystem__documents --> g_pkg__application
     m_adapters__filesystem__documents --> g_pkg__domain
     m_adapters__filesystem__file_inbox --> g_pkg__domain
     m_adapters__filesystem__free_space --> g_pkg__domain

@@ -14,8 +14,10 @@ Esta página muestra las clases públicas de los módulos del grupo `shell` de `
 ```mermaid
 classDiagram
     class shell__commands__ShellCommands["ShellCommands"]
+    class shell__cpu_placement__SystemdCpuPlacement["SystemdCpuPlacement"]
     class shell__load_reader__ShellLoadReader["ShellLoadReader"]
     class shell__perf_runner__PerfShellRunner["PerfShellRunner"]
+    class shell__presence__DesktopPresence["DesktopPresence"]
     class shell__reaper__ShellReaper["ShellReaper"]
     class shell__sample_app__ShellSampleApp["ShellSampleApp"]
     class shell__stage0_candidate__Runner["Runner"]

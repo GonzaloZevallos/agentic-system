@@ -111,6 +111,17 @@ checks:
 #     description: Invoice totals, taxes and payouts
 #     paths: ["app/billing/**"]
 #
+# `security_paths`: optional (GH-1585). Globs of your own added to a security area, for the
+# security surface the review derives: `sign-in`, `permissions`, `tenant-data`,
+# `route-or-input`, `external-content`, `secrets`, `dependencies` or `ci-permissions`. They only
+# add to the built-in patterns. Matching is case-sensitive, `*` crosses `/`, and `*/x` misses an
+# `x` at the root. Read at the task's base, so an edit governs from the next task. An invalid
+# entry refuses the run at preflight.
+#
+# security_paths:
+#   tenant-data: ["src/billing/*"]
+#   secrets: ["ops/vault/*"]
+#
 # `forbidden`: optional. A list of rules the Edit/Write hook denies a Developer from
 # adding: each names a `pattern`, the `extensions` it applies to, and the `reason` a
 # denial carries verbatim. One that was already in the file is not the task's. What a
@@ -137,6 +148,12 @@ checks:
 # when every one is) or by an expanded name, `name (value)`.
 #
 # ci: [check]
+#
+# `full_on_ci`: optional. The checks whose full form CI runs, on the integrated head: a
+# non-empty list of distinct names, each declared under `checks` and under `affected_checks`.
+# It requires `ci`. Any other shape fails to load.
+#
+# full_on_ci: [tests]
 #
 # `docs`: optional. The generated half of the product's technical docs. `generate` is the
 # one-line command that rewrites every generated artifact (diagrams, reference pages);

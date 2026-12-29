@@ -4,7 +4,8 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
 - Hermanas:
   - [application: build](classes-process-application-build.md)
   - [application: checks (parte 1)](classes-process-application-checks-1.md)
-  - [application: definition](classes-process-application-definition.md)
+  - [application: definition (parte 1)](classes-process-application-definition-1.md)
+  - [application: definition (parte 2)](classes-process-application-definition-2.md)
   - [application: landing (parte 1)](classes-process-application-landing-1.md)
   - [application: landing (parte 2)](classes-process-application-landing-2.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
@@ -14,6 +15,7 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
   - [application: reflection (parte 2)](classes-process-application-reflection-2.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
   - [application: support (parte 10)](classes-process-application-support-10.md)
+  - [application: support (parte 11)](classes-process-application-support-11.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
   - [application: support (parte 3)](classes-process-application-support-3.md)
   - [application: support (parte 4)](classes-process-application-support-4.md)
@@ -25,13 +27,12 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
 
 ```mermaid
 classDiagram
-    class perf__PerfInterrupted["PerfInterrupted"]
-    class perf__PerfRefused["PerfRefused"]
-    class perf__Report["Report"]
+    class merge_trust_cover__TrustCover["TrustCover"]
     class presubmit__CheckoutPresubmit["CheckoutPresubmit"]
     class presubmit__ForwardForm["ForwardForm"]
     class presubmit__Readiness["Readiness"]
     class presubmit__Reuse["Reuse"]
+    class presubmit__SingleRun["SingleRun"]
     class run_check__RunCheck["RunCheck"]
     class schema_guard__RoleSchemaGuard["RoleSchemaGuard"]
     run_check__RunCheck o-- presubmit__CheckoutPresubmit
@@ -41,5 +42,5 @@ classDiagram
 
 - [application: support (parte 5)](classes-process-application-support-5.md)
   - `presubmit.Readiness` se asocia con `ports.LoadReader`
-- [application: support (parte 6)](classes-process-application-support-6.md)
+- [application: support (parte 7)](classes-process-application-support-7.md)
   - `presubmit.CheckoutPresubmit` agrega a `ports.Ports`

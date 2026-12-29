@@ -18,6 +18,8 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, cast, get_args
 
@@ -26,6 +28,7 @@ import yaml
 from . import size_budget, spec_delivery, tracker_items
 from .landing_order import LANE_MERGES_MAX, YieldReason, admitted_decision, instant
 from .legacy_names import rename_legacy_roles
+from .security_surface import SECURITY_AREAS
 from .task import (
     HEAD_YIELDS_MAX,
     NOT_LANE,
@@ -47,6 +50,8 @@ from .task import (
     HoldCause,
     Letter,
     RefusalRule,
+    ReplacedPart,
+    RerootedAs,
     RoleRun,
     assumption_text,
 )
@@ -142,6 +147,8 @@ RECORD_KEYS: frozenset[str] = frozenset(
         "stack_pauses",
         "worktree_release_lapse",
         "stack_unfetchable",
+        "replaced_parts",
+        "rerooted_as",
     }
 )
 _LANDING_PLACEHOLDER = "<landing-flow-line>"
@@ -164,6 +171,8 @@ _FLOW_KEYS = (
     "stack_unfetchable",
     "worktree_release_lapse",
     "closed_by_slices",
+    "replaced_parts",
+    "rerooted_as",
 )
 
 
@@ -538,6 +547,40 @@ def _format_released(raw: object) -> list[FormatReleased]:
     ]
 
 
+def _replaced_parts(raw: object) -> list[ReplacedPart]:
+    """The stored `replaced_parts` without the entries that are not whole, in order: an entry is
+    whole when it is a map whose `part`, `issue` and `by` are positive ints (a `bool` is not one).
+    The first entry per `issue` wins. Anything that is not a list reads as none. Never raises:
+    the poller loads every document with no `except`."""
+    kept: dict[int, ReplacedPart] = {}
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, Mapping):
+            continue
+        part, issue, by = item.get("part"), item.get("issue"), item.get("by")
+        # `type(...) is int`: a bool is an int to `isinstance` and is not a number here.
+        if (
+            type(part) is int
+            and type(issue) is int
+            and type(by) is int
+            and min(part, issue, by) > 0
+        ):
+            kept.setdefault(issue, ReplacedPart(part=part, issue=issue, by=by))
+    return list(kept.values())
+
+
+def _rerooted_as(raw: object) -> RerootedAs | None:
+    """The stored `rerooted_as`, or `None` when it is not whole: a map whose `issue` is a
+    positive int (a `bool` is not one) and whose `at` is non-empty text. Only those two fields
+    are kept. `at` is not parsed: its writer owns the format. Never raises, for the reason
+    `_replaced_parts` gives."""
+    if not isinstance(raw, Mapping):
+        return None
+    issue, at = raw.get("issue"), raw.get("at")
+    if type(issue) is not int or issue <= 0 or not isinstance(at, str) or not _is_text(at):
+        return None
+    return RerootedAs(issue=issue, at=at)
+
+
 def _pause_entry(raw: object) -> object:
     """A stored `pause_log` entry; a failure entry whose `rule` is not a `RefusalRule` loses
     that key alone (GH-1019), every other entry is kept as it was."""
@@ -632,6 +675,9 @@ def from_frontmatter(data: dict[str, Any], source: object = "document") -> dict[
         state["carve_out"] = _carve_record(state["carve_out"], source)
     if "assumptions" in state:
         state["assumptions"] = _assumption_rows(state["assumptions"])
+    # A stored `null` would be dropped by `resume.state_from` and read as nothing declared.
+    if "security_surfaces" in state and state["security_surfaces"] is None:
+        state["security_surfaces"] = list(SECURITY_AREAS)
     # The document codec is the one place that reads the stored list itself: it sanitises it on
     # parse (GH-1011). Every consumer of the records goes through `task.format_issue_for`.
     if "format_issue" in state:
@@ -653,6 +699,16 @@ def from_frontmatter(data: dict[str, Any], source: object = "document") -> dict[
             state["format_released"] = released
         else:
             del state["format_released"]
+    if "replaced_parts" in state:
+        if replaced := _replaced_parts(state["replaced_parts"]):
+            state["replaced_parts"] = replaced
+        else:
+            del state["replaced_parts"]
+    if "rerooted_as" in state:
+        if (rerooted_as := _rerooted_as(state["rerooted_as"])) is None:
+            del state["rerooted_as"]
+        else:
+            state["rerooted_as"] = rerooted_as
     # The design direction gate's record and cause: read tolerantly, one that is not whole reads
     # as absent.
     if "design_direction" in state:
@@ -825,6 +881,10 @@ def render(
         # The objects escalation (GH-1296), raw like the record above: `rules.objects_escalated`
         # judges the same record after a reload as before it.
         **({"objects_pause": p} if (p := state.get("objects_pause")) is not None else {}),
+        # The replaced parts of a split, which the split sweep follows to their successors.
+        **({"replaced_parts": _LANDING_PLACEHOLDER} if state.get("replaced_parts") else {}),
+        # Where the task's work moved to, written only when it is recorded.
+        **({"rerooted_as": _LANDING_PLACEHOLDER} if state.get("rerooted_as") else {}),
         # The split sweep's own record (GH-619), ISO UTC strings, each written only when set.
         **({"split_repointed_at": s} if (s := state.get("split_repointed_at")) else {}),
         **({"split_closed_at": s} if (s := state.get("split_closed_at")) else {}),
@@ -854,6 +914,11 @@ def render(
         # document written before it is byte-identical; parsed back under the same name, and
         # read only by `rules.early_measured`.
         **({"early_split": r} if (r := state.get("early_split")) else {}),
+        # The planned split tree (GH-1449): each key only when it says something, so every
+        # document without one is byte-identical; parsed back under the same names.
+        **({"split_tree": t} if (t := state.get("split_tree")) and t.get("nodes") else {}),
+        **({"late_split": True} if state.get("late_split") else {}),
+        **({"split_plan_posted_at": r} if (r := state.get("split_plan_posted_at")) else {}),
         # What reading the CI logs of a red `full_checks` run gave (GH-741): hashes and closed
         # causes only, written only when there is a row, parsed back under the same name.
         **({"full_checks_reads": r} if (r := state.get("full_checks_reads")) else {}),
@@ -915,6 +980,7 @@ def render(
         **({"restarts": r} if (r := state.get("restarts")) else {}),
         **({"restart_pending": r} if (r := state.get("restart_pending")) else {}),
         **({"session_floor": r} if (r := state.get("session_floor")) else {}),
+        **({"repeat_floor": r} if (r := state.get("repeat_floor")) else {}),
         **({"restart_settled": r} if (r := state.get("restart_settled")) else {}),
         "subtasks": {sid: _recorded(sub) for sid, sub in state.get("subtasks", {}).items()},
         "invariants": state.get("invariants", []),
@@ -926,6 +992,9 @@ def render(
         # The checks and paths the plan requires (GH-371), written only when there are some.
         **({"ci_required": c} if (c := state.get("ci_required")) else {}),
         **({"required_paths": r} if (r := state.get("required_paths")) else {}),
+        # The security areas the plan declared: only an empty list is left out, so a malformed
+        # value is read back as doubt and never as nothing declared.
+        **({"security_surfaces": s} if (s := state.get("security_surfaces", [])) != [] else {}),
         # The approved API break's reason (GH-610), only when the plan recorded one.
         **({"api_break": r} if (r := state.get("api_break")) else {}),
         # The revisions of that list after a human decision (GH-538), only when there are some.
@@ -1012,6 +1081,8 @@ def render(
         **({"spec_delivery": True} if spec_delivery.recorded(state) else {}),
         **({"assumptions": e} if (e := state.get("assumptions")) else {}),
         **({"fit_waived": True} if state.get("fit_waived") else {}),
+        # A part at the depth cap admitted without the size margin: written only when true.
+        **({"no_size_margin": True} if state.get("no_size_margin") else {}),
         **({"fit_question": True} if state.get("fit_question") else {}),
         # A re-plan owed after the owner's decision (GH-798): written only when true, so a
         # document without it is byte-identical to one written before; absent reads false.
@@ -1204,6 +1275,122 @@ def _is_continuation(line: str) -> bool:
     `failures` (no top-level frontmatter key starts with `-`, so this reads unambiguously
     as a continuation, never as the next key)."""
     return line[:1] in (" ", "\t") or line.startswith("-")
+
+
+_PLAIN_KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):(?:[ \t]+(.*))?$")
+_DATE_TIME = re.compile(r"\d{4}-\d{2}-\d{2}[T ]")
+_EMPTY_VALUES = frozenset({"", "null", "~", "''", '""', "[]", "{}"})
+# Line breaks to PyYAML that the scan, which splits on `\n`, would read past.
+_OTHER_BREAKS = re.compile("[\x85\u2028\u2029]")
+
+
+@dataclass(frozen=True)
+class Summary:
+    """What `summarize` reads from a frontmatter without loading it. `keys` are the raw
+    frontmatter names with a non-empty value. An `opaque` document holds a line the scan does
+    not know, so it may have any key. `needs_parse` says only `parse` can tell the assignment."""
+
+    closed: bool
+    opaque: bool
+    keys: frozenset[str]
+    assignment: Mapping[str, Any] | None
+    needs_parse: bool
+
+
+@dataclass(frozen=True)
+class _Block:
+    """One column-0 key: its line number, the line after its block, the value written on its
+    own line and whether later lines continue it."""
+
+    start: int
+    end: int
+    value: str
+    continued: bool
+
+
+def summarize(raw: str) -> Summary:
+    """`raw`'s frontmatter scanned by lines. Every shape the scan does not know errs towards
+    a live document that has the key. One known exception: `security_surfaces: null` is read
+    as empty, though `from_frontmatter` turns it into the full area list."""
+    match = _FRONTMATTER.match(raw)
+    if match is None:
+        return Summary(False, True, frozenset(), None, True)
+    lines = match.group(1).split("\n")
+    blocks, opaque = _blocks(lines)
+    opaque = opaque or _OTHER_BREAKS.search(match.group(1)) is not None
+    keys = frozenset(
+        key
+        for key, found in blocks.items()
+        if any(b.continued or b.value not in _EMPTY_VALUES for b in found)
+    )
+    closed = not opaque and _is_closed(blocks.get("closed_at", []))
+    assignment, needs_parse = _assignment(lines, blocks.get("assignment", []))
+    return Summary(closed, opaque, keys, assignment, needs_parse or opaque)
+
+
+def _blocks(lines: list[str]) -> tuple[dict[str, list[_Block]], bool]:
+    """The blocks of every plain column-0 key, and whether some column-0 line is none of a
+    key, a comment, a blank or a continuation."""
+    found: dict[str, list[_Block]] = {}
+    opaque = False
+    for start, line in enumerate(lines):
+        if _is_filler(line) or _is_continuation(line):
+            continue
+        match = _PLAIN_KEY.match(line)
+        if match is None:
+            opaque = True
+            continue
+        end = _block_end(lines, start)
+        continued = any(not _is_filler(later) for later in lines[start + 1 : end])
+        value = (match.group(2) or "").strip()
+        found.setdefault(match.group(1), []).append(_Block(start, end, value, continued))
+    return found, opaque
+
+
+def _is_filler(line: str) -> bool:
+    """A blank line or a column-0 comment: neither starts nor continues a value."""
+    return not line.strip() or line.startswith("#")
+
+
+def _block_end(lines: list[str], start: int) -> int:
+    """The next column-0 line after `start` that is not blank, a comment or a continuation."""
+    end = start + 1
+    while end < len(lines) and (_is_filler(lines[end]) or _is_continuation(lines[end])):
+        end += 1
+    return end
+
+
+def _is_closed(found: list[_Block]) -> bool:
+    """Exactly one `closed_at`, on one line, holding an ISO date-time, bare or quoted."""
+    if len(found) != 1 or found[0].continued:
+        return False
+    value = found[0].value
+    if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
+        value = value[1:-1]
+    if not _DATE_TIME.match(value):
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _assignment(lines: list[str], found: list[_Block]) -> tuple[Mapping[str, Any] | None, bool]:
+    """The `assignment` mapping from its block alone, and whether that was not enough."""
+    if not found:
+        return None, False
+    if len(found) > 1:
+        return None, True
+    try:
+        loaded = yaml.safe_load("\n".join(lines[found[0].start : found[0].end]))
+    except (yaml.YAMLError, ValueError, TypeError, LookupError, AttributeError, RecursionError):
+        # PyYAML also raises these: a tag over a value it cannot read, or very deep nesting.
+        return None, True
+    value = loaded.get("assignment") if isinstance(loaded, dict) else loaded
+    if value is None:
+        return None, False
+    return (value, False) if isinstance(value, dict) else (None, True)
 
 
 def _flow_line(key: str, value: Mapping[str, Any] | list[Any] | tuple[Any, ...]) -> str:

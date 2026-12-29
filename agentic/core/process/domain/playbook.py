@@ -30,7 +30,7 @@ import yaml
 from .copy import copy_location_parts
 from .returns import is_return
 from .schemas import TaskType
-from .task import INTEGRATION, CopyCategory, FindingCategory
+from .task import INTEGRATION, UNOFFERED_CATEGORIES, CopyCategory, FindingCategory
 
 # At most this many items per role, and at most this many characters in one lesson: the
 # section rides in the role's system prompt, so both are hard.
@@ -41,7 +41,9 @@ LESSON_MAX_CHARS = 240
 # `in_grace` is the only comparison, and a lesson in grace is never demoted.
 GRACE_TASKS = 5
 
-CATEGORIES: tuple[str, ...] = get_args(FindingCategory)
+CATEGORIES: tuple[str, ...] = tuple(
+    category for category in get_args(FindingCategory) if category not in UNOFFERED_CATEGORIES
+)
 # What a lesson can be about: a finding category, or what a finding category cannot say
 # (ADR-0056). `design` is a lead's remark, `human-decision` what a person decided on an
 # escalation, `definition` a return of the PRD. No `FindingCategory` is added: this is a
@@ -447,10 +449,11 @@ def item_data(item: Item) -> dict[str, Any]:
     return data
 
 
-def render_file(playbook: Playbook) -> str:
-    """The playbook file's text: deterministic, so a diff shows only the delta."""
+def render_file(playbook: Playbook, invalid: Sequence[Invalid] = ()) -> str:
+    """The playbook file's text: deterministic, so a diff shows only the delta. The entries
+    a tolerant read skipped (`invalid`) go back after the valid items, as they were loaded."""
     text: str = yaml.safe_dump(
-        {"items": [item_data(i) for i in playbook.items]},
+        {"items": [*(item_data(i) for i in playbook.items), *(e.raw for e in invalid)]},
         sort_keys=False,
         allow_unicode=True,
         default_flow_style=False,
@@ -459,15 +462,153 @@ def render_file(playbook: Playbook) -> str:
     return text
 
 
+# ---- reading: strict and tolerant ----------------------------------------------------
+
+# Why one entry of a playbook, candidates or archived file is refused: the only such set.
+Reason = Literal[
+    "not_a_mapping",
+    "unknown_key",
+    "missing_key",
+    "wrong_type",
+    "bad_count",
+    "bad_scored_until",
+    "lesson_refused",
+    "unknown_category",
+    "unknown_confidence",
+    "duplicate_id",
+]
+
+
+class MalformedEntry(ValueError):
+    """One entry that cannot be read: its message says what, `reason` is the fixed code."""
+
+    def __init__(self, message: str, reason: Reason) -> None:
+        super().__init__(message)
+        self.reason: Reason = reason
+
+
+@dataclass(frozen=True)
+class Invalid:
+    """An entry a tolerant reader skipped: `id` only when it is printable (else empty),
+    its 1-based `position` and `raw`, the whole entry as loaded from YAML."""
+
+    id: str
+    position: int
+    reason: Reason
+    raw: object
+
+
+@dataclass(frozen=True)
+class Reserved:
+    """What the skipped and the archived entries of a role still protect: `ids` are never
+    assigned again, `lessons` (normalised) are never added or reworded into."""
+
+    ids: frozenset[str] = frozenset()
+    lessons: frozenset[str] = frozenset()
+
+
+_READABLE_NUMBER = re.compile("[0-9]{1,9}")
+
+
+def raw_id_and_lesson(raw: object) -> tuple[str, str]:
+    """The id and the lesson of `Invalid.raw`, each empty when unreadable: an id is text
+    whose tail is at most 9 ASCII digits, a lesson any text that is not blank, whether or not
+    `lesson_refusal` would take it. Never raises: `raw` is whatever the YAML held."""
+    if not isinstance(raw, dict):
+        return "", ""
+    item_id, lesson = raw.get("id"), raw.get("lesson")
+    if not (isinstance(item_id, str) and _READABLE_NUMBER.fullmatch(item_id.rpartition("-")[2])):
+        item_id = ""
+    if not (isinstance(lesson, str) and lesson.strip()):
+        lesson = ""
+    return item_id, lesson
+
+
+def reserved_for(
+    slug: str,
+    invalid: Sequence[Invalid],
+    archived: Sequence[Archived],
+    invalid_archived: Sequence[Invalid],
+) -> Reserved:
+    """What the role `slug` may not take again, from the skipped entries of its playbook
+    (`invalid`) and the whole archive. Ids: those of its skipped entries and of every
+    archived row. Lessons: only skipped entries', since an add restores a valid archived row
+    by matching its lesson. A skipped entry of the playbook is the role's whatever its id
+    says; a skipped archived row is the role of its id, or every role's when its id names
+    none."""
+    own = [raw_id_and_lesson(e.raw) for e in invalid]
+    shelved = [raw_id_and_lesson(e.raw) for e in invalid_archived]
+    ids = [a.item.id for a in archived] + [item_id for item_id, _ in (*own, *shelved)]
+    lessons = [lesson for _, lesson in own]
+    for item_id, lesson in shelved:
+        role = item_id.rpartition("-")[0]
+        if role == slug or role not in PLAYBOOK_ROLES:
+            lessons.append(lesson)
+    return Reserved(frozenset(i for i in ids if i), frozenset(normalise(t) for t in lessons if t))
+
+
+@dataclass(frozen=True)
+class Reading:
+    """What `read` got out of a playbook file: the valid items, and the rest apart, so
+    nothing that renders a playbook can see them."""
+
+    playbook: Playbook
+    invalid: tuple[Invalid, ...]
+
+
+def printable_id(value: object) -> str:
+    """`value` when it is `<slug>-<n>` for a role with a playbook, else empty: an id is
+    model text, and only this form may be printed."""
+    if not isinstance(value, str):
+        return ""
+    slug, _, number = value.rpartition("-")
+    return value if slug in PLAYBOOK_ROLES and re.fullmatch("[0-9]+", number) else ""
+
+
+def sift[Row](
+    entries: Iterable[object],
+    row: Callable[[object], Row],
+    id_of: Callable[[object], str],
+) -> tuple[list[Row], tuple[Invalid, ...]]:
+    """The rows `row` accepts, and each entry it refuses as `Invalid`, in file order."""
+    rows: list[Row] = []
+    invalid: list[Invalid] = []
+    for position, entry in enumerate(entries, 1):
+        try:
+            rows.append(row(entry))
+        except MalformedEntry as error:
+            invalid.append(Invalid(id_of(entry), position, error.reason, entry))
+    return rows, tuple(invalid)
+
+
+def report_line(file: str, skipped: Invalid) -> str:
+    """The one line that reports a skipped entry: nothing from the entry but its id."""
+    which = f"item {skipped.id}" if skipped.id else f"item at position {skipped.position}"
+    return f"agentic: playbook {file}: {which} skipped: {skipped.reason}"
+
+
 def parse(text: str, slug: str) -> Playbook:
-    """Read a playbook file. Empty text is an empty playbook; a file that is not one
-    raises `ValueError` naming the problem, never a silent partial read."""
+    """Read a playbook file. Empty text is an empty playbook; a file that is not one, or
+    holds one bad item, raises `ValueError` naming the problem, never a partial read."""
+    row = _unique_items(slug)
+    return Playbook(slug=slug, items=tuple(row(entry) for entry in _entries(text, slug)))
+
+
+def read(text: str, slug: str) -> Reading:
+    """`parse` that skips a bad item and lists it in `invalid`; a file that is not a
+    playbook still raises `ValueError`."""
+    items, invalid = sift(_entries(text, slug), _unique_items(slug), _item_id)
+    return Reading(Playbook(slug=slug, items=tuple(items)), invalid)
+
+
+def _entries(text: str, slug: str) -> list[object]:
+    """The file-level checks: the raw entries of a playbook file."""
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as error:
         raise ValueError(f"playbook {slug}: not valid YAML: {error}") from error
     if data is None:
-        return Playbook(slug=slug)
+        return []
     if not isinstance(data, dict):
         raise ValueError(f"playbook {slug}: the file is not a mapping")
     unknown = sorted(str(k) for k in data if k != "items")
@@ -476,44 +617,55 @@ def parse(text: str, slug: str) -> Playbook:
     raw = data.get("items") or []
     if not isinstance(raw, list):
         raise ValueError(f"playbook {slug}: items is not a list")
-    items: list[Item] = []
-    for entry in raw:
+    return raw
+
+
+def _unique_items(slug: str) -> Callable[[object], Item]:
+    """`parse_item` over one file: an id already taken by an accepted item is refused."""
+    taken: set[str] = set()
+
+    def row(entry: object) -> Item:
         item = parse_item(entry, slug)
-        if any(item.id == other.id for other in items):
-            raise ValueError(f"playbook {slug}: duplicate id {item.id}")
-        items.append(item)
-    return Playbook(slug=slug, items=tuple(items))
+        if item.id in taken:
+            raise MalformedEntry(f"playbook {slug}: duplicate id {item.id}", "duplicate_id")
+        taken.add(item.id)
+        return item
+
+    return row
+
+
+def _item_id(entry: object) -> str:
+    return printable_id(entry.get("id")) if isinstance(entry, dict) else ""
 
 
 def parse_item(entry: Any, slug: str) -> Item:
-    """One item of a playbook or of `archived.yaml`; `ValueError` names what is wrong."""
+    """One item of a playbook or of `archived.yaml`; `MalformedEntry` names what is wrong."""
     if not isinstance(entry, dict):
-        raise ValueError(f"playbook {slug}: an item is not a mapping")
+        raise MalformedEntry(f"playbook {slug}: an item is not a mapping", "not_a_mapping")
     label = entry.get("id", "?")
+    at = f"playbook {slug}: item {label}"
     unknown = sorted(str(k) for k in entry if k not in (*_ITEM_KEYS, *_ITEM_OPTIONAL))
     if unknown:
-        raise ValueError(f"playbook {slug}: item {label} has unknown key {unknown[0]}")
+        raise MalformedEntry(f"{at} has unknown key {unknown[0]}", "unknown_key")
     missing = [k for k in _ITEM_KEYS if k not in entry]
     if missing:
-        raise ValueError(f"playbook {slug}: item {label} is missing {missing[0]}")
+        raise MalformedEntry(f"{at} is missing {missing[0]}", "missing_key")
     for key in (*_ITEM_KEYS, *(k for k in _ITEM_OPTIONAL if k in entry)):
         if key in _ITEM_COUNTERS:
             count = entry[key]
             if isinstance(count, bool) or not isinstance(count, int) or count < 0:
-                raise ValueError(
-                    f"playbook {slug}: item {label}: {key} is not a whole number of 0 or more"
-                )
+                raise MalformedEntry(f"{at}: {key} is not a whole number of 0 or more", "bad_count")
         elif key != "seen_in" and not isinstance(entry[key], str):
-            raise ValueError(f"playbook {slug}: item {label}: {key} is not text")
+            raise MalformedEntry(f"{at}: {key} is not text", "wrong_type")
     if entry.get("scored_until") and "|" not in entry["scored_until"]:
-        raise ValueError(f"playbook {slug}: item {label}: scored_until is not ended|task_id")
+        raise MalformedEntry(f"{at}: scored_until is not ended|task_id", "bad_scored_until")
     seen = entry["seen_in"]
     if not isinstance(seen, list) or not all(isinstance(t, str) for t in seen):
-        raise ValueError(f"playbook {slug}: item {label}: seen_in is not a list of task ids")
+        raise MalformedEntry(f"{at}: seen_in is not a list of task ids", "wrong_type")
     if refusal := lesson_refusal(entry["lesson"]):
-        raise ValueError(f"playbook {slug}: item {label}: {refusal}")
+        raise MalformedEntry(f"{at}: {refusal}", "lesson_refused")
     if entry["category"] not in LESSON_CATEGORIES:
-        raise ValueError(f"playbook {slug}: item {label}: category {entry['category']} is unknown")
+        raise MalformedEntry(f"{at}: category {entry['category']} is unknown", "unknown_category")
     return Item(
         id=entry["id"],
         lesson=entry["lesson"].strip(),
@@ -631,6 +783,8 @@ class Refusal:
 
 
 _NO_COUNTS: Mapping[str, int] = MappingProxyType({})
+_NOTHING_RESERVED = Reserved()
+_RESERVED_LESSON = "the lesson belongs to an entry that was not read"
 
 
 @dataclass(frozen=True)
@@ -670,6 +824,7 @@ class _Shelves:
     candidates: tuple[Pending, ...]
     archived: tuple[Archived, ...]
     high_water: int
+    reserved_lessons: frozenset[str] = frozenset()
     demotions: tuple[Demotion, ...] = ()
     capped: tuple[Delta, ...] = ()
 
@@ -687,6 +842,7 @@ def apply(
     role_tasks_since: Mapping[str, int] = _NO_COUNTS,
     score: Callable[[Item], int] | None = None,
     facts: CitationFacts | None = None,
+    reserved: Reserved = _NOTHING_RESERVED,
 ) -> Applied:
     """Fold `deltas` into `playbook`, one at a time, each against the playbook the
     earlier ones left. Never mutates, never touches an item a delta does not name.
@@ -696,12 +852,16 @@ def apply(
     fits; when it cannot fit it waits in `candidates` and the playbook stays as it was.
     `role_tasks_since` also decides whether a merge may reword (`in_grace`; an id it lacks is
     out of grace for a merge); `facts` is what `citation_missing` reads, `None` when the task
-    store was not read."""
+    store was not read. `reserved` is what entries outside `playbook` still protect: no add
+    takes one of its ids, and no add or merge rewording repeats one of its lessons. It does
+    not count towards the cap."""
     if facts is not None:
         closed = frozenset(t for t, e in evidence.items() if e.closed)
         facts = replace(facts, tasks=facts.tasks | closed)
-    high_water = _highest(i.id for i in (*playbook.items, *(a.item for a in archived)))
-    current = _Shelves(playbook, tuple(candidates), tuple(archived), high_water)
+    high_water = _highest(
+        (*(i.id for i in playbook.items), *(a.item.id for a in archived), *reserved.ids)
+    )
+    current = _Shelves(playbook, tuple(candidates), tuple(archived), high_water, reserved.lessons)
     applied: list[Delta] = []
     refused: list[Refusal] = []
     held: list[Delta] = []
@@ -781,6 +941,8 @@ def _apply_one(
         if lesson != target.lesson:
             if _is_rejected(rejected, delta.slug, target.category, lesson):
                 return "the lesson was rejected before"
+            if normalise(lesson) in shelves.reserved_lessons:
+                return _RESERVED_LESSON
             twin = next(
                 (
                     i
@@ -834,6 +996,8 @@ def _add(
     lesson = delta.lesson.strip()
     if _is_rejected(rejected, delta.slug, delta.category, lesson):
         return "the lesson was rejected before"
+    if normalise(lesson) in shelves.reserved_lessons:
+        return _RESERVED_LESSON
     cited = tuple(dict.fromkeys(delta.tasks))
     checked = _evidence_check(delta.slug, delta.category, cited, evidence, lesson, delta.decision)
     if checked.why:

@@ -11,6 +11,7 @@ Not covered: keys `render` writes that `TaskState` does not declare (the reverse
 
 import ast
 import importlib
+import json
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal
@@ -195,6 +196,26 @@ FIXTURES: dict[str, object] = {
             "estimated_cost_usd": 4.5,
         }
     ],
+    "split_tree": {
+        "nodes": [
+            {
+                "id": "1",
+                "parent": "",
+                "depth": 1,
+                "title": "Part 1",
+                "body": "b",
+                "depends_on": [],
+                "depends_on_reasons": [],
+                "leaf": True,
+                "cause": "fits",
+                "hand_files": 3,
+                "cost_usd": 4.5,
+            }
+        ],
+        "complete": False,
+    },
+    "late_split": True,
+    "split_plan_posted_at": NOW,
     "plan_held": {
         "plan": {"summary": "Two parts"},
         "departures": [{"drawing": "home", "element": "cta"}],
@@ -228,10 +249,13 @@ FIXTURES: dict[str, object] = {
         "issue_url": PR,
         "outcome": "applied",
     },
+    "replaced_parts": [{"part": 2, "issue": 9, "by": 30}],
+    "rerooted_as": {"issue": 40, "at": "2026-11-19T10:00:00+00:00"},
     "split_repointed_at": NOW,
     "split_closed_at": NOW,
     "split_abandoned_at": "2026-11-19T10:00:00Z",
     "fit_waived": True,
+    "no_size_margin": True,
     "fit_question": True,
     "plan_due": True,
     "actual_files": 4,
@@ -254,6 +278,7 @@ FIXTURES: dict[str, object] = {
     "invariants": ["Nothing is written twice."],
     "performance": [{"name": "export", "budget_s": 2.0}],
     "ci_required": ["tests"],
+    "security_surfaces": ["sign-in", "secrets"],
     "required_paths": ["docs/"],
     "api_break": "The export header changed.",
     "integration_brief": "Wire both parts.",
@@ -276,6 +301,7 @@ FIXTURES: dict[str, object] = {
     "restarts": {"PM→Product Analyst": 1},
     "restart_pending": {"subtask": "api", "archived_head": SHA},
     "session_floor": {"Developer": 2},
+    "repeat_floor": {"api": 2},
     "plan_settled": [{"location": "a.py:1", "claim": "c", "version": 1, "by": "approved"}],
     "task_head": SHA,
     "full_checks": {"version": 1, "head": SHA, "passed": True, "duration_s": 12.5},
@@ -408,6 +434,8 @@ CLOSURE_KEYS: dict[str, object] = {
     "stack_unfetchable": {"head": OTHER_SHA, "since": "2026-11-19T10:00:00+00:00"},
     "worktree_release_lapse": {"at": "2026-11-19T10:00:00Z", "cause": "os_error"},
     "closed_by_slices": ["https://github.com/acme/shop/pull/9"],
+    "replaced_parts": [{"part": 2, "issue": 9, "by": 31}],
+    "rerooted_as": {"issue": 41, "at": "2026-11-19T11:00:00+00:00"},
     "split_repointed_at": "2026-11-19T10:00:00Z",
     "split_closed_at": "2026-11-19T11:00:00Z",
     "split_abandoned_at": "2026-11-19T12:00:00Z",
@@ -601,14 +629,93 @@ def test_a_spec_survives_with_the_commit_the_guard_moves():
         ("stack_unfetchable", None),
         ("worktree_release_lapse", {}),
         ("closed_by_slices", []),
+        ("replaced_parts", []),
+        ("rerooted_as", {}),
         ("split_repointed_at", None),
         ("split_closed_at", ""),
         ("split_abandoned_at", None),
         ("format_released", []),
         ("reintegrations", []),
+        ("split_tree", {}),
+        ("split_tree", {"nodes": [], "complete": False}),
+        ("late_split", False),
+        ("split_plan_posted_at", ""),
     ],
 )
 def test_a_key_added_by_this_task_writes_nothing_when_unset(key: str, unset: object):
     text = document.render({**BASE, key: unset})
     assert text == document.render(BASE)
     assert key not in document.parse(text)
+
+
+WHOLE = {"part": 2, "issue": 9, "by": 30}
+
+
+@pytest.mark.parametrize(
+    ("stored", "read"),
+    [
+        ("9 by 30", None),
+        (7, None),
+        (WHOLE, None),
+        (["x", 9, None, [9, 30]], None),
+        ([{"issue": 9, "by": 30}], None),
+        ([{"part": 2, "by": 30}], None),
+        ([{"part": 2, "issue": 9}], None),
+        ([{**WHOLE, "part": True}], None),
+        ([{**WHOLE, "issue": True}], None),
+        ([{**WHOLE, "by": True}], None),
+        ([{**WHOLE, "part": 0}], None),
+        ([{**WHOLE, "issue": 0}], None),
+        ([{**WHOLE, "by": -1}], None),
+        ([{**WHOLE, "by": "30"}], None),
+        ([{**WHOLE, "issue": [9]}], None),
+        (["x", WHOLE], [WHOLE]),
+        ([WHOLE, {"part": 1, "issue": 9, "by": 40}], [WHOLE]),
+        ([{**WHOLE, "note": "by hand"}], [WHOLE]),
+    ],
+)
+def test_a_malformed_replaced_parts_entry_is_dropped_at_load(stored: object, read: object):
+    # Edited by hand: `render` never writes these.
+    edited = json.dumps(stored)
+    text = document.render(BASE).replace("---\n", f"---\nreplaced_parts: {edited}\n", 1)
+    assert document.parse(text).get("replaced_parts") == read
+
+
+REROOTED = {"issue": 40, "at": "2026-11-19T10:00:00+00:00"}
+
+
+@pytest.mark.parametrize(
+    ("stored", "read"),
+    [
+        ('"#40"', None),
+        ("40", None),
+        ("null", None),
+        ("[40]", None),
+        ("{}", None),
+        ('{"at": "2026-11-19T10:00:00+00:00"}', None),
+        ('{"issue": 0, "at": "t"}', None),
+        ('{"issue": -1, "at": "t"}', None),
+        ('{"issue": true, "at": "t"}', None),
+        ('{"issue": "40", "at": "t"}', None),
+        ('{"issue": [40], "at": "t"}', None),
+        ('{"issue": 40}', None),
+        ('{"issue": 40, "at": 7}', None),
+        ('{"issue": 40, "at": ""}', None),
+        ('{"issue": 40, "at": null}', None),
+        # Typed by hand and unquoted: YAML loads it as a `datetime`, not as text.
+        ("{issue: 40, at: 2026-11-19T10:00:00Z}", None),
+        ('{"issue": 40, "at": "yesterday"}', {"issue": 40, "at": "yesterday"}),
+        (json.dumps({**REROOTED, "note": "by hand"}), REROOTED),
+    ],
+)
+def test_a_damaged_rerooted_as_is_dropped_at_load(stored: str, read: object):
+    text = document.render(BASE).replace("---\n", f"---\nrerooted_as: {stored}\n", 1)
+    parsed = document.parse(text)
+    assert parsed.get("rerooted_as") == read
+    assert parsed["title"] == "t"
+
+
+def test_rerooted_as_is_written_as_one_flow_line():
+    frontmatter = document.render({**BASE, "rerooted_as": REROOTED}).split("\n---\n", 1)[0]
+    (line,) = [ln for ln in frontmatter.splitlines() if ln.startswith("rerooted_as:")]
+    assert line == "rerooted_as: {at: '2026-11-19T10:00:00+00:00', issue: 40}"

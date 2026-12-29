@@ -9,6 +9,7 @@ from agentic.core.process.application import resume
 from agentic.core.process.application.ports import BranchPullRequest
 from agentic.core.process.domain import (
     ci,
+    cost_history,
     document,
     footprint,
     landing_order,
@@ -33,9 +34,17 @@ from agentic.core.process.domain.roles import (
     PJM,
     PRODUCT_ANALYST_BUG,
     TECH_LEAD_EPHEMERAL,
+    pair_for,
 )
 from agentic.core.process.domain.schemas import FitDecision, TaskType
 from agentic.core.process.domain.scratch import INODE_FLOOR, SpaceReading
+from agentic.core.process.domain.size_budget import (
+    NO_MARGIN,
+    PROVEN_PAIRS,
+    UNPROVEN_RATIO,
+    ActualSize,
+    PlanSize,
+)
 from agentic.core.process.domain.task import INTEGRATION, Carried, FailureReason
 from tests.fakes import measured
 
@@ -60,7 +69,8 @@ def test_record_return_adds_one_to_that_pair_only():
 
 def test_limit_reached_names_the_pair_the_limit_and_the_reason():
     assert (
-        rules.limit_reached(PAIR, 2, "still no metrics") == f"{KEY} hit 2 returns: still no metrics"
+        rules.limit_reached(PAIR, 2, "still no metrics", rows=())
+        == f"{KEY} hit 2 returns: still no metrics"
     )
 
 
@@ -392,7 +402,7 @@ def test_resume_target_sends_a_ui_feature_back_to_ux_designer_after_a_lead_hits_
         "runs": [run("Product Analyst"), run("PM"), run("UX Designer"), run("UX Lead")],
         "change_history": [rules.change_entry(PAIR_UX_LEAD, rules.PRD_RETURN, "dead end")],
         "changes_requested": {PAIR_UX_LEAD.key: 2},
-        **rules.escalation("returns", rules.limit_reached(PAIR_UX_LEAD, 2, "dead end")),
+        **rules.escalation("returns", rules.limit_reached(PAIR_UX_LEAD, 2, "dead end", rows=())),
     }
     resumed = task.apply(state, rules.resumed(state, None, at=_STAMP))
     assert resumed["changes_requested"][PAIR_UX_LEAD.key] == 0
@@ -776,9 +786,15 @@ def test_spent_split_line_has_one_text_in_both_modes():
 
 
 def test_run_ended_is_true_only_for_ready_for_review_discarded_split_and_tracker_only():
-    ended = {"ready_for_review", "discarded", "split", "tracker_only", "evaluated"}
+    ended = {"ready_for_review", "discarded", "split", "tracker_only", "evaluated", "rerooted"}
     for status in get_args(task.Status):
         assert rules.run_ended(status) is (status in ended)
+
+
+def test_finished_ends_a_rerooted_task_and_its_run_is_over():
+    at = "2026-12-29T10:00:00+00:00"
+    assert rules.finished("rerooted", at) == {"status": "rerooted", "finished_at": at}
+    assert rules.run_ended("rerooted") is True
 
 
 # Pause and resume (ADR-0003, addendum).
@@ -797,7 +813,7 @@ def test_the_status_before_the_escalation_is_derived_from_the_definition_runs():
     approved = {"runs": [run("Product Analyst"), run("PM")]}
     assert rules.resumed_status(approved) == "definition_ready"
     # The last return, at the limit, is not counted, but the reason says it happened.
-    at_limit = {**approved, "escalated": rules.limit_reached(PAIR, 2, "gap")}
+    at_limit = {**approved, "escalated": rules.limit_reached(PAIR, 2, "gap", rows=())}
     assert rules.resumed_status(at_limit) == "returned"
     # The same, with the class a fresh escalation now carries alongside the text.
     assert rules.resumed_status({**at_limit, "escalation_class": "returns"}) == "returned"
@@ -1143,6 +1159,76 @@ def test_a_finding_nobody_can_check_is_dismissed_on_the_spot():
         "category": "spec-behaviour",
         "status": "open",
     }
+
+
+MARKER = {"question": "which one?", "options": ["a", "b"], "cites": ["invariant:1"]}
+
+
+def test_a_marked_finding_records_that_it_needs_the_owner_and_nothing_of_the_marker():
+    (plain,) = rules.finding_records("api", 1, [found()])
+    (marked,) = rules.finding_records("api", 1, [{**found(), "needs_owner": MARKER}])
+
+    assert marked == {**plain, "needs_owner": True}
+
+
+def test_an_unmarked_finding_records_no_needs_owner_key():
+    (absent,) = rules.finding_records("api", 1, [found()])
+    (none,) = rules.finding_records("api", 1, [{**found(), "needs_owner": None}])
+
+    assert none == absent
+    assert "needs_owner" not in none
+
+
+def marked_records(subtask="api", version=1, **more):
+    return rules.finding_records(subtask, version, [{**found(**more), "needs_owner": MARKER}])
+
+
+def test_a_row_is_marked_when_a_later_open_record_of_it_is():
+    state = {"findings": [*rules.finding_records("api", 1, [found()]), *marked_records("domain")]}
+
+    (row,) = rules.findings_rows(state)
+
+    assert row["needs_owner"] is True
+    assert row["status"] == "open"
+
+
+def test_a_row_loses_the_mark_a_clean_restart_discarded():
+    state = {
+        "findings": [*marked_records(), *rules.finding_records("api", 2, [found()])],
+        "restart_settled": [{"subtask": "api", "version": 2, "reason": "restarted"}],
+    }
+
+    (row,) = rules.findings_rows(state)
+
+    assert row == rules.finding_records("api", 1, [found()])[0]
+
+
+def test_a_closed_row_carries_no_mark():
+    state = {"findings": marked_records(), "settled_findings": ["x.py:1"]}
+
+    (row,) = rules.findings_rows(state)
+
+    assert (row["status"], "needs_owner" in row) == ("fixed", False)
+
+
+def test_a_row_first_raised_as_dismissed_carries_no_mark():
+    state = {
+        "findings": [
+            *marked_records(severity="observation", evidence=""),
+            *marked_records("domain"),
+        ]
+    }
+
+    (row,) = rules.findings_rows(state)
+
+    assert (row["status"], "needs_owner" in row) == ("dismissed", False)
+
+
+def test_unmarked_records_fold_to_the_same_rows_as_before():
+    first = rules.finding_records("api", 1, [found()])
+    state = {"findings": [*first, *rules.finding_records("api", 2, [found()])]}
+
+    assert rules.findings_rows(state) == first
 
 
 def test_the_first_verdict_on_a_finding_is_the_one_that_stands():
@@ -3549,6 +3635,23 @@ def test_the_parts_wording_of_a_part_at_the_depth_cap_never_offers_parts_as_the_
     assert "always empty" in rules.parts_field_text(part)
 
 
+def _proven_history() -> cost_history.History:
+    pair = (PlanSize(2, 20, 0), ActualSize(6, 100, 0, 0))
+    return cost_history.History({}, (), (pair,) * PROVEN_PAIRS)
+
+
+@pytest.mark.parametrize("history", [cost_history.History({}, ()), _proven_history()])
+def test_a_part_at_the_depth_cap_is_judged_with_no_margin(history):
+    part = ("GH-316", 2, rules.MAX_SPLIT_DEPTH)
+    assert rules.part_size_ratio(history, part) == NO_MARGIN
+
+
+@pytest.mark.parametrize("part_of", [None, ("GH-316", 2, 1)])
+def test_a_task_that_can_still_split_is_judged_at_the_history_ratio(part_of):
+    assert rules.part_size_ratio(cost_history.History({}, ()), part_of) == UNPROVEN_RATIO
+    assert rules.part_size_ratio(_proven_history(), part_of) == (3.0, 5.0)
+
+
 def test_no_parts_wording_offers_to_build_a_task_whole():
     for part in (None, ("GH-316", 2, 1), ("GH-316", 2, rules.MAX_SPLIT_DEPTH)):
         for text in (
@@ -4047,6 +4150,25 @@ def test_tracker_only_is_an_end_with_nothing_to_resume():
     }
     with pytest.raises(ValueError):
         rules.finished(cast(Any, "ready_for_review"), "now")
+
+
+def test_a_rerooted_task_with_pending_subtasks_is_read_as_the_end_it_is():
+    state: Any = {"status": "rerooted", "subtasks": {"a": {"status": "pending"}}}
+    assert rules.resumed_status(state) == "rerooted"
+    assert rules.resume_target(state) is None
+
+
+def test_a_rerooted_task_asked_the_fit_question_is_never_planned_again():
+    asked: Any = {"status": "rerooted", "type": "feature", "fit_question": True}
+    resumed = task.apply(asked, rules.resumed(asked, "narrow it", at=_STAMP))
+    assert resumed["plan_due"] is True
+    assert rules.resume_target(resumed) is None
+
+
+@pytest.mark.parametrize("route", ["pm", "developer"])
+def test_a_rerooted_task_is_read_before_a_routed_owner_decision(route):
+    state: Any = {"status": "rerooted", "owner_decision_route": route}
+    assert rules.resume_target(state) is None
 
 
 def test_a_tracker_only_task_paused_after_the_plan_or_on_a_failed_comment_resumes_into_it():
@@ -4696,6 +4818,7 @@ def test_the_orphan_statuses_are_the_non_terminal_non_waiting_ones_of_task_statu
         "split",
         "tracker_only",
         "evaluated",
+        "rerooted",
     }
     expected = set(get_args(task.Status)) - ended_or_waiting
     assert set(rules.ORPHANED_STATUSES) == expected
@@ -5032,6 +5155,7 @@ def test_orphaned_and_not_interrupted_statuses_partition_every_status():
         "split",
         "tracker_only",
         "evaluated",
+        "rerooted",
         "waiting_on_human",
     }
 
@@ -6336,3 +6460,285 @@ def test_reopened_under_pr_is_the_heads_pass_or_the_lanes_open_entry():
     assert not rules.reopened_under_pr(
         {**base, "subtasks": approved, "landing": [{**lane, "closed_at": "x"}]}
     )
+
+
+# --- GH-1455: the one predicate of a silent account-limit pause with a stated reset ------
+
+_SLR_RESET = datetime(2026, 12, 21, 12, 0, tzinfo=BA)
+
+
+def _slr_failure(value: str, section: str, resets_at: datetime | None = _SLR_RESET) -> dict:
+    entry: dict[str, Any] = {"kind": "failure", "value": value, "section": section}
+    if resets_at is not None and value in ("account_limit", "github_rate_limit"):
+        entry["resets_at"] = resets_at.isoformat()
+    return entry
+
+
+def _slr_state(*log: dict, **more: Any) -> Any:
+    escalation = {"kind": "escalation", "value": "failure"}
+    return {"status": "open", "pause_log": [*log, escalation], **more}
+
+
+_SLR_RESUMED = {"kind": "resumed", "value": "auto"}
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        pytest.param(
+            _slr_state(_slr_failure("account_limit", "Developer")), _SLR_RESET, id="plain"
+        ),
+        pytest.param(
+            _slr_state(
+                _slr_failure("account_limit", "Developer", _SLR_RESET - timedelta(days=1)),
+                _slr_failure("account_limit", "Tech Lead"),
+            ),
+            _SLR_RESET,
+            id="the-latest-of-the-epoch",
+        ),
+        pytest.param(
+            {
+                "status": "open",
+                "pause_log": [
+                    _slr_failure("account_limit", "Developer"),
+                    {"kind": "escalation", "value": "failure"},
+                    _SLR_RESUMED,
+                ],
+            },
+            None,
+            id="retaken-without-a-new-429",
+        ),
+        pytest.param(
+            # the new epoch's reset governs, even though the earlier epoch stated a later one
+            _slr_state(
+                _slr_failure("account_limit", "Developer", _SLR_RESET + timedelta(days=1)),
+                {"kind": "escalation", "value": "failure"},
+                _SLR_RESUMED,
+                _slr_failure("account_limit", "Developer"),
+            ),
+            _SLR_RESET,
+            id="a-second-429-after-a-retake",
+        ),
+        pytest.param(
+            _slr_state(
+                _slr_failure("account_limit", "Developer"),
+                escalated=rules.ACCOUNT_LIMIT_PERSISTED,
+            ),
+            None,
+            id="persisted",
+        ),
+        pytest.param(
+            _slr_state(
+                _slr_failure("account_limit", "Developer"), _slr_failure("sdk", "Tech Lead")
+            ),
+            None,
+            id="mixed-with-an-own-failure",
+        ),
+        pytest.param(
+            _slr_state(_slr_failure("account_limit", "Developer", None)), None, id="no-reset"
+        ),
+        pytest.param(
+            _slr_state(_slr_failure("github_rate_limit", "Developer")),
+            None,
+            id="github-rate-limit",
+        ),
+    ],
+)
+def test_silent_limit_reset_is_the_stated_reset_of_a_silent_account_limit_pause_only(
+    state, expected
+):
+    assert rules.silent_limit_reset(state) == expected
+    if expected is not None:
+        assert not rules.needs_a_human(state)
+        assert rules.auto_resumable(state) == "account_limit"
+
+
+# --- GH-1455: the board's pause-until, the silent reset while it is still ahead ---------
+
+
+@pytest.mark.parametrize(
+    ("state", "now", "expected"),
+    [
+        pytest.param(
+            _slr_state(_slr_failure("account_limit", "Developer")),
+            _SLR_RESET - timedelta(hours=3),
+            _SLR_RESET,
+            id="before-the-reset",
+        ),
+        pytest.param(
+            _slr_state(_slr_failure("account_limit", "Developer")),
+            _SLR_RESET,
+            None,
+            id="at-the-reset",
+        ),
+        pytest.param(
+            _slr_state(_slr_failure("account_limit", "Developer")),
+            _SLR_RESET + timedelta(minutes=1),
+            None,
+            id="after-the-reset",
+        ),
+        pytest.param(
+            _slr_state(_slr_failure("github_rate_limit", "Developer")),
+            _SLR_RESET - timedelta(hours=3),
+            None,
+            id="github-rate-limit",
+        ),
+        pytest.param(
+            _slr_state(
+                _slr_failure("account_limit", "Developer"),
+                escalated=rules.ACCOUNT_LIMIT_PERSISTED,
+            ),
+            _SLR_RESET - timedelta(hours=3),
+            None,
+            id="persisted",
+        ),
+        pytest.param(
+            _slr_state(
+                _slr_failure("account_limit", "Developer"), _slr_failure("sdk", "Tech Lead")
+            ),
+            _SLR_RESET - timedelta(hours=3),
+            None,
+            id="mixed",
+        ),
+    ],
+)
+def test_limit_paused_until_is_the_silent_reset_only_while_it_is_ahead(state, now, expected):
+    assert rules.limit_paused_until(state, now) == expected
+
+
+# --- a repeated return (GH-1489) ------------------------------------------------------------
+
+
+def test_change_entry_writes_the_review_pass_only_above_one():
+    pair = pair_for("api")
+    assert "version" not in rules.change_entry(pair, "spec-behaviour", "r", version=1)
+    assert rules.change_entry(pair, "spec-behaviour", "r", version=2)["version"] == 2
+
+
+@pytest.mark.parametrize("unit", ["api", INTEGRATION])
+def test_return_repeated_names_each_key_once_and_resolves_to_its_pair(unit):
+    pair = pair_for(unit)
+    keys = [("x.py", "spec-behaviour"), ("y.py", "spec-scope"), ("x.py", "spec-behaviour")]
+    reason = f"{pair.key} hit 2 returns: quoted"
+
+    text = rules.return_repeated(pair, keys, reason)
+
+    assert text == (
+        f"{pair.key} returned the same findings again: x.py (spec-behaviour), "
+        f"y.py (spec-scope). {reason}"
+    )
+    assert rules.returns_pair({"escalated": text, "escalation_class": "returns"}) == pair.key
+    limit = rules.limit_reached(pair, 2, "it returned the same findings again: x", rows=())
+    assert rules.pair_at_limit(limit) == pair.key
+
+
+def _reviewed_once(location: str) -> Any:
+    """`api` reviewed once, holding a row another verifier numbered 3; `ui` never reviewed."""
+    row = {
+        "subtask": "api",
+        "version": 3,
+        "location": location,
+        "claim": "c",
+        "severity": "blocking",
+        "scope": "plan",
+        "category": "spec-behaviour",
+        "status": "open",
+    }
+    return {
+        "subtasks": {"api": {"id": "api"}, "ui": {"id": "ui"}},
+        "runs": [{"role": "Tech Lead", "section": "Tech Lead: review api", "version": 1}],
+        "findings": [row],
+    }
+
+
+@pytest.mark.parametrize("location", ["QA Performance", "full_checks:tests"])
+def test_a_decision_writes_the_repeat_floor_from_each_units_review_runs(location):
+    patch = rules.resumed(_reviewed_once(location), "go on", at=_STAMP)
+    assert patch["repeat_floor"] == {"api": 1}
+
+
+def test_a_resume_writes_no_repeat_floor_without_a_decision_or_a_review():
+    assert "repeat_floor" not in rules.resumed(_reviewed_once("x.py:1"), "  ", at=_STAMP)
+    unreviewed: Any = {"subtasks": {"api": {"id": "api"}}}
+    assert "repeat_floor" not in rules.resumed(unreviewed, "go on", at=_STAMP)
+
+
+def attacked(severity="blocking", **path):
+    """A security finding as `SecurityReview` yields it, with a complete attack path."""
+    return {
+        "location": "app/secret_route.py:7",
+        "claim": "the export skips the owner filter",
+        "evidence": "$ curl\n200 OK",
+        "severity": severity,
+        "scope": "subtask",
+        "area": "permissions",
+        "attacker": "a signed-in stranger",
+        "sends": "another tenant's id",
+        "gets": "their invoices",
+        **path,
+    }
+
+
+@pytest.mark.parametrize("severity", ["blocking", "important", "observation"])
+@pytest.mark.parametrize("blank", ["", "  \n "])
+@pytest.mark.parametrize("name", ["attacker", "sends", "gets"])
+def test_a_finding_without_an_attack_path_is_at_most_an_observation(name, blank, severity):
+    item = attacked(severity, **{name: blank})
+    before = dict(item)
+
+    (settled,), lines = rules.lower_unattacked([item])
+
+    assert item == before
+    if severity == "observation":
+        assert settled == before
+        assert lines == []
+    else:
+        assert settled == {**before, "severity": "observation", "reported_severity": severity}
+        assert lines == [
+            f"security (permissions) {severity} lowered to observation: no attack path ({name})"
+        ]
+
+
+@pytest.mark.parametrize("severity", ["blocking", "important", "observation"])
+def test_a_complete_attack_path_is_left_untouched(severity):
+    item = attacked(severity)
+
+    assert rules.lower_unattacked([item]) == ([item], [])
+
+
+def test_lowering_for_a_missing_path_keeps_what_the_reviewer_first_said():
+    item = attacked("important", reported_severity="blocking", sends="")
+
+    (settled,), _ = rules.lower_unattacked([item])
+
+    assert settled["severity"] == "observation"
+    assert settled["reported_severity"] == "blocking"
+
+
+def test_a_lowered_line_names_every_blank_field_and_no_private_detail():
+    item = attacked(attacker="", gets=" ")
+
+    _, lines = rules.lower_unattacked([item])
+
+    assert lines == [
+        "security (permissions) blocking lowered to observation: no attack path (attacker, gets)"
+    ]
+    for private in ("location", "claim", "evidence", "sends"):
+        assert item[private] not in lines[0]
+
+
+def test_a_finding_record_keeps_the_security_area_and_adds_none_of_its_own():
+    secured = {**found(), "category": "security", "security_area": "secrets"}
+
+    with_area, without = rules.finding_records("api", 1, [secured, found()])
+
+    assert with_area["security_area"] == "secrets"
+    assert "security_area" not in without
+
+
+@pytest.mark.parametrize("status", ["split", "running", None])
+def test_a_task_is_rerooted_when_its_document_says_where_whatever_its_status(status):
+    state = cast(task.TaskState, {"id": "GH-1", "status": status} if status else {"id": "GH-1"})
+    assert rules.rerooted(state) is False
+    moved = cast(task.TaskState, {**state, "rerooted_as": {"issue": 40, "at": "t"}})
+    assert rules.rerooted(moved) is True

@@ -7,7 +7,7 @@ from typing import get_args
 import pytest
 
 from agentic.core.measurement.domain import task_scores as ts
-from agentic.core.process.domain import rules
+from agentic.core.process.domain import rules, task_path
 from agentic.core.process.domain.landing import FOLLOWUP_TITLE_PREFIX
 from agentic.core.process.domain.roles import ROLES
 from agentic.core.process.domain.schemas import TaskType
@@ -71,6 +71,7 @@ def test_a_finished_document_gives_every_score_it_has_inputs_for():
         "origin",
         "type",
         "cost_usd.origin.original",
+        "path",
     }
     assert got["cost_usd"].value == 2.5
     assert got["returns"].value == 3
@@ -748,6 +749,7 @@ MERGE_DATED = (
     "stage_split_known",
     *ts.FAMILIES["slowest_stage"],
     *ts.WORK_SCORE_NAMES,
+    *ts.FAMILIES["cycle_h_by_path"],
 )
 MERGE_INSTANT = datetime(2026, 10, 1, 13, 0, tzinfo=UTC)
 
@@ -994,3 +996,54 @@ def test_a_lane_entry_and_a_lanes_seen_stamp_leave_the_landing_scores_as_they_we
     assert with_both["followups"].value == plain["followups"].value == 0.0
     assert only_lane["followups"].value == 0.0
     assert {n: s.value for n, s in with_both.items()} == {n: s.value for n, s in plain.items()}
+
+
+# --- share, cost, cycle and promotions per initial path ---------------------------------------
+
+PATH_FAMILIES = ("cost_usd_by_path", "cycle_h_by_path", "promoted_by_path")
+
+
+def by_path(got):
+    return {n: s.value for n, s in got.items() if n.split(".")[0] in PATH_FAMILIES}
+
+
+def routed_document(initial, **over):
+    return document(initial_path=initial, path=initial, path_routed=True, **over)
+
+
+def test_the_path_families_have_one_name_per_path():
+    for family in PATH_FAMILIES:
+        assert ts.FAMILIES[family] == tuple(f"{family}.{p}" for p in get_args(task_path.Path))
+
+
+@pytest.mark.parametrize("path", get_args(task_path.Path))
+def test_a_routed_merged_task_is_scored_under_its_initial_path(path):
+    routing = {"initial_path": path, "path": "full", "path_routed": True}
+    got = by_name(merged_scores({**staged_document(), **routing}))
+    assert (got["path"].value, got["path"].data_type) == (path, "CATEGORICAL")
+    assert by_path(got) == {
+        f"cost_usd_by_path.{path}": got["cost_usd"].value,
+        f"cycle_h_by_path.{path}": got["cycle_h"].value,
+        f"promoted_by_path.{path}": 0.0,
+    }
+    assert got[f"cycle_h_by_path.{path}"].timestamp == MERGE_INSTANT
+    for name in ("path", f"cost_usd_by_path.{path}", f"promoted_by_path.{path}"):
+        assert got[name].timestamp == END
+
+
+def test_a_promoted_task_counts_under_the_path_it_started_on():
+    doc = routed_document("light", promotion={"kind": "owner", "text": "t"})
+    got = by_name(scores_of({**doc, "path": "full", "status": "discarded"}))
+    assert got["path"].value == "light"
+    assert by_path(got) == {"cost_usd_by_path.light": 2.5, "promoted_by_path.light": 1.0}
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [document(initial_path="light"), routed_document("made-up"), document()],
+    ids=["before-the-router", "outside-the-closed-set", "no-path"],
+)
+def test_a_task_without_a_recorded_path_is_scored_unrecorded_and_in_no_family(doc):
+    got = by_name(scores_of(doc))
+    assert got["path"].value == "unrecorded"
+    assert by_path(got) == {}

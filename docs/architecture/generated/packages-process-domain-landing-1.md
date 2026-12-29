@@ -32,6 +32,7 @@ graph TD
     m_domain__landing["domain.landing"]
     m_domain__landing_batch["domain.landing_batch"]
     m_domain__landing_order["domain.landing_order"]
+    m_domain__merge_hold["domain.merge_hold"]
     m_domain__adr_dated --> m_domain__adr_numbers
     m_domain__board --> g_domain__landing__2
     m_domain__board --> g_domain__roles
@@ -54,4 +55,5 @@ graph TD
     m_domain__landing_batch --> m_domain__landing_order
     m_domain__landing_order --> g_domain__state
     m_domain__landing_order --> m_domain__conflict_lane
+    m_domain__merge_hold --> g_domain__machine
 ```

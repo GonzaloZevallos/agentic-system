@@ -299,3 +299,9 @@ def test_markdown_of_rows_without_the_new_fields_is_as_before():
     assert "| `tests` | `run tests` | passed (reused) | - |" in text
     assert "kept from" not in text
     assert "against" not in text
+
+
+def test_a_row_whose_full_form_was_left_to_ci_never_moves_the_green_head():
+    row = {"name": "tests", "command": "pytest", "passed": True, "output": ""}
+    assert green_source(row, frozenset())
+    assert not green_source({**row, "left_to_ci": "fallback_glob"}, frozenset())

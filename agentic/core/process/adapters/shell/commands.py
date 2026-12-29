@@ -20,7 +20,9 @@ With the run's stop flag set (SIGTERM or SIGHUP reached `run`/`resume`, GH-355) 
 `RunStopped` and never returns a `CommandResult`: before it launches anything, right after
 the launch (the signal's reap may have run just before the `Popen` and found nothing), or
 when the command ended, whatever it answered. It raises only once the command's process has
-ended, so a caller that restores the checkout afterwards never races a live check.
+ended, so a caller that restores the checkout afterwards never races a live check. A check
+that SIGTERM ended (`-15`, `143`) while the flag is still unset may be a shutdown's doing, so
+`run` waits up to 2 s for the flag before it answers (`stop.was_stopped`, GH-1622).
 
 Each run also gets its own `TMPDIR`, a directory on the disk under the scratch root, in the
 product's partition (GH-391, ADR-0069, GH-397), so what pytest, Node or Playwright write never
@@ -44,6 +46,7 @@ from agentic.shared.environment import without_own_configuration, without_own_to
 
 from ...application.ports import CommandResult, ProcessReaper, RunStopped, Scratch, StopFlag
 from ...domain import reaping
+from .stop import was_stopped
 
 # How long to wait for the output of a command already killed.
 _DRAIN_S = 5.0
@@ -135,7 +138,7 @@ class ShellCommands:
                 return CommandResult(
                     process.returncode or -1, output, timed_out=True, truncated=not drained
                 )
-            if self._stop.is_set():
+            if was_stopped(process.returncode, self._stop):
                 raise RunStopped
             return CommandResult(process.returncode, output or "")
         finally:

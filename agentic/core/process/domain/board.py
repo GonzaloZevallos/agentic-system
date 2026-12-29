@@ -31,6 +31,8 @@ FIELDS: tuple[Field, ...] = ("etapa", "motivo", "costo", "inicio", "fin")
 AGENTIC_LABEL = "agentic"
 NEEDS_HUMAN_LABEL = "needs-human"
 READY_FOR_HUMAN_LABEL = "ready-for-human"
+MVP_LABEL = "mvp"
+"""The split that creates the MVP part's issue imports it; `card` is its only reader."""
 
 BOARD_RETRY_AFTER = timedelta(minutes=15)
 """How long the mirror stays away from GitHub after a Project call failed whole."""
@@ -90,7 +92,10 @@ class IssueFacts:
     child, as the cause and the issue of the chain link that caused it (`None` for none): a
     fact about this issue the round already computed, never a scheduling result.
     `conflicts_with_master` is the poller's reading of the conflict git recorded for the current
-    (pull request head, master) pair: output only, never GitHub's `mergeable`."""
+    (pull request head, master) pair: output only, never GitHub's `mergeable`.
+    `paused_until` is the reset a silent account-limit pause states while it is still ahead
+    (`rules.limit_paused_until`, GH-1455), in the offset the provider declared; `None` for any
+    other pause. The caller computes it from its clock, so `card` stays pure."""
 
     number: int
     closed: bool
@@ -103,6 +108,7 @@ class IssueFacts:
     resumes_itself: bool
     stack_pause: tuple[PauseCause, int | None] | None = None
     conflicts_with_master: bool = False
+    paused_until: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -227,7 +233,7 @@ def _stack_paused(facts: IssueFacts, status: Status | None) -> tuple[Etapa, str]
 
 def _stage(facts: IssueFacts) -> tuple[Etapa | None, str | None]:
     status = None if facts.document is None else _STATUSES.get(str(facts.document.get("status")))
-    if status == "split":
+    if status in ("split", "rerooted"):
         return None, None
     if facts.closed:
         if facts.closed_at is not None and hecho_expired(hecho_until(facts.closed_at), facts.today):
@@ -237,6 +243,11 @@ def _stage(facts: IssueFacts) -> tuple[Etapa | None, str | None]:
         return "En curso", RUNNING
     if status == "ready_for_review":
         return "En curso", CONFLICT_MOTIVO if facts.conflicts_with_master else IN_PR
+    if facts.paused_until is not None and NEEDS_HUMAN_LABEL not in facts.labels:
+        # a held issue is not retaken at the reset, so the card promises no time for it
+        if hold.HOLD_LABEL in facts.labels:
+            return "En pausa", HELD
+        return "En pausa", f"hasta {facts.paused_until:%d/%m %H:%M}"
     if (attention := _attention(facts, status)) is not None:
         return "Te necesita", attention
     if _paused(facts) is None and (row := _stack_paused(facts, status)) is not None:
@@ -276,14 +287,21 @@ def _first_run_day(document: Mapping[str, object] | None) -> date | None:
 
 def card(facts: IssueFacts) -> Card:
     """The card for `facts`. Total, and a function of the issue's own state and `today`:
-    precedence cleared (no Etapa) > Hecho > En curso > Te necesita > En pausa > Próximo.
+    precedence cleared (no Etapa) > Hecho > En curso > En pausa by a silent account-limit pause
+    (`paused_until`, never with `needs-human`; `agentic-hold` gives it the hold's Motivo) >
+    Te necesita > En pausa > Próximo.
     Motivo is set on every card but Hecho, and falls back to its Etapa's constant when the
-    rule that put it there has none. A closed issue with no close day stays Hecho."""
+    rule that put it there has none. A closed issue with no close day stays Hecho.
+
+    The MVP part's card (`MVP_LABEL`) is the one exception: its Motivo is "MVP" on Hecho and
+    "MVP · <Motivo>" on any other Etapa; a cleared card stays without one."""
     etapa, motivo = _stage(facts)
     if etapa == "Hecho" or etapa is None:
         motivo = None
     elif not motivo:
         motivo = FALLBACK_MOTIVO[etapa]
+    if MVP_LABEL in facts.labels and etapa is not None:
+        motivo = "MVP" if etapa == "Hecho" else f"MVP · {motivo}"
     return Card(
         number=facts.number,
         etapa=etapa,

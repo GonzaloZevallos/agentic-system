@@ -237,6 +237,23 @@ def test_budget_text_without_a_ratio_is_byte_for_byte_what_it_was():
     assert budget.budget_text(None) == BUDGET_TEXT_BEFORE
 
 
+def test_budget_text_with_no_margin_says_figures_are_judged_as_written_with_the_caps():
+    text = budget.budget_text(budget.NO_MARGIN)
+    assert text.startswith(BUDGET_TEXT_BEFORE)
+    added = text[len(BUDGET_TEXT_BEFORE) :]
+    assert "judged as written, with no margin" in added
+    assert (
+        "the most you can declare and still fit is 15 hand-written files, 400 hand-written "
+        "lines and 600 test lines" in added
+    )
+    assert "honest" in added and "not a target" in added
+    assert "rounded up" not in added and "judged x" not in added
+
+
+def test_a_proven_pair_of_ones_is_not_the_no_margin_case():
+    assert "judged x 1, rounded up" in budget.budget_text((1.0, 1.0))
+
+
 @pytest.mark.parametrize("ratio", [budget.UNPROVEN_RATIO, 1.2, (1.2, 2.0)])
 def test_budget_text_with_a_ratio_appends_one_sentence_with_the_max_declarable(ratio):
     text, most = budget.budget_text(ratio), budget.max_declarable(ratio)

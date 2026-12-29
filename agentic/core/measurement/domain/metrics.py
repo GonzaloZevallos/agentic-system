@@ -415,17 +415,14 @@ def prompts_fingerprint(state: TaskState) -> str:
 # The task span's path attributes (GH-599). Each is a closed set: the values of
 # `task_path.Path` and `task_path.Size` plus the one value a document with no record reads as.
 # No risk id and no promotion text reaches an attribute: these functions are the only source.
-TASK_PATHS: tuple[str, ...] = (*get_args(task_path.Path), "unrecorded")
+TASK_PATHS: tuple[str, ...] = (*get_args(task_path.Path), cycle.UNRECORDED)
 TASK_SIZES: tuple[str, ...] = (*get_args(task_path.Size), "unknown")
 
 
 def task_path_value(document: Mapping[str, Any]) -> str:
     """`agentic.task.path`: the initial path, `unrecorded` for a document the router never
-    classified (`cycle.path_recorded`)."""
-    initial = document.get("initial_path")
-    if cycle.path_recorded(document) and initial in get_args(task_path.Path):
-        return str(initial)
-    return "unrecorded"
+    classified (`cycle.path_bucket`)."""
+    return cycle.path_bucket(document)
 
 
 def task_size_value(document: Mapping[str, Any]) -> str:

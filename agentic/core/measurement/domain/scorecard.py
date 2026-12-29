@@ -24,8 +24,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from agentic.core.process.domain import cost_history, size_budget
+from agentic.core.process.domain import cost_history, rules, size_budget
 from agentic.core.process.domain.rules import EXTERNAL_REASONS
+from agentic.core.process.domain.security_surface import SECURITY_CATEGORY
 from agentic.core.process.domain.task import RoleRun, TaskState
 
 from . import cycle, metrics, planning
@@ -124,6 +125,23 @@ class TaskFigures:
     # `None` when a pause is open or unreadable.
     escalations: tuple[cycle.Escalation, ...] = ()
     human_wait_s: dict[str, float] | None = None
+    # Informative only (GH-1583): the security rows of a task that ran the axis. `None` when it
+    # did not run, `0` when it ran and found nothing.
+    security_findings: int | None = None
+
+
+def _security_findings(document: ScorecardDocument) -> int | None:
+    """The distinct blocking or important `security` rows of `document` that nobody dismissed,
+    `None` unless some unit's `security_axis` says the axis ran. Rows are folded by
+    `rules.findings_rows`; their text is never read here."""
+    if not any(unit.get("security_axis") for unit in document.get("subtasks", {}).values()):
+        return None
+    return sum(
+        row["category"] == SECURITY_CATEGORY
+        and row["severity"] in ("blocking", "important")
+        and row["status"] != "dismissed"
+        for row in rules.findings_rows(document)
+    )
 
 
 def task_figures(document: ScorecardDocument) -> TaskFigures:
@@ -173,6 +191,7 @@ def task_figures(document: ScorecardDocument) -> TaskFigures:
         path_facts=cycle.path_facts(document),
         escalations=cycle.escalations(document),
         human_wait_s=cycle.human_wait_seconds(document),
+        security_findings=_security_findings(document),
     )
 
 
@@ -318,6 +337,11 @@ class Scorecard:
     cycle_open: int = 0
     active_closed: int = 0
     active_open: int = 0
+    # Informative only (GH-1583), enters no verdict: `security_findings` over the
+    # `security_axis_tasks` that ran the axis, of the `security_tasks` in the bucket.
+    security_findings: int = 0
+    security_axis_tasks: int = 0
+    security_tasks: int = 0
 
 
 def _hours(
@@ -351,6 +375,15 @@ def _wait(figures: Sequence[TaskFigures], cause: str) -> Figure:
         f.human_wait_s[cause] / 3600 for f in figures if f.human_wait_s and cause in f.human_wait_s
     ]
     return _median(known, excluded=len(figures) - len(known))
+
+
+def _failures_by_reason(figures: Sequence[TaskFigures]) -> dict[str, int]:
+    """The failed attempts per reason, summed over `figures`."""
+    by_reason: dict[str, int] = {}
+    for f in figures:
+        for reason, count in f.failures_by_reason.items():
+            by_reason[reason] = by_reason.get(reason, 0) + count
+    return by_reason
 
 
 def build(figures: Sequence[TaskFigures]) -> Scorecard:
@@ -405,10 +438,7 @@ def build(figures: Sequence[TaskFigures]) -> Scorecard:
     actives = [f for f in figures if f.cycle_class != "excluded" and f.active_s is not None]
     cycle_h = _median([(f.cycle_s or 0.0) / 3600 for f in cycled], excluded=total - len(cycled))
     active_h = _median([(f.active_s or 0.0) / 3600 for f in actives], excluded=total - len(actives))
-    by_reason: dict[str, int] = {}
-    for f in terminated:
-        for reason, count in f.failures_by_reason.items():
-            by_reason[reason] = by_reason.get(reason, 0) + count
+    security = [f.security_findings for f in figures if f.security_findings is not None]
     escalation_rows, wait_rows = _by_cause(figures)
     return Scorecard(
         escalations_by_cause=escalation_rows,
@@ -417,7 +447,7 @@ def build(figures: Sequence[TaskFigures]) -> Scorecard:
         own_failures_per_task=own_failures_per_task,
         cost_per_delivery=cost_per_delivery,
         rework_per_task=rework_per_task,
-        failures_by_reason=by_reason,
+        failures_by_reason=_failures_by_reason(terminated),
         time_to_merge_known=sum(1 for f in judged if f.time_to_merge_seconds is not None),
         judged=len(judged),
         cost_over_estimate=cost_over_estimate,
@@ -436,6 +466,9 @@ def build(figures: Sequence[TaskFigures]) -> Scorecard:
         cycle_open=sum(1 for f in cycled if f.cycle_class == "open"),
         active_closed=sum(1 for f in actives if f.cycle_class == "closed"),
         active_open=sum(1 for f in actives if f.cycle_class == "open"),
+        security_findings=sum(security),
+        security_axis_tasks=len(security),
+        security_tasks=total,
     )
 
 

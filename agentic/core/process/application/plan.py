@@ -36,6 +36,7 @@ from ..domain import (
     schemas,
     size_budget,
     spec_assumptions,
+    surface_derivation,
     task_path,
     tracker_items,
 )
@@ -301,7 +302,7 @@ async def _interview_and_plan(
         proposed_invariants=_proposed(state, spec, transcript.invariants),
         cost_history=history.text(),
         plan_shape_rule=rules.plan_shape_text(cfg.plan_shape),
-        size_budget=size_budget.budget_text(cost_history.size_ratio(history)),
+        size_budget=size_budget.budget_text(rules.part_size_ratio(history, part_of)),
         split_part=rules.split_part_text(part_of),
         docs_plan=docs.plan_text(ports.stack.docs(task_base(state, ports))),
         parts_remedy=rules.parts_remedy_text(part_of),
@@ -317,7 +318,13 @@ async def _interview_and_plan(
     delivered = apply(
         patch,
         _delivered(
-            cfg, output, written, spec.author.name, floored, plan_revision.revised_from(state)
+            cfg,
+            output,
+            written,
+            spec.author.name,
+            floored,
+            plan_revision.revised_from(state),
+            stored_surfaces=state.get("security_surfaces", []),
         ),
     )
     delivered = _covered(state, apply(delivered, gate) if gate else delivered, floored)
@@ -414,7 +421,7 @@ def estimate_check(
         ),
         path=task_path.path_of(state),
         path_label=task_path.path_label_of(state),
-        size_ratio=cost_history.size_ratio(history),
+        size_ratio=rules.part_size_ratio(history, part_of),
         has_spec=bool(state.get("spec")),
         spec_path=state["spec"]["path"] if state.get("spec") else None,
         rejected=drawing_answer.rejected_keys(state) if design is not None else {},
@@ -526,8 +533,8 @@ def _after_delivery(
     MAX_SPLIT_DEPTH`) that delivered subtasks the fit does not accept, with no waiver
     recorded before this change, pauses once to ask the human to narrow it or stop: the plan
     stays in the Tech Lead's section and no subtask is queued, so a resume plans again and
-    nothing is built whole. Anything else is left as it is; `schemas.plan_fits` decides, so
-    the text quotes the figures the check used."""
+    nothing is built whole; `schemas.plan_fits` decides, so the text quotes its figures. A
+    part at the cap that fits as declared comes back as a new patch, `no_size_margin` true."""
     if (
         output is None
         or part_of is None
@@ -536,9 +543,13 @@ def _after_delivery(
         or not patch.get("subtasks")
     ):
         return patch
-    fit = schemas.plan_fits(output.data, history, size_ratio=cost_history.size_ratio(history))
-    if fit.fits:
-        return patch
+    fit = rules.part_fit(
+        output.data,
+        history,
+        part_of,
+    )
+    if fit.fits:  # with no declared size, no margin was lifted
+        return patch if fit.size is None else {**patch, "no_size_margin": True}
     # A plan that is not built leaves nothing alive: no subtasks, no tracker items (GH-798;
     # they would read as a tracker-only plan once the question is answered) and no cleared
     # `plan_due`, which only a plan that stands writes.
@@ -551,14 +562,18 @@ def _after_delivery(
 
 
 def _judged_remainder(
-    history: cost_history.History, data: Mapping[str, object], state: TaskState
+    history: cost_history.History,
+    data: Mapping[str, object],
+    state: TaskState,
+    part_of: tuple[str, int, int] | None,
 ) -> plan_carve_out.Judged:
     """The one place a carve-out's remainder is judged (GH-722): its estimate raised by
-    `_floored` once, over `state`, then `schemas.plan_fits` with the plan's own history and
-    ratio. The raise travels in `Judged.floor` to `land`, which never recomputes it."""
+    `_floored` once, over `state`, then `rules.part_fit` with the plan's own history and the
+    task's marker `part_of`. The raise travels in `Judged.floor` to `land`, which never
+    recomputes it."""
     raised, floor = _floored(Output(text="", data=dict(data)), state, history)
     assert raised is not None
-    fit = schemas.plan_fits(raised.data, history, size_ratio=cost_history.size_ratio(history))
+    fit = rules.part_fit(raised.data, history, part_of)
     return plan_carve_out.Judged(raised, fit, floor)
 
 
@@ -591,7 +606,9 @@ def _steps(
     """What the plan lends the carve-out (GH-722). `land` routes the remainder through the plan's
     own delivery: what `_delivered` produces replaces the delivered patch's own, key by key, and
     `_covered` and `_after_delivery` judge it as they judge any plan. `output` is the plan the
-    carve-out starts from, whose fit is the decision the pause quotes."""
+    carve-out starts from, whose fit is the decision the pause quotes. `part_of` is the task's
+    own marker and alone decides the ratio; the stand-in marker of `PlanSteps` only words the
+    pause."""
     section = solution_interview(state).author.name
 
     def land(
@@ -599,7 +616,13 @@ def _steps(
     ) -> TaskState:
         floor = judged.floor if isinstance(judged.floor, _Floored) else None
         fresh = _delivered(
-            cfg, judged.output, written, section, floor, plan_revision.revised_from(current)
+            cfg,
+            judged.output,
+            written,
+            section,
+            floor,
+            plan_revision.revised_from(current),
+            stored_surfaces=current.get("security_surfaces", []),
         )
         patch = {**base, **fresh, "sections": {**base.get("sections", {}), **fresh["sections"]}}
         if "ci_required" in base and "ci_required" not in fresh:
@@ -608,14 +631,12 @@ def _steps(
         return _after_delivery(current, covered, part_of, judged.output, history, at=ports.now())
 
     return plan_carve_out.PlanSteps(
-        judge_remainder=lambda data, at: _judged_remainder(history, data, at),
+        judge_remainder=lambda data, at: _judged_remainder(history, data, at, part_of),
         land=land,
         check=check,
         part_of=part_of or (state["id"], 0, rules.MAX_SPLIT_DEPTH),
         cfg=cfg,
-        fit=None
-        if output is None
-        else schemas.plan_fits(output.data, history, size_ratio=cost_history.size_ratio(history)),
+        fit=None if output is None else rules.part_fit(output.data, history, part_of),
     )
 
 
@@ -652,7 +673,13 @@ async def _plan_cold(
     delivered = _joined(
         carried or {},
         _delivered(
-            cfg, output, written, spec.author.name, floored, plan_revision.revised_from(state)
+            cfg,
+            output,
+            written,
+            spec.author.name,
+            floored,
+            plan_revision.revised_from(state),
+            stored_surfaces=state.get("security_surfaces", []),
         ),
     )
     delivered = _covered(state, apply(delivered, gate) if gate else delivered, floored)
@@ -700,7 +727,7 @@ async def _cold_draft(
         proposed_invariants=proposed_invariants,
         cost_history=history.text(),
         plan_shape_rule=rules.plan_shape_text(cfg.plan_shape),
-        size_budget=size_budget.budget_text(cost_history.size_ratio(history)),
+        size_budget=size_budget.budget_text(rules.part_size_ratio(history, part_of)),
         split_part=rules.split_part_text(part_of),
         docs_plan=docs.plan_text(ports.stack.docs(task_base(state, ports))),
         parts_remedy=rules.parts_remedy_text(part_of),
@@ -777,10 +804,10 @@ async def _plan_with_critic(
             ports,
             cwd,
             history,
-            _critic_proposed(critique.data["invariants_proposed"]),
+            plan_view.critic_proposed(critique.data["invariants_proposed"]),
             design,
             resume=draft.session_id or None,
-            extra_input=_critique_input(critique.data["findings"]),
+            extra_input=plan_view.critique_input(critique.data["findings"]),
         )
         if revision is not None:
             final, floored = _floored(revision, revising, history)
@@ -795,7 +822,15 @@ async def _plan_with_critic(
     gate = _spec_gate(state, final, name, ports.now())
     if _escalated(gate):
         return finish(state, apply(apply(carried, written), gate or {}), ports)
-    delivered = _delivered(cfg, final, written, name, floored, plan_revision.revised_from(state))
+    delivered = _delivered(
+        cfg,
+        final,
+        written,
+        name,
+        floored,
+        plan_revision.revised_from(state),
+        stored_surfaces=state.get("security_surfaces", []),
+    )
     if gate:
         delivered = apply(delivered, gate)
     route_state: TaskState = {"plan_route": {**recorded, "critic": critic_state}}
@@ -806,35 +841,6 @@ async def _plan_with_critic(
     return await _stand(state, covered, judged, final, steps, ports, design)
 
 
-def _critique_input(findings: list[dict]) -> str:
-    """The critic's findings as the Tech Lead reads them on its one revision."""
-    lines = [
-        "## Plan critic: findings",
-        "",
-        "A critic reviewed your draft in a fresh context. Revise the plan once: fix what is "
-        "blocking, take what is important unless you can say why not, and leave an "
-        "observation if it does not change the plan.",
-        "",
-    ]
-    for number, finding in enumerate(findings, 1):
-        lines.append(f"{number}. [{finding['severity']}] {finding['place']}: {finding['claim']}")
-        if finding.get("evidence"):
-            lines.append(f"   Evidence: {finding['evidence']}")
-    if not findings:
-        lines.append("The critic found nothing it could back; deliver the plan as it stands.")
-    return "\n".join(lines)
-
-
-def _critic_proposed(invariants: list[str]) -> str:
-    """What the critic proposed, for the revision's `{{proposed_invariants}}`: the Tech Lead
-    adopts or rejects each one with a reason, as with the ephemeral's."""
-    listed = "\n".join(f"- {line}" for line in invariants) or "- none"
-    return (
-        "The plan critic proposed these invariants after reading your draft. Adopt or reject "
-        f"each one, with a reason, in the plan:\n\n{listed}"
-    )
-
-
 def _delivered(
     cfg: Configuration,
     output: Output | None,
@@ -842,6 +848,8 @@ def _delivered(
     section: str,
     floored: _Floored | None = None,
     revising: Mapping[str, Subtask] | None = None,
+    *,
+    stored_surfaces: object,
 ) -> TaskState:
     """What a successful plan call adds to its own patch, on either path: the subtasks,
     the invariants, the integration brief, the estimate (ADR-0054), the status -- or, for a
@@ -859,8 +867,16 @@ def _delivered(
 
     `floored` is set when the system raised the estimate (GH-529): the Tech Lead's own figure
     is kept as `declared_usd` and its section says so; it is `None`, and the document
-    unchanged, for a plan that cleared both floors."""
+    unchanged, for a plan that cleared both floors.
+
+    `stored_surfaces` is the security declaration the task already holds; it has no default, so
+    no caller can forget it and lose an area (GH-1579)."""
     if output is not None:
+        # The union, never a replacement: a re-plan or a carve-out remainder may describe only
+        # the pending work. A plan record saved before the field has none to add.
+        written["security_surfaces"] = surface_derivation.union(
+            stored_surfaces, output.data.get("security_surfaces", [])
+        )
         written["invariants"] = output.data["invariants"]
         written["integration_brief"] = output.data["integration"].strip()
         if output.data.get("performance"):
@@ -875,6 +891,7 @@ def _delivered(
         # Always written, an empty list included: a re-plan replaces the list it found
         # (GH-538). `document.render` omits an empty one.
         written["required_paths"] = list(output.data.get("required_paths") or [])
+        written["no_size_margin"] = False  # reset by every delivery; `_after_delivery` sets True
         written["estimate"] = {
             "cost_usd": output.data["estimated_cost_usd"],
             "files": output.data["estimated_files"],

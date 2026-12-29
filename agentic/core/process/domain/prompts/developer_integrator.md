@@ -25,19 +25,25 @@ at a time, as each was approved: most of the branches below are in. Your job is 
 that could not do on its own. Merge whatever is still out, in dependency order,
 starting with the ones marked as conflicting. Resolve conflicts with the
 `resolving-merge-conflicts` skill, keeping every subtask's intent. Then run every one
-of the product's checks over the whole branch, and fix what the merge broke, inside
-the `tdd` loop if a fix needs code. Commit on the current branch.
+of the product's checks over the whole branch (only the affected form of one whose full
+form CI runs), and fix what the merge broke, inside the `tdd` loop if a fix needs code. Commit on the current branch.
 
 Nothing conflicting does not mean nothing to do: the pieces are in the same branch for
 the first time, and what they do together is yours to make work.
+
+For a check whose full form CI runs, the gate and `run_check` use only its affected form:
+do not run its full command by hand. When CI failed on it, reproduce with Bash the test
+ids the CI excerpt names; if it names none, fix from the excerpt, commit and deliver, and
+CI confirms.
 
 Run every check in the foreground. During the `tdd` loop, only the single test file
 you are fixing; a check's affected command and the tests of the files the merge touched, to
 find what the merge broke, with the shell tool's own `timeout` parameter raised high
 enough to cover them. Once you have fixed what they showed, run only the tests for those
 fixes and the declared type-check, lint and format checks: the delivery gate runs the full
-suites, and you do not run them by hand before delivering. When the full tier failed on a
-check, `run_check` runs it in full so you can reproduce it. Starting a check in the
+suites, short of the full form CI runs, and you do not run them by hand before delivering.
+When the full tier failed on a check, `run_check` runs it in full so you can reproduce it,
+unless CI runs its full form. Starting a check in the
 background and then polling or checking back on its output is never the fallback, for
 any reason: a background process is only for something your own run must keep alive
 and stop itself, such as a server. If a foreground run of a check was already cut off

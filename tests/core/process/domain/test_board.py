@@ -4,7 +4,7 @@ sent and when."""
 
 import itertools
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import get_args
 
 import pytest
@@ -129,8 +129,17 @@ def test_the_reason_is_cut_to_200_characters_and_one_line():
     assert got.motivo == f"{board.WAITING_ANSWER}: " + "x" * 200
 
 
+@pytest.mark.parametrize(
+    "issue",
+    [{}, {"closed": True, "closed_at": date(2026, 11, 20)}, {"labels": NEEDS_HUMAN}],
+    ids=["open", "closed", "needs-human"],
+)
+def test_a_rerooted_task_has_no_card_whatever_the_issue_says(issue):
+    assert board.card(_facts(document=_doc("rerooted"), **issue)).etapa is None
+
+
 def test_every_status_is_handled_by_the_tables_or_by_name():
-    named = {"waiting_on_human", "ready_for_review", "split"}
+    named = {"waiting_on_human", "ready_for_review", "split", "rerooted"}
     assert set(get_args(Status)) == named | board._IN_FLIGHT | set(board._ENDS)
 
 
@@ -186,17 +195,24 @@ def test_every_combination_of_facts_gives_an_etapa_or_none_and_a_motivo_unless_h
     for (closed, closed_at), live, label, report, document, resumes in itertools.product(
         closings, [False, True], labels, reports, documents, [False, True]
     ):
-        got = board.card(
-            _facts(
-                closed=closed,
-                closed_at=closed_at,
-                live=live,
-                labels=label,
-                blocker=report,
-                document=document,
-                resumes_itself=resumes,
-            )
+        facts = _facts(
+            closed=closed,
+            closed_at=closed_at,
+            live=live,
+            labels=label,
+            blocker=report,
+            document=document,
+            resumes_itself=resumes,
         )
+        got = board.card(facts)
+        marked = board.card(replace(facts, labels=label | {"mvp"}))
+        if got.etapa is None:
+            expected = None
+        elif got.etapa == HECHO:
+            expected = "MVP"
+        else:
+            expected = f"MVP · {got.motivo}"
+        assert marked == replace(got, motivo=expected)
         assert got.etapa in (*get_args(board.Etapa), None)
         if got.etapa not in (HECHO, None):
             assert got.motivo
@@ -212,6 +228,36 @@ def test_identical_facts_give_an_identical_card_and_fingerprint():
     facts = _facts(document=_doc("developing", cost_usd=1.0), blocker=BLOCKED)
     first, again = board.card(facts), board.card(facts)
     assert first == again and board.fingerprint(first) == board.fingerprint(again)
+
+
+# -- the MVP mark (GH-1505) ----------------------------------------------------------------
+
+MVP = AGENTIC | {"mvp"}
+
+
+def test_a_hecho_card_of_the_mvp_part_says_mvp_and_no_other_hecho_card_has_a_motivo():
+    closed = {"closed": True, "closed_at": TODAY}
+    assert _got(labels=MVP, **closed) == (HECHO, "MVP")
+    assert _got(**closed) == (HECHO, None)
+
+
+def test_a_proximo_card_of_the_mvp_part_prefixes_its_motivo():
+    assert _got(labels=MVP) == (PROXIMO, f"MVP · {board.WAITING_PLACE}")
+
+
+# fingerprints taken with the code from before the mark: an unlabelled card must not change
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({"closed": True, "closed_at": date(2026, 11, 25)}, "d5d25ba31cac4fba"),
+        ({"blocker": rules.BlockerReport(open=(12,))}, "f5680d32b6376e4c"),
+    ],
+    ids=["hecho", "proximo"],
+)
+def test_an_unlabelled_card_keeps_the_fingerprint_it_had_before_the_mark(kwargs, expected):
+    runs = [{"started_at": "2026-11-20T10:00:00Z"}]
+    document = _doc("definition_ready", cost_usd=1.5, runs=runs)
+    assert board.fingerprint(board.card(_facts(document=document, **kwargs))) == expected
 
 
 # -- cost, start, finish -----------------------------------------------------------------
@@ -504,3 +550,76 @@ def test_only_a_delivered_task_shows_the_conflict_motivo(status):
     assert board.card(_facts(document=document, conflicts_with_master=True)) == board.card(
         _facts(document=document)
     )
+
+
+# -- GH-1455: an account-limit pause with a stated reset ahead is En pausa until it ---------
+
+UNTIL = datetime(2026, 12, 21, 12, 0, tzinfo=timezone(timedelta(hours=-3)))
+UNTIL_DOC = _doc("waiting_on_human", escalated="limit")
+
+
+def test_a_paused_until_card_is_en_pausa_with_the_reset_as_motivo():
+    assert _got(paused_until=UNTIL, document=UNTIL_DOC) == (EN_PAUSA, "hasta 21/12 12:00")
+
+
+def test_the_motivo_is_in_the_offset_the_reset_carries_not_utc():
+    assert _got(paused_until=UNTIL.astimezone(UTC), document=UNTIL_DOC) == (
+        EN_PAUSA,
+        "hasta 21/12 15:00",
+    )
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        pytest.param(
+            {"labels": NEEDS_HUMAN},
+            (TE_NECESITA, f"{board.WAITING_ANSWER}: limit"),
+            id="needs-human-keeps-te-necesita",
+        ),
+        pytest.param({"live": True}, (EN_CURSO, board.RUNNING), id="live-wins"),
+        pytest.param(
+            {"document": _doc("ready_for_review")}, (EN_CURSO, board.IN_PR), id="in-review-wins"
+        ),
+        pytest.param({"closed": True, "closed_at": TODAY}, (HECHO, None), id="closed-wins"),
+    ],
+)
+def test_a_paused_until_card_yields_to_the_rows_above_it(kwargs, expected):
+    assert _got(**{"paused_until": UNTIL, "document": UNTIL_DOC, **kwargs}) == expected
+
+
+def test_a_hold_outranks_a_paused_until_because_the_poller_will_not_retake_it():
+    held = _got(labels=AGENTIC | {"agentic-hold"}, paused_until=UNTIL, document=UNTIL_DOC)
+    assert held == (EN_PAUSA, board.HELD)
+
+
+def test_a_held_pause_that_needs_the_person_stays_te_necesita():
+    labels = NEEDS_HUMAN | {"agentic-hold"}
+    assert _got(labels=labels, paused_until=UNTIL, document=UNTIL_DOC) == (
+        TE_NECESITA,
+        f"{board.WAITING_ANSWER}: limit",
+    )
+
+
+def test_the_fingerprint_does_not_change_with_the_clock_before_the_reset():
+    # `paused_until` is computed from `now` upstream, so the same document at two instants
+    # before the reset gives the same facts and the same card.
+    document = {
+        "status": "waiting_on_human",
+        "escalated": "limit",
+        "pause_log": [
+            {
+                "kind": "failure",
+                "value": "account_limit",
+                "section": "Developer",
+                "resets_at": UNTIL.isoformat(),
+            },
+            {"kind": "escalation", "value": "failure"},
+        ],
+    }
+    cards = [
+        board.card(_facts(document=document, paused_until=rules.limit_paused_until(document, now)))
+        for now in (UNTIL - timedelta(hours=9), UNTIL - timedelta(minutes=1))
+    ]
+    assert cards[0].motivo == "hasta 21/12 12:00"
+    assert board.fingerprint(cards[0]) == board.fingerprint(cards[1])

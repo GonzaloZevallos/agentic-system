@@ -229,10 +229,11 @@ def follow_up_body(
     kind: str,
     *,
     task_id: str,
+    lineage: str = "",
 ) -> str:
     """The follow-up issue's body: the model text, `## Carved-out steps` with each brief and
-    invariants copied verbatim, then the system lines. Total: `validate` and `text_refused`
-    must already be green."""
+    invariants copied verbatim, then the system lines, `lineage` (the re-root marker the part
+    carries, or `""`) last. Total: `validate` and `text_refused` must already be green."""
     steps: list[str] = []
     for sub in extracted_subtasks:
         steps.append(f"### {sub.get('id')}: {sub.get('title')}\n\n{sub.get('brief') or ''}")
@@ -248,6 +249,7 @@ def follow_up_body(
             parent_context,
             f"{_BLOCKED} #{part_issue}",
             marker(task_id, part_issue),
+            *([lineage] if lineage else []),
         ]
     )
 

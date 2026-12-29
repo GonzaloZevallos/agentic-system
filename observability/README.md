@@ -143,9 +143,16 @@ documentos que este mismo módulo ya recorría.
 ### El bloque informativo por ruta de `agentic eval compare` (GH-599, GH-594)
 
 Después del veredicto del scorecard, `agentic eval compare` imprime por línea de base un
-bloque informativo: el tiempo de ciclo por `initial_path`, las promociones por tipo, las tareas
+bloque informativo: el tiempo de entrega por `initial_path`, las promociones por tipo, las tareas
 excluidas por motivo y la línea `spec_delivery: n of m`, con `n` las tareas terminadas que
-vinieron de una especificación y `m` las tareas terminadas. Ninguna de estas líneas entra en el
+vinieron de una especificación y `m` las tareas terminadas. Después imprime por `initial_path`,
+para cada miembro de `task_path.Path`: `path_share` (sobre todas las tareas terminadas, con una
+fila `unrecorded`; los padres divididos y las de solo tracker cuentan), `cycle_h` y `cost_usd`
+(medianas sobre las terminadas con ruta registrada que no están `excluded` del ciclo, cada una
+con su `n of m`) y `promoted` (cantidad y tasa sobre las terminadas de la ruta). Un conjunto
+vacío es `n/a`, nunca 0. Estas cifras no coinciden con las del dashboard, a propósito: acá
+`cycle_h` va de la primera corrida al cierre; `cycle_h_by_path` va de la creación del issue al
+merge, y el tiempo de entrega de la etiqueta al merge; las poblaciones también difieren. Ninguna de estas líneas entra en el
 veredicto ni la lee nada que decida. La clave `spec_delivery` del documento de tarea es un
 registro, no una señal: no hay atributo de span, métrica ni etiqueta nueva. La cifra es un
 piso: los documentos escritos antes de este cambio no llevan la clave, así que `0 of m` sobre
@@ -202,6 +209,10 @@ escritura está en la adenda de GH-273 de ADR-0037; esta tabla dice qué trae ca
 | `work_llm_h` | horas de `work_h` cubiertas por alguna generación LLM de la sesión de la corrida o falla donde caen, de `stages.work_split` (unión de intervalos, nunca suma) | numérico | no se pasaron generaciones, o el reparto del trabajo es desconocido (sin reparto por etapas, corrida o falla de trabajo sin `session_id`, o sesión sin filas) |
 | `work_tools_h` | horas de `work_h` cubiertas por alguna corrida o falla pero por ninguna generación (corrida menos LLM), de `stages.work_split` | numérico | las mismas condiciones que `work_llm_h` |
 | `work_outside_h` | horas de `work_h` que ninguna corrida ni falla cubre (trabajo menos corrida; incluye el tiempo con el PR abierto sin corrida), de `stages.work_split` | numérico | las mismas condiciones que `work_llm_h` |
+| `path` | `initial_path` si el enrutador clasificó el documento (`cycle.path_bucket`), si no `unrecorded` | categórico | nunca |
+| `cost_usd_by_path.<Path>` | `cost_usd`, bajo el `initial_path` de la tarea: una promovida de `light` a `full` cuenta en `light` | numérico | la tarea no tiene ruta registrada |
+| `cycle_h_by_path.<Path>` | `cycle_h`, bajo el `initial_path`; fechado en el merge como `cycle_h` | numérico | la tarea no tiene ruta registrada, o no hay `cycle_h` |
+| `promoted_by_path.<Path>` | `1` si el documento registra una promoción, si no `0`, bajo el `initial_path`: su promedio es la tasa de promoción | numérico | la tarea no tiene ruta registrada |
 | `work_split_known` | `1` si el trabajo tiene reparto LLM / herramientas / afuera, `0` si una corrida o falla de trabajo no tiene `session_id` o su sesión no tiene filas | booleano | no se pasaron generaciones, el PR no se mergeó o el ciclo no tiene reparto por etapas |
 
 Reglas para leerlos:
@@ -215,7 +226,7 @@ Reglas para leerlos:
   luego el `createdAt` del issue), nunca el momento de escribir.
 - **`delivered` cuenta `auto_merged`**: el pedido lo define como "el PR se mergeó"; si lo
   juzgó una persona lo dice el scorecard (ADR-0045), no este score.
-- **Una familia son los miembros de un conjunto cerrado del dominio** (`ChangeCategory`, `FailureReason`, `EscalationClass`, los `slug` de `ROLES`, `TaskType`, el origen); un miembro que no ocurrió no escribe nada, nunca un 0 en su lugar. `task_scores.FAMILIES` los construye y la prueba de este README expande cada fila `prefijo.<Conjunto>` desde ahí.
+- **Una familia son los miembros de un conjunto cerrado del dominio** (`ChangeCategory`, `FailureReason`, `EscalationClass`, los `slug` de `ROLES`, `TaskType`, el origen, `task_path.Path`); un miembro que no ocurrió no escribe nada, nunca un 0 en su lugar. `task_scores.FAMILIES` los construye y la prueba de este README expande cada fila `prefijo.<Conjunto>` desde ahí.
 - Un score `BOOLEAN` o `CATEGORICAL` se agrega por su valor de texto, no por `value`.
 
 `agentic scores backfill --product-dir <dir> [--dry-run]` escribe los mismos scores de todo
@@ -258,12 +269,18 @@ es un filtro del widget: se elige con la barra de filtros de Langfuse (`environm
 | ¿Dónde se va el tiempo? | Parte del total por etapa | `SCORES_NUMERIC` | `value` · `sum` | `stage_h.<CycleStage>` | `name` | `pr_merged_at` | torta de las mismas horas |
 | ¿Dónde se va el tiempo? | Horas por etapa, por semana | `SCORES_NUMERIC` | `value` · `sum` | `stage_h.<CycleStage>` | `name` | `pr_merged_at` | barras apiladas por semana de merge |
 | ¿Dónde se va el tiempo? | Las 10 tareas más lentas | `SCORES_NUMERIC` | `value` · `max` | `slowest_stage.<CycleStage>` | `traceName`, `name` | `pr_merged_at` | tabla de 10 filas, orden `max_value` descendente: tarea, etapa más larga, horas de ciclo |
+| ¿Dónde se va el tiempo? | Tareas por ruta inicial | `SCORES_CATEGORICAL` | `count` · `count` | `path` | `stringValue` | `task_time.end` | torta; incluye `unrecorded` |
+| ¿Dónde se va el tiempo? | Costo por ruta inicial (USD) | `SCORES_NUMERIC` | `value` · `avg` | `cost_usd_by_path.<Path>` | `name` | `task_time.end` | promedio por tarea; cuenta las descartadas |
+| ¿Dónde se va el tiempo? | Ciclo por ruta inicial (h) | `SCORES_NUMERIC` | `value` · `avg` | `cycle_h_by_path.<Path>` | `name` | `pr_merged_at` | promedio por tarea mergeada |
+| ¿Dónde se va el tiempo? | Tasa de promoción por ruta inicial | `SCORES_NUMERIC` | `value` · `avg` | `promoted_by_path.<Path>` | `name` | `task_time.end` | promedio de 0 y 1 |
 
 Cómo leer la tabla:
 
 - **El tiempo.** Los demás scores se ubican por `task_time.end`, el fin de la última corrida de la
-  tarea; ningún widget los lee desde GH-819. Los que solo existen con un merge (`cycle_h`, `stage_h.*`, `cycle_active_h`,
-  `stage_split_known`, `slowest_stage.*`): esos llevan la fecha del merge del PR, para que
+  tarea; de los widgets, los leen los de ruta inicial (`path`, `cost_usd_by_path.*`, `promoted_by_path.*`). Los cuatro
+  widgets de ruta inicial (esos tres y el de `cycle_h_by_path.*`) se ven vacíos hasta que los scores se escriban o se
+  completen con el backfill. Los que solo existen con un merge (`cycle_h`, `stage_h.*`, `cycle_active_h`,
+  `stage_split_known`, `slowest_stage.*`, `cycle_h_by_path.*`): esos llevan la fecha del merge del PR, para que
   la tendencia semanal y el rango pongan la tarea en la semana en que se mergeó
   (`task_scores.score_time`; GH-819). Sin merge no se escriben.
   **Reescritura verificada (GH-819, entorno `agentic-gate-probe`):** reescribir un id con

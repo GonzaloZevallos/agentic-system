@@ -30,6 +30,7 @@ from agentic.core.process.domain.task import (
     add_restorations,
     add_review_scopes,
     add_shadow_reviews,
+    add_split_tree,
     add_stack_pauses,
     add_stack_restacks,
     add_tracker_actions,
@@ -481,6 +482,22 @@ def value_for(key: str, branch: str, n: int):
         # branch writes is the same, and an equal row adds nothing, so the fold cannot depend on
         # which branch landed first.
         return [{"verdict": "go", "cause": "close", "at": "t"}]
+    if reducer is add_split_tree:
+        # A later node replaces the earlier and a new id is appended, so the reducer is not
+        # commutative: every branch writes the same one node, and the fold cannot depend on
+        # which branch landed first.
+        node = {
+            "id": "1",
+            "parent": "",
+            "depth": 1,
+            "title": "Part",
+            "body": "Build it.",
+            "depends_on": [],
+            "depends_on_reasons": [],
+            "leaf": True,
+            "cause": "fits",
+        }
+        return {"nodes": [node], "complete": False}
     if reducer is add_shadow_reviews:
         # One row per subtask, a function of the subtask alone: the first row seen wins, so a
         # row that differed by branch would depend on which branch landed first.
@@ -571,6 +588,7 @@ def test_every_reducer_key_of_the_state_has_a_generator():
             add_reintegrations,
             add_review_scopes,
             add_shadow_reviews,
+            add_split_tree,
             add_stack_pauses,
             add_stack_restacks,
             add_tracker_actions,

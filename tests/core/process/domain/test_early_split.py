@@ -158,6 +158,7 @@ def test_applies_when_a_run_has_no_section_and_is_not_a_plan_role():
         {"type": "bug"},
         {"type": "chore"},
         {"path": "light"},
+        {"path": "internal"},
         {"spec": {"contract": "x"}},
         {"description": rules.split_marker("GH-999", 2, 1) + "\nBody."},
         {"promotion": {"from_role": "PM", "kind": "x", "text": None, "at": "t"}},

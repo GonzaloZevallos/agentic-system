@@ -4,6 +4,8 @@ import os
 import signal
 import socket
 import subprocess
+import threading
+import time
 import weakref
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -5613,7 +5615,7 @@ def test_a_dry_run_lists_every_create_with_title_and_id_and_writes_nothing(
     out = capsys.readouterr().out
     assert code == 0 and store.rows == {}
     assert "create ¿Dónde se va el tiempo? (" in out
-    assert "would created 8, updated 0, deleted 0, unchanged 0" in out
+    assert "would created 12, updated 0, deleted 0, unchanged 0" in out
 
 
 def test_a_second_apply_reports_everything_unchanged(monkeypatch, tmp_path, capsys):
@@ -5622,7 +5624,7 @@ def test_a_second_apply_reports_everything_unchanged(monkeypatch, tmp_path, caps
     capsys.readouterr()
     assert _dashboards(monkeypatch, root, store, env=DASHBOARD_ENV) == 0
     out = capsys.readouterr().out
-    assert "created 0, updated 0, deleted 0, unchanged 8" in out
+    assert "created 0, updated 0, deleted 0, unchanged 12" in out
     assert "create " not in out
 
 
@@ -6404,6 +6406,69 @@ def test_settle_lock_keeps_the_shutdown_and_crash_marks_and_releases_otherwise()
     assert plain.released == ["T-9"]
 
 
+def test_the_shutdown_probe_runs_once_when_two_callers_ask_at_the_same_time():
+    asked, release = [], threading.Event()
+
+    def probe():
+        asked.append(1)
+        release.wait(5)
+        return True
+
+    stop = cli.StopCause(probe=probe)
+    answers = []
+    callers = [
+        threading.Thread(target=lambda: answers.append(stop.ask_shutdown())) for _ in range(2)
+    ]
+    for caller in callers:
+        caller.start()
+    time.sleep(0.2)  # both are in, one of them waiting for the other's answer
+    assert answers == []
+    release.set()
+    for caller in callers:
+        caller.join(5)
+    assert (asked, answers) == ([1], [True, True])
+    assert stop.at_shutdown is True
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_without_a_shutdown_probe_at_shutdown_keeps_its_value(known):
+    stop = cli.StopCause(at_shutdown=known)
+    assert stop.ask_shutdown() is known
+    assert stop.at_shutdown is known
+
+
+@pytest.mark.anyio
+async def test_a_run_stopped_before_the_probe_answers_still_leaves_the_shutdown_mark(tmp_path):
+    """GH-1622: the flag is set, and `RunStopped` unwinds `_locked`, while the probe that the
+    signal started is still running."""
+    from agentic.core.process.adapters.filesystem import FilesystemRunLock
+    from agentic.core.process.adapters.shell import EventStopFlag
+    from agentic.core.process.application.ports import RunStopped
+    from tests.fakes import FakeReaper
+
+    lock = FilesystemRunLock(tmp_path / "locks", boot_id=lambda: "boot-1")
+    flag, asked = EventStopFlag(), []
+    stop = cli.StopCause(flag=flag, reaper=FakeReaper())
+
+    def probe():
+        asked.append(1)
+        time.sleep(0.5)
+        return True
+
+    async def work():
+        with cli._locked(lock, "T-9", stop):
+            signal.raise_signal(signal.SIGTERM)
+            await _until(flag.is_set)
+            raise RunStopped
+
+    with pytest.raises(SystemExit):
+        await cli._signal_guarded(work, stop, shutdown_probe=probe)
+    record = lock.read("T-9")
+    assert record is not None
+    assert record.stopped_at_shutdown is True
+    assert asked == [1]
+
+
 # `build_parser()` (GH-400, subtask `entry-points`): the command line as a tree the docs
 # generator can walk without running anything, and `main()` still answers as before.
 COMMAND_PATHS = [
@@ -6434,6 +6499,10 @@ COMMAND_PATHS = [
     ("poll",),
     ("reflect",),
     ("perf",),
+    ("runs-limit",),
+    ("runs-limit", "set"),
+    ("runs-limit", "auto"),
+    ("runs-limit", "show"),
 ]
 
 
@@ -7434,3 +7503,173 @@ async def test_a_wait_at_branch_creation_creates_no_branch_and_exits_without_esc
     assert capsys.readouterr().err == "agentic: stack: GH-6 waits on #5 (unreadable)\n"
     assert ports.workspace.checkouts_made == []
     assert ports.tracker.labels == [] and ports.documents.written_into == []
+
+
+@pytest.fixture
+def runs_limit(monkeypatch, tmp_path, capsys):
+    """`agentic runs-limit ...` from an empty directory with no `.agentic/`, over a run registry
+    of the test's own: never the machine's. Ports and preflight fail if anything asks."""
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("runs-limit builds no ports and runs no preflight")
+
+    monkeypatch.setenv(ENV_PREFIX + "RUN_REGISTRY_DIR", str(tmp_path / "runs"))
+    monkeypatch.delenv(ENV_PREFIX + "PRODUCT_DIR", raising=False)
+    monkeypatch.delenv(ENV_PREFIX + "MAX_CONCURRENT_RUNS", raising=False)
+    monkeypatch.setattr(cli, "default_ports", forbidden)
+    monkeypatch.setattr(cli.composition, "default_ports", forbidden)
+    monkeypatch.setattr(cli, "preflight", forbidden)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.chdir(empty)
+
+    def run(*argv):
+        code = _main_without_env(monkeypatch, ["runs-limit", *argv])
+        out, err = capsys.readouterr()
+        return code, out.splitlines(), err.splitlines()
+
+    run.directory = tmp_path / "runs" / "limit"
+    return run
+
+
+def test_runs_limit_show_from_a_directory_with_no_product_reports_the_setting(
+    runs_limit, monkeypatch
+):
+    monkeypatch.setenv(ENV_PREFIX + "MAX_CONCURRENT_RUNS", "4")
+    assert runs_limit("show") == (
+        0,
+        [
+            "limit: 4",
+            "source: setting (AGENTIC_MAX_CONCURRENT_RUNS of this invocation)",
+            "no end",
+            f"directory: {runs_limit.directory}",
+        ],
+        [],
+    )
+    assert not runs_limit.directory.exists()
+
+
+def test_runs_limit_set_show_and_auto(runs_limit):
+    assert runs_limit("set", "3") == (
+        0,
+        [
+            "run limit set to 3, with no end",
+            "the evaluation launcher does not obey this limit yet (#1641)",
+        ],
+        [],
+    )
+    assert runs_limit("show")[1][:3] == ["limit: 3", "source: manual", "no end"]
+    assert runs_limit("auto") == (0, ["no manual run limit is set now"], [])
+    assert runs_limit("show")[1][0] == "limit: 1"
+    assert runs_limit("auto") == (0, ["no manual run limit is set now"], [])
+
+
+@pytest.fixture
+def india_time(monkeypatch):
+    """The machine's local zone fixed at UTC+05:30, with no daylight saving."""
+    monkeypatch.setenv("TZ", "IST-5:30")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize(
+    ("until", "stored"),
+    [
+        ("2999-01-01T10:00", "2999-01-01T10:00:00+05:30"),
+        ("2999-01-01T10:00-03:00", "2999-01-01T10:00:00-03:00"),
+    ],
+    ids=["no zone is local time", "an offset is kept"],
+)
+def test_runs_limit_set_until_is_stored_with_its_offset(runs_limit, india_time, until, stored):
+    code, out, _ = runs_limit("set", "2", "--until", until)
+    assert (code, out[0]) == (0, f"run limit set to 2, until {stored}")
+    assert json.loads((runs_limit.directory / "manual.json").read_text())["until"] == stored
+    assert runs_limit("show")[1][:3] == ["limit: 2", "source: manual", f"until {stored}"]
+
+
+@pytest.fixture
+def us_eastern_time(monkeypatch):
+    """The machine's local zone at UTC-05:00, and UTC-04:00 in summer."""
+    monkeypatch.setenv("TZ", "EST5EDT,M3.2.0,M11.1.0")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_runs_limit_set_until_takes_the_offset_of_its_own_date(runs_limit, us_eastern_time):
+    for until, offset in (("2999-01-01T10:00", "-05:00"), ("2999-07-01T10:00", "-04:00")):
+        assert runs_limit("set", "2", "--until", until)[1][0] == (
+            f"run limit set to 2, until {until}:00{offset}"
+        )
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["0"],
+        ["-1"],
+        ["two"],
+        ["1.5"],
+        ["2", "--until", "2000-01-01T00:00"],
+        ["2", "--until", "tomorrow"],
+        ["2", "--until", ""],
+        ["2", "--until", "0001-01-01T00:00"],
+        ["2", "--until", "9999-12-31T23:59:59"],
+    ],
+    ids=" ".join,
+)
+def test_runs_limit_set_refuses_with_exit_2_and_writes_nothing(runs_limit, india_time, argv):
+    code, out, err = runs_limit("set", *argv)
+    assert (code, out) == (2, [])
+    assert err
+    assert not runs_limit.directory.exists()
+
+
+@pytest.mark.parametrize("argv", [["set", "2"], ["auto"]], ids=" ".join)
+def test_runs_limit_a_failed_write_exits_1_with_one_line(runs_limit, argv):
+    (runs_limit.directory / "manual.json").mkdir(parents=True)
+    code, out, err = runs_limit(*argv)
+    assert (code, out, len(err)) == (1, [], 1)
+    assert err[0].startswith("agentic: runs-limit: could not write the limit: ")
+
+
+@pytest.mark.parametrize("argv", [["set", "2"], ["auto"], ["show"]], ids=" ".join)
+def test_runs_limit_an_invalid_configuration_exits_1_with_one_line(runs_limit, monkeypatch, argv):
+    monkeypatch.setenv(ENV_PREFIX + "MAX_CONCURRENT_RUNS", "0")
+    assert runs_limit(*argv) == (
+        1,
+        [],
+        ["agentic: runs-limit: the configuration is unusable (ValidationError)"],
+    )
+    assert not runs_limit.directory.exists()
+
+
+def test_runs_limit_show_with_a_damaged_file_adds_a_note_and_exits_0(runs_limit):
+    runs_limit.directory.mkdir(parents=True)
+    (runs_limit.directory / "manual.json").write_text("{")
+    code, out, _ = runs_limit("show")
+    assert code == 0
+    assert out[1].startswith("source: setting")
+    assert out[-1].startswith(
+        f"note: run limit file {runs_limit.directory / 'manual.json'} is damaged: "
+    )
+
+
+@pytest.mark.parametrize(("flags", "written"), [([], True), (["--dry-run"], False)])
+def test_a_command_with_no_checkpointer_excludes_the_system_files_unless_dry(
+    monkeypatch, tmp_path, flags, written
+):
+    root = product(tmp_path, "p")
+    exclude = root / ".git/info/exclude"
+    exclude.write_text("# mine\n")
+    monkeypatch.setattr(cli.anyio, "run", lambda *args: None)
+    argv = ["agentic", "poll", *flags, *(["--once"] if flags else []), "--product-dir", str(root)]
+    monkeypatch.setattr("sys.argv", argv)
+
+    cli.main()
+
+    assert (".agentic/tasks/*.lock" in exclude.read_text().splitlines()) is written
+    assert written or exclude.read_text() == "# mine\n"

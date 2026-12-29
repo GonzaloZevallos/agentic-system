@@ -20,6 +20,8 @@ from agentic.core.process.domain import (
 )
 from agentic.core.process.domain import landing as landing_rules
 from agentic.core.process.domain.landing_order import YieldReason
+from agentic.core.process.domain.security_surface import SECURITY_AREAS
+from agentic.core.process.domain.surface_derivation import derive
 from agentic.core.process.domain.task import DrawingEscalation
 from tests.gh150_stranded import GH150_STRANDED
 
@@ -264,6 +266,102 @@ def test_a_document_without_early_split_reads_no_key_and_renders_as_the_golden()
     assert document.render(golden_state()) == GOLDEN_WITHOUT_ASSIGNMENT
     assert document.render(golden_state(early_split=[])) == GOLDEN_WITHOUT_ASSIGNMENT
     assert "early_split" not in document.parse(document.render(golden_state()))
+
+
+SPLIT_TREE = {
+    "nodes": [
+        {
+            "id": "1",
+            "parent": "",
+            "depth": 1,
+            "title": "Store",
+            "body": "Keep it.\n\nWith two paragraphs.",
+            "depends_on": [],
+            "depends_on_reasons": [],
+            "leaf": False,
+            "cause": "over",
+            "hand_files": 12,
+            "hand_lines": 340,
+            "test_lines": 90,
+            "cost_usd": 4.5,
+        },
+        {
+            "id": "1.2",
+            "parent": "1",
+            "depth": 2,
+            "title": "Read",
+            "body": "Read it back.",
+            "depends_on": ["1.1"],
+            "depends_on_reasons": ["needs the store"],
+            "leaf": True,
+            "cause": "flatten_refused",
+        },
+    ],
+    "complete": True,
+}
+
+
+def test_the_split_tree_keys_round_trip_through_the_frontmatter():
+    posted = "2026-12-22T10:00:00Z"
+    rendered = document.render(
+        golden_state(split_tree=SPLIT_TREE, late_split=True, split_plan_posted_at=posted)
+    )
+    parsed = document.parse(rendered)
+    assert parsed["split_tree"] == SPLIT_TREE
+    assert parsed["late_split"] is True
+    assert parsed["split_plan_posted_at"] == posted
+
+
+@pytest.mark.parametrize(
+    "unset",
+    [
+        {"split_tree": {}, "late_split": False, "split_plan_posted_at": ""},
+        {"split_tree": {"nodes": [], "complete": False}},
+        {"split_tree": {"nodes": [], "complete": True}},
+    ],
+)
+def test_empty_split_tree_keys_write_nothing(unset: dict[str, object]):
+    rendered = document.render(golden_state(**unset))
+    assert rendered == GOLDEN_WITHOUT_ASSIGNMENT
+    assert not {"split_tree", "late_split", "split_plan_posted_at"} & set(document.parse(rendered))
+
+
+def test_an_old_document_without_the_split_tree_keys_is_byte_identical_after_a_load():
+    assert document.render(document.parse(GOLDEN_WITHOUT_ASSIGNMENT)) == GOLDEN_WITHOUT_ASSIGNMENT
+
+
+BEFORE_SECURITY = GOLDEN_WITHOUT_ASSIGNMENT.replace(
+    "subtasks: {}\n",
+    "subtasks:\n  api:\n    id: api\n    title: Api\n    status: approved\n",
+).replace(
+    "findings: []\nsettled",
+    "findings:\n- subtask: api\n  version: 1\n  location: x.py:1\n  claim: c\n"
+    "  severity: important\n  scope: subtask\n  category: spec-scope\n  status: open\nsettled",
+)
+
+
+def test_a_document_written_before_the_security_keys_is_byte_identical_after_a_load():
+    assert document.render(document.parse(BEFORE_SECURITY)) == BEFORE_SECURITY
+
+
+def test_the_security_keys_round_trip_through_the_frontmatter():
+    unit = {"id": "api", "security_surface": ["sign-in", "secrets"], "security_axis": False}
+    row = {
+        "subtask": "api",
+        "version": 1,
+        "location": "x.py:1",
+        "claim": "c",
+        "severity": "blocking",
+        "scope": "subtask",
+        "category": "security",
+        "status": "open",
+        "security_area": "secrets",
+    }
+
+    parsed = document.parse(document.render(golden_state(subtasks={"api": unit}, findings=[row])))
+
+    assert parsed["subtasks"] == {"api": unit}
+    assert parsed["findings"] == [row]
 
 
 EVALUATION = {"issue": 7, "base": "a" * 40, "ci": "local"}
@@ -2893,3 +2991,41 @@ def test_a_hold_keeps_its_optional_fields_only_when_they_are_non_empty_strings()
     }
     assert _stored(format_hold={**base, "issue_url": "", "noted_at": 3})["format_hold"] == base
     assert _stored(format_hold={**base, "extra": "x"})["format_hold"] == base
+
+
+def _surface_after_a_resume(rendered: str) -> list[str]:
+    """What a resume derives from the stored declaration, with no path hit."""
+    state = resume.state_from(document.parse(rendered))
+    return derive(state.get("security_surfaces", []), [])
+
+
+def _with_stored_surfaces(written: str) -> str:
+    return GOLDEN_WITHOUT_ASSIGNMENT.replace(
+        "subtasks: {}\n", f"security_surfaces: {written}\nsubtasks: {{}}\n"
+    )
+
+
+def test_a_stored_surface_declaration_survives_a_save_and_a_load():
+    rendered = document.render(golden_state(security_surfaces=["sign-in", "secrets"]))
+
+    assert _surface_after_a_resume(rendered) == ["sign-in", "secrets"]
+
+
+@pytest.mark.parametrize("written", ["null", "", "''", "secrets", "{}", "[billing]"])
+def test_a_malformed_stored_declaration_is_every_area_after_every_resume(written):
+    text = _with_stored_surfaces(written)
+    saved_again = document.render(golden_state(**resume.state_from(document.parse(text))))
+
+    assert _surface_after_a_resume(text) == list(SECURITY_AREAS)
+    assert _surface_after_a_resume(saved_again) == list(SECURITY_AREAS)
+
+
+def test_a_none_in_the_state_is_written_and_read_back_as_every_area():
+    rendered = document.render(golden_state(security_surfaces=None))
+
+    assert _surface_after_a_resume(rendered) == list(SECURITY_AREAS)
+
+
+def test_an_absent_declaration_is_no_area_and_an_empty_one_is_not_rendered():
+    assert _surface_after_a_resume(GOLDEN_WITHOUT_ASSIGNMENT) == []
+    assert document.render(golden_state(security_surfaces=[])) == GOLDEN_WITHOUT_ASSIGNMENT

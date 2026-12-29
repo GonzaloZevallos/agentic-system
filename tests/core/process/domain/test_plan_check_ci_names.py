@@ -46,6 +46,7 @@ def _plan(required, *, paths=(), brief="b"):
         "markdown": "### Solution",
         "ci_required": list(required),
         "ci_none_reason": "" if required else "The issue requires no external check.",
+        "security_surfaces": [],
         "required_paths": list(paths),
         "estimated_cost_usd": 20.0,
         "estimated_files": 3,

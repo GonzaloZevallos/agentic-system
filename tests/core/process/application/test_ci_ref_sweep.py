@@ -6,8 +6,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import pytest
+
 from agentic.core.process.application import ci_ref_sweep, poll
 from agentic.core.process.application.ports import GitError, Ports, RunRegistration
+from agentic.core.process.domain import rules
 from agentic.shared.configuration import Configuration
 from tests.core.process.application.test_poll import _Locks
 from tests.fakes import (
@@ -214,3 +217,69 @@ def test_a_product_without_ci_makes_no_dispatch_call_either():
     assert ci_ref_sweep.sweep(ports, set()) == []
     assert set(workspace.dispatch_refs) == {"GH-1"}
     assert workspace.ci_ref_calls == []
+
+
+# -- batch refs: judged by the document of the task that owns them -------------------------
+
+BATCH_1 = rules.batch_dispatch_id("GH-1")
+
+
+def _with_batch(
+    owner: dict[str, object] | None, workspace: MemoryWorkspace | None = None
+) -> tuple[Ports, MemoryWorkspace]:
+    ports, workspace = _ports({}, workspace=workspace)
+    workspace.dispatch_refs[BATCH_1] = "a" * 40
+    if owner is not None:
+        ports.documents.save({"id": "GH-1", **owner})
+    return ports, workspace
+
+
+def test_the_batch_ref_of_an_ended_owner_with_no_live_run_is_deleted_by_its_name():
+    ports, workspace = _with_batch(ENDED)
+    assert ci_ref_sweep.sweep(ports, set()) == ["agentic: poll: swept 1 CI dispatch ref(s)"]
+    assert ("delete_dispatch", BATCH_1) in workspace.ci_ref_calls
+    assert workspace.dispatch_refs == {}
+
+
+@pytest.mark.parametrize(
+    ("owner", "live"),
+    [
+        (ENDED, {"GH-1"}),  # the owner has a live run
+        (ENDED, {BATCH_1}),  # the batch itself has a live run
+        ({"status": "escalated"}, set()),  # the owner has not ended
+        (None, set()),  # the owner has no document
+    ],
+)
+def test_the_batch_ref_is_kept_while_its_owner_or_itself_may_still_need_it(
+    owner: dict[str, object] | None, live: set[str]
+):
+    ports, workspace = _with_batch(owner)
+    assert ci_ref_sweep.sweep(ports, live) == []
+    assert set(workspace.dispatch_refs) == {BATCH_1}
+
+
+def test_a_batch_ref_whose_owner_cannot_be_read_is_kept_with_one_line_naming_it():
+    workspace = MemoryWorkspace()
+    ports = memory_ports(
+        workspace=workspace, documents=_UnreadableDocuments(), stack=MemoryStack(ci=("test",))
+    )
+    name = rules.batch_dispatch_id("GH-5")
+    workspace.dispatch_refs[name] = "a" * 40
+    assert ci_ref_sweep.sweep(ports, set()) == [
+        "agentic: poll: CI ref sweep kept refs/agentic-ci-dispatch/batch-GH-5: "
+        "document unreadable: front matter is not YAML"
+    ]
+    assert set(workspace.dispatch_refs) == {name}
+
+
+def test_a_name_with_a_batch_shape_but_no_task_id_is_judged_by_its_own_document():
+    ports, workspace = _with_dispatch({"batch-x": ENDED, "batch-y": None})
+    assert ci_ref_sweep.sweep(ports, set()) == ["agentic: poll: swept 1 CI dispatch ref(s)"]
+    assert set(workspace.dispatch_refs) == {"batch-y"}
+
+
+def test_the_task_ref_and_the_batch_ref_of_one_ended_task_are_both_deleted():
+    ports, workspace = _with_batch(ENDED)
+    workspace.dispatch_refs["GH-1"] = "b" * 40
+    assert ci_ref_sweep.sweep(ports, set()) == ["agentic: poll: swept 2 CI dispatch ref(s)"]
+    assert workspace.dispatch_refs == {}

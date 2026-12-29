@@ -65,6 +65,7 @@ from .core.process.adapters.filesystem.issue_cache import FilesystemIssueReadCac
 from .core.process.adapters.filesystem.master_health import FilesystemMasterHealth
 from .core.process.adapters.filesystem.notified import FilesystemNotified
 from .core.process.adapters.filesystem.perf_lock import FilesystemPerfLock
+from .core.process.adapters.filesystem.run_limit_store import FilesystemRunLimitStore
 from .core.process.adapters.filesystem.scratch import FilesystemScratch
 from .core.process.adapters.filesystem.stage0_store import FilesystemStage0Store
 from .core.process.adapters.filesystem.stage0_users import ProcStage0Users
@@ -108,6 +109,7 @@ from .core.process.adapters.shell import (
     ShellReaper,
     ShellSampleApp,
 )
+from .core.process.adapters.shell.cpu_placement import SystemdCpuPlacement
 from .core.process.adapters.shell.perf_runner import PerfShellRunner
 from .core.process.adapters.shell.stage0_candidate import ShellStage0Candidate
 from .core.process.adapters.smtp import config as smtp_config
@@ -128,6 +130,7 @@ from .core.process.application.ports import (
     Ports,
     ProductStack,
     RateLimitWatch,
+    RunLimitStore,
     Stage0Store,
     Stage0Users,
     StopFlag,
@@ -294,6 +297,16 @@ def budget_read(cwd: Path) -> Callable[[], object | None]:
     document, or `None` when `gh` failed or printed no JSON."""
     run = functools.partial(bounded_run, timeout_s=BUDGET_READ_TIMEOUT_S)
     return lambda: account.read_rate_limit(run, cwd, calls=_UncountedGhCalls())
+
+
+def run_limit_directory(cfg: Configuration) -> Path:
+    """Where this machine's run limits live, one directory for every product."""
+    return cfg.run_registry_dir / "limit"
+
+
+def run_limit_store(cfg: Configuration) -> RunLimitStore:
+    """The run limits of this machine, one store for every product; needs no other port."""
+    return FilesystemRunLimitStore(run_limit_directory(cfg))
 
 
 def default_ports(
@@ -810,6 +823,11 @@ def _ports(
     )
     # GH-1205: the origin read, over the same checkout, exists where the notifier does too.
     origin = None if notifier is None else GitRepoOrigin(cfg.product_dir)
+    documents = FilesystemTaskDocuments(
+        cfg.product_dir,
+        system_version=telemetry.system_version,
+        system_baseline=telemetry.system_baseline,
+    )
     return Ports(
         # The roles get the configuration the run decided, never the one the human's
         # shell carries: the `AGENTIC_*` of this process are unset for them, which only
@@ -825,12 +843,12 @@ def _ports(
             check_results_dir=cfg.check_results_dir,
             scratch=scratch,
             free_space=free_space,
+            # GH-1622: a flag that nothing can set is not worth waiting for.
+            stop_flag=None if isinstance(stop_flag, NullStopFlag) else stop_flag,
         ),
-        documents=FilesystemTaskDocuments(
-            cfg.product_dir,
-            system_version=telemetry.system_version,
-            system_baseline=telemetry.system_baseline,
-        ),
+        documents=documents,
+        # The same instance: one adapter answers both.
+        live=documents,
         knowledge=FilesystemKnowledge(cfg.product_dir),
         prompts=FilesystemPrompts(cfg.product_dir),
         flags=FilesystemFlags(cfg.product_dir),
@@ -857,6 +875,8 @@ def _ports(
         reaper=reaper,
         check_scheduler=FilesystemCheckLedger(cfg.check_ledger_dir, product_key, reaper, limits),
         gh_calls=calls,
+        cpu_placement=SystemdCpuPlacement(),
+        run_limits_store=run_limit_store(cfg),
         perf_runner=PerfShellRunner(product_key, reaper, stop_flag, load_reader),
         load_reader=load_reader,
         perf_lock=FilesystemPerfLock(cfg.perf_lock_path, stop_flag),
@@ -1000,6 +1020,12 @@ def _file_name(product: str) -> str:
     return "".join(c if c.isalnum() or c in "-_." else "_" for c in product)
 
 
+def exclude_system_files(cfg: Configuration) -> None:
+    """Hide what the system writes in the product from its `git status`; nothing outside a
+    repository. For every process that may write there, with or without a checkpointer."""
+    _git_workspace(cfg, reaping.product_key(str(cfg.product_dir.resolve()))).exclude_system_files()
+
+
 @asynccontextmanager
 async def checkpointer(cfg: Configuration, task_id: str) -> AsyncIterator[BaseCheckpointSaver]:
     """The async saver: the CLI runs the graph under anyio, and the sync `SqliteSaver`
@@ -1007,7 +1033,7 @@ async def checkpointer(cfg: Configuration, task_id: str) -> AsyncIterator[BaseCh
     connection to the checkpoint store or builds an `AsyncSqliteSaver` (ADR-0003,
     addendum 2026-10-04): a task gets its own file unless it already has rows in the
     legacy shared one, `_route`'s own three cases."""
-    _git_workspace(cfg, reaping.product_key(str(cfg.product_dir.resolve()))).exclude_system_files()
+    exclude_system_files(cfg)
     path = _route(cfg, task_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     async with AsyncSqliteSaver.from_conn_string(str(path)) as saver:

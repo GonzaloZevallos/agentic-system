@@ -280,6 +280,58 @@ def _widget(
     )
 
 
+def _average_by_path(
+    family: str, title: str, about: str, *, place: tuple[int, int, int, int]
+) -> WidgetSpec:
+    """Bars of one per-path score family's average, keyed by the family's name."""
+    return _widget(
+        family,
+        title,
+        about,
+        place=place,
+        agg="avg",
+        dimensions=("name",),
+        names=task_scores.FAMILIES[family],
+        chart="HORIZONTAL_BAR",
+    )
+
+
+def _path_widgets() -> tuple[WidgetSpec, ...]:
+    """The share of tasks and the three per-path averages, from row 20 of the grid."""
+    return (
+        _widget(
+            "share_by_path",
+            "Tareas por ruta inicial",
+            "Share of tasks by initial path, unrecorded included.",
+            place=(0, 20, 6, 6),
+            view="SCORES_CATEGORICAL",
+            measure="count",
+            agg="count",
+            dimensions=("stringValue",),
+            names=(_score("path"),),
+            chart="PIE",
+        ),
+        _average_by_path(
+            "cost_usd_by_path",
+            "Costo por ruta inicial (USD)",
+            "Average USD per task by initial path.",
+            place=(6, 20, 6, 6),
+        ),
+        _average_by_path(
+            "cycle_h_by_path",
+            "Ciclo por ruta inicial (h)",
+            "Average hours from the issue to the merge by initial path.",
+            place=(0, 26, 6, 6),
+        ),
+        _average_by_path(
+            "promoted_by_path",
+            "Tasa de promoción por ruta inicial",
+            "Share of tasks promoted to another path, by initial path.",
+            place=(6, 26, 6, 6),
+        ),
+    )
+
+
 def _time() -> DashboardSpec:
     stages = task_scores.FAMILIES["stage_h"]
     return DashboardSpec(
@@ -360,6 +412,7 @@ def _time() -> DashboardSpec:
                 chart="PIVOT_TABLE",
                 extra={"row_limit": 10, "defaultSort": {"column": "max_value", "order": "DESC"}},
             ),
+            *_path_widgets(),
         ),
     )
 
@@ -419,8 +472,9 @@ ZERO_ROW_EXCEPTIONS: tuple[tuple[str, str, str], ...] = (
 )
 """The widgets whose `--verify` count may be zero on a healthy system, because what they
 count is the absence of something good. Only a widget that counts `stage_split_known` = false
-can be here: every other widget reads scores written for every merged task, so an empty one
-is a break, not an absence."""
+can be here: an empty one of the others is a break, not an absence, once the scores it reads
+have been written. The per-path families are written only for a routed task, so their widgets
+read empty until routed tasks are scored or backfilled."""
 
 
 def _counts_the_absent(spec: WidgetSpec) -> bool:

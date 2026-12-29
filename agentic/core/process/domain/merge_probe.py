@@ -1,7 +1,8 @@
 """The typed reading of `git merge-tree --write-tree --name-only -z` (GH-1229, part 1a).
 
-`parse_merge_tree` is the only place where the bytes git prints become text, and the only
-place that reads merge-tree's structure. `conflicts` comes from the exit code alone (0 clean,
+This module is the only place where the bytes git prints become text, and the only one that
+reads merge-tree's structure: `parse_merge_tree` for the verdict and the conflicting files,
+`merged_tree` for the tree of a clean merge. `conflicts` comes from the exit code alone (0 clean,
 1 a conflict, anything else is unread and gives `None`). `paths` is a second, stricter fact:
 the files whose contents conflict, filled only when the whole output is recognised, and
 `None` ("unknown") otherwise. A conflict never gets `()`: an empty tuple would say "a conflict
@@ -57,6 +58,16 @@ def parse_merge_tree(stdout: bytes, exit_code: int) -> MergeProbe | None:
     except UnicodeDecodeError:
         return MergeProbe(conflicts, None)
     return MergeProbe(conflicts, _paths(text, conflicts))
+
+
+def merged_tree(stdout: bytes, exit_code: int) -> str | None:
+    """The tree oid of a clean merge: exit 0 and output that is exactly one oid and a NUL.
+    A conflict prints an oid too, so the exit code is part of the reading; anything else is
+    `None`."""
+    if exit_code != _CLEAN or not stdout.endswith(b"\0"):
+        return None
+    oid = stdout[:-1].decode("ascii", errors="replace")
+    return oid if _OID.fullmatch(oid) else None
 
 
 def _paths(text: str, conflicts: bool) -> tuple[str, ...] | None:

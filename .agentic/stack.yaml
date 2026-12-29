@@ -94,16 +94,19 @@ affected_fallback:
 # all of `checks`. Read at a task's base, like every key here: it governs from the task after
 # the merge.
 delivery_checks: [tests, lint, format, types]
-# `rerun_checks` (ADR-0066, ADR-0085, GH-479): the failed-tests form of `tests`. A form may carry the
-# `{failed_ids}` token (GH-530), which the system fills with the ids `test_id` read; this one does
-# not, and uses pytest's own cache: the tests the last run left red, and with an empty cache (`--last-failed-no-failures none`) nothing runs
-# and pytest exits non-zero, so it never reruns the whole suite. `test_id` reads the node id of
-# pytest's `FAILED <nodeid>` summary line, spaces of a parametrized id included, up to ` - ` or
-# the end of the line. Read at a task's base, like every key here: it governs from the task after
-# the merge.
+# `rerun_checks` (ADR-0066, addendum GH-1653): the failed-tests form of `tests`, serial. The system
+# fills `{failed_ids}` (GH-530) with the ids `test_id` read from this red run, each shell-quoted.
+# The whole check command reruns instead when `test_id` reads no id, when the ids may be
+# incomplete (the cap was reached, or the output is longer than the tail that is read), when an id
+# is not `expandable` or the list is over `FAILED_IDS_ARG_BYTES`, and when the form comes back red
+# without naming a requested id. The retry in `.github/workflows/ci.yml` keeps `--last-failed` on
+# purpose: here the ids select, in CI pytest's cache does. `test_id` reads the node id of pytest's
+# `FAILED <nodeid>` summary line, spaces of a parametrized id included, up to ` - ` or the end of
+# the line; it does not read `ERROR` lines. Read at a task's base, like every key here: it governs
+# from the task after the merge.
 rerun_checks:
   tests:
-    command: uv run pytest -m "not llm" --last-failed --last-failed-no-failures none
+    command: uv run pytest -m "not llm" {failed_ids}
     test_id: '(?m)^FAILED (\S[^\n]*?)(?= - |$)'
 # `check_budgets`: the seconds the `docs` check may take on the full run (GH-365 made the key;
 # GH-400, ADR-0076, sets this value). Measured: one `generate.py` run takes about 63 s idle and
@@ -160,3 +163,8 @@ footprint_ignore:
   - "agentic/core/*/CONTEXT.md"
   - "docs/adr/**"
   - docs/decisiones-del-dueño.md
+# `generated` (GH-1439, D-973ac74f): the complexity baseline is written only by
+# `scripts/complexity_baseline.py`, so it never counts against the size budget; the review still
+# shows its diff. It has to be declared before the file exists: the budget reads this key at the
+# task's base, and the key is accepted as text, so it governs from the task after this merges.
+generated: ["scripts/complexity_baseline.json"]

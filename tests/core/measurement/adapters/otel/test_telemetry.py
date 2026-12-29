@@ -1050,6 +1050,20 @@ def test_the_exit_8_row_then_the_kept_row_samples_only_the_exit_8_seconds(spans)
     assert list(attributes["agentic.presubmit.duration"]) == ["tests=5.0"]
 
 
+def test_an_undecided_check_is_not_counted_and_keeps_its_seconds(spans):
+    undecided = _check(passed=False, duration_s=4.0) | {
+        "mode": "affected-only",
+        "exit_code": 8,
+        "left_to_ci": "script_empty",
+    }
+    invocations = [[undecided, _check(name="lint", duration_s=0.5)]]
+    with telemetry.role_span("Developer", "developer", "gym-saas", arm="default") as run:
+        run.finish({"presubmit_checks": invocations, "cost_usd": 0.3})
+    attributes = spans.get_finished_spans()[-1].attributes
+    assert list(attributes["agentic.presubmit.checks"]) == ["lint/green/True/False/pass=1"]
+    assert list(attributes["agentic.presubmit.duration"]) == ["tests=4.0", "lint=0.5"]
+
+
 def test_a_mode_on_a_row_changes_neither_the_cells_nor_the_durations(spans):
     plain = [[_check(duration_s=1.0), _check(name="lint", duration_s=2.0)]]
     moded = [[{**row, "mode": "full"} for row in plain[0]]]
