@@ -103,11 +103,11 @@ def _member(issue: object, head: object) -> dict[str, object]:
         {
             "members": [
                 _member(1, _sha(201)),
-                {**_member(2, _sha(202)), "x": 1},
+                {**_member(2, _sha(202)), "extra": 1},
                 _member(3, _sha(203)),
             ]
         },
-        {"base": {"sha": BASE_SHA, "tree": BASE_TREE, "x": 1}},
+        {"base": {"sha": BASE_SHA, "tree": BASE_TREE, "extra": 1}},
         {"prefix_trees": [_sha(101), _sha(102)]},
         {"prefix_trees": [_sha(101), _sha(102), "x"]},
         {"prefix_trees": [_sha(101), _sha(102), _sha(101)]},
