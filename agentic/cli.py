@@ -956,6 +956,10 @@ def main() -> None:
                 if gh_retry is None
                 else default_ports(cfg, stop_flag, gh_retry=gh_retry)
             )
+        # Once per process: `poll`, `merge` and `close` record closures, which leave a lock
+        # sidecar, without ever opening a checkpointer. A dry run writes nothing.
+        if not getattr(args, "dry_run", False):
+            composition.exclude_system_files(cfg)
         if args.command not in (
             "close",
             "eval",

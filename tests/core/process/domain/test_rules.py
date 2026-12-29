@@ -6734,3 +6734,11 @@ def test_a_finding_record_keeps_the_security_area_and_adds_none_of_its_own():
 
     assert with_area["security_area"] == "secrets"
     assert "security_area" not in without
+
+
+@pytest.mark.parametrize("status", ["split", "running", None])
+def test_a_task_is_rerooted_when_its_document_says_where_whatever_its_status(status):
+    state = cast(task.TaskState, {"id": "GH-1", "status": status} if status else {"id": "GH-1"})
+    assert rules.rerooted(state) is False
+    moved = cast(task.TaskState, {**state, "rerooted_as": {"issue": 40, "at": "t"}})
+    assert rules.rerooted(moved) is True

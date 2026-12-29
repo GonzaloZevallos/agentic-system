@@ -524,6 +524,14 @@ class ReplacedPart(TypedDict):
     by: int
 
 
+class RerootedAs(TypedDict):
+    """Where a task's work moved to: `issue` is the number of the issue the task was re-rooted
+    as, and `at` the timestamp its writer recorded."""
+
+    issue: int
+    at: str
+
+
 class AssumptionRow(TypedDict):
     """One delivery assumption (GH-594): the role that made it and its canonical text."""
 
@@ -2894,6 +2902,9 @@ class TaskState(TaskInput, total=False):
     # The parts of a split that were replaced by another issue. `split_sweep.part_numbers` reads
     # it, so the re-point and the parent's verdict follow the successor. Nothing writes it yet.
     replaced_parts: NotRequired[list[ReplacedPart]]
+    # The issue the task's work moved to, and when; `rules.rerooted` reads it. Nothing writes
+    # it yet.
+    rerooted_as: NotRequired[RerootedAs]
     # A human decided the task builds whole although its estimate does not fit; the plan
     # check then accepts a plan that does not fit and refuses a split one.
     fit_waived: Annotated[bool, last]

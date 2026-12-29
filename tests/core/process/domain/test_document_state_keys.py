@@ -250,6 +250,7 @@ FIXTURES: dict[str, object] = {
         "outcome": "applied",
     },
     "replaced_parts": [{"part": 2, "issue": 9, "by": 30}],
+    "rerooted_as": {"issue": 40, "at": "2026-11-19T10:00:00+00:00"},
     "split_repointed_at": NOW,
     "split_closed_at": NOW,
     "split_abandoned_at": "2026-11-19T10:00:00Z",
@@ -434,6 +435,7 @@ CLOSURE_KEYS: dict[str, object] = {
     "worktree_release_lapse": {"at": "2026-11-19T10:00:00Z", "cause": "os_error"},
     "closed_by_slices": ["https://github.com/acme/shop/pull/9"],
     "replaced_parts": [{"part": 2, "issue": 9, "by": 31}],
+    "rerooted_as": {"issue": 41, "at": "2026-11-19T11:00:00+00:00"},
     "split_repointed_at": "2026-11-19T10:00:00Z",
     "split_closed_at": "2026-11-19T11:00:00Z",
     "split_abandoned_at": "2026-11-19T12:00:00Z",
@@ -628,6 +630,7 @@ def test_a_spec_survives_with_the_commit_the_guard_moves():
         ("worktree_release_lapse", {}),
         ("closed_by_slices", []),
         ("replaced_parts", []),
+        ("rerooted_as", {}),
         ("split_repointed_at", None),
         ("split_closed_at", ""),
         ("split_abandoned_at", None),
@@ -676,3 +679,43 @@ def test_a_malformed_replaced_parts_entry_is_dropped_at_load(stored: object, rea
     edited = json.dumps(stored)
     text = document.render(BASE).replace("---\n", f"---\nreplaced_parts: {edited}\n", 1)
     assert document.parse(text).get("replaced_parts") == read
+
+
+REROOTED = {"issue": 40, "at": "2026-11-19T10:00:00+00:00"}
+
+
+@pytest.mark.parametrize(
+    ("stored", "read"),
+    [
+        ('"#40"', None),
+        ("40", None),
+        ("null", None),
+        ("[40]", None),
+        ("{}", None),
+        ('{"at": "2026-11-19T10:00:00+00:00"}', None),
+        ('{"issue": 0, "at": "t"}', None),
+        ('{"issue": -1, "at": "t"}', None),
+        ('{"issue": true, "at": "t"}', None),
+        ('{"issue": "40", "at": "t"}', None),
+        ('{"issue": [40], "at": "t"}', None),
+        ('{"issue": 40}', None),
+        ('{"issue": 40, "at": 7}', None),
+        ('{"issue": 40, "at": ""}', None),
+        ('{"issue": 40, "at": null}', None),
+        # Typed by hand and unquoted: YAML loads it as a `datetime`, not as text.
+        ("{issue: 40, at: 2026-11-19T10:00:00Z}", None),
+        ('{"issue": 40, "at": "yesterday"}', {"issue": 40, "at": "yesterday"}),
+        (json.dumps({**REROOTED, "note": "by hand"}), REROOTED),
+    ],
+)
+def test_a_damaged_rerooted_as_is_dropped_at_load(stored: str, read: object):
+    text = document.render(BASE).replace("---\n", f"---\nrerooted_as: {stored}\n", 1)
+    parsed = document.parse(text)
+    assert parsed.get("rerooted_as") == read
+    assert parsed["title"] == "t"
+
+
+def test_rerooted_as_is_written_as_one_flow_line():
+    frontmatter = document.render({**BASE, "rerooted_as": REROOTED}).split("\n---\n", 1)[0]
+    (line,) = [ln for ln in frontmatter.splitlines() if ln.startswith("rerooted_as:")]
+    assert line == "rerooted_as: {at: '2026-11-19T10:00:00+00:00', issue: 40}"

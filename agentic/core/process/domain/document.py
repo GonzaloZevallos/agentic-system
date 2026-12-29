@@ -51,6 +51,7 @@ from .task import (
     Letter,
     RefusalRule,
     ReplacedPart,
+    RerootedAs,
     RoleRun,
     assumption_text,
 )
@@ -147,6 +148,7 @@ RECORD_KEYS: frozenset[str] = frozenset(
         "worktree_release_lapse",
         "stack_unfetchable",
         "replaced_parts",
+        "rerooted_as",
     }
 )
 _LANDING_PLACEHOLDER = "<landing-flow-line>"
@@ -170,6 +172,7 @@ _FLOW_KEYS = (
     "worktree_release_lapse",
     "closed_by_slices",
     "replaced_parts",
+    "rerooted_as",
 )
 
 
@@ -565,6 +568,19 @@ def _replaced_parts(raw: object) -> list[ReplacedPart]:
     return list(kept.values())
 
 
+def _rerooted_as(raw: object) -> RerootedAs | None:
+    """The stored `rerooted_as`, or `None` when it is not whole: a map whose `issue` is a
+    positive int (a `bool` is not one) and whose `at` is non-empty text. Only those two fields
+    are kept. `at` is not parsed: its writer owns the format. Never raises, for the reason
+    `_replaced_parts` gives."""
+    if not isinstance(raw, Mapping):
+        return None
+    issue, at = raw.get("issue"), raw.get("at")
+    if type(issue) is not int or issue <= 0 or not isinstance(at, str) or not _is_text(at):
+        return None
+    return RerootedAs(issue=issue, at=at)
+
+
 def _pause_entry(raw: object) -> object:
     """A stored `pause_log` entry; a failure entry whose `rule` is not a `RefusalRule` loses
     that key alone (GH-1019), every other entry is kept as it was."""
@@ -688,6 +704,11 @@ def from_frontmatter(data: dict[str, Any], source: object = "document") -> dict[
             state["replaced_parts"] = replaced
         else:
             del state["replaced_parts"]
+    if "rerooted_as" in state:
+        if (rerooted_as := _rerooted_as(state["rerooted_as"])) is None:
+            del state["rerooted_as"]
+        else:
+            state["rerooted_as"] = rerooted_as
     # The design direction gate's record and cause: read tolerantly, one that is not whole reads
     # as absent.
     if "design_direction" in state:
@@ -862,6 +883,8 @@ def render(
         **({"objects_pause": p} if (p := state.get("objects_pause")) is not None else {}),
         # The replaced parts of a split, which the split sweep follows to their successors.
         **({"replaced_parts": _LANDING_PLACEHOLDER} if state.get("replaced_parts") else {}),
+        # Where the task's work moved to, written only when it is recorded.
+        **({"rerooted_as": _LANDING_PLACEHOLDER} if state.get("rerooted_as") else {}),
         # The split sweep's own record (GH-619), ISO UTC strings, each written only when set.
         **({"split_repointed_at": s} if (s := state.get("split_repointed_at")) else {}),
         **({"split_closed_at": s} if (s := state.get("split_closed_at")) else {}),

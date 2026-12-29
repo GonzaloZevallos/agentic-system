@@ -2218,3 +2218,15 @@ def test_an_archived_ref_is_never_pushed(product, branch, lease):
         ws.push(branch, lease=lease)
 
     assert git("for-each-ref", "--format=%(refname)", cwd=_remote(product)) == before
+
+
+def test_the_lock_sidecar_is_excluded_once_and_without_a_gitignore(product):
+    ws = GitWorkspace(product, IDENTITY)
+    ws.exclude_system_files()
+    ws.exclude_system_files()
+    exclude = (product / ".git/info/exclude").read_text().splitlines()
+    assert exclude.count(".agentic/tasks/*.lock") == 1
+    (product / ".agentic/tasks").mkdir(parents=True)
+    (product / f"{DOCUMENT}.lock").write_text("")
+    assert git("status", "--porcelain", cwd=product) == ""
+    assert not (product / ".gitignore").exists()
