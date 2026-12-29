@@ -317,12 +317,14 @@ def ids_complete(output: str, ids: Sequence[str]) -> bool:
 
 
 def expandable(ids: Sequence[str]) -> bool:
-    """Whether every id may be written into a rerun command: none holds a token the system
+    """Whether every id may be written into a rerun command: none starts with `-` (the test
+    runner would read it as an option, and quoting does not stop that), holds a token the system
     fills in (`{base}`, `{workers}`, `{failed_ids}`: a later substitution would rewrite it), a
     substring of `ID_FORBIDDEN` or a control character. The one predicate; the id still goes
     through `shlex.quote`, which is what keeps it one word."""
     return not any(
-        any(token in item for token in _SYSTEM_TOKENS)
+        item.startswith("-")
+        or any(token in item for token in _SYSTEM_TOKENS)
         or any(bad in item for bad in ID_FORBIDDEN)
         or _CONTROL_ID.search(item)
         for item in ids

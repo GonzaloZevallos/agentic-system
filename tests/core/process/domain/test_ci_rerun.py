@@ -193,6 +193,13 @@ def test_an_id_with_a_forbidden_token_is_unusable_alone() -> None:
     assert built.runnable == {"tests": ("t.py::short",)}
 
 
+@pytest.mark.parametrize("option", ["--collect-only", "-v", "-"])
+def test_an_id_the_runner_would_read_as_an_option_is_unusable(option: str) -> None:
+    built = plan(log(failures(option, "t.py::a-b")))
+    assert built.reasons == {"unusable_id": 1}
+    assert built.runnable == {"tests": ("t.py::a-b",)}
+
+
 def test_the_filter_reads_the_columns_gh_prints_like_the_ids_do() -> None:
     text = retried(("t.py::flaky",), ("t.py::red",))
     prefixed = "\n".join(
