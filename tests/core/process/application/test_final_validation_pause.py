@@ -13,7 +13,12 @@ from agentic.core.process.application.ports import AttemptFailed, Ports
 from agentic.core.process.application.verifiers import verify
 from agentic.core.process.domain import rules
 from agentic.core.process.domain.design import Design
-from agentic.core.process.domain.roles import PM_FINAL, UI_LEAD_FINAL, UX_LEAD_FINAL
+from agentic.core.process.domain.roles import (
+    PM_FINAL,
+    TECH_WRITER_REVIEW,
+    UI_LEAD_FINAL,
+    UX_LEAD_FINAL,
+)
 from agentic.core.process.domain.task import WAITING_ON_HUMAN, TaskState, apply
 from agentic.shared.configuration import Configuration
 from tests.fakes import (
@@ -48,10 +53,15 @@ def state_of(**more: Any) -> TaskState:
         "type": "feature",
         "task_head": HEAD,
         "flags": {"touches_ui": True},
-        "full_checks": {"head": HEAD, "passed": True},
+        "full_checks": {"head": HEAD, "passed": True, "version": 1},
         "sections": {"PM": "### Consolidated definition\n\nOk."},
         "runs": [
-            {"role": "Tech Lead", "section": rules.review_section("s0"), "version": 1, "cost_usd": 1}
+            {
+                "role": "Tech Lead",
+                "section": rules.review_section("s0"),
+                "version": 1,
+                "cost_usd": 1,
+            }
         ],
         "subtasks": {
             "s0": {
@@ -76,9 +86,7 @@ def at_estimate_cap() -> dict[str, Any]:
     }
 
 
-def ports_of(
-    runner: ScriptedRunner, design: Design | None = None, app: str | None = None
-) -> Ports:
+def ports_of(runner: ScriptedRunner, design: Design | None = None, app: str | None = None) -> Ports:
     return memory_ports(
         runner,
         workspace=Workspace(),
@@ -171,4 +179,37 @@ async def test_a_ui_lead_that_pauses_keeps_the_ux_lead_delivery_and_skips_pm():
     assert PM_FINAL.name not in after["sections"]
     assert patch["close_docs"] is None
     assert not patch.get("pending_close_docs")
+    assert rules.final_validation_due(after)
+
+
+async def test_a_ux_lead_pause_with_the_app_up_stops_it_and_runs_nobody_else():
+    runner = ScriptedRunner(ux_lead_final=[AttemptFailed("the harness broke")] * 2)
+    app = MemorySampleApp()
+    ports = memory_ports(
+        runner, workspace=Workspace(), stack=MemoryStack(design=APP), sample_app=app
+    )
+
+    patch = await run_verifiers(state_of(), ports)
+
+    assert patch["escalation_class"] == "failure"
+    assert len(app.started) == 1
+    assert app.stopped == [app.result]
+    assert runner.slugs == [UX_LEAD_FINAL.slug] * 2
+
+
+async def test_two_verifiers_at_the_estimate_cap_show_the_tech_writer_text_first_in_order():
+    """The GH-2140 incident: `copy_review` and `final_validation` are both due at the cap."""
+    runner = ScriptedRunner()
+    state = state_of(flags={"touches_ui": True, "touches_copy": True}, **at_estimate_cap())
+
+    patch = await run_verifiers(state, ports_of(runner))
+
+    after = apply(state, patch)
+    assert after["status"] == WAITING_ON_HUMAN
+    assert patch["escalation_class"] == "estimate"
+    # `rules.combined_return` takes the first escalation in `VERIFIER_ORDER`.
+    assert TECH_WRITER_REVIEW.name in patch["escalated"]
+    assert kinds(patch) == ["escalation", "escalation"]
+    assert runner.slugs == []
+    assert rules.copy_review_due(after)
     assert rules.final_validation_due(after)
