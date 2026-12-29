@@ -1085,3 +1085,14 @@ def test_the_ports_wire_the_design_direction_reader_and_its_judge(tmp_path, monk
     ports = composition.default_ports(Configuration(product_dir=product))
     assert ports.design_direction_reader is not None
     assert ports.design_direction_judge is not None
+
+
+def test_excluding_the_system_files_writes_the_entries_only_inside_a_repository(tmp_path):
+    product = a_repository(tmp_path / "product")
+    composition.exclude_system_files(Configuration(product_dir=product))
+    assert ".agentic/tasks/*.lock" in (product / ".git/info/exclude").read_text().splitlines()
+
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    composition.exclude_system_files(Configuration(product_dir=plain))
+    assert list(plain.iterdir()) == []

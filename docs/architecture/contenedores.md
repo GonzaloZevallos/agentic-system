@@ -196,7 +196,9 @@ Un producto es un repo aparte con su `.agentic/stack.yaml`. El sistema le escrib
 tres lugares:
 
 - el documento de la tarea, bajo `.agentic/tasks/`
-  (`agentic/core/process/adapters/filesystem/documents.py:FilesystemTaskDocuments`);
+  (`agentic/core/process/adapters/filesystem/documents.py:FilesystemTaskDocuments`), y a su
+  lado el `.lock` con el que se escribe un cierre sin pisar otro
+  (`agentic/core/process/adapters/filesystem/documents.py:FilesystemTaskDocuments.record_closure`);
 - los worktrees de git, en `.agentic/worktrees/`: uno por tarea y uno por subtarea, sobre
   ramas `agentic/<tarea>` (`agentic/core/process/adapters/git/workspace.py:WORKTREES`,
   `agentic/core/process/adapters/git/workspace.py:GitWorkspace`);

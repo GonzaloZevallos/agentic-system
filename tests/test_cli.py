@@ -7656,3 +7656,20 @@ def test_runs_limit_show_with_a_damaged_file_adds_a_note_and_exits_0(runs_limit)
     assert out[-1].startswith(
         f"note: run limit file {runs_limit.directory / 'manual.json'} is damaged: "
     )
+
+
+@pytest.mark.parametrize(("flags", "written"), [([], True), (["--dry-run"], False)])
+def test_a_command_with_no_checkpointer_excludes_the_system_files_unless_dry(
+    monkeypatch, tmp_path, flags, written
+):
+    root = product(tmp_path, "p")
+    exclude = root / ".git/info/exclude"
+    exclude.write_text("# mine\n")
+    monkeypatch.setattr(cli.anyio, "run", lambda *args: None)
+    argv = ["agentic", "poll", *flags, *(["--once"] if flags else []), "--product-dir", str(root)]
+    monkeypatch.setattr("sys.argv", argv)
+
+    cli.main()
+
+    assert (".agentic/tasks/*.lock" in exclude.read_text().splitlines()) is written
+    assert written or exclude.read_text() == "# mine\n"

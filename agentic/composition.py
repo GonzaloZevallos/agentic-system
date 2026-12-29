@@ -1020,6 +1020,12 @@ def _file_name(product: str) -> str:
     return "".join(c if c.isalnum() or c in "-_." else "_" for c in product)
 
 
+def exclude_system_files(cfg: Configuration) -> None:
+    """Hide what the system writes in the product from its `git status`; nothing outside a
+    repository. For every process that may write there, with or without a checkpointer."""
+    _git_workspace(cfg, reaping.product_key(str(cfg.product_dir.resolve()))).exclude_system_files()
+
+
 @asynccontextmanager
 async def checkpointer(cfg: Configuration, task_id: str) -> AsyncIterator[BaseCheckpointSaver]:
     """The async saver: the CLI runs the graph under anyio, and the sync `SqliteSaver`
@@ -1027,7 +1033,7 @@ async def checkpointer(cfg: Configuration, task_id: str) -> AsyncIterator[BaseCh
     connection to the checkpoint store or builds an `AsyncSqliteSaver` (ADR-0003,
     addendum 2026-10-04): a task gets its own file unless it already has rows in the
     legacy shared one, `_route`'s own three cases."""
-    _git_workspace(cfg, reaping.product_key(str(cfg.product_dir.resolve()))).exclude_system_files()
+    exclude_system_files(cfg)
     path = _route(cfg, task_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     async with AsyncSqliteSaver.from_conn_string(str(path)) as saver:
