@@ -101,6 +101,8 @@ EXCLUDES = (
     # The task documents (GH-420): the system keeps them on the machine and never stages
     # them, so a product that does not track them never sees them as untracked either.
     f"{TASKS_DIR}/*.md",
+    # The lock sidecar `record_closure` leaves next to a task document.
+    f"{TASKS_DIR}/*.lock",
     # The evaluation runs' roots and documents (GH-470), never the product's.
     f"{EVAL_DIR}/",
     # What `eval run` writes into a root: the frozen entry and the experiment (GH-470).
