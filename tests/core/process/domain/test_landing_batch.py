@@ -108,6 +108,7 @@ def _member(issue: object, head: object) -> dict[str, object]:
             ]
         },
         {"base": {"sha": BASE_SHA, "tree": BASE_TREE, "extra": 1}},
+        {"base": {"sha": BASE_SHA + "0" * 24, "tree": BASE_TREE}},
         {"prefix_trees": [_sha(101), _sha(102)]},
         {"prefix_trees": [_sha(101), _sha(102), "x"]},
         {"prefix_trees": [_sha(101), _sha(102), _sha(101)]},
@@ -146,7 +147,14 @@ _SPENT = {"head": _sha(5), "batch_id": "b1", "cause": "red"}
 
 @pytest.mark.parametrize(
     "broken",
-    [{"head": "abc"}, {"head": None}, {"batch_id": ""}, {"cause": 3}, {"extra": 1}],
+    [
+        {"head": "abc"},
+        {"head": _sha(5) + "0"},
+        {"head": None},
+        {"batch_id": ""},
+        {"cause": 3},
+        {"extra": 1},
+    ],
 )
 def test_a_broken_batch_spent_is_absent(broken: dict[str, object]) -> None:
     assert parse_batch_spent({**_SPENT, **broken}) is None
