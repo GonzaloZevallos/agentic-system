@@ -924,7 +924,7 @@ def _delivered(
         # Always written, an empty list included: a re-plan replaces the list it found
         # (GH-538). `document.render` omits an empty one.
         written["required_paths"] = list(output.data.get("required_paths") or [])
-        written["no_size_margin"] = False  # only `_after_delivery` says True (a re-plan too)
+        written["no_size_margin"] = False  # reset by every delivery; `_after_delivery` sets True
         written["estimate"] = {
             "cost_usd": output.data["estimated_cost_usd"],
             "files": output.data["estimated_files"],
