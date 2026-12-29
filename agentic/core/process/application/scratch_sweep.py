@@ -31,7 +31,7 @@ _MB = 1024 * 1024
 
 # The statuses of a task that ended with no delivery: `rules.finished` writes one of them with
 # `finished_at`, the way a merged or closed task gets `closed_at`.
-_ENDED_WITHOUT_DELIVERY = frozenset({"discarded", "split", "tracker_only"})
+_ENDED_WITHOUT_DELIVERY = frozenset({"discarded", "split", "tracker_only", "rerooted"})
 
 
 def _stamp(value: object, fallback: datetime) -> datetime:
@@ -56,10 +56,11 @@ def _closed_at(
     ports: Ports, task: str, fallback: datetime, unreadable: datetime | None
 ) -> datetime | None:
     """When `task` closed, or `None` when it has not (or has no document). A task closes with
-    `closed_at` (merged, closed) or, ended without a delivery (discarded, split), with a
-    `status` and `finished_at`; a stamp that cannot be read counts as `fallback`. A document
-    that cannot be read at all answers `unreadable`: the folder's mtime for a kept folder's
-    clock, `None` for the closed set, since a task nobody can read is not known closed."""
+    `closed_at` (merged, closed) or, ended without a delivery (discarded, split, tracker_only,
+    rerooted), with a `status` and `finished_at`; a stamp that cannot be read counts as
+    `fallback`. A document that cannot be read at all answers `unreadable`: the folder's mtime
+    for a kept folder's clock, `None` for the closed set, since a task nobody can read is not
+    known closed."""
     try:
         raw = ports.documents.load(task)
     except (OSError, ValueError):

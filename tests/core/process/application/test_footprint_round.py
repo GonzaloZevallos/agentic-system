@@ -116,8 +116,14 @@ def workspace(**by_head: tuple[str, ...]) -> MemoryWorkspace:
     return ws
 
 
-def test_finished_statuses_are_the_four_the_plan_names() -> None:
-    assert footprint_round._FINISHED == {"discarded", "split", "tracker_only", "evaluated"}
+def test_finished_statuses_are_the_ones_the_finished_patch_names() -> None:
+    assert footprint_round._FINISHED == {
+        "discarded",
+        "split",
+        "tracker_only",
+        "evaluated",
+        "rerooted",
+    }
 
 
 # --- the memo -------------------------------------------------------------------------------

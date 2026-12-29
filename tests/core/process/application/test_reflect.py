@@ -485,6 +485,22 @@ async def test_the_decision_gate_reads_only_decisions_and_a_not_yet_ended_task_b
 # -- GH-1581: a task with a security row teaches nothing ---------------------------------------
 
 
+async def test_the_decision_gate_counts_a_rerooted_task_as_ended(cfg):
+    doc = document(
+        closed=False,
+        status="rerooted",
+        history=[],
+        prompts={"developer": "h"},
+        sections={HUMAN: DECISIONS},
+    )
+    delta = add("Leave Spanish quotes in docs as a follow-up.", category="human-decision")
+    delta |= {"source": "human_decision", "decision": 1}
+    runner = ScriptedRunner(reflector=[reflection(delta)])
+    result = await reflect_task(cfg, memory_ports(runner), doc, {}, [], now=NOW, gate="decision")
+    # Accepted: not refused as "not closed"; one decision keeps it a candidate.
+    assert result.refused == () and len(result.candidates) == 1
+
+
 def _with_security_row() -> list[dict[str, Any]]:
     """A settled row of another subtask: any raw row of the category closes the gate."""
     return [finding("SECRET-CLAIM", subtask="another", category="security", status="fixed")]

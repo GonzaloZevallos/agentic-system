@@ -16,7 +16,7 @@ MID = "2026-10-20T10:30:00.000Z"
 END = "2026-10-20T11:00:00.000Z"
 CLOSED = "2026-10-20T14:00:00.000Z"
 
-NOT_A_DELIVERY = {"split", "discarded", "tracker_only"}
+NOT_A_DELIVERY = {"split", "discarded", "tracker_only", "rerooted"}
 
 
 def run(started=START, ended=END):
