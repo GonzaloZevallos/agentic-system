@@ -533,8 +533,8 @@ def _after_delivery(
     MAX_SPLIT_DEPTH`) that delivered subtasks the fit does not accept, with no waiver
     recorded before this change, pauses once to ask the human to narrow it or stop: the plan
     stays in the Tech Lead's section and no subtask is queued, so a resume plans again and
-    nothing is built whole. Anything else is left as it is; `schemas.plan_fits` decides, so
-    the text quotes the figures the check used."""
+    nothing is built whole; `schemas.plan_fits` decides, so the text quotes its figures. A
+    part at the cap that fits as declared comes back as a new patch, `no_size_margin` true."""
     if (
         output is None
         or part_of is None
@@ -546,8 +546,8 @@ def _after_delivery(
     fit = schemas.plan_fits(
         output.data, history, size_ratio=rules.part_size_ratio(history, part_of)
     )
-    if fit.fits:
-        return patch
+    if fit.fits:  # with no declared size, no margin was lifted
+        return patch if fit.size is None else {**patch, "no_size_margin": True}
     # A plan that is not built leaves nothing alive: no subtasks, no tracker items (GH-798;
     # they would read as a tracker-only plan once the question is answered) and no cleared
     # `plan_due`, which only a plan that stands writes.
@@ -924,6 +924,7 @@ def _delivered(
         # Always written, an empty list included: a re-plan replaces the list it found
         # (GH-538). `document.render` omits an empty one.
         written["required_paths"] = list(output.data.get("required_paths") or [])
+        written["no_size_margin"] = False  # only `_after_delivery` says True (a re-plan too)
         written["estimate"] = {
             "cost_usd": output.data["estimated_cost_usd"],
             "files": output.data["estimated_files"],

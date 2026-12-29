@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 
 from agentic.core.process.application.plan import plan, plan_repair
-from agentic.core.process.domain import rules
+from agentic.core.process.domain import document, rules
 from agentic.core.process.domain.output_repair import REPAIRS, RepairContext
 from agentic.core.process.domain.size_budget import PROVEN_PAIRS, ActualSize, PlanSize
 from agentic.core.process.domain.task import OutputRefusal, apply
@@ -601,6 +601,37 @@ async def test_a_part_at_the_depth_cap_within_the_caps_as_written_is_built(arm, 
 
 
 @pytest.mark.parametrize("arm", ["cold", "interview"])
+async def test_a_part_built_without_the_margin_says_so_in_its_document(arm, tmp_path):
+    runner, cfg = arm_of(arm, tmp_path, planned(hand_files=8, hand_lines=340))
+    patch = await plan(PART, cfg, memory_ports(runner))
+    state = apply(PART, patch)
+
+    assert state["no_size_margin"] is True
+    text = document.render(state)
+    assert "no_size_margin: true" in text
+    assert document.parse(text)["no_size_margin"] is True
+
+
+@pytest.mark.parametrize("arm", ["cold", "interview"])
+@pytest.mark.parametrize("task", [TASK, PART_DEPTH_ONE, {**PART, "fit_waived": True}])
+async def test_a_plan_the_margin_was_not_lifted_for_does_not_say_so(arm, task, tmp_path):
+    runner, cfg = arm_of(arm, tmp_path, planned())
+    state = apply(task, await plan(task, cfg, memory_ports(runner)))
+
+    assert state["subtasks"] and state["no_size_margin"] is False
+    assert "no_size_margin" not in document.render(state)
+
+
+@pytest.mark.parametrize("arm", ["cold", "interview"])
+async def test_a_replan_that_pauses_over_the_line_takes_back_no_size_margin(arm, tmp_path):
+    runner, cfg = arm_of(arm, tmp_path, planned(hand_lines=401))
+    earlier = {**PART, "no_size_margin": True}
+    state = apply(earlier, await plan(earlier, cfg, memory_ports(runner)))
+
+    assert state["fit_question"] is True and state["no_size_margin"] is False
+
+
+@pytest.mark.parametrize("arm", ["cold", "interview"])
 @pytest.mark.parametrize("size", [{"hand_lines": 401}, {"hand_files": 16}, {"test_lines": 601}])
 async def test_a_part_at_the_depth_cap_over_a_cap_as_written_asks_quoting_no_judged_size(
     arm, size, tmp_path
@@ -816,6 +847,30 @@ async def test_the_remainder_of_a_part_at_the_depth_cap_is_judged_as_written(arm
     patch = await plan(task, cfg, carve_ports(runner))
 
     assert patch["carve_out"]["outcome"] == "applied" and list(patch["subtasks"]) == ["api"]
+    assert patch["no_size_margin"] is True
+
+
+@pytest.mark.parametrize("arm", ARMS)
+async def test_a_failed_carve_out_takes_back_no_size_margin(arm, tmp_path):
+    task, runner, cfg = depth_cap(arm, tmp_path, carve=[declined()])
+    earlier = {**task, "no_size_margin": True}
+    state = apply(earlier, await plan(earlier, cfg, carve_ports(runner)))
+
+    assert state["carve_out"] == {"outcome": "failed"} and state["no_size_margin"] is False
+
+
+@pytest.mark.parametrize("arm", ARMS)
+async def test_a_carve_out_stopped_by_the_tracker_takes_back_no_size_margin(arm, tmp_path):
+    class Cut(MemoryInbox):
+        def open_issue_refs(self):
+            raise OSError("boom")
+
+    task, runner, cfg = depth_cap(arm, tmp_path, carve=[carve_result()])
+    earlier = {**task, "no_size_margin": True}
+    ports = replace(carve_ports(runner), inbox=Cut())
+    state = apply(earlier, await plan(earlier, cfg, ports))
+
+    assert state["escalation_class"] == "failure" and state["no_size_margin"] is False
 
 
 @pytest.mark.parametrize(("marked", "queued"), [(PART, True), (TASK, False)])
@@ -834,6 +889,7 @@ async def test_a_pending_remainder_is_judged_at_the_ratio_of_the_tasks_own_marke
 
     assert ("subtasks" in patch) is queued
     assert bool(patch.get("fit_question")) is not queued
+    assert patch.get("no_size_margin", False) is queued
 
 
 class NoTrackerWrites(MemoryTracker):
