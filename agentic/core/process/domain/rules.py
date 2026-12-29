@@ -1345,6 +1345,12 @@ def objects_retry_at(at: datetime) -> datetime:
     return at + timedelta(seconds=git_objects.HEAL_CORRUPT_RETRY_S)
 
 
+def rerooted(state: TaskState) -> bool:
+    """Whether the task's work moved to another issue: its loaded document holds
+    `rerooted_as`. Reads the key, never the status. No production caller yet."""
+    return "rerooted_as" in state
+
+
 def objects_paused(state: TaskState) -> tuple[str, datetime] | None:
     """The `(common_dir, at)` of the document's `objects_pause` (GH-1296), read with `get` and
     nothing else: `None` when the key is missing, malformed or its instant unreadable."""
