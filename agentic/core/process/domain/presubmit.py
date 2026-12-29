@@ -333,6 +333,12 @@ def _quoted_ids(ids: Sequence[str]) -> str:
     return " ".join(shlex.quote(item) for item in ids)
 
 
+def ids_fit(ids: Sequence[str]) -> bool:
+    """Whether the ids, quoted and space-joined as `rerun_form_command` writes them, take at most
+    `FAILED_IDS_ARG_BYTES`."""
+    return len(_quoted_ids(ids).encode("utf-8", "replace")) <= FAILED_IDS_ARG_BYTES
+
+
 def rerun_form_command(form: RerunForm, ids: Sequence[str]) -> str:
     """The form's command with `{failed_ids}` replaced by the ids, each `shlex.quote`d, in the
     given order, space-joined. The only expansion of the token. `replace`, never `format`, like
@@ -370,9 +376,7 @@ def rerun_command(
 def _form_usable(form: RerunForm, ids: Sequence[str]) -> bool:
     if FAILED_IDS_TOKEN not in form.command:
         return True
-    return expandable(ids) and len(_quoted_ids(ids).encode("utf-8", "replace")) <= (
-        FAILED_IDS_ARG_BYTES
-    )
+    return expandable(ids) and ids_fit(ids)
 
 
 def rerun_resolved(form_row: CheckResult, ids: Sequence[str], form: RerunForm) -> bool:
