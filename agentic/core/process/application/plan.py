@@ -302,7 +302,7 @@ async def _interview_and_plan(
         proposed_invariants=_proposed(state, spec, transcript.invariants),
         cost_history=history.text(),
         plan_shape_rule=rules.plan_shape_text(cfg.plan_shape),
-        size_budget=size_budget.budget_text(cost_history.size_ratio(history)),
+        size_budget=size_budget.budget_text(rules.part_size_ratio(history, part_of)),
         split_part=rules.split_part_text(part_of),
         docs_plan=docs.plan_text(ports.stack.docs(task_base(state, ports))),
         parts_remedy=rules.parts_remedy_text(part_of),
@@ -421,7 +421,7 @@ def estimate_check(
         ),
         path=task_path.path_of(state),
         path_label=task_path.path_label_of(state),
-        size_ratio=cost_history.size_ratio(history),
+        size_ratio=rules.part_size_ratio(history, part_of),
         has_spec=bool(state.get("spec")),
         spec_path=state["spec"]["path"] if state.get("spec") else None,
         rejected=drawing_answer.rejected_keys(state) if design is not None else {},
@@ -543,7 +543,9 @@ def _after_delivery(
         or not patch.get("subtasks")
     ):
         return patch
-    fit = schemas.plan_fits(output.data, history, size_ratio=cost_history.size_ratio(history))
+    fit = schemas.plan_fits(
+        output.data, history, size_ratio=rules.part_size_ratio(history, part_of)
+    )
     if fit.fits:
         return patch
     # A plan that is not built leaves nothing alive: no subtasks, no tracker items (GH-798;
@@ -558,14 +560,20 @@ def _after_delivery(
 
 
 def _judged_remainder(
-    history: cost_history.History, data: Mapping[str, object], state: TaskState
+    history: cost_history.History,
+    data: Mapping[str, object],
+    state: TaskState,
+    part_of: tuple[str, int, int] | None,
 ) -> plan_carve_out.Judged:
     """The one place a carve-out's remainder is judged (GH-722): its estimate raised by
-    `_floored` once, over `state`, then `schemas.plan_fits` with the plan's own history and
-    ratio. The raise travels in `Judged.floor` to `land`, which never recomputes it."""
+    `_floored` once, over `state`, then `schemas.plan_fits` with the plan's own history and the
+    ratio of the task's marker `part_of` (`rules.part_size_ratio`). The raise travels in
+    `Judged.floor` to `land`, which never recomputes it."""
     raised, floor = _floored(Output(text="", data=dict(data)), state, history)
     assert raised is not None
-    fit = schemas.plan_fits(raised.data, history, size_ratio=cost_history.size_ratio(history))
+    fit = schemas.plan_fits(
+        raised.data, history, size_ratio=rules.part_size_ratio(history, part_of)
+    )
     return plan_carve_out.Judged(raised, fit, floor)
 
 
@@ -598,7 +606,9 @@ def _steps(
     """What the plan lends the carve-out (GH-722). `land` routes the remainder through the plan's
     own delivery: what `_delivered` produces replaces the delivered patch's own, key by key, and
     `_covered` and `_after_delivery` judge it as they judge any plan. `output` is the plan the
-    carve-out starts from, whose fit is the decision the pause quotes."""
+    carve-out starts from, whose fit is the decision the pause quotes. `part_of` is the task's
+    own marker and alone decides the ratio; the stand-in marker of `PlanSteps` only words the
+    pause."""
     section = solution_interview(state).author.name
 
     def land(
@@ -621,14 +631,16 @@ def _steps(
         return _after_delivery(current, covered, part_of, judged.output, history, at=ports.now())
 
     return plan_carve_out.PlanSteps(
-        judge_remainder=lambda data, at: _judged_remainder(history, data, at),
+        judge_remainder=lambda data, at: _judged_remainder(history, data, at, part_of),
         land=land,
         check=check,
         part_of=part_of or (state["id"], 0, rules.MAX_SPLIT_DEPTH),
         cfg=cfg,
         fit=None
         if output is None
-        else schemas.plan_fits(output.data, history, size_ratio=cost_history.size_ratio(history)),
+        else schemas.plan_fits(
+            output.data, history, size_ratio=rules.part_size_ratio(history, part_of)
+        ),
     )
 
 
@@ -719,7 +731,7 @@ async def _cold_draft(
         proposed_invariants=proposed_invariants,
         cost_history=history.text(),
         plan_shape_rule=rules.plan_shape_text(cfg.plan_shape),
-        size_budget=size_budget.budget_text(cost_history.size_ratio(history)),
+        size_budget=size_budget.budget_text(rules.part_size_ratio(history, part_of)),
         split_part=rules.split_part_text(part_of),
         docs_plan=docs.plan_text(ports.stack.docs(task_base(state, ports))),
         parts_remedy=rules.parts_remedy_text(part_of),

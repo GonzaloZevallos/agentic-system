@@ -979,7 +979,9 @@ def test_plan_fits_still_names_what_an_unscaled_size_crosses():
 
 def test_a_split_of_a_part_at_depth_one_still_judges_its_children_with_the_margin():
     ratio = rules.part_size_ratio(_history(1, []), PART_AT_DEPTH_ONE)
-    check = schemas.plan_check_for(_history(1, []), 0.0, part_of=PART_AT_DEPTH_ONE, size_ratio=ratio)
+    check = schemas.plan_check_for(
+        _history(1, []), 0.0, part_of=PART_AT_DEPTH_ONE, size_ratio=ratio
+    )
     plan = _split(400.0, 90)
     plan["parts"][0].update(hand_files=8, hand_lines=340, test_lines=10)
 

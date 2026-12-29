@@ -572,20 +572,72 @@ async def test_an_unproven_ratio_is_the_fixed_factor(tmp_path):
     assert "judged x 1.5, rounded up" in " ".join(runner.calls[0]["system_prompt"].split())
 
 
-async def test_a_part_at_the_depth_cap_is_judged_with_the_proven_ratio_too(tmp_path):
-    # PART is at the depth cap: a plan it cannot fit asks the human, one that fits does not.
-    unproven, proven = (
-        memory_ports(
-            ScriptedRunner(tech_lead=[planned(hand_files=6)], tech_lead_carve_out=[declined()])
-        )
-        for _ in "ab"
-    )
-    proven.documents.saved.extend(sized_closed(PROVEN_PAIRS))
-    fits = await plan(PART, cold(tmp_path), unproven)
-    refused = await plan(PART, cold(tmp_path), proven)
+async def test_a_part_at_the_depth_cap_is_never_judged_with_the_proven_ratio(tmp_path):
+    # 6 declared files x 3.0 would be 18, over the cap; a part with no split left is not scaled.
+    ports = memory_ports(ScriptedRunner(tech_lead=[planned(hand_files=6)]))
+    ports.documents.saved.extend(sized_closed(PROVEN_PAIRS))
+    patch = await plan(PART, cold(tmp_path), ports)
 
-    assert "fit_question" not in fits and "subtasks" in fits
-    assert refused["fit_question"] is True and "subtasks" not in refused
+    assert "fit_question" not in patch and list(patch["subtasks"]) == ["api"]
+
+
+# A part at the depth cap cannot split again, so its declared size is judged as written.
+
+
+@pytest.mark.parametrize("arm", ["cold", "interview"])
+@pytest.mark.parametrize(
+    "size",
+    [
+        {"hand_files": 8, "hand_lines": 340},
+        {"hand_files": 15, "hand_lines": 400, "test_lines": 600},
+    ],
+)
+async def test_a_part_at_the_depth_cap_within_the_caps_as_written_is_built(arm, size, tmp_path):
+    runner, cfg = arm_of(arm, tmp_path, planned(**size))
+    patch = await plan(PART, cfg, memory_ports(runner))
+
+    assert "fit_question" not in patch and "escalated" not in patch
+    assert list(patch["subtasks"]) == ["api"] and patch["status"] == "planned"
+
+
+@pytest.mark.parametrize("arm", ["cold", "interview"])
+@pytest.mark.parametrize("size", [{"hand_lines": 401}, {"hand_files": 16}, {"test_lines": 601}])
+async def test_a_part_at_the_depth_cap_over_a_cap_as_written_asks_quoting_no_judged_size(
+    arm, size, tmp_path
+):
+    runner, cfg = arm_of(arm, tmp_path, planned(**size))
+    patch = await plan(PART, cfg, memory_ports(runner))
+
+    assert patch["fit_question"] is True and "subtasks" not in patch
+    assert "cannot split again" in patch["escalated"] and "cap" in patch["escalated"]
+    assert "judged" not in patch["escalated"].split("Choose one:")[0]
+
+
+@pytest.mark.parametrize("arm", ["cold", "interview"])
+async def test_a_part_one_level_above_the_cap_with_the_same_size_is_still_split(arm, tmp_path):
+    runner, cfg = arm_of(arm, tmp_path, planned(hand_files=8, hand_lines=340), planned_parts())
+    patch = await plan(PART_DEPTH_ONE, cfg, memory_ports(runner))
+
+    assert "hand_lines judged 510 (declared 340 at x1.5), cap 400" in patch["failures"][0]["error"]
+    assert patch["parts"] and "subtasks" not in patch
+
+
+@pytest.mark.parametrize("arm", ["cold", "interview"])
+async def test_only_the_tech_lead_of_a_part_at_the_depth_cap_is_told_of_no_margin(arm, tmp_path):
+    told = []
+    for task in (PART, TASK, PART_DEPTH_ONE):
+        runner, cfg = arm_of(arm, tmp_path, planned())
+        await plan(task, cfg, memory_ports(runner))
+        told.append(" ".join(runner.calls[-1]["system_prompt"].split()))
+    cap, whole, depth_one = told
+
+    assert (
+        "judged as written, with no margin: the most you can declare and still fit is 15 "
+        "hand-written files, 400 hand-written lines and 600 test lines" in cap
+    )
+    assert "judged x" not in cap
+    for other in (whole, depth_one):
+        assert "judged x 1.5, rounded up" in other and "no margin" not in other
 
 
 @pytest.mark.parametrize("arm", ["cold", "interview"])
@@ -678,7 +730,7 @@ def carve_result(cost=0.2, **over):
 def two_steps(**more):
     """A plan of two subtasks whose declared hand-written size is over the size budget."""
     step = {"id": "b", "title": "B", "brief": "Build b.", "seams": ["GET /y"]}
-    result = planned(step, hand_files=12, estimated_cost_usd=20.0, **more)
+    result = planned(step, hand_files=16, estimated_cost_usd=20.0, **more)
     data = result.structured_output
     data["ci_none_reason"] = ""
     data.update(required_paths=["src/a.py", "src/b.py"], ci_required=["tests", "docs"])
@@ -756,6 +808,32 @@ async def test_a_valid_carve_out_opens_the_follow_up_and_queues_the_narrowed_sub
     assert [r["slug"] for r in patch["runs"]].count("tech_lead_carve_out") == 1
     assert patch["runs"][-1]["slug"] == "tech_lead_carve_out"
     assert runner.calls[-1]["slug"] == "tech_lead_carve_out" and runner.calls[-1]["resume"] is None
+
+
+@pytest.mark.parametrize("arm", ARMS)
+async def test_the_remainder_of_a_part_at_the_depth_cap_is_judged_as_written(arm, tmp_path):
+    task, runner, cfg = depth_cap(arm, tmp_path, carve=[carve_result(hand_lines=340)])
+    patch = await plan(task, cfg, carve_ports(runner))
+
+    assert patch["carve_out"]["outcome"] == "applied" and list(patch["subtasks"]) == ["api"]
+
+
+@pytest.mark.parametrize(("marked", "queued"), [(PART, True), (TASK, False)])
+async def test_a_pending_remainder_is_judged_at_the_ratio_of_the_tasks_own_marker(
+    marked, queued, tmp_path
+):
+    # The carve-out of a task with no marker words itself as a part at the cap, but its
+    # remainder of 340 lines keeps the history ratio (510 judged).
+    plan_output = two_steps().structured_output
+    for step in plan_output["subtasks"]:
+        step["depends_on"] = []
+    carve = carve_result(hand_lines=340).structured_output
+    pending = {"data": {"carve": carve, "plan_output": plan_output}}
+    task = {**marked, "id": PART["id"], "carve_out": pending}
+    patch = await plan(task, cold(tmp_path), carve_ports(ScriptedRunner()))
+
+    assert ("subtasks" in patch) is queued
+    assert bool(patch.get("fit_question")) is not queued
 
 
 class NoTrackerWrites(MemoryTracker):
