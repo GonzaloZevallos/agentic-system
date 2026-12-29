@@ -28,6 +28,9 @@ LEGACY_FILES = 40
 # The floor on the declared hand-written size while the history is short (ADR of GH-592): the
 # factor until `PROVEN_PAIRS` closed tasks carry both figures, then the p90 of the real ratio.
 UNPROVEN_RATIO = 1.5
+# The ratio of a task that has no split left (`rules.part_size_ratio` chooses it): the declared
+# figures are judged as written. A float, so a proven `(1.0, 1.0)` pair is not this case.
+NO_MARGIN = 1.0
 PROVEN_PAIRS = 10
 # How far over a cap the declared size must be before the early check splits on it: the declared
 # figures as written, never times `UNPROVEN_RATIO`. Written here and nowhere else.
@@ -284,7 +287,8 @@ def divergence(planned: PlanSize, actual: ActualSize) -> Divergence:
 def budget_text(ratio: Ratio | None) -> str:
     """The paragraph the planner reads, every number from the constants above. With a
     `ratio`, it says the declared hand-written files and lines are judged times it (one
-    figure for both, or each its own once the history proves them)."""
+    figure for both, or each its own once the history proves them); with `NO_MARGIN`, that
+    they are judged as written."""
     text = (
         f"Size budget: a task may declare at most {HAND_FILES} hand-written non-test files and "
         f"{HAND_LINES} added hand-written non-test lines. Tests have their own cap of "
@@ -293,7 +297,15 @@ def budget_text(ratio: Ratio | None) -> str:
         f"paths never count: the lockfiles ({_names(LOCKFILES)}), the stack's `docs.paths` and "
         "its `generated:` globs. Docs, ADRs, README and prompt files are hand-written."
     )
-    if ratio is not None:
+    if ratio == NO_MARGIN:
+        most = max_declarable(ratio)
+        text += (
+            " The declared figures are judged as written, with no margin: the most you can "
+            f"declare and still fit is {most.hand_files} hand-written files, {most.hand_lines} "
+            f"hand-written lines and {most.test_lines} test lines. Still give an honest "
+            "estimate: the cap is a ceiling, not a target."
+        )
+    elif ratio is not None:
         files, lines = _pair(ratio)
         factor = f"x {files:g}" if files == lines else f"x {files:g} files and x {lines:g} lines"
         text += (
