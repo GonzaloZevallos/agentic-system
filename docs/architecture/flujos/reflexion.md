@@ -94,8 +94,9 @@ sequenceDiagram
    con racha 0 se cierran todos los que coinciden. Con racha 1 o 2 no se llama a GitHub. La
    búsqueda usa `NOTICE_TITLE` y `NOTICE_MARKER`, no el número guardado.
 4. **Deuda.** Solo se borra tras una llamada confirmada o una búsqueda sin nada que cerrar. Si
-   algo del aviso falla, `reflect_notice.py` imprime una línea en stderr con la clase del error y
-   la deuda queda para la próxima corrida.
+   algo del aviso falla, `reflect_notice.py` imprime una línea en stderr con la clase del error.
+   La deuda ya guardada queda para la próxima corrida; si falla `load` o el primer `save`, no se
+   guarda nada nuevo y esa corrida no se cuenta.
 
 Los límites conocidos están en la
 [adenda GH-1668 del ADR-0043](../../adr/0043-los-roles-aprenden-de-sus-devoluciones-con-un-playbook-por-rol.md#adenda-gh-1668-el-aviso-cuando-la-reflexión-falla-seguido).

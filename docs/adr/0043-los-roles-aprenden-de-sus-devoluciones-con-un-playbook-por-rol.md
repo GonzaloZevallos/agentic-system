@@ -319,4 +319,4 @@ Límites conocidos:
 - Un issue cuyo cierre falló conserva la cuenta vieja durante hasta dos fallos nuevos.
 - No hay backoff.
 - Checkouts separados o movidos llevan rachas separadas pero comparten el issue: uno puede
-  cerrarlo y el otro lo reabre en su próximo fallo desde el tercero.
+  cerrarlo y el otro abre uno nuevo en su próximo fallo desde el tercero.
