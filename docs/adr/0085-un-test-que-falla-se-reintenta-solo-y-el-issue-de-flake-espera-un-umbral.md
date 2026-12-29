@@ -145,3 +145,9 @@ ejecutor (apostrophe prohíbe esas cachés) reintente solo lo que falló:
 Para este repo queda reemplazado el punto 1 de la adenda GH-479 («La forma es la caché de pytest,
 no ids»): la forma de `tests` lleva `{failed_ids}`. Ver la
 [adenda GH-1653 de ADR-0066](0066-un-chequeo-rojo-se-reintenta-una-vez-dentro-de-la-puerta.md).
+
+## Nota (2026-12-29, GH-1672)
+
+Al punto 2 se le suma un caso: un id que empieza con `-` tampoco es `expandable`, porque el
+ejecutor lo leería como una opción y las comillas no lo impiden. La puerta reintenta entonces el
+comando entero.
