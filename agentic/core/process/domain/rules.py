@@ -21,6 +21,7 @@ from . import (
     adr_dated,
     adr_numbers,
     ci,
+    cost_history,
     design_answer,
     drawing,
     escalation_prompts,
@@ -8342,6 +8343,17 @@ _PARTS_FIELD = (
 
 def _at_depth_cap(part_of: tuple[str, int, int] | None) -> bool:
     return part_of is not None and part_of[2] >= MAX_SPLIT_DEPTH
+
+
+def part_size_ratio(
+    history: cost_history.History, part_of: tuple[str, int, int] | None
+) -> size_budget.Ratio:
+    """The ratio the declared size of a task is judged at, from its own marker (`part_of`):
+    `size_budget.NO_MARGIN` for a part at the depth cap, which has no split left, and the
+    history's (`cost_history.size_ratio`) for everything else."""
+    if _at_depth_cap(part_of):
+        return size_budget.NO_MARGIN
+    return cost_history.size_ratio(history)
 
 
 def parts_remedy_text(part_of: tuple[str, int, int] | None) -> str:
