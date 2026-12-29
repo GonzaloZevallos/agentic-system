@@ -3,7 +3,7 @@
 import pytest
 import yaml
 
-from agentic.core.measurement.domain import metrics, scorecard
+from agentic.core.measurement.domain import metrics, scorecard, task_scores
 
 
 def doc(**overrides):
@@ -522,6 +522,12 @@ def test_a_tracker_only_document_does_not_crash_the_scorecard_and_counts_as_excl
     card = scorecard.build([ended, *judged("merged", 1)])
     assert card.cost_per_delivery.denominator == 1 and card.cost_per_delivery.excluded == 1
     assert card.own_failures_per_task.excluded == 1
+
+
+def test_regression_guard_a_rerooted_task_is_neither_terminated_nor_scoreable():
+    """Regression guard, green before GH-1680 too: a re-rooted task is not a scored outcome."""
+    assert "rerooted" not in scorecard.TERMINATED_STATUSES
+    assert "rerooted" not in task_scores.SCOREABLE_STATUSES
 
 
 # --- the cycle split (GH-467): `cycle.time_split` computes, the scorecard only medians ---
