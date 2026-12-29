@@ -1800,7 +1800,9 @@ class FitDecision:
     quotes what was decided on and never recomputes it (ADR-0054). A plan that declares its
     hand-written size (GH-592) also carries it as declared (`size`) and as judged after the
     floor (`judged_size`), and the fields of the size budget the judged figures crossed;
-    all three are empty for a plan written before the size fields."""
+    all three are empty for a plan written before the size fields. With no margin
+    (`size_budget.NO_MARGIN`) the figures are judged as written, so `judged_size` is `None`
+    while `size` and `crossed` are still filled."""
 
     fits: bool
     cost_usd: float
@@ -1890,7 +1892,7 @@ def plan_fits(
         files,
         reference,
         size,
-        judged,
+        None if size_ratio == size_budget.NO_MARGIN else judged,
         size_budget.crossed(judged),
     )
 

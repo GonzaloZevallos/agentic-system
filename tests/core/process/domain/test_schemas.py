@@ -955,6 +955,38 @@ def test_a_part_that_writes_parts_and_items_is_told_to_write_subtasks_only():
         check({**_estimated(20.0, 3), "parts": _split(20.0, 3)["parts"]})  # both shapes
 
 
+@pytest.mark.parametrize(
+    ("ratio", "judged_lines", "fits"),
+    [(size_budget.NO_MARGIN, None, True), ((1.0, 1.0), 340, True), (1.5, 510, False)],
+)
+def test_plan_fits_quotes_no_judged_size_when_the_figures_are_judged_as_written(
+    ratio, judged_lines, fits
+):
+    data = {**_estimated(20.0, 8), "hand_files": 8, "hand_lines": 340, "test_lines": 10}
+    fit = schemas.plan_fits(data, _history(1, []), size_ratio=ratio)
+
+    assert fit.fits is fits and fit.size == size_budget.PlanSize(8, 340, 10)
+    assert (None if fit.judged_size is None else fit.judged_size.hand_lines) == judged_lines
+    assert ("judged" in rules.fit_figures_text(fit)) is (judged_lines is not None)
+
+
+def test_plan_fits_still_names_what_an_unscaled_size_crosses():
+    data = {**_estimated(20.0, 8), "hand_files": 16, "hand_lines": 401, "test_lines": 601}
+    fit = schemas.plan_fits(data, _history(1, []), size_ratio=size_budget.NO_MARGIN)
+
+    assert not fit.fits and fit.crossed == ("hand_files", "hand_lines", "test_lines")
+
+
+def test_a_split_of_a_part_at_depth_one_still_judges_its_children_with_the_margin():
+    ratio = rules.part_size_ratio(_history(1, []), PART_AT_DEPTH_ONE)
+    check = schemas.plan_check_for(_history(1, []), 0.0, part_of=PART_AT_DEPTH_ONE, size_ratio=ratio)
+    plan = _split(400.0, 90)
+    plan["parts"][0].update(hand_files=8, hand_lines=340, test_lines=10)
+
+    with pytest.raises(ValueError, match="hand_lines declared 340, judged 510"):
+        check(plan)
+
+
 def test_a_part_at_depth_one_splits_again_like_any_task():
     check = schemas.plan_check_for(_history(1, []), 0.0, part_of=PART_AT_DEPTH_ONE)
     check(_split(400.0, 90))  # parts over the line are accepted
