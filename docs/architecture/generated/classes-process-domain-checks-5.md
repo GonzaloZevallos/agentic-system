@@ -42,6 +42,8 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
 
 ```mermaid
 classDiagram
+    class presubmit__UngrantedWorkers["UngrantedWorkers"]
+    class presubmit__WitnessResult["WitnessResult"]
     class run_check__CheckRun["CheckRun"]
     class run_check__Outcome["Outcome"]
     class run_check__Retry["Retry"]

@@ -47,13 +47,13 @@ classDiagram
     class ci__GhostWatch["GhostWatch"]
     class ci__HeaderScan["HeaderScan"]
     class ci__JobLog["JobLog"]
+    class ci_rerun__CiRerunPlan["CiRerunPlan"]
+    class ci_rerun_record__CiRerunRecord["CiRerunRecord"]
     class ci_workflow__WorkflowNames["WorkflowNames"]
     class ci_workflow__WrongId["WrongId"]
     class coverage__Entry["Entry"]
     class coverage__Parsed["Parsed"]
     class coverage__Refusal["Refusal"]
     class coverage__Rejected["Rejected"]
-    class design_size__Flag["Flag"]
-    class design_size__Sizes["Sizes"]
     coverage__Rejected --> coverage__Refusal
 ```

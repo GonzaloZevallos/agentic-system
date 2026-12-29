@@ -18,7 +18,6 @@ Esta página muestra los módulos del grupo `checks` de `domain` y los imports q
 graph TD
     g_domain__checks__2["checks parte 2 (grupo)"]
     g_domain__machine["machine (grupo)"]
-    g_domain__roles["roles (grupo)"]
     g_domain__state["state (grupo)"]
     m_domain__ambient_reads["domain.ambient_reads"]
     m_domain__check_results["domain.check_results"]
@@ -26,15 +25,18 @@ graph TD
     m_domain__check_schedule["domain.check_schedule"]
     m_domain__ci["domain.ci"]
     m_domain__ci_push["domain.ci_push"]
+    m_domain__ci_rerun["domain.ci_rerun"]
+    m_domain__ci_rerun_record["domain.ci_rerun_record"]
     m_domain__ci_workflow["domain.ci_workflow"]
     m_domain__coverage["domain.coverage"]
     m_domain__design_size["domain.design_size"]
-    m_domain__internal_paths["domain.internal_paths"]
     m_domain__ambient_reads --> m_domain__design_size
     m_domain__check_runs --> g_domain__checks__2
     m_domain__ci --> g_domain__checks__2
     m_domain__ci --> g_domain__machine
     m_domain__ci --> g_domain__state
-    m_domain__internal_paths --> g_domain__checks__2
-    m_domain__internal_paths --> g_domain__roles
+    m_domain__ci_rerun --> g_domain__checks__2
+    m_domain__ci_rerun --> g_domain__state
+    m_domain__ci_rerun --> m_domain__ci
+    m_domain__ci_rerun --> m_domain__ci_rerun_record
 ```

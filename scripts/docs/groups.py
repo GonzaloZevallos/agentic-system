@@ -199,6 +199,8 @@ CLUSTERS: Mapping[str, str] = {
     "domain.check_schedule": "checks",
     "domain.ci": "checks",
     "domain.ci_push": "checks",
+    "domain.ci_rerun": "checks",
+    "domain.ci_rerun_record": "checks",
     "domain.ci_workflow": "checks",
     "domain.comment_lines": "machine",
     "domain.conflict_lane": "landing",
