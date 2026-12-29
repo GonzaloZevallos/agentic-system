@@ -209,6 +209,13 @@ def test_the_rows_of_the_ids_appear_in_none_of_the_gates_own_results(again):
     assert AGAIN not in (own.markdown() or "")
 
 
+def test_the_flake_rerun_of_a_run_with_no_ci_return_keeps_the_form_for_a_dashed_id():
+    commands = MemoryCommands(pytest=[CommandResult(1, "FAILED -x")])
+    gate = Gate(commands, plan=None)
+    gate.presubmit()
+    assert gate.ran == ["pytest", "pytest-again -x"]
+
+
 @pytest.mark.parametrize(
     ("plan", "extra", "ran"),
     [
