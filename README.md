@@ -415,8 +415,9 @@ como chequeo secundario.
   conjunto contra el que se la juzga. Documentación, ADRs, README y prompts son escritos a mano.
 - **Piso.** Los archivos y las líneas a mano declarados se juzgan por 1,5 (redondeado hacia
   arriba) hasta que 10 tareas cerradas tengan plan y medida; desde entonces, por el p90 del
-  cociente real. Un plan anterior, sin campos de tamaño, se juzga como antes (línea de costo y
-  40 archivos).
+  cociente real. Una parte al tope de profundidad no puede partirse: se juzga por lo que
+  declara, sin margen (`rules.part_size_ratio`). Un plan anterior, sin campos de tamaño, se juzga
+  como antes (línea de costo y 40 archivos).
 - **Medida.** Al entregar, el sistema mide la diferencia con detección de renombres y base de
   tres puntos (`Workspace.numstat`) y guarda `planned_size` y `actual_size`; el historial y
   `eval compare` muestran cuánto divergen.
