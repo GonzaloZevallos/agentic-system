@@ -25,7 +25,7 @@ from ..domain import check_runs, coverage, presubmit, restart, rules, run_check,
 from ..domain.gate_priority import gate_priority
 from ..domain.roles import DEVELOPER, DEVELOPER_INTEGRATOR
 from ..domain.task import INTEGRATION, TaskState
-from . import archive, ci_excerpt, ci_flakes, docs_settlement, promotion
+from . import archive, ci_flakes, ci_rerun, docs_settlement, promotion
 from .checkouts import SetupFailed, subtask_checkout_in_thread, task_base
 from .coverage_guard import InvariantCoverageGuard, checkout_view
 from .ports import GitError, Ports
@@ -152,10 +152,13 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
         notices.append(rules.screens_notice(screens, compare))
     notice_text = "\n\n".join(notices)
     before = ports.workspace.head(checkout.path)
-    # The failed CI jobs' excerpt for a Developer a red CI `full_checks` reopened (GH-743): read
-    # once, in a thread, and handed to `run_role`'s `extra_input` alone. Never state.
-    excerpt = await anyio.to_thread.run_sync(
-        ci_excerpt.developer_excerpt, state, ports, subtask_id, before
+    # The failed CI jobs' excerpt for a Developer a red CI `full_checks` reopened (GH-743) and
+    # the plan of the tests CI failed: one log read at most, in a thread. The excerpt goes to
+    # `run_role`'s `extra_input` alone. Neither is state.
+    base = task_base(state, ports)
+    rerun_forms = ports.stack.rerun_checks(base)
+    excerpt, rerun_plan = await anyio.to_thread.run_sync(
+        ci_rerun.excerpt_and_plan, state, ports, subtask_id, before, rerun_forms
     )
     checks = declared_checks(state, ports)
     # What the previous run of this unit left green (`RoleRun.green_heads`), kept only for the
@@ -166,7 +169,6 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
     # The delivery gate runs the fast tier of a product that declares one (GH-358), the same
     # narrowing `presubmit.delivery_checks` makes over the checks already read here; all of
     # them otherwise. The prompt keeps listing every declared check: the product's.
-    base = task_base(state, ports)
     fast_names = ports.stack.delivery_checks(base)
     fast = fast_tier(checks, fast_names)
     # The affected-only forms (ADR-0046) and the checks whose full form CI runs (ADR-0125),
@@ -195,7 +197,7 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
         affected=plan,
         criteria_base=base,
         reuse=reuse_of(ports, base),
-        rerun_forms=ports.stack.rerun_checks(base),
+        rerun_forms=rerun_forms,
         flake_gate="delivery",
         readiness=readiness_of(ports, base, cfg.check_cores),
         docs=ports.stack.docs(base),
@@ -361,7 +363,7 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
         forbidden=forbidden,
         check_tool=check_tool,
         declared_checks=check_runs.declared_forms(
-            checks, ports.stack.affected_checks(base), ports.stack.rerun_checks(base)
+            checks, ports.stack.affected_checks(base), rerun_forms
         ),
         refuse=refuse,
         tiers=presubmit.tier_section(list(fast), [n for n in checks if n not in fast], on_ci)
@@ -388,6 +390,7 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
         if lead or block:
             text = [*lead, output.text, *([block] if block else [])]
             patch["sections"] = {**patch["sections"], section: "\n\n".join(text)}
+        patch = ci_rerun.recorded(patch, rerun_plan, ports, checkout.path)
     if delivery_presubmit.invocations:
         # Measurement only (like `subtask_id`): read once by the adapter for
         # `agentic.presubmit.checks`/`.duration`, never persisted.
