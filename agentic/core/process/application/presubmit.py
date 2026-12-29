@@ -22,6 +22,7 @@ from agentic.shared.stage0 import CHECKOUT
 from ..domain import check_results as reuse_rules
 from ..domain import forward_base, presubmit, rules, run_check
 from ..domain.check_schedule import WAIT_MAX_S, CheckPriority, split
+from ..domain.ci_rerun import CiRerunPlan, GateVerdict
 from ..domain.docs import Docs
 from ..domain.presubmit import (
     AffectedPlan,
@@ -35,7 +36,7 @@ from ..domain.presubmit import (
     WitnessResult,
 )
 from ..domain.task import FlakeRecord, GateRecord, TaskState, TimeoutFact
-from . import docs_settlement
+from . import ci_rerun, docs_settlement
 from .checkouts import task_base
 from .ports import CheckAbandoned, CheckRequest, CommandResult, GitError, Grant, LoadReader, Ports
 from .preflight import criteria_regressed, product_name
@@ -243,6 +244,7 @@ class CheckoutPresubmit:
         via: Via = "gate",
         advance_base: bool = False,
         green_heads: Mapping[str, str] | None = None,
+        ci_plan: CiRerunPlan | None = None,
     ):
         self.ports = ports
         # Who asked for the forms this instance records (`form_of`): the delivery gate, or the
@@ -354,12 +356,19 @@ class CheckoutPresubmit:
         # The declared command behind each command a row ran, `{workers}` still in it: what
         # a stored pass is keyed by, so the share never splits the store.
         self._declared: dict[tuple[str, str], str] = {}
+        # The tests CI failed that this gate runs, or None, and what it concluded of them on the
+        # last head it ran them on.
+        self.ci_plan = ci_plan
+        self.ci_verdict: GateVerdict | None = None
         # The head the last call checked, set only on a moved, clean tree (GH-1075): a timeout
         # fact is recorded for a delivery only when `head` is that very commit.
         self._checked_head: str | None = None
 
     @property
     def timeout_s(self) -> float:
+        """The longest a call may hold its share. Ids CI failed add two `check_timeout_s`: none
+        starts after one has passed since the first, and each runs under its own wall. A caller
+        passing both a plan and declared walls must revisit this bound."""
         # A declared wall longer than the default keeps the share held while its command may
         # still be running, and its one `not_ready` retry; nothing declared leaves this as is.
         witness = self.check_timeout_s if self.witness else 0
@@ -370,7 +379,10 @@ class CheckoutPresubmit:
             ),
             default=0.0,
         )
-        return max(self._timeout_s(), declared + witness)
+        bound = max(self._timeout_s(), declared + witness)
+        if self.ci_plan is not None and self.ci_plan.runnable:
+            bound += 2 * self.check_timeout_s
+        return bound
 
     def _timeout_s(self) -> float:
         witness = self.check_timeout_s if self.witness else 0
@@ -542,11 +554,13 @@ class CheckoutPresubmit:
                 forms = {name: forward.form for name, forward in planned.items()}
             settled = self._settled(forms, results)
             regressions = self._criteria_regressions(head)
+            ci_verdict = self._ci_verdict(head, witness_reason, abandoned)
             # A check already launched ran to its own wall: its mark is CHECK_TASK, the system
             # pid and its own token, so the attempt's reap never reached it. This look is what
             # keeps its row, its flake and its pass from being kept for a call nobody awaits.
             stop_if_abandoned(abandoned)
             self.head, self.results = head, results
+            self.ci_verdict = ci_verdict
             self.forms.append(settled)
             self.regressions = regressions
             self.invocations.append(self.results)
@@ -570,6 +584,25 @@ class CheckoutPresubmit:
                         self.green_heads, results, head, frozenset(self.stuck_full)
                     )
             return witness_reason
+
+    def _ci_verdict(
+        self, head: str, witness_reason: str | None, abandoned: Callable[[], bool] | None
+    ) -> GateVerdict | None:
+        """The verdict to keep after this call: the ids of the plan run now, unless there are
+        none, the witness disagreed, or `head` already has a verdict, a partial one included.
+        Their rows go nowhere but into it."""
+        plan, kept = self.ci_plan, self.ci_verdict
+        if plan is None or not plan.runnable or witness_reason is not None:
+            return kept
+        if kept is not None and kept.head == head:
+            return kept
+
+        def launch(name: str, command: str) -> CheckResult:
+            return self._execute(name, command, self.whole_share(), None, abandoned)
+
+        return ci_rerun.run_ids(
+            plan, self.rerun_forms, head, launch, self.check_timeout_s, time.monotonic
+        )
 
     @contextmanager
     def _share(

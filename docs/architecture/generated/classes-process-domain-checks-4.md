@@ -42,6 +42,9 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
 
 ```mermaid
 classDiagram
+    class performance__Result["Result"]
+    class performance__Run["Run"]
+    class performance__Scenario["Scenario"]
     class presubmit__AffectedPlan["AffectedPlan"]
     class presubmit__ApiBreakLine["ApiBreakLine"]
     class presubmit__BudgetBreach["BudgetBreach"]
@@ -52,7 +55,4 @@ classDiagram
     class presubmit__PlannedForm["PlannedForm"]
     class presubmit__RedCheck["RedCheck"]
     class presubmit__RerunForm["RerunForm"]
-    class presubmit__TimeoutFact["TimeoutFact"]
-    class presubmit__UngrantedWorkers["UngrantedWorkers"]
-    class presubmit__WitnessResult["WitnessResult"]
 ```
