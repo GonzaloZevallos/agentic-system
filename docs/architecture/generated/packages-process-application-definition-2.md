@@ -18,7 +18,6 @@ Esta página muestra los módulos del grupo `definition` de `application` y los 
 
 ```mermaid
 graph TD
-    g_application__checks["checks (grupo)"]
     g_application__definition__1["definition parte 1 (grupo)"]
     g_application__support["support (grupo)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
@@ -28,6 +27,7 @@ graph TD
     m_application__footprint_round["application.footprint_round"]
     m_application__interview["application.interview"]
     m_application__interview_drawing["application.interview_drawing"]
+    m_application__perf["application.perf"]
     m_application__qa_performance["application.qa_performance"]
     m_application__spec_draft["application.spec_draft"]
     m_application__validate_prd["application.validate_prd"]
@@ -46,10 +46,13 @@ graph TD
     m_application__interview --> m_application__interview_drawing
     m_application__interview_drawing --> g_application__support
     m_application__interview_drawing --> g_pkg__domain
-    m_application__qa_performance --> g_application__checks
+    m_application__perf --> g_application__support
+    m_application__perf --> g_pkg__agentic__shared
+    m_application__perf --> g_pkg__domain
     m_application__qa_performance --> g_application__support
     m_application__qa_performance --> g_pkg__agentic__shared
     m_application__qa_performance --> g_pkg__domain
+    m_application__qa_performance --> m_application__perf
     m_application__spec_draft --> g_application__support
     m_application__spec_draft --> g_pkg__agentic__shared
     m_application__spec_draft --> g_pkg__domain

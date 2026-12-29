@@ -36,6 +36,7 @@ from typing import (
 
 from . import drawing
 from .ci_push import PushKind
+from .ci_rerun_record import CiRerunRecord
 from .landing_order import LaneDecision, YieldReason
 from .lead_time import LeadTime
 from .plan_route import CriticState, Route
@@ -1696,6 +1697,9 @@ class RoleRun(TypedDict):
     # (GH-1075), ordered by check and capped at `ROLE_TIMEOUTS_MAX` (`capped_timeouts`).
     # Absent on a run recorded before this field existed, and on one with no timeout.
     timeouts: NotRequired[list[TimeoutFact]]
+    # What became of the tests CI failed when the Developer was reopened, counts only. Absent on
+    # older runs and on one no CI return reopened; read with `.get()`.
+    ci_rerun: NotRequired[CiRerunRecord]
 
 
 class InterviewStats(TypedDict):

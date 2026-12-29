@@ -42,6 +42,8 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
 
 ```mermaid
 classDiagram
+    class design_size__Flag["Flag"]
+    class design_size__Sizes["Sizes"]
     class design_size__Texts["Texts"]
     class internal_paths__Internal["Internal"]
     class internal_paths__InternalAllow["InternalAllow"]
@@ -53,7 +55,5 @@ classDiagram
     class performance__Measurement["Measurement"]
     class performance__MetricResult["MetricResult"]
     class performance__Result["Result"]
-    class performance__Run["Run"]
-    class performance__Scenario["Scenario"]
     performance__MetricResult --> performance__Limit
 ```

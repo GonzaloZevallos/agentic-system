@@ -51,6 +51,16 @@ vocabulario está en `agentic/core/process/CONTEXT.md`.
   decide `agentic/core/process/domain/visual.py:due`, puro: recibe los cambios, las declaraciones
   de la base y de la cabeza y los archivos de la base, y compara globs con
   `agentic/core/process/domain/master_gain.py:matches` (ADR-0124). Todavía no lo llama nadie.
+  Cuando el CI rojo de `full_checks` reabre a un Developer,
+  `agentic/core/process/domain/ci_rerun.py` decide desde los logs ya leídos cuáles de los tests
+  que fallaron se podrían correr acá con las formas de `rerun_checks` (`due`, `reads_logs`,
+  `build_plan`) y los cuenta (`verdict`); no corre nada ni lee puertos. Lo llama
+  `agentic/core/process/application/ci_rerun.py` desde `develop`: `excerpt_and_plan` arma el
+  plan con los mismos logs que el extracto del Developer, leídos una sola vez por
+  `agentic/core/process/application/ci_excerpt.py:developer_excerpt_and_logs`, y `recorded`
+  anota los conteos en la corrida del Developer que entregó. Las palabras cerradas y la forma del registro, solo de conteos, están en
+  `agentic/core/process/domain/ci_rerun_record.py`, que no importa ni `task` ni `rules` para que
+  `RoleRun.ci_rerun` lo tipe sin ciclo.
 - `application/`: un caso de uso por nodo (`classify`, `define`, `plan`, `develop`, `review`,
   `integrate`, `deliver`, `escalate`...), más `poll`, `landing`, `merge` y `resume`. Reciben
   `Configuration` y `Ports`.
