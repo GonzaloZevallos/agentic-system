@@ -3341,23 +3341,30 @@ class FakeLandRecord:
 
 class FakeReflectionRecord:
     """The reflection health record, in memory: one per product, `saved` keeps every record it
-    was given. With `save_error`, `save` raises it and keeps nothing."""
+    was given. With `load_error`, `load` raises it. With `save_error`, `save` raises it and
+    keeps nothing, from the save number `failing_save` (the first is 1) on."""
 
     def __init__(
         self,
         records: dict[str, ReflectionHealth] | None = None,
         *,
         save_error: OSError | None = None,
+        load_error: Exception | None = None,
+        failing_save: int = 1,
     ) -> None:
         self.records: dict[str, ReflectionHealth] = dict(records or {})
         self.saved: list[tuple[str, ReflectionHealth]] = []
         self.save_error = save_error
+        self.load_error = load_error
+        self.failing_save = failing_save
 
     def load(self, product: str) -> ReflectionHealth | None:
+        if self.load_error is not None:
+            raise self.load_error
         return self.records.get(product)
 
     def save(self, product: str, health: ReflectionHealth) -> None:
-        if self.save_error is not None:
+        if self.save_error is not None and len(self.saved) + 1 >= self.failing_save:
             raise self.save_error
         self.saved.append((product, health))
         self.records[product] = health

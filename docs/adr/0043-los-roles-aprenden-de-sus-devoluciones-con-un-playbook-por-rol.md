@@ -289,3 +289,34 @@ un PR que no se pudo abrir, esperan a la próxima tarea recién cerrada.
 - Una tarea omitida se paga dos veces y puede abrir dos veces una lección del sistema.
 - Un fetch fallido que `GitWorkspace.upstream` informa como `HEAD` todavía puede reemplazar
   desde un `HEAD` viejo: no se pierde trabajo, pero el PR nuevo puede tener conflictos.
+
+## Adenda (GH-1668): el aviso cuando la reflexión falla seguido
+
+Tres corridas fallidas seguidas de `agentic reflect` abren un issue en el tracker del producto;
+las siguientes reemplazan su cuerpo y la primera que funciona lo cierra
+(`application/reflect_notice.py`). Lo que la corrida imprime, devuelve y levanta no cambia.
+
+- **Qué es un fallo.** Una corrida que levanta una `Exception`, un lote cortado por el entorno
+  (`Outcome.stopped`) o un lote donde fallaron todas las tareas (`domain/reflection_health.py`).
+  Funciona la que además llega a leer los playbooks; la que no tiene nada que hacer no dice nada.
+- **Dónde vive la racha.** En `<padre de run_registry_dir>/reflection/<clave>.json`, fuera de todo
+  checkout para sobrevivir a la rotación de stage0. La clave es `reaping.product_key` del
+  directorio resuelto del producto.
+- **Sin etiqueta.** El aviso es para una persona: con `agentic` el sistema lo tomaría como tarea.
+- **Escritura atómica repetida.** `adapters/reflection_record.py` copia la de otros adaptadores
+  en vez de compartirla, para no tocarlos en este cambio.
+- **Costo.** A lo sumo una corrida fallida por vuelta del poller; desde el tercer fallo, un
+  listado más una actualización o una creación.
+
+Límites conocidos:
+
+- Los fallos anteriores al lock (armar los puertos, argumentos, "not a git repository") no cuentan.
+- Una deuda sin pagar espera otra corrida (el poller no cambia), y un cierre reintentado puede
+  repetir su comentario.
+- La cola puede vaciarse con el issue abierto: tareas `failed` para siempre, o un ledger
+  commiteado antes de una entrega fallida.
+- Una tarea sin hechos cuenta en `reflected` y puede tapar un fallo total.
+- Un issue cuyo cierre falló conserva la cuenta vieja durante hasta dos fallos nuevos.
+- No hay backoff.
+- Checkouts separados o movidos llevan rachas separadas pero comparten el issue: uno puede
+  cerrarlo y el otro abre uno nuevo en su próximo fallo desde el tercero.

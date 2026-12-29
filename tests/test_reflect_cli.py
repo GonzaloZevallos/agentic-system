@@ -8,6 +8,8 @@ Seam: `agentic.cli reflect (agentic reflect verb)`, `_reflect` over real ports."
 from __future__ import annotations
 
 import dataclasses
+import hashlib
+import json
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -31,7 +33,13 @@ from agentic.core.process.domain import playbook_candidates as pc
 from agentic.core.process.domain.ci import CiReport
 from agentic.shared.configuration import Configuration
 from tests.core.process.application.test_reflect import reflection
-from tests.fakes import MemoryTracker, ScriptedRunner, memory_ports
+from tests.fakes import (
+    FakeReflectionRecord,
+    MemoryInbox,
+    MemoryTracker,
+    ScriptedRunner,
+    memory_ports,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -874,3 +882,126 @@ async def test_a_remote_that_may_not_be_touched_stops_the_run_before_any_model_c
     assert len(archives(root)) == (case == "edited after it closed")
     assert git(origin, "rev-parse", PLAYBOOK) == held
     assert isinstance(ports.runner, ScriptedRunner) and len(ports.runner.calls) == 1
+
+
+# ---- the failure notice around the verb (GH-1668) ----------------------------------------
+
+
+def notice_lines(stderr: str) -> list[str]:
+    return [line for line in stderr.splitlines() if "failure notice" in line]
+
+
+def key_of(root: Path) -> str:
+    return hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:12]
+
+
+def break_the_ledger(root: Path) -> None:
+    """Commit a ledger no run can read, so every `reflect` fails."""
+    target = root / pc.LEDGER_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("{{{", encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "broken ledger")
+
+
+async def test_a_success_with_no_record_lists_once_and_writes_the_file_under_the_state_dir(
+    tmp_path, capsys
+):
+    root, cfg, ports, _tracker = product(tmp_path, 1)
+
+    await cli._reflect(cfg, ports, None, "2026-10-01")
+
+    assert notice_lines(capsys.readouterr().err) == []
+    assert isinstance(ports.inbox, MemoryInbox) and ports.inbox.refs_calls == 1
+    path = tmp_path / "xdg-state" / "agentic" / "reflection" / f"{key_of(root)}.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert (data["streak"], data["pending"]) == (0, False)
+
+
+async def test_a_listing_that_raises_changes_nothing_but_one_stderr_line(tmp_path, capsys):
+    root, cfg, ports, tracker = product(tmp_path, 1)
+    assert isinstance(ports.inbox, MemoryInbox)
+    ports.inbox.refs_error = ValueError("gh failed")
+    record = FakeReflectionRecord()
+
+    await cli._reflect(cfg, ports, None, "2026-10-01", record=record)
+
+    out, err = capsys.readouterr()
+    assert out == f"reflected 1, 0 left for the next run\ncandidate:  {tracker.url}\n"
+    assert len(notice_lines(err)) == 1
+    assert record.records[key_of(root)].pending
+
+
+async def test_the_third_failing_run_opens_one_issue_in_the_products_tracker(tmp_path):
+    root, cfg, ports, tracker = product(tmp_path, 1)
+    break_the_ledger(root)
+    record = FakeReflectionRecord()
+    system = reflect_run.SystemRepo(tracker=MemoryTracker(), inbox=MemoryInbox())
+    messages = []
+
+    for n in range(1, 4):
+        assert len(tracker.opened_issues) == 0, n
+        with pytest.raises(cli.CannotStart) as caught:
+            await cli._reflect(cfg, ports, None, None, system=system, record=record)
+        messages.append(str(caught.value))
+
+    assert len(set(messages)) == 1 and messages[0].startswith("reflect: ")
+    assert len(tracker.opened_issues) == 1 and tracker.opened_label_sets == [()]
+    assert isinstance(system.tracker, MemoryTracker) and system.tracker.open_issue_calls == 0
+    assert record.records[key_of(root)].streak == 3
+
+
+async def test_a_system_repo_that_cannot_be_built_is_a_failed_run(tmp_path, monkeypatch):
+    root, cfg, ports, _tracker = product(tmp_path, 1)
+    record = FakeReflectionRecord()
+
+    def refused(*args, **kwargs):
+        raise ValueError("no token")
+
+    monkeypatch.setattr(cli.composition, "system_repo", refused)
+
+    with pytest.raises(cli.CannotStart, match="reflect: no token"):
+        await cli._reflect(cfg, ports, None, "2026-10-01", record=record)
+
+    assert record.records[key_of(root)].streak == 1
+
+
+async def test_a_bug_escapes_as_itself_and_counts_as_a_failed_run(tmp_path, monkeypatch):
+    root, cfg, ports, _tracker = product(tmp_path, 1)
+    record = FakeReflectionRecord()
+    bug = KeyError("a bug")
+
+    async def broken(*args, **kwargs):
+        raise bug
+
+    monkeypatch.setattr(reflect_run, "reflect_task", broken)
+
+    with pytest.raises(KeyError) as caught:
+        await cli._reflect(cfg, ports, None, "2026-10-01", record=record)
+
+    assert caught.value is bug
+    assert record.records[key_of(root)].streak == 1
+
+
+async def test_the_record_is_touched_only_under_the_lock_and_not_when_it_is_refused(tmp_path):
+    _root, cfg, ports, _tracker = product(tmp_path, 1)
+    lock = cli._lock_for(cfg)
+    held: list[bool] = []
+
+    class Watched(FakeReflectionRecord):
+        def load(self, product):
+            held.append(lock.read("playbook") is not None)
+            return super().load(product)
+
+        def save(self, product, health):
+            held.append(lock.read("playbook") is not None)
+            super().save(product, health)
+
+    await cli._reflect(cfg, ports, None, "2026-10-01", run_lock=lock, record=Watched())
+    assert held and all(held)
+
+    held.clear()
+    lock.acquire("playbook", "another run")
+    with pytest.raises(cli.CannotStart):
+        await cli._reflect(cfg, ports, None, "2026-10-01", run_lock=lock, record=Watched())
+    assert held == []

@@ -15,12 +15,12 @@ import pytest
 import yaml
 
 from agentic.core.process.application import reflect_run
-from agentic.core.process.application.ports import ListedPullRequest
+from agentic.core.process.application.ports import GitError, ListedPullRequest
 from agentic.core.process.domain import playbook as pb
 from agentic.core.process.domain import playbook_candidates as pc
 from tests.core.process.application.test_reflect import reflection
 from tests.fakes import ScriptedRunner, memory_ports
-from tests.test_reflect_cli import add_delta, git, list_with_head, product
+from tests.test_reflect_cli import add_delta, git, list_with_head, on_default, product, tracked
 
 pytestmark = pytest.mark.anyio
 
@@ -422,3 +422,67 @@ async def test_a_broken_file_at_a_merge_commit_still_raises_and_names_the_commit
     tracker.listed = [ListedPullRequest(7, tracker.url, "MERGED", body, merge, reflect_run.BRANCH)]
     with pytest.raises(ValueError, match=f"at commit {merge}: .*not valid YAML"):
         await run(cfg, ports)
+
+
+async def test_the_outcome_says_which_return_it_took_and_how_many_tasks_failed(tmp_path):
+    root, cfg, ports, _tracker = product(tmp_path, 1)
+    assert isinstance(ports.runner, ScriptedRunner)
+    ports.runner.queues["reflector"] = [RuntimeError("down")] * 6
+
+    full = await run(cfg, ports)
+
+    assert (full.read_playbooks, full.failed, full.reflected, full.stopped) == (True, 1, 1, "")
+
+
+@pytest.mark.parametrize("failing", [2, 3])
+async def test_the_outcome_counts_every_failed_task_of_the_batch(tmp_path, failing):
+    _root, cfg, ports, _tracker = product(tmp_path, 3)
+    assert isinstance(ports.runner, ScriptedRunner)
+    # One call per task: a harness error fails it, and its retry is left to a later run.
+    down = [RuntimeError("down")] * failing
+    ports.runner.queues["reflector"] = [*down, *(reflection() for _ in range(3 - failing))]
+
+    outcome = await run(cfg, ports)
+
+    assert (outcome.reflected, outcome.failed) == (3, failing)
+    assert len(ports.runner.calls) == 3
+
+
+async def test_a_return_that_never_loads_the_playbooks_says_so(tmp_path):
+    root, cfg, ports, _tracker = product(tmp_path, 0)
+    await run(cfg, ports)  # the first run only starts the clock
+
+    nothing_due = await run(cfg, ports)
+
+    assert nothing_due == reflect_run.Outcome(0, 0)
+    assert (nothing_due.read_playbooks, nothing_due.failed, nothing_due.stopped) == (False, 0, "")
+
+
+async def test_a_batch_default_already_holds_returns_without_loading_the_playbooks(tmp_path):
+    root, cfg, ports, _tracker = tracked(tmp_path, 1)
+    held = pc.Ledger("2026-09-01T00:00:00+00:00", {"GH-1@review": pc.Entry(0.2)})
+    on_default(root, {pc.LEDGER_FILE: pc.render_ledger(held)})
+
+    idle = await run(cfg, ports)
+
+    assert (idle.read_playbooks, idle.failed, idle.stopped) == (False, 0, "")
+
+
+@pytest.mark.parametrize("error", [OSError("/tmp/x"), GitError("secret")])
+async def test_a_batch_stopped_after_a_task_succeeded_names_the_class(tmp_path, monkeypatch, error):
+    _root, cfg, ports, _tracker = product(tmp_path, 2)
+    real = reflect_run.reflect_task
+    done: list[str] = []
+
+    async def once(*args, **kwargs):
+        if done:
+            raise error
+        done.append("GH-1")
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(reflect_run, "reflect_task", once)
+
+    outcome = await run(cfg, ports)
+
+    assert (outcome.reflected, outcome.failed, outcome.stopped) == (1, 0, type(error).__name__)
+    assert outcome.read_playbooks
