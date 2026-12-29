@@ -14,6 +14,9 @@ from .task import TaskState
 
 # The reasons that count logs or the plan itself, never ids.
 _NOT_IDS: frozenset[CiRerunReason] = frozenset({"no_log", "no_ids", "no_form"})
+# How an argument starts when a test runner reads it as an option or as a file of more
+# arguments, not as a test: `shlex.quote` keeps it one word and no more.
+_NOT_A_TEST = ("-", "@")
 
 PASSED_MEANS = "Passed means the command exited 0; a test skipped or deselected here counts too."
 BETWEEN_HEADS = (
@@ -161,7 +164,8 @@ def _runnable(
     claimed: Mapping[str, Mapping[str, None]], reasons: Counter[CiRerunReason]
 ) -> dict[str, tuple[str, ...]]:
     """The ids of each check that may be run, counting the rest into `reasons`: an id two forms
-    claim, one `expandable` refuses, and all of a check whose quoted list is too long."""
+    claim, one `expandable` refuses, one that starts like `_NOT_A_TEST`, and all of a check whose
+    quoted list is too long."""
     owners = Counter(item for ids in claimed.values() for item in ids)
     ambiguous = sum(1 for count in owners.values() if count > 1)
     if ambiguous:
@@ -169,7 +173,11 @@ def _runnable(
     runnable: dict[str, tuple[str, ...]] = {}
     for name, ids in claimed.items():
         alone = [item for item in ids if owners[item] == 1]
-        fit = tuple(item for item in alone if presubmit.expandable([item]))
+        fit = tuple(
+            item
+            for item in alone
+            if presubmit.expandable([item]) and not item.startswith(_NOT_A_TEST)
+        )
         unusable = len(alone) - len(fit)
         if fit and not presubmit.ids_fit(fit):
             unusable, fit = len(alone), ()

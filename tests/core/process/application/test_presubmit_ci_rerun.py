@@ -107,10 +107,15 @@ def verdict(result: str, head: str = "h1") -> GateVerdict:
 
 
 def test_the_expanded_form_runs_under_the_share_also_when_a_declared_check_is_red():
-    gate = Gate(MemoryCommands(pytest=[CommandResult(1, "1 failed")] * 2))
+    commands = Ticking(pytest=[CommandResult(1, "1 failed")] * 2)
+    gate = Gate(commands)
+    released: list[int] = []
+    commands.then = lambda command: released.append(len(gate.scheduler.released))
     assert gate.presubmit() is not None
     assert gate.ran == ["pytest", "pytest", AGAIN]
-    assert gate.commands.envs[-1] is not None and len(gate.scheduler.released) == 1
+    # Nothing was given back when the id command started; the one share is after the call.
+    assert released[-1] == 0 and len(gate.scheduler.released) == 1
+    assert gate.commands.envs[-1] is not None
     assert gate.presubmit.ci_verdict == verdict("passed")
 
 
@@ -158,7 +163,8 @@ def test_a_command_that_raises_stops_the_run_and_leaves_the_declared_results(mon
     monkeypatch.setattr(time, "monotonic", lambda: 0.0)
     plan = CiRerunPlan("ci", {"web": WEB_IDS, "tests": IDS, "other": ("z",)}, {}, False)
     raising = MemoryCommands(raises={AGAIN})
-    gate = Gate(raising, checks=TWO_CHECKS, forms=TWO_FORMS, plan=plan)
+    later = RerunForm(command="other-again {failed_ids}", test_id=r"(x)")
+    gate = Gate(raising, checks=TWO_CHECKS, forms={**TWO_FORMS, "other": later}, plan=plan)
     control = Gate(checks=TWO_CHECKS, forms=TWO_FORMS, plan=None)
     assert gate.presubmit() == control.presubmit() is None
     assert gate.presubmit.results == control.presubmit.results
@@ -178,8 +184,12 @@ def test_an_abandonment_during_an_id_command_escapes_and_stores_no_verdict():
 
 @pytest.mark.parametrize(
     "again",
-    [CommandResult(1, f"FAILED {IDS[0]}"), CommandResult(1, "", timed_out=True)],
-    ids=["red", "timed-out"],
+    [
+        CommandResult(0, ""),
+        CommandResult(1, f"FAILED {IDS[0]}"),
+        CommandResult(1, "", timed_out=True),
+    ],
+    ids=["green", "red", "timed-out"],
 )
 def test_the_rows_of_the_ids_appear_in_none_of_the_gates_own_results(again):
     commands = MemoryCommands()
