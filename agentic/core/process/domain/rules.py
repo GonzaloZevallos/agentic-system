@@ -80,7 +80,7 @@ from .roles import (
     developer_section,
     pair_for,
 )
-from .schemas import LIGHT_SUBTASK_CAP, FitDecision, TaskType
+from .schemas import LIGHT_SUBTASK_CAP, FitDecision, TaskType, plan_fits
 from .scratch import INODE_FLOOR, SpaceReading
 from .size_budget import LEGACY_FILES, UNPROVEN_RATIO, PlanSize
 from .spec_delivery import SpecContract
@@ -8354,6 +8354,15 @@ def part_size_ratio(
     if _at_depth_cap(part_of):
         return size_budget.NO_MARGIN
     return cost_history.size_ratio(history)
+
+
+def part_fit(
+    data: dict[str, Any],
+    history: cost_history.History,
+    part_of: tuple[str, int, int] | None,
+) -> FitDecision:
+    """Whether a delivered plan fits, at the ratio its task is judged at (`part_size_ratio`)."""
+    return plan_fits(data, history, size_ratio=part_size_ratio(history, part_of))
 
 
 def parts_remedy_text(part_of: tuple[str, int, int] | None) -> str:

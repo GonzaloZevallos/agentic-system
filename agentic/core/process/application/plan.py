@@ -543,8 +543,10 @@ def _after_delivery(
         or not patch.get("subtasks")
     ):
         return patch
-    fit = schemas.plan_fits(
-        output.data, history, size_ratio=rules.part_size_ratio(history, part_of)
+    fit = rules.part_fit(
+        output.data,
+        history,
+        part_of,
     )
     if fit.fits:  # with no declared size, no margin was lifted
         return patch if fit.size is None else {**patch, "no_size_margin": True}
@@ -566,14 +568,12 @@ def _judged_remainder(
     part_of: tuple[str, int, int] | None,
 ) -> plan_carve_out.Judged:
     """The one place a carve-out's remainder is judged (GH-722): its estimate raised by
-    `_floored` once, over `state`, then `schemas.plan_fits` with the plan's own history and the
-    ratio of the task's marker `part_of` (`rules.part_size_ratio`). The raise travels in
-    `Judged.floor` to `land`, which never recomputes it."""
+    `_floored` once, over `state`, then `rules.part_fit` with the plan's own history and the
+    task's marker `part_of`. The raise travels in `Judged.floor` to `land`, which never
+    recomputes it."""
     raised, floor = _floored(Output(text="", data=dict(data)), state, history)
     assert raised is not None
-    fit = schemas.plan_fits(
-        raised.data, history, size_ratio=rules.part_size_ratio(history, part_of)
-    )
+    fit = rules.part_fit(raised.data, history, part_of)
     return plan_carve_out.Judged(raised, fit, floor)
 
 
@@ -636,11 +636,7 @@ def _steps(
         check=check,
         part_of=part_of or (state["id"], 0, rules.MAX_SPLIT_DEPTH),
         cfg=cfg,
-        fit=None
-        if output is None
-        else schemas.plan_fits(
-            output.data, history, size_ratio=rules.part_size_ratio(history, part_of)
-        ),
+        fit=None if output is None else rules.part_fit(output.data, history, part_of),
     )
 
 
@@ -808,10 +804,10 @@ async def _plan_with_critic(
             ports,
             cwd,
             history,
-            _critic_proposed(critique.data["invariants_proposed"]),
+            plan_view.critic_proposed(critique.data["invariants_proposed"]),
             design,
             resume=draft.session_id or None,
-            extra_input=_critique_input(critique.data["findings"]),
+            extra_input=plan_view.critique_input(critique.data["findings"]),
         )
         if revision is not None:
             final, floored = _floored(revision, revising, history)
@@ -843,35 +839,6 @@ async def _plan_with_critic(
     checking = _lazy_check(cfg, apply(state, carried), history, part_of, ports, design)
     steps = _steps(cfg, state, history, part_of, ports, checking, final)
     return await _stand(state, covered, judged, final, steps, ports, design)
-
-
-def _critique_input(findings: list[dict]) -> str:
-    """The critic's findings as the Tech Lead reads them on its one revision."""
-    lines = [
-        "## Plan critic: findings",
-        "",
-        "A critic reviewed your draft in a fresh context. Revise the plan once: fix what is "
-        "blocking, take what is important unless you can say why not, and leave an "
-        "observation if it does not change the plan.",
-        "",
-    ]
-    for number, finding in enumerate(findings, 1):
-        lines.append(f"{number}. [{finding['severity']}] {finding['place']}: {finding['claim']}")
-        if finding.get("evidence"):
-            lines.append(f"   Evidence: {finding['evidence']}")
-    if not findings:
-        lines.append("The critic found nothing it could back; deliver the plan as it stands.")
-    return "\n".join(lines)
-
-
-def _critic_proposed(invariants: list[str]) -> str:
-    """What the critic proposed, for the revision's `{{proposed_invariants}}`: the Tech Lead
-    adopts or rejects each one with a reason, as with the ephemeral's."""
-    listed = "\n".join(f"- {line}" for line in invariants) or "- none"
-    return (
-        "The plan critic proposed these invariants after reading your draft. Adopt or reject "
-        f"each one, with a reason, in the plan:\n\n{listed}"
-    )
 
 
 def _delivered(
