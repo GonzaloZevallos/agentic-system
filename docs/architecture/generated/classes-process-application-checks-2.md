@@ -4,7 +4,8 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
 - Hermanas:
   - [application: build](classes-process-application-build.md)
   - [application: checks (parte 1)](classes-process-application-checks-1.md)
-  - [application: definition](classes-process-application-definition.md)
+  - [application: definition (parte 1)](classes-process-application-definition-1.md)
+  - [application: definition (parte 2)](classes-process-application-definition-2.md)
   - [application: landing (parte 1)](classes-process-application-landing-1.md)
   - [application: landing (parte 2)](classes-process-application-landing-2.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
@@ -26,9 +27,7 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
 
 ```mermaid
 classDiagram
-    class perf__PerfInterrupted["PerfInterrupted"]
-    class perf__PerfRefused["PerfRefused"]
-    class perf__Report["Report"]
+    class merge_trust_cover__TrustCover["TrustCover"]
     class presubmit__CheckoutPresubmit["CheckoutPresubmit"]
     class presubmit__ForwardForm["ForwardForm"]
     class presubmit__Readiness["Readiness"]

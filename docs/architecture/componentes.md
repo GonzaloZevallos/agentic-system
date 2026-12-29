@@ -54,8 +54,11 @@ vocabulario está en `agentic/core/process/CONTEXT.md`.
   Cuando el CI rojo de `full_checks` reabre a un Developer,
   `agentic/core/process/domain/ci_rerun.py` decide desde los logs ya leídos cuáles de los tests
   que fallaron se podrían correr acá con las formas de `rerun_checks` (`due`, `reads_logs`,
-  `build_plan`) y los cuenta (`verdict`); no corre nada ni lee puertos, y todavía no lo llama
-  nadie. Las palabras cerradas y la forma del registro, solo de conteos, están en
+  `build_plan`) y los cuenta (`verdict`); no corre nada ni lee puertos. Lo llama
+  `agentic/core/process/application/ci_rerun.py` desde `develop`: `excerpt_and_plan` arma el
+  plan con los mismos logs que el extracto del Developer, leídos una sola vez por
+  `agentic/core/process/application/ci_excerpt.py:developer_excerpt_and_logs`, y `recorded`
+  anota los conteos en la corrida del Developer que entregó. Las palabras cerradas y la forma del registro, solo de conteos, están en
   `agentic/core/process/domain/ci_rerun_record.py`, que no importa ni `task` ni `rules` para que
   `RoleRun.ci_rerun` lo tipe sin ciclo.
 - `application/`: un caso de uso por nodo (`classify`, `define`, `plan`, `develop`, `review`,
