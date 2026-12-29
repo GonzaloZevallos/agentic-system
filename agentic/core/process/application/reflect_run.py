@@ -103,6 +103,12 @@ class Outcome:
     reflected: int
     left: int
     url: str = ""
+    # True only when the run got as far as loading the playbooks.
+    read_playbooks: bool = False
+    # How many of the `reflected` tasks failed.
+    failed: int = 0
+    # The class name of the exception that stopped the batch, or `""`.
+    stopped: str = ""
 
 
 def _read(ports: Ports, ref: str, relative: str) -> str:
@@ -676,7 +682,8 @@ async def reflect(
     reserved = loaded.reserved()
     before = (dict(read), candidates, archived)
     tasks = dict(synced.tasks)
-    reflected = 0
+    reflected = failed = 0
+    stopped = ""
     for document, gate in batch:
         key = pc.ledger_key(str(document["id"]), gate)
         before_entry = tasks.get(key)
@@ -703,12 +710,14 @@ async def reflect(
                 "its cost was not recorded",
                 file=sys.stderr,
             )
+            stopped = type(exc).__name__
             break
         playbooks.update(result.playbooks)
         candidates = candidates if result.candidates is None else result.candidates
         archived = archived if result.archived is None else result.archived
         tasks[key] = _entry(result, before_entry, pc.decision_count(document))
         reflected += 1
+        failed += result.failed
     _file_system(system, tasks)
     documents = _documents(ports, None)
     archived = _archive_stale(documents, tasks, playbooks, archived, now)
@@ -741,7 +750,8 @@ async def reflect(
     record = _record(ledger, elsewhere)
     url = _deliver(ports, verdict, checkout, summary=summary, record=record)
     _say_reaped(release_task(ports, TASK_ID))
-    return Outcome(reflected, max(len(todo) - reflected, 0), url)
+    left = max(len(todo) - reflected, 0)
+    return Outcome(reflected, left, url, read_playbooks=True, failed=failed, stopped=stopped)
 
 
 def _say_reaped(reaped: tuple[ReapedProcess, ...]) -> None:
