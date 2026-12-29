@@ -61,16 +61,16 @@ def _notice(
     try:
         verdict = _verdict(ended)
         prior = record.load(product)
-        health = transition(prior, verdict, now)
-        if health is None:
+        current = transition(prior, verdict, now)
+        if current is None:
             return
-        if health != prior:
-            record.save(product, health)
+        if current != prior:
+            record.save(product, current)
         # Below the threshold the tracker is left alone, even with a debt.
-        if not health.pending or 0 < health.streak < FAILURE_THRESHOLD:
+        if not current.pending or 0 < current.streak < FAILURE_THRESHOLD:
             return
-        issue = _settle(health, inbox, tracker)
-        record.save(product, replace(health, issue=issue, pending=False))
+        issue = _settle(current, inbox, tracker)
+        record.save(product, replace(current, issue=issue, pending=False))
     except Exception as error:
         print(
             f"agentic: reflect: the failure notice was not completed: {type(error).__name__}",
@@ -89,7 +89,7 @@ def _verdict(ended: Outcome | Exception) -> Verdict:
     )
 
 
-def _settle(health: ReflectionHealth, inbox: Inbox, tracker: Tracker) -> int | None:
+def _settle(current: ReflectionHealth, inbox: Inbox, tracker: Tracker) -> int | None:
     """Make the open issues agree with the streak; returns the number of the one left open.
     The lookup is by title and marker, never by the stored number."""
     matches = sorted(
@@ -99,23 +99,23 @@ def _settle(health: ReflectionHealth, inbox: Inbox, tracker: Tracker) -> int | N
         and NOTICE_MARKER in ref.body
         and (number := issue_number(ref.url)) is not None
     )
-    if not health.streak:
+    if not current.streak:
         for number in matches:
             # An id the tracker cannot parse is ignored silently: it must be `GH-<number>`.
             tracker.close_issue(f"GH-{number}", comment=_CLOSING)
         return None
     if matches:
-        tracker.update_issue_body(matches[0], _body(health))
+        tracker.update_issue_body(matches[0], _body(current))
         return matches[0]
-    return issue_number(tracker.open_issue(NOTICE_TITLE, _body(health)))
+    return issue_number(tracker.open_issue(NOTICE_TITLE, _body(current)))
 
 
-def _body(health: ReflectionHealth) -> str:
+def _body(current: ReflectionHealth) -> str:
     return (
         f"{NOTICE_MARKER}\n\n"
-        f"`agentic reflect` has failed {health.streak} runs in a row.\n\n"
-        f"- Last failure: {health.failed_at}\n"
-        f"- Cause: {health.cause}\n\n"
+        f"`agentic reflect` has failed {current.streak} runs in a row.\n\n"
+        f"- Last failure: {current.failed_at}\n"
+        f"- Cause: {current.cause}\n\n"
         "The stderr of the run has the detail.\n\n"
         "This issue closes by itself on the next reflection that has work and reads the "
         "playbooks. Running `agentic reflect` when it has nothing to do does not close it.\n"
