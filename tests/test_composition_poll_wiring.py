@@ -18,6 +18,7 @@ import pytest
 
 import agentic
 from agentic import composition
+from agentic.core.process.adapters.git.batch_git import GitBatch
 from agentic.core.process.adapters.github.board import GhBoard
 from agentic.core.process.adapters.shell import NullStopFlag
 from agentic.core.process.application import preflight
@@ -286,3 +287,11 @@ def test_the_run_limit_directory_is_limit_under_the_run_registry(cfg, tmp_path):
     cfg = cfg.model_copy(update={"run_registry_dir": tmp_path / "runs"})
     assert composition.run_limit_directory(cfg) == tmp_path / "runs" / "limit"
     assert composition.run_limit_store(cfg).directory == composition.run_limit_directory(cfg)
+
+
+def test_the_wired_batch_git_reads_the_product_repository_with_its_identity(cfg):
+    ports, _ = _wire(cfg, FakeRun())
+
+    assert isinstance(ports.batch_git, GitBatch)
+    assert ports.batch_git.repo == cfg.product_dir
+    assert ports.batch_git.identity == cfg.git_identity

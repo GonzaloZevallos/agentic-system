@@ -255,8 +255,8 @@ UNCOVERED: dict[str, Uncovered] = {
     ),
     "BatchGit": Uncovered(
         (("agentic/core/process/adapters/git/batch_git.py", "GitBatch"),),
-        "no fake implements it yet: nothing reads the port, and the real adapter is its only "
-        "implementation",
+        "no shared fake implements it: its one reader, BatchCover, is tested with a stand-in "
+        "beside its own test and with the real adapter",
     ),
     "BudgetStore": Uncovered(
         (("agentic/core/process/adapters/filesystem/budget_store.py", "FilesystemBudgetStore"),),

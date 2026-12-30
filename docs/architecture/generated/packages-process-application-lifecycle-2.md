@@ -19,6 +19,7 @@ Esta página muestra los módulos del grupo `lifecycle` de `application` y los i
 ```mermaid
 graph TD
     g_application__build["build (grupo)"]
+    g_application__checks["checks (grupo)"]
     g_application__definition["definition (grupo)"]
     g_application__landing["landing (grupo)"]
     g_application__lifecycle__1["lifecycle parte 1 (grupo)"]
@@ -46,6 +47,7 @@ graph TD
     m_application__restore --> g_pkg__domain
     m_application__restore --> m_application__resume
     m_application__resume --> g_application__build
+    m_application__resume --> g_application__checks
     m_application__resume --> g_application__definition
     m_application__resume --> g_application__landing
     m_application__resume --> g_application__lifecycle__1

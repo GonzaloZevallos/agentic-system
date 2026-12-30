@@ -271,5 +271,5 @@ Generada por `scripts/docs/generate.py` desde `KEY_REFERENCE` en `agentic/core/k
 - **Presencia**: opcional
 - **Se lee como**: `bool`
 - **Si falta**: `false`
-- **Qué es**: boolean: true lets several approved pull requests land on one shared CI run; absent means false; nothing uses it yet
+- **Qué es**: boolean: true lets several approved pull requests land on one shared CI run; absent means false; the merge verb lets a member of a green batch merge with no fresh CI run, and nothing composes a batch yet
 - **Lector**: `agentic.core.knowledge.domain.stack.merge_batch`

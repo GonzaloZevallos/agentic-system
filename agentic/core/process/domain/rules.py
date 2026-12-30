@@ -7343,6 +7343,9 @@ class MergeFacts:
     ci_dispatch_declared: bool = False
     ci_covered: bool | None = None
     ci_run_inert: bool | None = None
+    # GH-1481: a green landing batch tested the tree this merge would leave; only the verb's
+    # `application.batch_cover` answers it, and only `_ci_run_decision` reads it.
+    batch_covered: bool = False
     # GH-855: the stacked start's facts; `None` for a task that is not stacked, which decides as
     # it always did and triggers no stacking read.
     stack: stacking.StackFacts | None = None
@@ -7852,19 +7855,24 @@ def _ci_run_decision(facts: MergeFacts) -> MergeDecision:
     that touches the CI's definition when the stack has no `ci_dispatch`; `ci_stale_exhausted`
     once its bound is spent; `ci_run` while the head's `no_verdict` pair of the current master
     can still be reread (`merge_ci.rereadable`, until a terminal reread spends it);
-    `ci_no_verdict` once its bound is spent; else `ci_run`, one fresh GitHub run."""
+    `ci_no_verdict` once its bound is spent; else `ci_run`, one fresh GitHub run. Both `ci_run`
+    answers are `merge` for a member a green landing batch covers (`batch_covered`, GH-1481,
+    ADR-0121), unless its trust is not known to hold (`ci_untrusted` not `False`) or its plan
+    requires names of its own (`ci_plan_only`), which the batch run does not vouch for."""
     if facts.ci_covered is True and _covered_trusted(facts):
         return MergeDecision("merge", None)
     if facts.ci_untrusted is True and not facts.ci_dispatch_declared:
         return MergeDecision("refuse", "ci_untrusted_no_dispatch")
+    batched = facts.batch_covered and facts.ci_untrusted is False and not facts.ci_plan_only
+    run = MergeDecision("merge" if batched else "ci_run", None)
     counts = merge_ci.pair_counts(facts.merge_ci, facts.pr_head)
     if counts.stale >= ci.CI_STALE_PAIRS_MAX:
         return MergeDecision("refuse", "ci_stale_exhausted")
     if merge_ci.rereadable(facts.merge_ci, facts.pr_head, facts.current_master) is not None:
-        return MergeDecision("ci_run", None)
+        return run
     if counts.no_verdict >= ci.CI_NO_VERDICT_PAIRS_MAX:
         return MergeDecision("refuse", "ci_no_verdict")
-    return MergeDecision("ci_run", None)
+    return run
 
 
 def _covered_trusted(facts: MergeFacts) -> bool:

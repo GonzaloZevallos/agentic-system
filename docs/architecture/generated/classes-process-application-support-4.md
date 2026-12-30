@@ -27,6 +27,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__FormatFiler["FormatFiler"]
     class ports__FormatFixReads["FormatFixReads"]
     class ports__FreeSpace["FreeSpace"]
     class ports__GhCallLog["GhCallLog"]
@@ -41,7 +42,6 @@ classDiagram
     class ports__IssueComment["IssueComment"]
     class ports__IssueReadCache["IssueReadCache"]
     class ports__IssueRow["IssueRow"]
-    class ports__IssueState["IssueState"]
 ```
 
 ## Relaciones con otras páginas
@@ -53,6 +53,7 @@ classDiagram
 - [application: support (parte 7)](classes-process-application-support-7.md)
   - `ports.Ports` se asocia con `ports.GhCallLog`
   - `ports.Ports` se asocia con `ports.Inbox`
+- [application: support (parte 8)](classes-process-application-support-8.md)
   - `ports.RemergeDiffUnsupported` hereda de `ports.GitError`
 - [application: support (parte 9)](classes-process-application-support-9.md)
   - `ports.HeldListMayBeCut` hereda de `ports.TrackerCallFailed`

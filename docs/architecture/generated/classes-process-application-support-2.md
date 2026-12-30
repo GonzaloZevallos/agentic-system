@@ -27,6 +27,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__BatchGit["BatchGit"]
     class ports__Board["Board"]
     class ports__BoardSchema["BoardSchema"]
     class ports__BoardSchemaRejected["BoardSchemaRejected"]
@@ -41,7 +42,6 @@ classDiagram
     class ports__CheckScheduler["CheckScheduler"]
     class ports__CheckTool["CheckTool"]
     class ports__Checkout["Checkout"]
-    class ports__CheckoutCorrupt["CheckoutCorrupt"]
 ```
 
 ## Relaciones con otras páginas

@@ -37,6 +37,7 @@ from ..domain import landing as landing_rules
 from ..domain.adr_dated import Undated
 from ..domain.check_schedule import CheckPriority
 from ..domain.ci_push import scrub
+from ..domain.landing_batch import MergeBatch
 from ..domain.presubmit import CiDispatch
 from ..domain.task import (
     CiCause,
@@ -50,6 +51,7 @@ from ..domain.task import (
     add_tracker_failures,
 )
 from . import adr_collision, ci_flakes, ci_push, ci_trust, landing_flakes, landing_plan
+from .batch_cover import BatchCover
 from .checkouts import task_base
 from .deliver import READY
 from .delivered import files_patch, size_patch
@@ -421,6 +423,18 @@ def merge_task(
         facts = decide_guarded(raw)
         decision = rules.auto_merge_decision(facts)
     cause: CiCause | None = None
+    batch: MergeBatch | None = None
+    if decision.kind == "ci_run":
+        assert head is not None  # a decision never asks for a run without a head
+        # GH-1481: asked once, only here; a green batch run stands in for this member's own.
+        batch = BatchCover(ports, number, raw, head, master, log).covering()
+        if batch is not None:
+            batched = replace(facts, batch_covered=True)
+            again = rules.auto_merge_decision(batched)
+            if again.kind == "merge":
+                facts, decision = batched, again
+            else:
+                batch = None
     if decision.kind == "ci_run":
         # GH-463: a `ci:` product never runs its suite here; one fresh GitHub run decides.
         assert head is not None  # a decision never asks for a run without a head
@@ -495,11 +509,15 @@ def merge_task(
         # A `ci:` product never merged on a local check (GH-463): a recorded GitHub pass or a
         # fresh run decided it, and only the fresh run has a report of its own to link.
         relied = _ci_links(report, facts.ci_required) if fresh_runs else []
+        if batch is not None:
+            link = batch.run_id or batch.ci_ref
+            relied = [{"name": f"landing batch {batch.id}", "link": link}]
     inert_from = (
         _inert_from(raw, master) if facts.masters_covered is True and not cover.flipped else None
     )
     try:
-        record = cover.record(ran_checks, ran_fresh)
+        # A batch run is a run: a merge it covered never says trust skipped the CI (GH-1481).
+        record = cover.record(ran_checks, ran_fresh or batch is not None)
     except ValueError:
         record = None
     trusted = record is not None and record.mode == "trust"

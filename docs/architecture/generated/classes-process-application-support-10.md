@@ -27,6 +27,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__TrackerRateLimited["TrackerRateLimited"]
     class ports__TrackerRefused["TrackerRefused"]
     class ports__TrackerTimedOut["TrackerTimedOut"]
     class ports__TrackerTransient["TrackerTransient"]
@@ -41,7 +42,6 @@ classDiagram
     class run_role__Escalating["Escalating"]
     class run_role__EstimateCapReached["EstimateCapReached"]
     class run_role__EstimateStop["EstimateStop"]
-    class run_role__GuardChain["GuardChain"]
     ports__TrackerTurnRefused --|> ports__TrackerTransient
     run_role__EstimateCapReached --|> run_role__Escalating
 ```
@@ -60,9 +60,8 @@ classDiagram
   - `ports.UnstageablePath` hereda de `ports.GitError`
 - [application: support (parte 7)](classes-process-application-support-7.md)
   - `ports.Ports` se asocia con `ports.Workspace`
-- [application: support (parte 8)](classes-process-application-support-8.md)
-  - `run_role.GuardChain` agrega a `ports.SchemaGuard`
 - [application: support (parte 9)](classes-process-application-support-9.md)
+  - `ports.TrackerRateLimited` hereda de `ports.TrackerCallFailed`
   - `ports.TrackerTimedOut` hereda de `ports.TrackerCallFailed`
   - `ports.TrackerTransient` hereda de `ports.TrackerCallFailed`
   - `ports.TrackerUnreachable` hereda de `ports.TrackerCallFailed`
