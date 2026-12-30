@@ -9,8 +9,13 @@ prefix and an issue); the caller runs that git merge, stores the result under `(
 and asks again until `None`; `compose` builds the batch. A fact that could not be read excludes
 its member or yields no batch.
 
+Once composed, the batch run is bounded by `may_spend`, each round's outcome and writes come from
+`next_record` and a merge is covered only through `batch_covers`. `next_record` returns
+`BatchPatch`es: the writer only applies them.
+
 `merge_batch` lives in the document of the batch's original first member (`members[0]`), where it
-stays even once that member has merged; `batch_spent` in a member's own document. `key` is the
+stays even once that member has merged; `batch_spent` in a member's own document; `batch_green`
+in that first member's document, apart from `merge_batch` because it outlives it. `key` is the
 stack switch `merge_batch`: off, there is no batch and nothing is spent.
 """
 
@@ -18,10 +23,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Literal, TypeGuard
+from typing import Literal, TypedDict, TypeGuard, get_args
 
+from .ci import CI_WAIT_MAX_S
 from .instant import parse_instant
 from .landing_order import LaneDecision, Member, Order, in_queue_order
 from .merge_trust import MasterHealth
@@ -32,6 +38,19 @@ BATCH_MAX = 4
 
 _SHA = re.compile(r"[0-9a-f]{40}")
 _BATCH_KEYS = frozenset({"id", "base", "members", "prefix_trees", "ci_ref", "runs", "at"})
+_OPTIONAL_BATCH_KEYS = frozenset({"run_id", "green_at"})
+
+BatchCause = Literal[
+    "red",
+    "master_moved",
+    "cancelled",
+    "stale_record",
+    "key_off",
+    "merged",
+    "expired",
+    "merge_stopped",
+]
+"""Why a batch was dissolved: the closed set of ADR-0121."""
 
 
 @dataclass(frozen=True)
@@ -53,7 +72,8 @@ class BatchMember:
 @dataclass(frozen=True)
 class MergeBatch:
     """The stored `merge_batch`. `prefix_trees[i]` is the tree with members 0..i merged; all of
-    them and `base.tree` are pairwise distinct. `runs` counts the CI runs spent."""
+    them and `base.tree` are pairwise distinct. `runs` counts the CI runs spent; `green_at` is when
+    the batch run was seen green."""
 
     id: str
     base: Base
@@ -63,6 +83,7 @@ class MergeBatch:
     run_id: str | None
     runs: int
     at: datetime
+    green_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -71,7 +92,15 @@ class BatchSpent:
 
     head: str
     batch_id: str
-    cause: str
+    cause: BatchCause
+
+
+@dataclass(frozen=True)
+class BatchGreen:
+    """The stored `batch_green`: the last prefix tree of a batch that passed green, and when."""
+
+    tree: str
+    at: datetime
 
 
 @dataclass(frozen=True)
@@ -89,6 +118,57 @@ class InFlight:
 
     record: MergeBatch
     landed: int
+
+
+BatchVerdict = Literal["pending", "green", "red", "cancelled"]
+"""What the batch's one CI run says."""
+
+
+@dataclass(frozen=True)
+class RoundFacts:
+    """What the round read about the stored batch: `master_tree` `None` is unread, `members` as in
+    `in_flight`, `merge_ended` whether the batch's merge child has ended (waiting for a slot is not
+    having ended) and `now` an instant with offset."""
+
+    verdict: BatchVerdict
+    key: bool
+    master_tree: str | None
+    members: Mapping[int, MemberNow]
+    merge_ended: bool
+    now: datetime
+
+
+class BatchPatch(TypedDict, total=False):
+    """What to write in one task document: each value is the mapping its parser reads, `None`
+    clears the key and an absent key is left untouched."""
+
+    merge_batch: dict[str, object] | None
+    batch_spent: dict[str, object] | None
+    batch_green: dict[str, object] | None
+
+
+@dataclass(frozen=True)
+class Merge:
+    """`members`, the pending ones in order, may merge; `patches` by issue. It repeats every round
+    while the batch lasts: it is not an order to launch a merge child."""
+
+    members: tuple[BatchMember, ...]
+    patches: Mapping[int, BatchPatch]
+
+
+@dataclass(frozen=True)
+class Dissolved:
+    """The batch is over, for `cause`; `patches` by issue."""
+
+    cause: BatchCause
+    patches: Mapping[int, BatchPatch]
+
+
+@dataclass(frozen=True)
+class Running:
+    """The batch goes on and nobody may merge yet; `patches` by issue."""
+
+    patches: Mapping[int, BatchPatch]
 
 
 @dataclass(frozen=True)
@@ -169,6 +249,10 @@ def _is_count(value: object) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+def _is_cause(value: object) -> TypeGuard[BatchCause]:
+    return value in get_args(BatchCause)
+
+
 def _parse_member(raw: object) -> BatchMember | None:
     if not isinstance(raw, Mapping) or set(raw) != {"issue", "head"}:
         return None
@@ -177,9 +261,9 @@ def _parse_member(raw: object) -> BatchMember | None:
 
 
 def parse_merge_batch(raw: object) -> MergeBatch | None:
-    """The one parser of a stored `merge_batch`: exactly its keys (`run_id` optional), every one
-    readable. Anything else is an absent record, never a partly trusted one."""
-    if not isinstance(raw, Mapping) or set(raw) - {"run_id"} != _BATCH_KEYS:
+    """The one parser of a stored `merge_batch`: exactly its keys (`run_id` and `green_at`
+    optional), every one readable. Anything else is an absent record, never a partly trusted one."""
+    if not isinstance(raw, Mapping) or set(raw) - _OPTIONAL_BATCH_KEYS != _BATCH_KEYS:
         return None
     batch_id, base, ci_ref, run_id = raw["id"], raw["base"], raw["ci_ref"], raw.get("run_id")
     runs, at = raw["runs"], parse_instant(raw["at"])
@@ -187,6 +271,9 @@ def parse_merge_batch(raw: object) -> MergeBatch | None:
     if not (_is_text(batch_id) and _is_text(ci_ref) and _is_count(runs) and at is not None):
         return None
     if run_id is not None and not _is_text(run_id):
+        return None
+    green_at = parse_instant(raw.get("green_at"))
+    if raw.get("green_at") is not None and green_at is None:
         return None
     if not isinstance(base, Mapping) or set(base) != {"sha", "tree"}:
         return None
@@ -203,7 +290,26 @@ def parse_merge_batch(raw: object) -> MergeBatch | None:
     prefixes = tuple(t for t in trees if _is_sha(t))
     if len(prefixes) != len(trees) or len({tree, *prefixes}) != len(prefixes) + 1:
         return None
-    return MergeBatch(batch_id, Base(sha, tree), members, prefixes, ci_ref, run_id, runs, at)
+    base_read = Base(sha, tree)
+    return MergeBatch(batch_id, base_read, members, prefixes, ci_ref, run_id, runs, at, green_at)
+
+
+def serialize_merge_batch(record: MergeBatch) -> dict[str, object]:
+    """`record` as `parse_merge_batch` reads it; an unset optional key is left out."""
+    raw: dict[str, object] = {
+        "id": record.id,
+        "base": {"sha": record.base.sha, "tree": record.base.tree},
+        "members": [{"issue": m.issue, "head": m.head} for m in record.members],
+        "prefix_trees": list(record.prefix_trees),
+        "ci_ref": record.ci_ref,
+        "runs": record.runs,
+        "at": record.at.isoformat(),
+    }
+    if record.run_id is not None:
+        raw["run_id"] = record.run_id
+    if record.green_at is not None:
+        raw["green_at"] = record.green_at.isoformat()
+    return raw
 
 
 def parse_batch_spent(raw: object) -> BatchSpent | None:
@@ -211,9 +317,41 @@ def parse_batch_spent(raw: object) -> BatchSpent | None:
     if not isinstance(raw, Mapping) or set(raw) != {"head", "batch_id", "cause"}:
         return None
     head, batch_id, cause = raw["head"], raw["batch_id"], raw["cause"]
-    if not (_is_sha(head) and _is_text(batch_id) and _is_text(cause)):
+    if not (_is_sha(head) and _is_text(batch_id) and _is_cause(cause)):
         return None
     return BatchSpent(head, batch_id, cause)
+
+
+def serialize_batch_spent(record: BatchSpent) -> dict[str, object]:
+    """`record` as `parse_batch_spent` reads it."""
+    return {"head": record.head, "batch_id": record.batch_id, "cause": record.cause}
+
+
+def parse_batch_green(raw: object) -> BatchGreen | None:
+    """The one parser of a stored `batch_green`; anything unreadable is `None`."""
+    if not isinstance(raw, Mapping) or set(raw) != {"tree", "at"}:
+        return None
+    tree, at = raw["tree"], parse_instant(raw["at"])
+    return BatchGreen(tree, at) if _is_sha(tree) and at is not None else None
+
+
+def serialize_batch_green(record: BatchGreen) -> dict[str, object]:
+    """`record` as `parse_batch_green` reads it."""
+    return {"tree": record.tree, "at": record.at.isoformat()}
+
+
+def latest_green_tree(records: Iterable[BatchGreen | None]) -> str | None:
+    """The tree of the newest `batch_green` read, the `last_green_tree` of `health_for_compose`;
+    `None` when none was read."""
+    read = [r for r in records if r is not None]
+    return max(read, key=lambda r: r.at).tree if read else None
+
+
+def may_spend(used: int, unresolved: int, n: int) -> bool:
+    """Whether one more batch CI run may start in a batch of `n`, with `used` runs spent and
+    `unresolved` members that the fall back to singletons would still have to run: never more
+    than N+1 runs."""
+    return used + 1 + unresolved <= n + 1
 
 
 def spent(record: BatchSpent | None, head: str, key: bool) -> bool:
@@ -242,6 +380,90 @@ def in_flight(
         if now is None or now.head != member.head or now.waits_on_human:
             return None
     return InFlight(record, landed)
+
+
+def batch_covers(
+    flight: InFlight | None,
+    issue: int,
+    head: str | None,
+    master_tree: str | None,
+    merged_tree: str | None,
+) -> bool:
+    """Whether the green batch run speaks for merging `issue` now: it is a member, at the head it
+    entered with, master's tree is the prefix right before it and the merge gives the prefix that
+    includes it. An unread value covers nothing. The deadline is `next_record`'s to judge."""
+    if flight is None or flight.record.green_at is None:
+        return False
+    record = flight.record
+    trees = (record.base.tree, *record.prefix_trees)
+    return any(
+        (member.issue, member.head, trees[p], trees[p + 1])
+        == (issue, head, master_tree, merged_tree)
+        for p, member in enumerate(record.members)
+    )
+
+
+def _dissolution(
+    old: MergeBatch, cause: BatchCause, unlanded: Iterable[BatchMember]
+) -> dict[int, BatchPatch]:
+    """Clear the owner's record and, if a run was spent, mark the head `unlanded` entered with."""
+    patches: dict[int, BatchPatch] = {old.members[0].issue: {"merge_batch": None}}
+    if old.runs >= 1:
+        for member in unlanded:
+            used = BatchSpent(member.head, old.id, cause)
+            patches.setdefault(member.issue, {})["batch_spent"] = serialize_batch_spent(used)
+    return patches
+
+
+def _is_stale(member: BatchMember, now: MemberNow | None) -> bool:
+    """Gone, on another read head or waiting on a human; an unread head is not stale."""
+    return now is None or now.waits_on_human or now.head not in (None, member.head)
+
+
+def next_record(old: MergeBatch, facts: RoundFacts) -> Merge | Dissolved | Running:
+    """What the round does with the stored batch `old`; the writer only applies the patches. The
+    first rule that holds wins. Pending members are those after the ones master's tree shows as
+    landed; when the tree shows nothing, those still in the facts."""
+    if facts.master_tree is None:
+        return Running({})
+    owner = old.members[0].issue
+    if facts.master_tree == old.prefix_trees[-1]:
+        patches = _dissolution(old, "merged", ())
+        if old.green_at is not None or facts.verdict == "green":
+            green = BatchGreen(old.prefix_trees[-1], facts.now)
+            patches[owner]["batch_green"] = serialize_batch_green(green)
+        return Dissolved("merged", patches)
+    covered = (old.base.tree, *old.prefix_trees[:-1])
+    if facts.master_tree in covered:
+        pending = old.members[covered.index(facts.master_tree) :]
+        known = True
+    else:
+        pending = tuple(m for m in old.members if m.issue in facts.members)
+        known = False
+    cause: BatchCause | None = None
+    if not facts.key:
+        cause = "key_off"
+    elif not known:
+        cause = "master_moved"
+    elif any(_is_stale(m, facts.members.get(m.issue)) for m in pending):
+        cause = "stale_record"
+    elif old.green_at is None and facts.verdict in ("red", "cancelled"):
+        cause = facts.verdict
+    elif old.green_at is not None and facts.merge_ended:
+        cause = "merge_stopped"
+    elif (facts.now - (old.green_at or old.at)).total_seconds() >= CI_WAIT_MAX_S:
+        cause = "expired"
+    if cause is not None:
+        return Dissolved(cause, _dissolution(old, cause, pending))
+    if old.green_at is None and facts.verdict != "green":
+        return Running({})
+    patches = {}
+    if old.green_at is None:
+        record = serialize_merge_batch(replace(old, green_at=facts.now))
+        patches[owner] = BatchPatch(merge_batch=record)
+    if any(facts.members[m.issue].head is None for m in pending):
+        return Running(patches)
+    return Merge(pending, patches)
 
 
 def health_for_compose(

@@ -74,6 +74,20 @@ def test_run_id_is_optional() -> None:
         assert record is not None and record.run_id is None
 
 
+@pytest.mark.parametrize(
+    ("raw", "green_at"),
+    [
+        (_raw_batch(), None),
+        (_raw_batch(green_at=None), None),
+        (_raw_batch(green_at="2026-12-22T11:00:00+00:00"), datetime(2026, 12, 22, 11, tzinfo=UTC)),
+    ],
+    ids=["absent", "null", "recorded"],
+)
+def test_green_at_is_optional(raw: dict[str, object], green_at: datetime | None) -> None:
+    record = parse_merge_batch(raw)
+    assert record is not None and record.green_at == green_at
+
+
 def _member(issue: object, head: object) -> dict[str, object]:
     return {"issue": issue, "head": head}
 
@@ -123,6 +137,9 @@ def _member(issue: object, head: object) -> dict[str, object]:
         {"at": "2026-12-22T10:00:00"},
         {"at": None},
         {"extra": 1},
+        {"green_at": "2026-12-22T11:00:00"},
+        {"green_at": "soon"},
+        {"green_at": 5},
     ],
 )
 def test_any_broken_field_makes_the_record_absent(broken: dict[str, object]) -> None:
@@ -153,6 +170,8 @@ _SPENT = {"head": _sha(5), "batch_id": "b1", "cause": "red"}
         {"head": None},
         {"batch_id": ""},
         {"cause": 3},
+        {"cause": "flaky"},
+        {"cause": ["red"]},
         {"extra": 1},
     ],
 )

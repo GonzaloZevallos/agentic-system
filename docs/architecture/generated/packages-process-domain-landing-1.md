@@ -49,6 +49,7 @@ graph TD
     m_domain__landing --> m_domain__adr_numbers
     m_domain__landing --> m_domain__conflict_lane
     m_domain__landing --> m_domain__landing_order
+    m_domain__landing_batch --> g_domain__checks
     m_domain__landing_batch --> g_domain__landing__2
     m_domain__landing_batch --> g_domain__machine
     m_domain__landing_batch --> g_domain__state
