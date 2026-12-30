@@ -7,7 +7,11 @@ import dataclasses
 import pytest
 
 from agentic.core.process.application import landing_batch_round
-from agentic.core.process.application.ports import MergeStepConflict, MergeStepUnread
+from agentic.core.process.application.ports import (
+    MergeStepConflict,
+    MergeStepUnread,
+    Upstream,
+)
 from agentic.core.process.domain.landing_batch import (
     MemberNow,
     parse_batch_green,
@@ -68,6 +72,18 @@ def test_a_composed_batch_is_saved_once_held_and_returned_to_launch():
     assert decided.missing == ()
     assert stored(ports, 2) is None
     assert lock.taken == []
+
+
+def test_the_master_that_read_fetched_wins_over_the_callers_older_tip():
+    ports, newer = _ports(), sha("newer")
+    ports.workspace.upstream_answer = Upstream("origin/master", newer, None)
+    older = compose_facts()  # its health still speaks for `MASTER`
+
+    assert a_round(ports, FakeBatchGit(), compose=older).launch is None
+    health = MasterHealth(newer, NOW, "green", None)
+    decided = a_round(ports, FakeBatchGit(), compose=dataclasses.replace(older, health=health))
+
+    assert decided.launch is not None and decided.launch.record.base.sha == newer
 
 
 def _red_master(facts):
