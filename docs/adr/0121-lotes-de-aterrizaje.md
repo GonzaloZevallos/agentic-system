@@ -93,3 +93,27 @@ Cabeza del orden y a los que la siguen. Este ADR registra las reglas que ese có
 - **`green_at`.** Clave opcional dentro de `merge_batch`: el instante en que se vio verde la corrida
   del lote. Abre la segunda fase de plazo del punto 14; una vez escrita, el veredicto del CI ya no se
   lee. Un registro sin esa clave se sigue leyendo.
+
+## Adenda 2026-12-29 (GH-1689): las lecturas del lote son locales
+
+- **Leer no baja nada.** `merge_step` y `tree_of` de `BatchGit`
+  (`agentic/core/process/application/ports.py`) leen sólo la base de objetos local. Un commit que
+  falta da `MergeStepUnread` y `None`: un head que falta es no leído, nunca un conflicto
+  (`GitBatch._has`, `agentic/core/process/adapters/git/batch_git.py`). Las llamadas de lectura llevan
+  `GIT_NO_LAZY_FETCH=1`, para que un clon parcial tampoco baje nada por su cuenta
+  (`GitBatch._local_env`).
+- **Bajar es un paso aparte y acotado.** `GitBatch.fetch_commit` baja un commit de `origin` con el
+  plazo `bounded.FETCH_TIMEOUT_S` (`agentic/core/process/adapters/git/bounded.py`), contesta si el
+  commit quedó en la base de objetos y no levanta excepción por un fetch fallido o vencido.
+- **Por qué.** La ronda del lote leerá dentro del lock del registro (`registry.exclusive()`), donde
+  no puede haber red. Antes la lectura incluía el fetch (`GitBatch._has` usaba `bounded.has_commit`):
+  eso estaba en el código, y ningún punto numerado de este ADR cambia. `Workspace.merge_conflicts`
+  (`agentic/core/process/adapters/git/workspace.py`) sigue bajando al leer.
+- **Las claves sobreviven a un guardado.** `merge_batch`, `batch_spent` y `batch_green` están en
+  `TaskState` (`agentic/core/process/domain/task.py`) y `document.render` las escribe sin
+  interpretarlas cuando son un mapping no vacío (`_batch_fields`,
+  `agentic/core/process/domain/document.py`); las interpreta
+  `agentic/core/process/domain/landing_batch.py`.
+- **Límites.** Un git que no conozca `GIT_NO_LAZY_FETCH` la ignora (`GitBatch._local_env`). En un
+  clon parcial, un miembro con blobs ausentes sigue no leído aun después de bajar su commit
+  (`GitBatch.merge_step`, `GitBatch.fetch_commit`).

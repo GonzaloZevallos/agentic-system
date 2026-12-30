@@ -3013,6 +3013,15 @@ class TaskState(TaskInput, total=False):
     # cannot delete a key) reads as no record. Written only by `stacking.unfetchable_patch` and
     # read only through `stacking.parse_unfetchable`.
     stack_unfetchable: StackUnfetchable | None
+    # The landing batch this task owns (ADR-0121), as `serialize_merge_batch` writes it; parsed
+    # only by `landing_batch.parse_merge_batch`.
+    merge_batch: dict[str, object] | None
+    # The batch that used up this pull request head, as `serialize_batch_spent` writes it; read
+    # only by `landing_batch.spent`.
+    batch_spent: dict[str, object] | None
+    # The last prefix tree of a batch that passed green, as `serialize_batch_green` writes it;
+    # parsed only by `landing_batch.parse_batch_green`.
+    batch_green: dict[str, object] | None
     # The objects escalation (GH-1296); written only by `rules.setup_unprepared` for
     # `OBJECTS_STEP`, read only by `rules.objects_escalated`.
     objects_pause: ObjectsPause

@@ -13,12 +13,21 @@ import ast
 import importlib
 import json
 from collections.abc import Callable, Mapping
+from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
 import pytest
 
-from agentic.core.process.domain import document, drawing, size_budget, spec_delivery, task
+from agentic.core.process.domain import (
+    document,
+    drawing,
+    landing_batch,
+    size_budget,
+    spec_delivery,
+    task,
+)
 
 ROOT = Path(__file__).resolve().parents[4]
 KEYS = frozenset(task.TaskState.__required_keys__ | task.TaskState.__optional_keys__)
@@ -107,6 +116,23 @@ _SPEC_PATCH = spec_delivery.spec_state_patch(
     }
 )
 assert not isinstance(_SPEC_PATCH, spec_delivery.SpecRefusal)
+
+_AT = datetime.fromisoformat(NOW)
+_BATCH = landing_batch.MergeBatch(
+    id="batch-1",
+    base=landing_batch.Base(SHA, OTHER_SHA),
+    members=(landing_batch.BatchMember(1, SHA), landing_batch.BatchMember(2, OTHER_SHA)),
+    prefix_trees=("c" * 40, "d" * 40),
+    ci_ref="refs/agentic-ci-dispatch/batch-GH-1",
+    run_id=None,
+    runs=1,
+    at=_AT,
+    green_at=None,
+)
+_MERGE_BATCH = landing_batch.serialize_merge_batch(replace(_BATCH, run_id="9", green_at=_AT))
+_BATCH_SPENT = landing_batch.serialize_batch_spent(landing_batch.BatchSpent(SHA, "batch-1", "red"))
+_BATCH_GREEN = landing_batch.serialize_batch_green(landing_batch.BatchGreen(SHA, _AT))
+BATCH_KEYS = ("merge_batch", "batch_spent", "batch_green")
 
 FIXTURES: dict[str, object] = {
     "id": "GH-1",
@@ -418,6 +444,9 @@ FIXTURES: dict[str, object] = {
         "rows": [{"subject": "screen", "ref": "home", "verdict": "departs", "settled": True}],
         "open": 0,
     },
+    "merge_batch": _MERGE_BATCH,
+    "batch_spent": _BATCH_SPENT,
+    "batch_green": _BATCH_GREEN,
 }
 
 # Keys `render` writes when set, however empty: `0`, `0.0`, `{}` stay (the document tells "none
@@ -439,6 +468,11 @@ CLOSURE_KEYS: dict[str, object] = {
     "split_repointed_at": "2026-11-19T10:00:00Z",
     "split_closed_at": "2026-11-19T11:00:00Z",
     "split_abandoned_at": "2026-11-19T12:00:00Z",
+    "merge_batch": landing_batch.serialize_merge_batch(_BATCH),
+    "batch_spent": landing_batch.serialize_batch_spent(
+        landing_batch.BatchSpent(OTHER_SHA, "batch-2", "cancelled")
+    ),
+    "batch_green": landing_batch.serialize_batch_green(landing_batch.BatchGreen(OTHER_SHA, _AT)),
 }
 
 BASE: dict[str, Any] = {"id": "GH-1", "title": "t", "description": "d"}
@@ -640,6 +674,12 @@ def test_a_spec_survives_with_the_commit_the_guard_moves():
         ("split_tree", {"nodes": [], "complete": False}),
         ("late_split", False),
         ("split_plan_posted_at", ""),
+        ("merge_batch", None),
+        ("merge_batch", {}),
+        ("batch_spent", None),
+        ("batch_spent", {}),
+        ("batch_green", None),
+        ("batch_green", {}),
     ],
 )
 def test_a_key_added_by_this_task_writes_nothing_when_unset(key: str, unset: object):
@@ -719,3 +759,39 @@ def test_rerooted_as_is_written_as_one_flow_line():
     frontmatter = document.render({**BASE, "rerooted_as": REROOTED}).split("\n---\n", 1)[0]
     (line,) = [ln for ln in frontmatter.splitlines() if ln.startswith("rerooted_as:")]
     assert line == "rerooted_as: {at: '2026-11-19T10:00:00+00:00', issue: 40}"
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_the_batch_keys_are_unchanged_through_parse_render_and_parse(closed: bool):
+    held = {key: FIXTURES[key] for key in BATCH_KEYS}
+    text = document.render({**BASE, **held})
+    if closed:
+        text = document.record_closure(text, {"closed_at": NOW})
+
+    once = document.parse(text)
+    twice = document.parse(document.render({**BASE, **once}))
+
+    for parsed in (once, twice):
+        assert {key: parsed[key] for key in BATCH_KEYS} == held
+
+
+@pytest.mark.parametrize("key", BATCH_KEYS)
+@pytest.mark.parametrize("stored", ["abc", "7", "[1, 2]", "[abc]", "true", "2026-11-19"])
+def test_a_batch_key_that_is_not_a_mapping_is_dropped_without_raising(key: str, stored: str):
+    text = document.render(BASE).replace("---\n", f"---\n{key}: {stored}\n", 1)
+
+    saved = document.render({**BASE, **document.parse(text)})
+
+    assert saved == document.render({**BASE, **document.parse(document.render(BASE))})
+    assert key not in document.parse(saved)
+
+
+@pytest.mark.parametrize("key", BATCH_KEYS)
+def test_a_malformed_batch_mapping_is_kept_as_it_is_for_its_parser_to_judge(key: str):
+    stored = {"id": 7, "members": "none", "by": {"hand": [None, True]}}
+    text = document.render(BASE).replace("---\n", f"---\n{key}: {json.dumps(stored)}\n", 1)
+
+    once = document.parse(text)
+    twice = document.parse(document.render({**BASE, **once}))
+
+    assert once[key] == twice[key] == stored
