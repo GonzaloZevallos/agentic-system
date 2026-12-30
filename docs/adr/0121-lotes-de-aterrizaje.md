@@ -83,3 +83,13 @@ Cabeza del orden y a los que la siguen. Este ADR registra las reglas que ese có
 22. **Fuera a propósito.** Los lotes disjuntos en paralelo sobre carriles.
 23. **Riesgos aceptados.** Un lote colgado puede retener los merges del producto durante dos fases de
     plazo, y la cota N+1 supone un master quieto.
+
+## Adenda (GH-1477): el árbol del último lote verde y `green_at`
+
+- **Punto abierto del 11.** El árbol se guarda en la clave `batch_green` del documento de la tarea
+  dueña, con exactamente `tree` (el árbol del último prefijo) y `at` (el instante). Va aparte de
+  `merge_batch` porque lo sobrevive. `next_record` la escribe sólo al cerrar por `merged` un lote que
+  pasó verde, y vale la de `at` más nuevo.
+- **`green_at`.** Clave opcional dentro de `merge_batch`: el instante en que se vio verde la corrida
+  del lote. Abre la segunda fase de plazo del punto 14; una vez escrita, el veredicto del CI ya no se
+  lee. Un registro sin esa clave se sigue leyendo.
