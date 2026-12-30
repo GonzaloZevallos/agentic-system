@@ -133,7 +133,7 @@ def decide(
     lock: RunLock,
     snapshot: LiveSnapshot,
     members: Mapping[int, MemberNow],
-    compose: ComposeFacts,
+    composing: ComposeFacts,
     dry: bool,
     starts_nothing: bool,
 ) -> Decision:
@@ -149,13 +149,13 @@ def decide(
     writes = not (dry or starts_nothing)
     if stored.record is not None:
         return Decision(holds=_resolve_stored(seen, stored.record, members, ports, lock, writes))
-    blocked = stored.unreadable or seen.unreadable_owner or not compose.allowed or not seen.key
+    blocked = stored.unreadable or seen.unreadable_owner or not composing.allowed or not seen.key
     if blocked or not seen.ci_names or seen.dispatch is None:
         return Decision()
     if seen.master_sha is None or seen.master_tree is None:
         return Decision()
     base = Base(seen.master_sha, seen.master_tree)
-    batch, head, missing = _walk_row(git, base, compose, _green_tree(ports, snapshot))
+    batch, head, missing = _walk_row(git, base, composing, _green_tree(ports, snapshot))
     if batch is None:
         return Decision(missing=missing if writes else ())
     holds = tuple(m.issue for m in batch.members)

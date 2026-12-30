@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from agentic.core.process.application import landing_batch_round
@@ -15,6 +17,7 @@ from tests.core.process.application.landing_batch_doubles import (
     MASTER_TREE,
     FakeBatchGit,
     a_record,
+    a_round,
     a_stack,
     make_ports,
     run,
@@ -59,6 +62,13 @@ _RUNNING = run("", status="in_progress")
         pytest.param((), 3000, "cancelled", id="no_run"),
         pytest.param((run("SKIPPED"),), 600, "cancelled", id="jobs_skipped"),
         pytest.param((run(job="other"),), 600, "cancelled", id="jobs_missing"),
+        pytest.param((run("STARTUP_FAILURE"),), 600, "cancelled", id="not_started"),
+        pytest.param(
+            (run("FAILURE", step="Run actions/checkout@v4"),),
+            600,
+            "cancelled",
+            id="checkout_failed",
+        ),
         pytest.param(CiUnreadable("gh_unreadable"), 10**6, "pending", id="unreadable"),
     ],
 )
@@ -126,6 +136,23 @@ def test_an_unread_master_has_no_tree_and_reads_no_ci(answer, stored):
     assert (seen.ci_names, seen.dispatch) == ((), None)
     assert ports.stack.ci_revisions == []
     assert ports.tracker.dispatched_reads == []
+    record = ports.documents.load("GH-1")
+
+    decided = a_round(ports, FakeBatchGit(), seen=seen)
+
+    assert (decided.holds, decided.launch) == ((1, 2) if stored else (), None)
+    assert ports.documents.load("GH-1") == record
+
+
+def test_with_two_records_the_first_is_judged_and_nothing_is_composed():
+    ports = make_ports()
+    store(ports, a_record(), 1, 2)
+    store(ports, replace(a_record(), members=a_record().members[::-1]))
+
+    seen = _read(ports)
+
+    assert seen.owner == 1
+    assert a_round(ports, FakeBatchGit(), seen=seen).launch is None
 
 
 def test_local_commits_left_out_of_a_good_fetch_are_normal():

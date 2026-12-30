@@ -177,11 +177,15 @@ def store(ports: Ports, record: MergeBatch | None, *issues: int) -> None:
 
 
 def run(
-    conclusion: str = "SUCCESS", *, head: str = BATCH_ID, job: str = "test", status="completed"
+    conclusion: str = "SUCCESS",
+    *,
+    job: str = "test",
+    status: str = "completed",
+    step: str | None = None,
 ) -> DispatchedRun:
-    check = CiCheck(job, status.upper(), conclusion, "")
+    check = CiCheck(job, status.upper(), conclusion, "", step)
     return DispatchedRun(
-        7, "workflow_dispatch", f"ci {head}", status, NOW.isoformat(), "", (check,)
+        7, "workflow_dispatch", f"ci {BATCH_ID}", status, NOW.isoformat(), "", (check,)
     )
 
 
@@ -236,7 +240,7 @@ def a_round(
         lock=lock or FakeLock(),
         snapshot=snapshot(ports),
         members=members_now() if members is None else members,
-        compose=compose or compose_facts(),
+        composing=compose or compose_facts(),
         dry=dry,
         starts_nothing=starts_nothing,
     )
