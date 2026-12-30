@@ -3542,7 +3542,7 @@ class Ports:
     # `schedule.py`) it keeps pointing at the main corpus, safe while the poller alone reads it.
     live: LiveTasks | None = None
     # The git reads of a landing batch (GH-1481). `None` covers no merge with a batch run, which
-    # is how every merge went before it existed (dry-run, evaluation).
+    # is how every merge went before it existed.
     batch_git: BatchGit | None = None
 
 

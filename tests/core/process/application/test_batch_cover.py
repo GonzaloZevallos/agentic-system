@@ -4,10 +4,12 @@ tested, and whatever is off or unread leaves the merge on today's path."""
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from agentic.core.process.adapters.filesystem import FilesystemTaskDocuments
 from agentic.core.process.application.batch_cover import BatchCover
 from agentic.core.process.application.ports import (
     GitError,
@@ -75,9 +77,28 @@ class Live:
         return LiveSnapshot(tuple(LiveDocument(i, summary) for i in self.ids))
 
 
+class BrokenDocuments(MemoryDocuments):
+    """`task_id` is a file with broken YAML, read by the real adapter."""
+
+    def __init__(self, root: Path, task_id: str) -> None:
+        super().__init__()
+        self.broken = task_id
+        self.real = FilesystemTaskDocuments(root)
+        path = self.real.path_for(task_id)
+        path.parent.mkdir(parents=True)
+        path.write_text(f"---\nid: {task_id}\nmerge_batch: [\n---\n")
+
+    def load(self, task_id: str) -> dict[str, object] | None:
+        return self.real.load(task_id) if task_id == self.broken else super().load(task_id)
+
+
 class World:
-    def __init__(self, record: landing_batch.MergeBatch = RECORD) -> None:
-        self.documents = MemoryDocuments()
+    def __init__(
+        self,
+        record: landing_batch.MergeBatch = RECORD,
+        documents: MemoryDocuments | None = None,
+    ) -> None:
+        self.documents = documents or MemoryDocuments()
         self.tracker = MemoryTracker()
         self.stack = MemoryStack(merge_batch=True)
         self.git: Any = Git()
@@ -235,6 +256,28 @@ def test_what_cannot_be_read_covers_nothing_with_one_log_line(change):
 
     assert world.covering() is None
     assert len(world.lines) == 1
+
+
+@pytest.mark.parametrize(
+    ("broken", "listed"),
+    [("GH-9", ("GH-1", "GH-9")), ("GH-2", ("GH-1",))],
+    ids=["a listed document", "the other member's document"],
+)
+def test_a_document_with_broken_yaml_covers_nothing_with_one_log_line(tmp_path, broken, listed):
+    world = World(documents=BrokenDocuments(tmp_path, broken))
+    world.live = Live(*listed)
+
+    assert world.covering() is None
+    assert len(world.lines) == 1 and broken in world.lines[0]
+    assert "ParserError" in world.lines[0] and "\n" not in world.lines[0]
+
+
+def test_a_listed_document_that_is_gone_leaves_exactly_one_record_unproven():
+    world = World()
+    world.live = Live("GH-1", "GH-404")
+
+    assert world.covering() is None
+    assert len(world.lines) == 1 and "GH-404" in world.lines[0]
 
 
 def test_with_the_key_off_nothing_but_the_key_is_read():

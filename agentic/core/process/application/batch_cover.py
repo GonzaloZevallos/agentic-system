@@ -9,6 +9,7 @@ line; a key that is off costs that one stack read and says nothing."""
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 from ..domain import board, landing, landing_batch
 from ..domain.task import TaskState
@@ -50,7 +51,7 @@ class BatchCover:
             self._unread.append(f"{type(exc).__name__}: {exc}")
             found = None
         if found is None and self._unread:
-            why = "; ".join(self._unread)
+            why = " ".join("; ".join(self._unread).split())  # a parser's message has lines
             self._log(f"batch cover of #{self._number} not read, today's path: {why}")
         return found
 
@@ -83,14 +84,23 @@ class BatchCover:
             self._unread.append(f"tree of {self._master}")
         return tree
 
+    def _load(self, task_id: str) -> dict[str, Any] | None:
+        """`documents.load`, with any failure of it as a `ValueError`: a broken document raises
+        what its parser does, YAML's errors among them, which this layer may not name."""
+        try:
+            return self._ports.documents.load(task_id)
+        except Exception as exc:
+            raise ValueError(f"document {task_id}: {type(exc).__name__}: {exc}") from exc
+
     def _record(self, live: LiveTasks) -> landing_batch.MergeBatch | None:
-        """The one record that lists this issue; zero or several is `None`."""
+        """The one record that lists this issue; zero or several is `None`, and so is a listed
+        document that cannot be read, which could hold another."""
         found: list[landing_batch.MergeBatch] = []
         for task_id in live.snapshot().ids_with("merge_batch"):
-            document = self._ports.documents.load(task_id)
+            document = self._load(task_id)
             if document is None:
                 self._unread.append(f"document {task_id}")
-                continue
+                return None
             record = landing_batch.parse_merge_batch(document.get("merge_batch"))
             if record is not None and any(m.issue == self._number for m in record.members):
                 found.append(record)
@@ -129,7 +139,7 @@ class BatchCover:
     def _held(self, issue: int) -> tuple[TaskState | None, str | None]:
         if issue == self._number:
             return self._document, self._head
-        raw = self._ports.documents.load(self._ports.inbox.task_id(issue))
+        raw = self._load(self._ports.inbox.task_id(issue))
         reference = raw.get("pull_request") if raw else None
         if raw is None or not reference:
             return None, None
