@@ -26,6 +26,7 @@ from agentic.core.process.application.ports import (
     ActivityRow,
     AddedAdr,
     AddedLine,
+    BatchGit,
     Board,
     BoardSent,
     BoardWritten,
@@ -3532,6 +3533,7 @@ def memory_ports(
     gh_calls: GhCallLog | None = None,
     github_budget: GithubBudget | None = None,
     live: LiveTasks | None = None,
+    batch_git: BatchGit | None = None,
     cpu_placement: CpuPlacement | None = None,
     run_limits_store: RunLimitStore | None = None,
 ) -> Ports:
@@ -3591,6 +3593,7 @@ def memory_ports(
         origin=origin,
         github_budget=github_budget,
         live=live,
+        batch_git=batch_git,
     )
 
 

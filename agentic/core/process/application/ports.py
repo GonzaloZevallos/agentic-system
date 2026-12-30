@@ -3541,6 +3541,9 @@ class Ports:
     # reads it yet. Where a caller replaces only `documents` (`cli.py`, `langgraph/graph.py`,
     # `schedule.py`) it keeps pointing at the main corpus, safe while the poller alone reads it.
     live: LiveTasks | None = None
+    # The git reads of a landing batch (GH-1481). `None` covers no merge with a batch run, which
+    # is how every merge went before it existed (dry-run, evaluation).
+    batch_git: BatchGit | None = None
 
 
 class Stage0Store(Protocol):

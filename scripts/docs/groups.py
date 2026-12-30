@@ -133,6 +133,7 @@ CLUSTERS: Mapping[str, str] = {
     "application.landing_sync": "landing",
     "application.limits": "support",
     "application.master_health": "checks",
+    "application.batch_cover": "landing",
     "application.merge": "landing",
     "application.merge_trust_cover": "checks",
     "application.merge_trust_gate": "landing",
