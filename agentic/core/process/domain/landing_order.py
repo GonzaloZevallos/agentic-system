@@ -334,10 +334,14 @@ def _queue_key(m: Member) -> tuple[bool, datetime, int]:
     return (m.queued_at is None, m.queued_at or datetime.min, m.issue)
 
 
+def in_queue_order(members: Iterable[Member]) -> tuple[Member, ...]:
+    """`members` by `(queued_at, issue)`; an unstamped member goes after every stamped one."""
+    return tuple(sorted(members, key=_queue_key))
+
+
 def _first(members: Iterable[Member]) -> Member | None:
-    """The first by `(queued_at, issue)`; an unstamped member goes after every stamped one."""
-    ordered = sorted(members, key=_queue_key)
-    return ordered[0] if ordered else None
+    """The first of `in_queue_order`, `None` when there is nobody."""
+    return next(iter(in_queue_order(members)), None)
 
 
 def queues_before(m: Member, other: Member | None) -> bool:

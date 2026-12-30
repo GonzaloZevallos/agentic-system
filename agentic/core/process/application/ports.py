@@ -821,6 +821,13 @@ class ProductStack(Protocol):
         there but not a boolean."""
         ...
 
+    def merge_batch(self, revision: str) -> bool:
+        """Whether several approved pull requests may land on one shared CI run
+        (`core.knowledge`), as the commit `revision` declares it. Opt-in: `False` when the key is
+        absent. Nothing uses it yet. Raises `ValueError` when the key is there but not a
+        boolean."""
+        ...
+
     def security_paths(self, revision: str) -> Mapping[SecurityArea, tuple[str, ...]]:
         """The globs `security_paths` adds to each security area at `revision`, `{}` where the
         key is absent. Raises `ValueError` for a declaration that cannot be read."""

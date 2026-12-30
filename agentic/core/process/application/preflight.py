@@ -171,8 +171,8 @@ def declared_stack(ports: Ports, revision: str = "HEAD") -> dict[str, str]:
     `affected_fallback` (ADR-0046), `delivery_checks`, `full_on_ci`, `rerun_checks` (ADR-0066),
     `check_budgets`, `verifications`, `check_timeouts`, `not_ready_exit` (GH-451), `merge_inert`
     (GH-353), `generated` (GH-592), `risk_areas` (GH-591), `security_paths` (GH-1585),
-    `adr_naming` (GH-611), `hotspots`,
-    `footprint_ignore` and `footprint_admission` (GH-1230), `forbidden` and
+    `adr_naming` (GH-611), `hotspots`, `footprint_ignore` and `footprint_admission` (GH-1230),
+    `merge_batch`, `forbidden` and
     `design` are all loaded here for validation only, so a broken one fails here and not when a
     worktree is born or a Developer delivers halfway through the run (issues #36, #37, #38;
     ADR-0040) -- the
@@ -198,6 +198,7 @@ def declared_stack(ports: Ports, revision: str = "HEAD") -> dict[str, str]:
     ports.stack.footprint_ignore(revision)
     ports.stack.footprint_admission(revision)
     ports.stack.merge_disjoint(revision)
+    ports.stack.merge_batch(revision)
     ports.stack.forbidden(revision)
     ports.stack.design(revision)
     ports.stack.ci(revision)
