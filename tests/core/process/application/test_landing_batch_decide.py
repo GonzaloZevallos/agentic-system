@@ -263,9 +263,7 @@ def test_decide_calls_nothing_that_can_use_the_network(record):
 
 
 @pytest.mark.parametrize("mode", ["dry", "starts_nothing"])
-@pytest.mark.parametrize(
-    "record", [None, a_record(green=True)], ids=["composing", "stored_record"]
-)
+@pytest.mark.parametrize("record", [None, a_record(green=True)], ids=["composing", "stored_record"])
 def test_a_dry_or_idle_round_writes_nothing_and_still_holds(mode, record):
     ports, git = _ports(record, listing=(run(),)), FakeBatchGit()
     git.absent = {sha("head 3")}

@@ -6,7 +6,8 @@ builds itself is the initial one, saved before anything is published."""
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+import time
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, assert_never
@@ -14,6 +15,7 @@ from typing import Literal, assert_never
 from agentic.shared.configuration import Configuration
 
 from ..domain import rules
+from ..domain.ci_push import scrub
 from ..domain.landing_batch import (
     Base,
     Batch,
@@ -34,14 +36,17 @@ from ..domain.landing_batch import (
     next_probe,
     next_record,
     parse_batch_green,
+    parse_merge_batch,
     serialize_merge_batch,
 )
 from ..domain.landing_order import Member, Order
 from ..domain.merge_trust import MasterHealth
 from ..domain.presubmit import CiDispatch
+from . import ci_push
 from .landing_batch_verdict import BatchRead, read_batch, stored_batch
 from .ports import (
     BatchGit,
+    GitError,
     LiveSnapshot,
     LockHeld,
     MergeStepClean,
@@ -53,6 +58,9 @@ from .ports import (
 
 MERGE_STEPS_PER_ROUND = 8
 """The most `merge_step` calls of one round: they run under the registry lock."""
+
+HEAD_FETCHES_PER_ROUND = 8
+"""The most missing heads one round fetches."""
 
 
 @dataclass(frozen=True)
@@ -83,6 +91,13 @@ class Decision:
     holds: tuple[int, ...] = ()
     launch: Launch | None = None
     missing: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Launched:
+    """`dissolved`: the batch could not be started and its record was resolved in this round."""
+
+    dissolved: bool = False
 
 
 def read(
@@ -196,6 +211,72 @@ def _resolve_stored(
             assert_never(unreachable)
 
 
+def launch(
+    decision: Decision,
+    *,
+    ports: Ports,
+    git: BatchGit,
+    lock: RunLock,
+    log: Callable[[str], None],
+    sleep: Callable[[float], None] = time.sleep,
+) -> Launched:
+    """After the registry lock; may use the network. It starts only the batch this round saved,
+    once: no later round reruns or republishes it. Then it fetches the missing heads."""
+    dissolved = False
+    if decision.launch is not None and not _start(decision.launch, ports, git, log, sleep):
+        dissolved = _cancel(decision.launch, ports, lock)
+    for head in decision.missing[:HEAD_FETCHES_PER_ROUND]:
+        if not git.fetch_commit(head):
+            break
+    return Launched(dissolved)
+
+
+def _start(
+    batch: Launch,
+    ports: Ports,
+    git: BatchGit,
+    log: Callable[[str], None],
+    sleep: Callable[[float], None],
+) -> bool:
+    """Publish the batch head and dispatch its one run; `False`: one of the two failed."""
+    head = batch.record.id
+    try:
+        ci_push.publish_with_retry(
+            lambda: git.publish_batch(batch.owner_task_id, head), sleep=sleep
+        )
+    except GitError as exc:
+        # Git's words reach the log only through `scrub`.
+        said = scrub(exc.stderr or str(exc))
+        log(f"agentic: merge batch: {batch.owner_task_id}: could not publish: " + said)
+        return False
+    dispatch = batch.dispatch
+    refused = ports.tracker.dispatch_ci(dispatch.workflow, "", {dispatch.sha_input: head})
+    if refused is not None:
+        log(f"agentic: merge batch: {batch.owner_task_id}: CI dispatch: {refused.cause}")
+    return refused is None
+
+
+def _cancel(batch: Launch, ports: Ports, lock: RunLock) -> bool:
+    """Resolve the record of a batch that did not start, if it is still the stored one."""
+    try:
+        loaded = ports.documents.load(batch.owner_task_id) or {}
+    except (OSError, ValueError):
+        return False
+    record = parse_merge_batch(loaded.get("merge_batch"))
+    if record is None or record.id != batch.record.id:
+        return False
+    facts = RoundFacts(
+        verdict="cancelled",
+        key=True,
+        master_tree=record.base.tree,
+        members={m.issue: MemberNow(m.head, False) for m in record.members},
+        merge_ended=False,
+        now=datetime.fromisoformat(ports.now()),
+    )
+    outcome = next_record(record, facts)
+    return _write(ports, lock, outcome.patches, record.members[0].issue)
+
+
 def _green_tree(ports: Ports, snapshot: LiveSnapshot) -> str | None:
     """The last prefix tree of the newest green batch the corpus records."""
     found = []
@@ -247,7 +328,9 @@ def _walk_row(
     return batch, last, tuple(missing)
 
 
-def _write(ports: Ports, lock: RunLock, batch_patches: Mapping[int, BatchPatch], owner: int) -> bool:
+def _write(
+    ports: Ports, lock: RunLock, batch_patches: Mapping[int, BatchPatch], owner: int
+) -> bool:
     """Each document under its own task's lock, the owner's last, so its record outlives a
     partial failure. `False`: it stopped at a held lock or a failed write."""
     for issue in sorted(batch_patches, key=lambda each: each == owner):
