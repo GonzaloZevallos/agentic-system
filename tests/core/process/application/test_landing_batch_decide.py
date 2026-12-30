@@ -108,6 +108,7 @@ def test_nothing_is_composed_when_it_is_not_allowed(blocked):
 
     assert (decided.holds, decided.launch) == ((), None)
     assert stored(ports, 1) is None
+    assert git.merges == []
 
 
 def _but_gh_2(load):

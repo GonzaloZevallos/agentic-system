@@ -38,6 +38,8 @@ sequenceDiagram
 - Master se lee en el propio `read`; sin sha, con `fetch_failed` o con `ref` `HEAD` no está
   leído y no se compone ni se disuelve nada
   (`agentic/core/process/application/landing_batch_verdict.py:_master`).
+- Si master no está verde no se puede componer: no se calcula ningún merge ni se pide ningún
+  head que falte (`agentic/core/process/application/landing_batch_round.py:_walk_row`).
 - El veredicto sale de `ci.dispatch_verdict` en una tabla cerrada
   (`agentic/core/process/application/landing_batch_verdict.py:_verdict`).
 - El registro se guarda antes de publicar: un corte en el medio pierde el lote y no despacha

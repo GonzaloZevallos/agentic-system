@@ -293,7 +293,12 @@ def _walk_row(
     git: BatchGit, base: Base, known: ComposeFacts, green_tree: str | None
 ) -> tuple[Batch | None, str, tuple[str, ...]]:
     """The batch of the row, the merge commit of its last member and the heads the object
-    database lacks. A missing head spends none of the merges. Only called with the key on."""
+    database lacks. A missing head spends none of the merges. Only called with the key on.
+
+    With master not green nothing can compose, so it merges nothing and reports no head."""
+    green = health_for_compose(known.health, base.sha, base.tree, green_tree)
+    if not green:
+        return None, "", ()
     row = candidates(known.order, known.queue, known.facts, True)
     merged: dict[tuple[tuple[int, ...], int], MergedTree | Literal["conflict", "unread"]] = {}
     commits: dict[tuple[int, ...], str] = {(): base.sha}
@@ -322,7 +327,6 @@ def _walk_row(
                 merged[at] = "unread"
             case _ as unreachable:
                 assert_never(unreachable)
-    green = health_for_compose(known.health, base.sha, base.tree, green_tree)
     batch = compose(row, base, merged, green)
     last = "" if batch is None else commits[tuple(m.issue for m in batch.members)]
     return batch, last, tuple(missing)
