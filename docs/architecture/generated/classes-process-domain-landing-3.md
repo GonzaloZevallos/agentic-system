@@ -1,4 +1,4 @@
-Esta página muestra las clases públicas de los módulos del grupo `landing` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 3 de 5, con las clases en orden alfabético por módulo y clase.
+Esta página muestra las clases públicas de los módulos del grupo `landing` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 3 de 6, con las clases en orden alfabético por módulo y clase.
 
 - Padre: [Clases de domain](classes-process-domain.md)
 - Hermanas:
@@ -11,6 +11,7 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 4)](classes-process-domain-landing-4.md)
   - [domain: landing (parte 5)](classes-process-domain-landing-5.md)
+  - [domain: landing (parte 6)](classes-process-domain-landing-6.md)
   - [domain: machine (parte 1)](classes-process-domain-machine-1.md)
   - [domain: machine (parte 2)](classes-process-domain-machine-2.md)
   - [domain: machine (parte 3)](classes-process-domain-machine-3.md)
@@ -43,21 +44,23 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
 
 ```mermaid
 classDiagram
+    class landing__ScopeStep["ScopeStep"]
+    class landing__ScopeVerdict["ScopeVerdict"]
     class landing__Slice["Slice"]
     class landing__SliceInputs["SliceInputs"]
     class landing__SliceUnit["SliceUnit"]
     class landing_batch__Base["Base"]
     class landing_batch__Batch["Batch"]
     class landing_batch__BatchFacts["BatchFacts"]
+    class landing_batch__BatchGreen["BatchGreen"]
     class landing_batch__BatchMember["BatchMember"]
+    class landing_batch__BatchPatch["BatchPatch"]
     class landing_batch__BatchSpent["BatchSpent"]
     class landing_batch__Candidate["Candidate"]
-    class landing_batch__InFlight["InFlight"]
-    class landing_batch__MemberNow["MemberNow"]
-    class landing_batch__MergeBatch["MergeBatch"]
-    class landing_batch__MergedTree["MergedTree"]
-    class landing_batch__ParentUnmerged["ParentUnmerged"]
     landing_batch__Batch --> landing_batch__Base
-    landing_batch__InFlight --> landing_batch__MergeBatch
-    landing_batch__MergeBatch --> landing_batch__Base
 ```
+
+## Relaciones con otras páginas
+
+- [domain: landing (parte 4)](classes-process-domain-landing-4.md)
+  - `landing_batch.MergeBatch` se asocia con `landing_batch.Base`
