@@ -10,9 +10,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from ..domain import landing, landing_batch
+from ..domain import board, landing, landing_batch
 from ..domain.task import TaskState
-from . import escalate, landing_plan
+from . import landing_plan
 from .ports import BatchGit, GitError, LiveTasks, MergeStepClean, Ports
 from .resume import state_from
 
@@ -121,7 +121,7 @@ class BatchCover:
             None,
             spent=landing_plan.spent(document, head, None),
             stopped=False,
-            needs_human=escalate.NEEDS_HUMAN in labels,
+            needs_human=board.NEEDS_HUMAN_LABEL in labels,
             stranded=False,
         )
         return landing_batch.MemberNow(head, waits)
