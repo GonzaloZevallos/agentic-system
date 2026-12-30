@@ -149,6 +149,9 @@ RECORD_KEYS: frozenset[str] = frozenset(
         "stack_unfetchable",
         "replaced_parts",
         "rerooted_as",
+        "merge_batch",
+        "batch_spent",
+        "batch_green",
     }
 )
 _LANDING_PLACEHOLDER = "<landing-flow-line>"
@@ -173,11 +176,25 @@ _FLOW_KEYS = (
     "closed_by_slices",
     "replaced_parts",
     "rerooted_as",
+    "merge_batch",
+    "batch_spent",
+    "batch_green",
 )
 
 
 def _recorded(subtask: dict[str, Any]) -> dict[str, Any]:
     return {SUBTASK_RECORDED_AS.get(k, k): v for k, v in subtask.items()}
+
+
+_BATCH_KEYS = ("merge_batch", "batch_spent", "batch_green")
+
+
+def _batch_fields(state: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
+    """The landing batch keys of `state` that hold a non-empty mapping, unparsed: what each
+    means is `landing_batch`'s. Anything else is not a record, and `_flow_line` cannot take it."""
+    return {
+        key: value for key in _BATCH_KEYS if isinstance(value := state.get(key), Mapping) and value
+    }
 
 
 _HEAD_INSTANTS = ("head_turn_at", "head_seen_at", "head_yielded_at")
@@ -774,6 +791,7 @@ def render(
     where the version belongs with nothing to catch it."""
     head = _head_fields(state)
     lane = _lane_fields(state)
+    batch = _batch_fields(state)
     frontmatter = {
         "id": state["id"],
         "title": state["title"],
@@ -885,6 +903,8 @@ def render(
         **({"replaced_parts": _LANDING_PLACEHOLDER} if state.get("replaced_parts") else {}),
         # Where the task's work moved to, written only when it is recorded.
         **({"rerooted_as": _LANDING_PLACEHOLDER} if state.get("rerooted_as") else {}),
+        # The landing batch's records (ADR-0121), one flow line each.
+        **dict.fromkeys(batch, _LANDING_PLACEHOLDER),
         # The split sweep's own record (GH-619), ISO UTC strings, each written only when set.
         **({"split_repointed_at": s} if (s := state.get("split_repointed_at")) else {}),
         **({"split_closed_at": s} if (s := state.get("split_closed_at")) else {}),
@@ -1148,9 +1168,14 @@ def render(
     }
 
     dumped = yaml.safe_dump(frontmatter, allow_unicode=True, sort_keys=False).strip()
+    normalized: dict[str, Mapping[str, Any]] = {
+        "head_yields": head,
+        "lane_admitted": lane,
+        "lane_merges": lane,
+        **dict.fromkeys(_BATCH_KEYS, batch),
+    }
     for key in _FLOW_KEYS:
-        source = head if key == "head_yields" else lane if key.startswith("lane_") else state
-        if value := source.get(key):
+        if value := normalized.get(key, state).get(key):
             placeholder = yaml.safe_dump({key: _LANDING_PLACEHOLDER}).strip()
             dumped = dumped.replace(placeholder, _flow_line(key, value), 1)
     parts = [
