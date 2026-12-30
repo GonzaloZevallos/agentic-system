@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 from datetime import datetime, timedelta
 
+from agentic.core.process.application import landing_batch_round
 from agentic.core.process.application.ports import (
     LiveDocument,
     LiveSnapshot,
@@ -20,10 +21,14 @@ from agentic.core.process.domain.ci import CiCheck, DispatchedRun
 from agentic.core.process.domain.document import Summary
 from agentic.core.process.domain.landing_batch import (
     Base,
+    BatchFacts,
     BatchMember,
+    MemberNow,
     MergeBatch,
     serialize_merge_batch,
 )
+from agentic.core.process.domain.landing_order import Member, Order
+from agentic.core.process.domain.merge_trust import MasterHealth
 from agentic.core.process.domain.presubmit import CiDispatch
 from agentic.shared.configuration import Configuration
 from tests.fakes import (
@@ -138,8 +143,12 @@ def a_stack(
 def snapshot(ports: Ports) -> LiveSnapshot:
     found = []
     for task_id in ports.documents.ids():
-        keys = frozenset(k for k, v in (ports.documents.load(task_id) or {}).items() if v)
-        found.append(LiveDocument(task_id, Summary(False, False, keys, None, False)))
+        try:
+            keys = frozenset(k for k, v in (ports.documents.load(task_id) or {}).items() if v)
+            opaque = False
+        except ValueError:
+            keys, opaque = frozenset(), True
+        found.append(LiveDocument(task_id, Summary(False, opaque, keys, None, False)))
     return LiveSnapshot(tuple(found))
 
 
@@ -174,3 +183,64 @@ def run(
     return DispatchedRun(
         7, "workflow_dispatch", f"ci {head}", status, NOW.isoformat(), "", (check,)
     )
+
+
+def compose_facts(size: int = 2, *, allowed: bool = True) -> landing_batch_round.ComposeFacts:
+    """GH-1..GH-`size` ready to batch on a green master, GH-1 the Cabeza."""
+    issues = range(1, size + 1)
+    return landing_batch_round.ComposeFacts(
+        allowed=allowed,
+        order=Order(1, ()),
+        queue=tuple(Member(i, NOW + timedelta(seconds=i), False, False) for i in issues),
+        facts={
+            i: BatchFacts(sha(f"head {i}"), frozenset({f"f{i}"}), False, None, "merge", "upstream")
+            for i in issues
+        },
+        health=MasterHealth(MASTER, NOW, "green", None),
+    )
+
+
+def members_now(*gone: int) -> dict[int, MemberNow]:
+    """GH-1 and GH-2 at the heads of `a_record`; those in `gone` merged."""
+    return {i: MemberNow(None if i in gone else sha(f"head {i}"), False) for i in (1, 2)}
+
+
+def a_round(
+    ports: Ports,
+    git: FakeBatchGit,
+    lock: FakeLock | None = None,
+    *,
+    seen: landing_batch_round.BatchRead | None = None,
+    compose: landing_batch_round.ComposeFacts | None = None,
+    members: dict[int, MemberNow] | None = None,
+    ended: tuple[int, ...] = (),
+    on: bool = True,
+    dry: bool = False,
+    starts_nothing: bool = False,
+) -> landing_batch_round.Decision:
+    """`read`, unless `seen` was read before, and `decide`."""
+    if seen is None:
+        seen = landing_batch_round.read(
+            ports=ports,
+            git=git,
+            cfg=CFG,
+            snapshot=snapshot(ports),
+            key=on,
+            dry=dry,
+            ended_owners=ended,
+        )
+    return landing_batch_round.decide(
+        seen,
+        ports=ports,
+        git=git,
+        lock=lock or FakeLock(),
+        snapshot=snapshot(ports),
+        members=members_now() if members is None else members,
+        compose=compose or compose_facts(),
+        dry=dry,
+        starts_nothing=starts_nothing,
+    )
+
+
+def stored(ports: Ports, issue: int, key_name: str = "merge_batch") -> object:
+    return (ports.documents.load(f"GH-{issue}") or {}).get(key_name)

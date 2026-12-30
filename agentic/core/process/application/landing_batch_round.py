@@ -1,14 +1,88 @@
 """The round of a landing batch in three steps (ADR-0121, GH-1690): `read` before the registry
-lock, `decide` inside it and `launch` after it. No production caller yet."""
+lock, `decide` inside it and `launch` after it. No production caller yet.
+
+`domain/landing_batch` judges; this module reads facts and applies its patches. The one record it
+builds itself is the initial one, saved before anything is published."""
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal, assert_never
 
 from agentic.shared.configuration import Configuration
 
-from .landing_batch_verdict import BatchRead, read_batch
-from .ports import BatchGit, LiveSnapshot, Ports
+from ..domain import rules
+from ..domain.landing_batch import (
+    Base,
+    Batch,
+    BatchFacts,
+    BatchPatch,
+    BatchVerdict,
+    Dissolved,
+    MemberNow,
+    Merge,
+    MergeBatch,
+    MergedTree,
+    RoundFacts,
+    Running,
+    candidates,
+    compose,
+    health_for_compose,
+    latest_green_tree,
+    next_probe,
+    next_record,
+    parse_batch_green,
+    serialize_merge_batch,
+)
+from ..domain.landing_order import Member, Order
+from ..domain.merge_trust import MasterHealth
+from ..domain.presubmit import CiDispatch
+from .landing_batch_verdict import BatchRead, read_batch, stored_batch
+from .ports import (
+    BatchGit,
+    LiveSnapshot,
+    LockHeld,
+    MergeStepClean,
+    MergeStepConflict,
+    MergeStepUnread,
+    Ports,
+    RunLock,
+)
+
+MERGE_STEPS_PER_ROUND = 8
+"""The most `merge_step` calls of one round: they run under the registry lock."""
+
+
+@dataclass(frozen=True)
+class ComposeFacts:
+    """What the caller read to compose with: `allowed` is whether it lets this round compose,
+    `order`, `queue` and `facts` are `landing_batch.candidates`' and `health` is master's."""
+
+    allowed: bool
+    order: Order
+    queue: tuple[Member, ...]
+    facts: Mapping[int, BatchFacts]
+    health: MasterHealth | None
+
+
+@dataclass(frozen=True)
+class Launch:
+    """A batch whose initial record was saved in this round, and how to start its run."""
+
+    owner_task_id: str
+    record: MergeBatch
+    dispatch: CiDispatch
+
+
+@dataclass(frozen=True)
+class Decision:
+    """`holds`: the issues of the live batch; `missing`: the heads to fetch after the lock."""
+
+    holds: tuple[int, ...] = ()
+    launch: Launch | None = None
+    missing: tuple[str, ...] = ()
 
 
 def read(
@@ -34,3 +108,158 @@ def read(
         dry=dry,
         ended_owners=ended_owners,
     )
+
+
+def decide(
+    seen: BatchRead,
+    *,
+    ports: Ports,
+    git: BatchGit,
+    lock: RunLock,
+    snapshot: LiveSnapshot,
+    members: Mapping[int, MemberNow],
+    compose: ComposeFacts,
+    dry: bool,
+    starts_nothing: bool,
+) -> Decision:
+    """The caller holds `registry.exclusive()`: local git and documents only. Whatever is remote
+    comes from `seen`; `snapshot` is the corpus as it is now.
+
+    Member facts contract: `members` has every member the caller knows. A merged or unreadable
+    member stays in it as `MemberNow(head=None, waits_on_human=False)`. A member is left out
+    only on positive evidence that it neither merged nor has an open pull request.
+
+    A `dry` or `starts_nothing` round writes nothing and returns only the holds."""
+    stored = stored_batch(ports, snapshot)
+    writes = not (dry or starts_nothing)
+    if stored.record is not None:
+        return Decision(holds=_resolve_stored(seen, stored.record, members, ports, lock, writes))
+    blocked = stored.unreadable or seen.unreadable_owner or not compose.allowed or not seen.key
+    if blocked or not seen.ci_names or seen.dispatch is None:
+        return Decision()
+    if seen.master_sha is None or seen.master_tree is None:
+        return Decision()
+    base = Base(seen.master_sha, seen.master_tree)
+    batch, head, missing = _walk_row(git, base, compose, _green_tree(ports, snapshot))
+    if batch is None:
+        return Decision(missing=missing if writes else ())
+    holds = tuple(m.issue for m in batch.members)
+    if not writes:
+        return Decision(holds=holds)
+    owner = ports.inbox.task_id(holds[0])
+    record = MergeBatch(
+        id=head,
+        base=batch.base,
+        members=batch.members,
+        prefix_trees=batch.prefix_trees,
+        ci_ref=rules.ci_dispatch_ref(rules.batch_dispatch_id(owner)),
+        run_id=None,
+        runs=1,
+        at=datetime.fromisoformat(ports.now()),
+    )
+    initial = BatchPatch(merge_batch=serialize_merge_batch(record))
+    if not _write(ports, lock, {holds[0]: initial}, holds[0]):
+        return Decision(missing=missing)
+    return Decision(holds, Launch(owner, record, seen.dispatch), missing)
+
+
+def _resolve_stored(
+    seen: BatchRead,
+    record: MergeBatch,
+    members: Mapping[int, MemberNow],
+    ports: Ports,
+    lock: RunLock,
+    writes: bool,
+) -> tuple[int, ...]:
+    """Apply `next_record` to the stored batch and return the holds it leaves."""
+    owner = record.members[0].issue
+    judged = (seen.owner, seen.record_id) == (owner, record.id)
+    verdict: BatchVerdict = seen.verdict if judged else "pending"
+    facts = RoundFacts(
+        verdict=verdict,
+        key=seen.key,
+        master_tree=seen.master_tree,
+        members=members,
+        merge_ended=judged and seen.merge_ended,
+        now=datetime.fromisoformat(ports.now()),
+    )
+    outcome = next_record(record, facts)
+    if writes:
+        # A failed write changes no hold: the record stays and the next round repeats it.
+        _write(ports, lock, outcome.patches, owner)
+    match outcome:
+        case Dissolved():
+            return ()
+        case Running() | Merge():
+            return tuple(m.issue for m in record.members)
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+def _green_tree(ports: Ports, snapshot: LiveSnapshot) -> str | None:
+    """The last prefix tree of the newest green batch the corpus records."""
+    found = []
+    for task_id in snapshot.ids_with("batch_green"):
+        try:
+            loaded = ports.documents.load(task_id) or {}
+        except (OSError, ValueError):
+            continue
+        found.append(parse_batch_green(loaded.get("batch_green")))
+    return latest_green_tree(found)
+
+
+def _walk_row(
+    git: BatchGit, base: Base, known: ComposeFacts, green_tree: str | None
+) -> tuple[Batch | None, str, tuple[str, ...]]:
+    """The batch of the row, the merge commit of its last member and the heads the object
+    database lacks. A missing head spends none of the merges. Only called with the key on."""
+    row = candidates(known.order, known.queue, known.facts, True)
+    merged: dict[tuple[tuple[int, ...], int], MergedTree | Literal["conflict", "unread"]] = {}
+    commits: dict[tuple[int, ...], str] = {(): base.sha}
+    missing: list[str] = []
+    merges = 0
+    while (probe := next_probe(row, base, merged)) is not None:
+        position = [c.issue for c in row].index(probe.issue)
+        head = row[position].head
+        at = (probe.prefix, probe.issue)
+        if git.tree_of(head) is None:
+            missing.append(head)
+            merged[at] = "unread"
+            continue
+        if merges == MERGE_STEPS_PER_ROUND:
+            row = row[:position]
+            continue
+        merges += 1
+        step = git.merge_step(commits[probe.prefix], head)
+        match step:
+            case MergeStepClean():
+                merged[at] = MergedTree(step.tree)
+                commits[(*probe.prefix, probe.issue)] = step.commit
+            case MergeStepConflict():
+                merged[at] = "conflict"
+            case MergeStepUnread():
+                merged[at] = "unread"
+            case _ as unreachable:
+                assert_never(unreachable)
+    green = health_for_compose(known.health, base.sha, base.tree, green_tree)
+    batch = compose(row, base, merged, green)
+    last = "" if batch is None else commits[tuple(m.issue for m in batch.members)]
+    return batch, last, tuple(missing)
+
+
+def _write(ports: Ports, lock: RunLock, batch_patches: Mapping[int, BatchPatch], owner: int) -> bool:
+    """Each document under its own task's lock, the owner's last, so its record outlives a
+    partial failure. `False`: it stopped at a held lock or a failed write."""
+    for issue in sorted(batch_patches, key=lambda each: each == owner):
+        task_id = ports.inbox.task_id(issue)
+        try:
+            lock.acquire(task_id, "merge_batch")
+        except (LockHeld, OSError):
+            return False
+        try:
+            ports.documents.record_closure(task_id, batch_patches[issue])
+        except (OSError, ValueError):
+            return False
+        finally:
+            lock.release(task_id)
+    return True
