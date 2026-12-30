@@ -9,6 +9,7 @@ Esta página muestra las clases públicas de los módulos del grupo `reflection`
   - [application: definition (parte 2)](classes-process-application-definition-2.md)
   - [application: landing (parte 1)](classes-process-application-landing-1.md)
   - [application: landing (parte 2)](classes-process-application-landing-2.md)
+  - [application: landing_batch](classes-process-application-landing_batch.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
   - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
@@ -34,11 +35,12 @@ classDiagram
     class board_migrate__Rejected["Rejected"]
     class board_migrate__SelfCheckFailed["SelfCheckFailed"]
     class board_migrate__UnknownOutcome["UnknownOutcome"]
+    class budget_round__BudgetCarry["BudgetCarry"]
+    class budget_round__BudgetSink["BudgetSink"]
     class issue_reads__CachedIssueStates["CachedIssueStates"]
     class issue_reads__ServedRound["ServedRound"]
     class plan_carve_out__Judged["Judged"]
     class plan_carve_out__PlanSteps["PlanSteps"]
-    class reflect__Fact["Fact"]
     issue_reads__ServedRound --> issue_reads__CachedIssueStates
 ```
 

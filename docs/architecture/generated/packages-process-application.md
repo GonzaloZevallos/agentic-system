@@ -22,6 +22,7 @@ Esta página muestra los grupos de módulos de `application` y una flecha por ca
   - [application: definition (parte 2)](packages-process-application-definition-2.md)
   - [application: landing (parte 1)](packages-process-application-landing-1.md)
   - [application: landing (parte 2)](packages-process-application-landing-2.md)
+  - [application: landing_batch](packages-process-application-landing_batch.md)
   - [application: lifecycle (parte 1)](packages-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](packages-process-application-lifecycle-2.md)
   - [application: reflection (parte 1)](packages-process-application-reflection-1.md)
@@ -35,6 +36,7 @@ graph TD
     g_application__checks["checks (grupo)"]
     g_application__definition["definition (grupo)"]
     g_application__landing["landing (grupo)"]
+    g_application__landing_batch["landing_batch (grupo)"]
     g_application__lifecycle["lifecycle (grupo)"]
     g_application__reflection["reflection (grupo)"]
     g_application__support["support (grupo)"]
@@ -54,6 +56,7 @@ graph TD
     g_application__landing --> g_application__checks
     g_application__landing --> g_application__lifecycle
     g_application__landing --> g_application__support
+    g_application__landing_batch --> g_application__support
     g_application__lifecycle --> g_application__build
     g_application__lifecycle --> g_application__checks
     g_application__lifecycle --> g_application__definition
@@ -61,7 +64,6 @@ graph TD
     g_application__lifecycle --> g_application__reflection
     g_application__lifecycle --> g_application__support
     g_application__reflection --> g_application__definition
-    g_application__reflection --> g_application__landing
     g_application__reflection --> g_application__lifecycle
     g_application__reflection --> g_application__support
     g_application__support --> g_application__build
