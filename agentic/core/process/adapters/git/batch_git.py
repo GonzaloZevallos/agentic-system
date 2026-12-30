@@ -1,5 +1,6 @@
 """`BatchGit` over the git CLI, in the product's object database: no worktree, index or local
-branch is touched. Every call carries a timeout."""
+branch is touched. Every call carries a timeout. Only `fetch_commit` and `publish_batch` reach the
+network; reads use the local object database alone."""
 
 from __future__ import annotations
 
@@ -33,7 +34,7 @@ class GitBatch:
                 return MergeStepUnread()
             result = bounded.run_bytes(
                 self.repo,
-                self._env(),
+                self._local_env(),
                 "merge-tree",
                 "--write-tree",
                 "--name-only",
@@ -60,6 +61,13 @@ class GitBatch:
             return self._read("rev-parse", "--verify", "--quiet", f"{commit}^{{tree}}")
         except (OSError, subprocess.SubprocessError):
             return None
+
+    def fetch_commit(self, sha: str) -> bool:
+        """See `BatchGit.fetch_commit`."""
+        try:
+            return bounded.has_commit(sha, self._timed, self._fetch)
+        except (OSError, subprocess.SubprocessError):
+            return False
 
     def publish_batch(self, owner_task_id: str, sha: str) -> None:
         # No lease: the ref is the owner's own. It lies outside `refs/heads/`, so the push
@@ -108,8 +116,12 @@ class GitBatch:
     def _env(self) -> dict[str, str]:
         return bounded.git_env(self.identity)
 
+    def _local_env(self) -> dict[str, str]:
+        # A partial clone would otherwise fetch a missing object while reading it.
+        return {**self._env(), "GIT_NO_LAZY_FETCH": "1"}
+
     def _has(self, sha: str) -> bool:
-        return bounded.has_commit(sha, self._timed, self._fetch)
+        return self._timed("cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
 
     def _fetch(self, *args: str) -> None:
         bounded.run_bounded(self.repo, self._env(), *args, timeout=bounded.FETCH_TIMEOUT_S)
@@ -119,7 +131,7 @@ class GitBatch:
     ) -> subprocess.CompletedProcess[str]:
         return bounded.run_timed(
             self.repo,
-            {**self._env(), **(env or {})},
+            {**self._local_env(), **(env or {})},
             *args,
             timeout=bounded.MERGE_TREE_TIMEOUT_S,
         )

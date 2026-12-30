@@ -194,10 +194,10 @@ def test_a_fetch_whose_remote_prints_non_utf8_bytes_still_reads(repo, origin, tm
     noisy.write_text("#!/bin/sh\nprintf '\\377\\n' >&2\nexec git-upload-pack \"$@\"\n")
     noisy.chmod(0o755)
     git("config", "remote.origin.uploadpack", str(noisy), cwd=clone)
+    behind = GitBatch(clone, IDENTITY)
 
-    step = GitBatch(clone, IDENTITY).merge_step(master_of(clone), head)
-
-    assert isinstance(step, MergeStepClean)
+    assert behind.fetch_commit(head) is True
+    assert isinstance(behind.merge_step(master_of(clone), head), MergeStepClean)
 
 
 def checkout_state(repo: Path) -> tuple[object, ...]:
@@ -224,17 +224,19 @@ def test_no_method_touches_a_local_branch_head_index_or_working_tree(batch, repo
     assert checkout_state(repo) == before
 
 
-def test_a_head_only_origin_has_is_fetched(repo, origin, tmp_path):
+def test_a_head_only_origin_has_is_unread_until_it_is_fetched(repo, origin, tmp_path):
     clone = tmp_path / "behind"
     git("clone", "-q", str(origin), str(clone), cwd=tmp_path)
     head = commit(repo, "late", "late.txt", "late\n")
     behind = GitBatch(clone, IDENTITY)
 
-    step = behind.merge_step(master_of(clone), head)
+    assert behind.merge_step(master_of(clone), head) == MergeStepUnread()
+    assert behind.merge_step(head, master_of(clone)) == MergeStepUnread()
+    assert behind.tree_of(head) is None
 
-    assert isinstance(step, MergeStepClean)
-    other = commit(repo, "later", "later.txt", "later\n")
-    assert behind.tree_of(other) == git("rev-parse", f"{other}^{{tree}}", cwd=repo)
+    assert behind.fetch_commit(head) is True
+    assert isinstance(behind.merge_step(master_of(clone), head), MergeStepClean)
+    assert behind.tree_of(head) == git("rev-parse", f"{head}^{{tree}}", cwd=repo)
 
 
 def test_a_commit_that_exists_nowhere_is_unread(batch, repo):
@@ -293,9 +295,81 @@ def test_a_fetch_that_times_out_is_unread_and_no_tree(batch, repo, monkeypatch):
     master = master_of(repo)
     timeouts = stall(monkeypatch, "fetch")
 
+    assert batch.fetch_commit("1" * 40) is False
     assert batch.merge_step(master, "1" * 40) == MergeStepUnread()
     assert batch.tree_of("1" * 40) is None
     assert timeouts and all(timeouts)
+
+
+def test_an_unknown_sha_is_not_fetched(batch):
+    assert batch.fetch_commit("1" * 40) is False
+
+
+def test_a_fetch_from_a_failing_remote_is_absent(repo, origin, tmp_path):
+    clone = tmp_path / "behind"
+    git("clone", "-q", str(origin), str(clone), cwd=tmp_path)
+    head = commit(repo, "late", "late.txt", "late\n")
+    git("remote", "set-url", "origin", str(tmp_path / "gone.git"), cwd=clone)
+
+    assert GitBatch(clone, IDENTITY).fetch_commit(head) is False
+
+
+def test_a_repository_git_cannot_run_in_is_absent(tmp_path):
+    assert GitBatch(tmp_path / "gone", IDENTITY).fetch_commit("1" * 40) is False
+
+
+def adapter_calls(
+    monkeypatch: pytest.MonkeyPatch, *, skip: str | None = None
+) -> list[tuple[list[str], dict[str, str]]]:
+    """The argv and environment of every git call of the adapter; a call of `skip` reports
+    success without running."""
+    run = subprocess.run
+    calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def fake(argv, **kwargs):
+        if "env" not in kwargs:  # the test's own git, never the adapter's
+            return run(argv, **kwargs)
+        calls.append((list(argv), dict(kwargs["env"])))
+        if skip in argv:
+            return subprocess.CompletedProcess(argv, 0)
+        return run(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", fake)
+    return calls
+
+
+def test_a_fetch_git_calls_a_success_is_absent_when_the_commit_is_not_here(batch, monkeypatch):
+    calls = adapter_calls(monkeypatch, skip="fetch")
+
+    assert batch.fetch_commit("1" * 40) is False
+    assert any("fetch" in argv for argv, _ in calls)
+
+
+def test_a_commit_already_here_is_present_without_a_fetch(batch, repo, monkeypatch):
+    master = master_of(repo)
+    calls = adapter_calls(monkeypatch)
+
+    assert batch.fetch_commit(master) is True
+    assert calls and not any("fetch" in argv for argv, _ in calls)
+
+
+def test_no_read_fetches_or_lets_git_fetch_lazily(batch, repo, monkeypatch):
+    head = commit(repo, "member", "member.txt", "member\n")
+    master = master_of(repo)
+    missing = "1" * 40
+    monkeypatch.delenv("GIT_NO_LAZY_FETCH", raising=False)
+    calls = adapter_calls(monkeypatch)
+
+    assert isinstance(batch.merge_step(master, head), MergeStepClean)
+    assert batch.tree_of(head) is not None
+    assert batch.merge_step(master, missing) == MergeStepUnread()
+    assert batch.merge_step(missing, head) == MergeStepUnread()
+    assert batch.tree_of(missing) is None
+
+    ran = {word for argv, _ in calls for word in argv}
+    assert {"cat-file", "merge-tree", "show", "commit-tree", "rev-parse"} <= ran
+    assert "fetch" not in ran
+    assert [argv for argv, env in calls if env.get("GIT_NO_LAZY_FETCH") != "1"] == []
 
 
 @pytest.mark.parametrize("subcommand", ["cat-file", "rev-parse"])
