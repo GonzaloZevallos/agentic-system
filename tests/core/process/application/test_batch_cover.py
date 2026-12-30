@@ -22,6 +22,7 @@ from agentic.core.process.application.ports import (
 )
 from agentic.core.process.domain import document, landing_batch
 from agentic.core.process.domain.task import PullRequest
+from agentic.core.process.domain.tracker_refs import pull_request_number
 from tests.fakes import MemoryDocuments, MemoryStack, MemoryTracker, memory_ports
 
 MASTER, MOVED = "a" * 40, "9" * 40
@@ -229,6 +230,12 @@ def no_labels(world: World) -> None:
     world.tracker.states[2] = IssueState("OPEN", "", None, None, None)
 
 
+def wrong_type(world: World) -> None:
+    # A hand-edited document: the real adapter parses the reference as text and raises.
+    world.tracker.pull_request = lambda reference: pull_request_number(reference)
+    world.save("GH-2", pull_request=2)
+
+
 def two_records(world: World) -> None:
     stored = landing_batch.serialize_merge_batch(RECORD)
     world.save("GH-2", pull_request=url(2), merge_batch=stored)
@@ -247,6 +254,7 @@ def two_records(world: World) -> None:
         no_head,
         no_issue,
         no_labels,
+        wrong_type,
         two_records,
     ],
 )

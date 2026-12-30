@@ -17,7 +17,8 @@ from . import landing_plan
 from .ports import BatchGit, GitError, LiveTasks, MergeStepClean, Ports
 from .resume import state_from
 
-_DOUBT = (ValueError, OSError, KeyError, GitError)
+# The type errors are a document that parses and holds a value of the wrong type.
+_DOUBT = (ValueError, OSError, KeyError, TypeError, AttributeError, GitError)
 
 
 class BatchCover:
