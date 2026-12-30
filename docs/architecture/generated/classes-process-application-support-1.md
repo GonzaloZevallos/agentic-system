@@ -27,6 +27,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class batch_cover__BatchCover["BatchCover"]
     class checkouts__SetupFailed["SetupFailed"]
     class ci_push__PushFailed["PushFailed"]
     class ci_push__Pushed["Pushed"]
@@ -41,7 +42,6 @@ classDiagram
     class ports__AddedAdr["AddedAdr"]
     class ports__AddedLine["AddedLine"]
     class ports__AttemptFailed["AttemptFailed"]
-    class ports__BatchGit["BatchGit"]
 ```
 
 ## Relaciones con otras páginas
