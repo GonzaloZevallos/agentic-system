@@ -139,8 +139,11 @@ Cabeza del orden y a los que la siguen. Este ADR registra las reglas que ese có
 - **Hechos de los miembros** (`agentic/core/process/application/landing_batch_round.py:decide`). Uno mergeado o ilegible queda con `head=None`; se
   deja afuera sólo si no mergeó ni tiene un pull request abierto. Los hijos de merge terminados
   se observan antes de que `read` baje master.
-- **Límites conocidos.** Con menos de dos miembros entre los 8 merges no se compone nada; un
-  lote puede componerse sobre un master que se acaba de mover, sin guarda; las retenciones no
-  vencen mientras el fetch de master siga fallando.
-- **Para las partes que siguen.** Quien lea el lote baja master antes de leer, y no hay
-  candidato de merge antes de `green_at`.
+- **Límites conocidos.** Con menos de dos miembros entre los 8 merges no se compone nada
+  (`landing_batch.compose`, `landing_batch_round.py:MERGE_STEPS_PER_ROUND`); un lote puede
+  componerse sobre un master que se acaba de mover, sin guarda (`landing_batch_round.py:decide`);
+  las retenciones no vencen mientras el fetch de master siga fallando
+  (`landing_batch_verdict.py:_master`, `landing_batch.next_record`).
+- **Para las partes que siguen.** Quien lea el lote baja master antes de leer
+  (`landing_batch_round.py:read`), y no hay candidato de merge antes de `green_at`
+  (`landing_batch.next_record`, `landing_batch.batch_covers`).
