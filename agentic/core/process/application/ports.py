@@ -3537,10 +3537,10 @@ class Ports:
     # The GitHub account's budget (GH-1085). `None` reads none, which is how every run went
     # before it existed; nothing acts on it yet.
     github_budget: GithubBudget | None = None
-    # The view of the main tasks corpus a round reads (GH-1498). `None` offers none; the merge
-    # verb's batch cover reads it (GH-1481). Where a caller replaces only `documents` (`cli.py`,
-    # `langgraph/graph.py`, `schedule.py`) it keeps pointing at the main corpus, safe while no
-    # merge runs on replaced ports.
+    # The view of the main tasks corpus (GH-1498). `None` offers none. The poll round, the CLI
+    # and the merge verb's batch cover (GH-1481) read it. Where a caller replaces only
+    # `documents` (`cli.py`, `langgraph/graph.py`, `schedule.py`) it keeps pointing at the main
+    # corpus, so none of those readers may run on replaced ports.
     live: LiveTasks | None = None
     # The git reads of a landing batch (GH-1481). `None` covers no merge with a batch run, which
     # is how every merge went before it existed.

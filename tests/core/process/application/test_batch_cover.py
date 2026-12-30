@@ -22,7 +22,6 @@ from agentic.core.process.application.ports import (
 )
 from agentic.core.process.domain import document, landing_batch
 from agentic.core.process.domain.task import PullRequest
-from agentic.core.process.domain.tracker_refs import pull_request_number
 from tests.fakes import MemoryDocuments, MemoryStack, MemoryTracker, memory_ports
 
 MASTER, MOVED = "a" * 40, "9" * 40
@@ -231,8 +230,7 @@ def no_labels(world: World) -> None:
 
 
 def wrong_type(world: World) -> None:
-    # A hand-edited document: the real adapter parses the reference as text and raises.
-    world.tracker.pull_request = lambda reference: pull_request_number(reference)
+    # A hand-edited document: the tracker parses the reference as text and raises TypeError.
     world.save("GH-2", pull_request=2)
 
 
