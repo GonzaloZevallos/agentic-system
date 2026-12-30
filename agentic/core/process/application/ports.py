@@ -1390,11 +1390,19 @@ class BatchGit(Protocol):
 
     def merge_step(self, base_commit: str, head: str) -> MergeStep:
         """Merge `head` onto `base_commit` in the object database. A member that changes nothing
-        is clean, with the tree of `base_commit`. The same two commits give the same `commit`."""
+        is clean, with the tree of `base_commit`. The same two commits give the same `commit`.
+        Reads only the local object database: a commit missing from it is unread."""
         ...
 
     def tree_of(self, commit: str) -> str | None:
-        """The tree of `commit`, `None` when it cannot be read."""
+        """The tree of `commit`, `None` when it cannot be read. Reads only the local object
+        database: a commit missing from it is `None`."""
+        ...
+
+    def fetch_commit(self, sha: str) -> bool:
+        """Fetch the commit `sha` from `origin` when it is missing, under a timeout, and say
+        whether it is now in the local object database. The only method that fetches. Never
+        raises for a failed or timed-out fetch. Must not be called under the registry lock."""
         ...
 
     def publish_batch(self, owner_task_id: str, sha: str) -> None:
