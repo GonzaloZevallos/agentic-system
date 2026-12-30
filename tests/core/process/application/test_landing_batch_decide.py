@@ -105,16 +105,18 @@ def _but_gh_2(load):
     return failing
 
 
-def test_a_record_saved_after_the_read_is_judged_as_pending():
+@pytest.mark.parametrize("green", [False, True], ids=["red_verdict", "merge_ended"])
+def test_a_record_saved_after_the_read_is_judged_as_pending(green):
     ports, git = _ports(a_record(), listing=(run("FAILURE"),)), FakeBatchGit()
-    seen = _seen(ports, git)
-    store(ports, a_record(batch_id=sha("another")))
+    seen = _seen(ports, git, ended=(1,))
+    assert (seen.verdict, seen.merge_ended) == ("red", True)
+    store(ports, a_record(green=green, batch_id=sha("another")))
+    before = _documents(ports)
 
-    decided = a_round(ports, git, seen=seen, ended=(1,))
+    decided = a_round(ports, git, seen=seen)
 
     assert decided.holds == (1, 2)
-    assert parse_merge_batch(stored(ports, 1)) is not None
-    assert stored(ports, 2, "batch_spent") is None
+    assert _documents(ports) == before
 
 
 def _seen(ports, git, *, ended=()):
@@ -263,7 +265,7 @@ def test_decide_calls_nothing_that_can_use_the_network(record):
 
 
 @pytest.mark.parametrize("mode", ["dry", "starts_nothing"])
-@pytest.mark.parametrize("record", [None, a_record(green=True)], ids=["composing", "stored_record"])
+@pytest.mark.parametrize("record", [None, a_record()], ids=["composing", "green_at_due"])
 def test_a_dry_or_idle_round_writes_nothing_and_still_holds(mode, record):
     ports, git = _ports(record, listing=(run(),)), FakeBatchGit()
     git.absent = {sha("head 3")}
@@ -276,11 +278,12 @@ def test_a_dry_or_idle_round_writes_nothing_and_still_holds(mode, record):
     assert git.published == [] and ports.tracker.dispatch_calls == []
 
 
-def test_a_dry_round_dissolves_without_writing_and_holds_nobody():
+@pytest.mark.parametrize("mode", ["dry", "starts_nothing"])
+def test_a_dry_or_idle_round_dissolves_without_writing_and_holds_nobody(mode):
     ports = _ports(a_record(green=True))
     before = _documents(ports)
 
-    decided = a_round(ports, FakeBatchGit(), ended=(1,), dry=True)
+    decided = a_round(ports, FakeBatchGit(), ended=(1,), **{mode: True})
 
     assert decided.holds == ()
     assert _documents(ports) == before
