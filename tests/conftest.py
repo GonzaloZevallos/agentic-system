@@ -130,6 +130,16 @@ def no_real_inhibitor(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_cpu_placement(monkeypatch):
+    """GH-1623: `default_ports` wires an adapter whose `lower()` moves and renices the process
+    that calls it. A test composes a no-op instead, so none lowers pytest's own priority. A
+    test of the adapter runs the real one in a child process."""
+    from tests.fakes import NoCpuPlacement
+
+    monkeypatch.setattr("agentic.composition.SystemdCpuPlacement", NoCpuPlacement)
+
+
+@pytest.fixture(autouse=True)
 def no_real_langfuse_transport(monkeypatch):
     """GH-283: a test never reaches the real Langfuse. `LangfuseScores` reads
     `urllib_transport` from its module at call time (`transport or urllib_transport`), so

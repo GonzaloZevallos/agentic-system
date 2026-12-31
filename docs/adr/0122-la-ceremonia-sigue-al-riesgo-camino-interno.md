@@ -64,6 +64,6 @@ construya una pieza saca su fila y sus «todavía no».
    `agentic/core/measurement/domain/dashboards.py` y `task_scores.py`. Cuando haya tareas internas,
    una tasa de promoción mayor al 50 % va a indicar que la lista de permitidos es demasiado angosta.
 9. **Falla cerrada.** Siguiendo ADR-0112 y ADR-0113, una clave `internal_paths` ausente o ilegible
-   va a significar las dos listas vacías, así que ninguna tarea será interna.
+   significa las dos listas vacías, así que ninguna tarea es interna.
 10. **Despliegue.** apostrophe va a declarar la clave recién cuando la parte 1 esté en las dos
     versiones de stage0, `current` y `previous`, y la parte 2b esté mergeada.

@@ -46,8 +46,26 @@ aplican al orquestar.
 
 - Las corridas se ejecutan desde el clon stage0, fijado a master y refrescado después de cada
   merge.
-- Los pollers topan las corridas simultáneas con `AGENTIC_MAX_CONCURRENT_RUNS`; el valor que
-  rige es el del `.env` de cada stage0, no un número escrito acá.
+- Los pollers topan las corridas simultáneas con el límite en vigor
+  (`agentic/core/process/application/effective_limit.py:effective_limit`): el valor manual que no
+  terminó; si no, el automático fresco; si no, el `AGENTIC_MAX_CONCURRENT_RUNS` del `.env` de
+  cada stage0, no un número escrito acá. El lanzador de la evaluación todavía no lo obedece
+  (#1641).
+- El valor manual se cambia sin reiniciar nada, con el ejecutable del `current` de stage0
+  (`~/.agentic-stage0s/current/.venv/bin/agentic`, `agentic/cli.py:_runs_limit`):
+  - `runs-limit set N [--until <hora>]` lo fija; la hora es ISO 8601 y sin zona es la local.
+  - `runs-limit auto` lo saca.
+  - `runs-limit show` dice el número, la fuente, el fin y el directorio `limit/`.
+- Desde otro checkout, `show` informa el `.env` de ese checkout cuando la fuente es el ajuste
+  (`load_dotenv` en `agentic/cli.py:main`).
+- `set` no tiene techo (`agentic/core/process/domain/run_limit.py:ManualLimit`) y vale para los
+  pollers de todos los productos de la máquina (`agentic/composition.py:run_limit_directory`). Un
+  poller de un stage0 anterior a este cambio no lee ese valor
+  (`agentic/core/process/application/poll.py:_round`), y `show` no lo puede saber.
+- Un valor automático es fresco durante 5 minutos
+  (`agentic/core/process/domain/run_limit.py:AUTOMATIC_FRESH`). Un archivo dañado no da valor:
+  deja una nota y vale la fuente siguiente
+  (`agentic/core/process/adapters/filesystem/run_limit_store.py`).
 - El `.env` de stage0 lo edita el orquestador solo cuando el dueño lo pide.
 
 ## Tablero

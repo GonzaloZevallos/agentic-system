@@ -5,9 +5,11 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
   - [application: build](classes-process-application-build.md)
   - [application: checks (parte 1)](classes-process-application-checks-1.md)
   - [application: checks (parte 2)](classes-process-application-checks-2.md)
-  - [application: definition](classes-process-application-definition.md)
+  - [application: definition (parte 1)](classes-process-application-definition-1.md)
+  - [application: definition (parte 2)](classes-process-application-definition-2.md)
   - [application: landing (parte 1)](classes-process-application-landing-1.md)
   - [application: landing (parte 2)](classes-process-application-landing-2.md)
+  - [application: landing_batch](classes-process-application-landing_batch.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
   - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
@@ -26,6 +28,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class run_role__EstimateCapReached["EstimateCapReached"]
     class run_role__EstimateStop["EstimateStop"]
     class run_role__GuardChain["GuardChain"]
     class run_role__Output["Output"]
@@ -44,6 +47,7 @@ classDiagram
 - [application: reflection (parte 1)](classes-process-application-reflection-1.md)
   - `plan_carve_out.Judged` se asocia con `run_role.Output`
 - [application: support (parte 10)](classes-process-application-support-10.md)
+  - `run_role.EstimateCapReached` hereda de `run_role.Escalating`
   - `run_role.PromptFailure` hereda de `run_role.Escalating`
   - `run_role.RoleFailure` hereda de `run_role.Escalating`
   - `run_role.TaskCapReached` hereda de `run_role.Escalating`

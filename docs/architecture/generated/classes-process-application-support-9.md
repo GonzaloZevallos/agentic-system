@@ -5,9 +5,11 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
   - [application: build](classes-process-application-build.md)
   - [application: checks (parte 1)](classes-process-application-checks-1.md)
   - [application: checks (parte 2)](classes-process-application-checks-2.md)
-  - [application: definition](classes-process-application-definition.md)
+  - [application: definition (parte 1)](classes-process-application-definition-1.md)
+  - [application: definition (parte 2)](classes-process-application-definition-2.md)
   - [application: landing (parte 1)](classes-process-application-landing-1.md)
   - [application: landing (parte 2)](classes-process-application-landing-2.md)
+  - [application: landing_batch](classes-process-application-landing_batch.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
   - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
@@ -26,6 +28,8 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__Scratch["Scratch"]
+    class ports__SentEntry["SentEntry"]
     class ports__SentMemory["SentMemory"]
     class ports__SpecReader["SpecReader"]
     class ports__SpecUnreadable["SpecUnreadable"]
@@ -36,23 +40,16 @@ classDiagram
     class ports__Stage0Store["Stage0Store"]
     class ports__Stage0Users["Stage0Users"]
     class ports__StopFlag["StopFlag"]
+    class ports__StoredLimits["StoredLimits"]
     class ports__SystemRepo["SystemRepo"]
     class ports__TaskDocuments["TaskDocuments"]
-    class ports__Tracker["Tracker"]
-    class ports__TrackerCallFailed["TrackerCallFailed"]
-    ports__SystemRepo --> ports__Tracker
 ```
 
 ## Relaciones con otras páginas
 
 - [application: support (parte 10)](classes-process-application-support-10.md)
-  - `ports.TrackerRateLimited` hereda de `ports.TrackerCallFailed`
-  - `ports.TrackerTimedOut` hereda de `ports.TrackerCallFailed`
-  - `ports.TrackerTransient` hereda de `ports.TrackerCallFailed`
-  - `ports.TrackerUnreachable` hereda de `ports.TrackerCallFailed`
+  - `ports.SystemRepo` se asocia con `ports.Tracker`
 - [application: support (parte 4)](classes-process-application-support-4.md)
-  - `ports.HeldListMayBeCut` hereda de `ports.TrackerCallFailed`
   - `ports.SystemRepo` se asocia con `ports.Inbox`
 - [application: support (parte 7)](classes-process-application-support-7.md)
   - `ports.Ports` se asocia con `ports.TaskDocuments`
-  - `ports.Ports` se asocia con `ports.Tracker`

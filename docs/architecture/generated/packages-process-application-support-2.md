@@ -10,6 +10,7 @@ Esta página muestra los módulos del grupo `support` de `application` y los imp
   - [application: definition (parte 2)](packages-process-application-definition-2.md)
   - [application: landing (parte 1)](packages-process-application-landing-1.md)
   - [application: landing (parte 2)](packages-process-application-landing-2.md)
+  - [application: landing_batch](packages-process-application-landing_batch.md)
   - [application: lifecycle (parte 1)](packages-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](packages-process-application-lifecycle-2.md)
   - [application: reflection (parte 1)](packages-process-application-reflection-1.md)
@@ -21,6 +22,7 @@ graph TD
     g_application__build["build (grupo)"]
     g_application__checks["checks (grupo)"]
     g_application__landing["landing (grupo)"]
+    g_application__lifecycle["lifecycle (grupo)"]
     g_application__support__1["support parte 1 (grupo)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
     g_pkg__domain["domain (paquete)"]
@@ -45,7 +47,7 @@ graph TD
     m_application__release --> g_pkg__domain
     m_application__release --> m_application__ports
     m_application__run_role --> g_application__checks
-    m_application__run_role --> g_application__landing
+    m_application__run_role --> g_application__lifecycle
     m_application__run_role --> g_application__support__1
     m_application__run_role --> g_pkg__agentic__shared
     m_application__run_role --> g_pkg__domain

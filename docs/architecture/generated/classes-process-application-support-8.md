@@ -5,9 +5,11 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
   - [application: build](classes-process-application-build.md)
   - [application: checks (parte 1)](classes-process-application-checks-1.md)
   - [application: checks (parte 2)](classes-process-application-checks-2.md)
-  - [application: definition](classes-process-application-definition.md)
+  - [application: definition (parte 1)](classes-process-application-definition-1.md)
+  - [application: definition (parte 2)](classes-process-application-definition-2.md)
   - [application: landing (parte 1)](classes-process-application-landing-1.md)
   - [application: landing (parte 2)](classes-process-application-landing-2.md)
+  - [application: landing_batch](classes-process-application-landing_batch.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
   - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
@@ -26,10 +28,13 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__RawResult["RawResult"]
+    class ports__ReflectionRecord["ReflectionRecord"]
     class ports__RemergeDiffUnsupported["RemergeDiffUnsupported"]
     class ports__RepoOrigin["RepoOrigin"]
     class ports__RiskArea["RiskArea"]
     class ports__RoleRunner["RoleRunner"]
+    class ports__RunLimitStore["RunLimitStore"]
     class ports__RunLock["RunLock"]
     class ports__RunProcess["RunProcess"]
     class ports__RunRegistration["RunRegistration"]
@@ -38,16 +43,19 @@ classDiagram
     class ports__SampleApp["SampleApp"]
     class ports__SampleAppHandle["SampleAppHandle"]
     class ports__SchemaGuard["SchemaGuard"]
-    class ports__Scratch["Scratch"]
-    class ports__SentEntry["SentEntry"]
 ```
 
 ## Relaciones con otras páginas
 
+- [application: landing_batch](classes-process-application-landing_batch.md)
+  - `poll_batch.BatchStep` se asocia con `ports.RunLock`
 - [application: support (parte 11)](classes-process-application-support-11.md)
   - `run_role.GuardChain` agrega a `ports.SchemaGuard`
+- [application: support (parte 2)](classes-process-application-support-2.md)
+  - `ports.RawResult` se asocia con `ports.CheckRuns`
 - [application: support (parte 4)](classes-process-application-support-4.md)
   - `ports.RemergeDiffUnsupported` hereda de `ports.GitError`
 - [application: support (parte 7)](classes-process-application-support-7.md)
   - `ports.Ports` se asocia con `ports.RoleRunner`
+  - `ports.Ports` se asocia con `ports.RunLimitStore`
   - `ports.Ports` se asocia con `ports.SampleApp`

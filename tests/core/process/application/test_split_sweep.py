@@ -824,3 +824,88 @@ def test_a_failed_read_of_the_open_issues_closes_and_re_points_nothing():
     recorded.inbox.refs_error = OSError("gh unreachable")
     assert judge(recorded) == []
     assert recorded.tracker.closed_issues == [] and recorded.tracker.updated_bodies == []
+
+
+# -- replaced parts: a successor stands in its replaced part's place ---------------------------
+
+SUCCESSOR = 30
+REPLACED = [{"part": 2, "issue": LAST, "by": SUCCESSOR}]
+
+
+def replaced_ports(successor, *, old=COMPLETED, **bodies):
+    """The parent of `split_state()` whose last part was replaced by `SUCCESSOR`."""
+    ports = close_ports(split_state(replaced_parts=REPLACED), parts=(COMPLETED, old), **bodies)
+    ports.tracker.states[SUCCESSOR] = successor
+    return ports
+
+
+def test_part_numbers_without_a_record_are_the_split_issues_in_order():
+    assert split_sweep.part_numbers(split_state()) == [8, LAST]
+    assert split_sweep.part_numbers(split_state(replaced_parts=REPLACED)) == [8, SUCCESSOR]
+
+
+def test_an_incomplete_split_has_no_part_numbers_even_with_a_record():
+    cut = split_state(split_issues={"1": URL.format(8)}, replaced_parts=REPLACED)
+    assert split_sweep.part_numbers(cut) is None
+
+
+def test_a_parent_waits_while_the_successor_is_open():
+    ports = replaced_ports(OPEN)
+
+    assert judge(ports) == []
+    assert ports.tracker.close_comments == {}
+    assert "split_closed_at" not in ports.documents.load("GH-5")
+
+
+def test_a_parent_is_done_when_the_successor_is_completed_and_resolved():
+    # The old leaf is not read: even abandoned, it no longer counts.
+    ports = replaced_ports(COMPLETED, old=NOT_PLANNED)
+
+    assert judge(ports) == ["agentic: split: GH-5: parent closed"]
+    assert f"- #{SUCCESSOR}: " in ports.tracker.close_comments["GH-5"]
+    assert f"- #{LAST}: " not in ports.tracker.close_comments["GH-5"]
+
+
+def test_a_completed_old_leaf_never_makes_the_parent_abandoned():
+    ports = replaced_ports(OPEN, old=COMPLETED)
+
+    judge(ports)
+
+    assert "split_abandoned_at" not in ports.documents.load("GH-5")
+    assert ports.tracker.comment_on_issue_calls == 0
+
+
+def test_an_abandoned_successor_is_escalated_under_its_own_number():
+    # The old leaf completed: only the successor's verdict counts.
+    ports = replaced_ports(NOT_PLANNED, old=COMPLETED)
+
+    assert judge(ports) == ["agentic: split: GH-5: part 2 abandoned, escalated"]
+
+    ((_, text),) = ports.tracker.commented_issues
+    assert f"Part 2 (#{SUCCESSOR}) of this split was abandoned" in text
+
+
+def test_dependents_are_re_pointed_to_the_successor_of_the_last_part():
+    ports = replaced_ports(OPEN, **{"7": "Blocked by: #5\n\nbody"})
+
+    judge(ports)
+
+    assert ports.tracker.updated_bodies == [(7, f"Blocked by: #{SUCCESSOR}\n\nbody")]
+
+
+def test_a_malformed_entry_neither_raises_nor_stops_the_other_parents(tmp_path):
+    documents = FilesystemTaskDocuments(tmp_path)
+    documents.save(split_state("GH-5", replaced_parts=[{"part": 2, "issue": LAST}, "x"]))
+    documents.save(split_state("GH-6", first=20))
+    ports = memory_ports(documents=documents)
+    ports.tracker._queue = [5, 6]
+    ports.tracker.states.update({n: COMPLETED for n in (8, 9, 20, 21)})
+
+    lines = split_sweep.sweep(ports, poll.queue_documents(ports), verdict=resolved)
+
+    assert lines == ["agentic: split: GH-5: parent closed", "agentic: split: GH-6: parent closed"]
+
+
+@pytest.mark.parametrize("stored", [None, 7, "9 by 30", ["x"], [None, {"issue": [9], "by": 30}]])
+def test_part_numbers_never_raises_on_what_replaced_parts_holds(stored):
+    assert split_sweep.part_numbers(split_state(replaced_parts=stored)) == [8, LAST]

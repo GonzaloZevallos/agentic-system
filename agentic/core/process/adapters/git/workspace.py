@@ -24,11 +24,13 @@ never by pulling, checking out, resetting or fast-forwarding the human's checkou
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -101,6 +103,8 @@ EXCLUDES = (
     # The task documents (GH-420): the system keeps them on the machine and never stages
     # them, so a product that does not track them never sees them as untracked either.
     f"{TASKS_DIR}/*.md",
+    # The lock sidecar `record_closure` leaves next to a task document.
+    f"{TASKS_DIR}/*.lock",
     # The evaluation runs' roots and documents (GH-470), never the product's.
     f"{EVAL_DIR}/",
     # What `eval run` writes into a root: the frozen entry and the experiment (GH-470).
@@ -365,7 +369,11 @@ class GitWorkspace:
         return tuple(name for name in result.stdout.split("\0") if name)
 
     def is_clean(self, path: Path) -> bool:
-        return not self._git("status", "--porcelain", cwd=path)
+        # Explicit: `status.showUntrackedFiles=no` must not hide a file. No optional locks: a
+        # plain `status` refreshes stale stat data by rewriting the index, and this is a read.
+        return not self._git(
+            "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal", cwd=path
+        )
 
     def pending_paths(self, path: Path) -> tuple[str, ...]:
         # `_run`, never `_git`: `_git` strips, and the first record of an unstaged edit starts
@@ -374,6 +382,21 @@ class GitWorkspace:
         if result.returncode != 0:
             raise GitError(f"git status failed: {result.stderr.strip()}")
         return parse_pending_paths(result.stdout)
+
+    def head_on_a_ref(self, path: Path) -> bool:
+        # See the port for why only these three namespaces. Never `rev-list --all`.
+        return bool(
+            self._git_bounded(
+                "for-each-ref",
+                "--contains",
+                "HEAD",
+                "--count=1",
+                "refs/heads",
+                "refs/remotes",
+                "refs/tags",
+                cwd=path,
+            )
+        )
 
     def differs_outside(self, path: Path, verified: str, head: str, excluded: str) -> bool:
         result = self._run("diff", "--quiet", verified, head, "--", ".", f":!{excluded}", cwd=path)
@@ -705,6 +728,10 @@ class GitWorkspace:
         return result.returncode == 1
 
     def push(self, branch: str, *, lease: str | None = None) -> None:
+        # The archive holds the task document, with the detail no public text carries
+        # (GH-1581): it stays in the local repository.
+        if branch.removeprefix("refs/heads/").startswith(_ARCHIVE_NAMESPACE):
+            raise GitError(f"{branch} is an archived ref: it is under archive/ and is never pushed")
         if lease is None:
             self._git("push", "-u", "origin", branch)
             return
@@ -1219,6 +1246,28 @@ class GitWorkspace:
             return (path / ".git").exists()
         except OSError:
             return False
+
+    def checkout_size(self, path: Path) -> int:
+        def unreadable(error: OSError) -> None:
+            # `os.walk` drops a directory it cannot list unless told otherwise. One below
+            # the root that vanished is no longer there to count; the rest is an error.
+            if not isinstance(error, FileNotFoundError) or error.filename == os.fspath(path):
+                raise error
+
+        root = os.lstat(path)
+        if not stat.S_ISDIR(root.st_mode):
+            # `os.walk` would list through a symlinked root.
+            raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), os.fspath(path))
+        total = root.st_blocks * 512
+        for directory, subdirectories, files in os.walk(path, onerror=unreadable):
+            for name in (*subdirectories, *files):
+                try:
+                    status = os.lstat(os.path.join(directory, name))
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISDIR(status.st_mode) or status.st_nlink == 1:
+                    total += status.st_blocks * 512
+        return total
 
     def _git_env(self) -> dict[str, str]:
         return bounded.git_env(self.identity)

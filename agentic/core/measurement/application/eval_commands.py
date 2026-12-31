@@ -526,6 +526,17 @@ def _print_scorecard(product: str, baseline: str, sc: scorecard.Scorecard) -> No
             f"human_wait_h [{cause}]: {_fmt_figure(figure)} (median, n={figure.denominator} of "
             f"{figure.denominator + figure.excluded} tasks)"
         )
+    _print_security(sc)
+
+
+def _print_security(sc: scorecard.Scorecard) -> None:
+    """The security figure (GH-1583), informative. A bucket where no task ran the axis
+    prints nothing: a zero there would read as measured."""
+    if sc.security_axis_tasks:
+        print(
+            f"security findings: {sc.security_findings} in "
+            f"{sc.security_axis_tasks}/{sc.security_tasks} tasks"
+        )
 
 
 def _print_role_usage(

@@ -10,6 +10,7 @@ Esta página muestra los módulos del grupo `support` de `application` y los imp
   - [application: definition (parte 2)](packages-process-application-definition-2.md)
   - [application: landing (parte 1)](packages-process-application-landing-1.md)
   - [application: landing (parte 2)](packages-process-application-landing-2.md)
+  - [application: landing_batch](packages-process-application-landing_batch.md)
   - [application: lifecycle (parte 1)](packages-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](packages-process-application-lifecycle-2.md)
   - [application: reflection (parte 1)](packages-process-application-reflection-1.md)
@@ -25,16 +26,20 @@ graph TD
     g_application__support__2["support parte 2 (grupo)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
     g_pkg__domain["domain (paquete)"]
+    m_application__batch_cover["application.batch_cover"]
     m_application__checkouts["application.checkouts"]
     m_application__ci_excerpt["application.ci_excerpt"]
     m_application__ci_push["application.ci_push"]
     m_application__ci_trust["application.ci_trust"]
     m_application__docs_settlement["application.docs_settlement"]
-    m_application__format_hold["application.format_hold"]
     m_application__format_issue["application.format_issue"]
-    m_application__format_release["application.format_release"]
     m_application__github_budget["application.github_budget"]
+    m_application__landing_batch_facts["application.landing_batch_facts"]
     m_application__landing_body["application.landing_body"]
+    m_application__batch_cover --> g_application__landing
+    m_application__batch_cover --> g_application__lifecycle
+    m_application__batch_cover --> g_application__support__2
+    m_application__batch_cover --> g_pkg__domain
     m_application__checkouts --> g_application__build
     m_application__checkouts --> g_application__support__2
     m_application__checkouts --> g_pkg__agentic__shared
@@ -47,13 +52,12 @@ graph TD
     m_application__ci_trust --> g_pkg__domain
     m_application__docs_settlement --> g_application__support__2
     m_application__docs_settlement --> g_pkg__domain
-    m_application__format_hold --> g_pkg__domain
     m_application__format_issue --> g_application__support__2
     m_application__format_issue --> g_pkg__domain
-    m_application__format_release --> g_application__support__2
-    m_application__format_release --> g_pkg__domain
     m_application__github_budget --> g_application__support__2
     m_application__github_budget --> g_pkg__domain
+    m_application__landing_batch_facts --> g_application__support__2
+    m_application__landing_batch_facts --> g_pkg__domain
     m_application__landing_body --> g_application__checks
     m_application__landing_body --> g_application__landing
     m_application__landing_body --> g_application__lifecycle

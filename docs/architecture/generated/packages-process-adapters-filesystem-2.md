@@ -24,6 +24,7 @@ graph TD
     m_adapters__filesystem__notified["adapters.filesystem.notified"]
     m_adapters__filesystem__perf_lock["adapters.filesystem.perf_lock"]
     m_adapters__filesystem__prompts["adapters.filesystem.prompts"]
+    m_adapters__filesystem__run_limit_store["adapters.filesystem.run_limit_store"]
     m_adapters__filesystem__run_registry["adapters.filesystem.run_registry"]
     m_adapters__filesystem__scratch["adapters.filesystem.scratch"]
     m_adapters__filesystem__stage0_store["adapters.filesystem.stage0_store"]
@@ -38,6 +39,8 @@ graph TD
     m_adapters__filesystem__perf_lock --> g_pkg__application
     m_adapters__filesystem__perf_lock --> m_adapters__filesystem__liveness
     m_adapters__filesystem__prompts --> g_pkg__domain
+    m_adapters__filesystem__run_limit_store --> g_pkg__application
+    m_adapters__filesystem__run_limit_store --> g_pkg__domain
     m_adapters__filesystem__run_registry --> g_pkg__application
     m_adapters__filesystem__run_registry --> g_pkg__domain
     m_adapters__filesystem__run_registry --> m_adapters__filesystem__liveness

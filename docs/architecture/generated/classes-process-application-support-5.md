@@ -5,9 +5,11 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
   - [application: build](classes-process-application-build.md)
   - [application: checks (parte 1)](classes-process-application-checks-1.md)
   - [application: checks (parte 2)](classes-process-application-checks-2.md)
-  - [application: definition](classes-process-application-definition.md)
+  - [application: definition (parte 1)](classes-process-application-definition-1.md)
+  - [application: definition (parte 2)](classes-process-application-definition-2.md)
   - [application: landing (parte 1)](classes-process-application-landing-1.md)
   - [application: landing (parte 2)](classes-process-application-landing-2.md)
+  - [application: landing_batch](classes-process-application-landing_batch.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
   - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
@@ -26,7 +28,6 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
-    class ports__IssueComment["IssueComment"]
     class ports__IssueReadCache["IssueReadCache"]
     class ports__IssueRow["IssueRow"]
     class ports__IssueState["IssueState"]
@@ -36,10 +37,12 @@ classDiagram
     class ports__Launcher["Launcher"]
     class ports__ListMayBeCut["ListMayBeCut"]
     class ports__ListedPullRequest["ListedPullRequest"]
+    class ports__LiveDocument["LiveDocument"]
+    class ports__LiveSnapshot["LiveSnapshot"]
+    class ports__LiveTasks["LiveTasks"]
     class ports__LoadReader["LoadReader"]
     class ports__LockHeld["LockHeld"]
     class ports__LockRecord["LockRecord"]
-    class ports__Mail["Mail"]
     ports__LockHeld o-- ports__LockRecord
 ```
 

@@ -7,10 +7,12 @@ import pytest
 
 from agentic.core.process.application import review as review_module
 from agentic.core.process.application import shadow_review
+from agentic.core.process.application.limits import RunLimits
+from agentic.core.process.application.ports import Checkout
 from agentic.core.process.application.review import review
 from agentic.core.process.domain.task import INTEGRATION
 from agentic.shared.configuration import Configuration
-from tests.fakes import MemoryWorkspace, ScriptedRunner, memory_ports, reviewed
+from tests.fakes import MemoryWorkspace, ScriptedRunner, finding, memory_ports, reviewed
 
 pytestmark = pytest.mark.anyio
 
@@ -219,3 +221,24 @@ async def test_a_shadow_past_the_grace_is_late_with_the_cost_seen_and_no_finding
     assert all(r["findings"] == [] for r in outcome.records)
     # One slot: the smallest diff was running, the other two never started and made no checkout.
     assert ports.workspace.removed_checkouts == ["GH-28.shadow-domain"]
+
+
+@pytest.mark.parametrize(("cite", "recorded"), [("invariant:1", True), ("invariant:2", False)])
+async def test_a_shadow_records_a_marker_only_when_its_cite_is_listed(cite, recorded):
+    marker = {"question": "Which?", "options": ["this", "that"], "cites": [cite]}
+    item = {**finding(), "needs_owner": marker}
+    runner = ScriptedRunner(tech_lead_review=[reviewed("returned", findings=[item])])
+    record, _ = await shadow_review.run_one(
+        integration_state(invariants=["one"]),
+        "api",
+        cfg(),
+        memory_ports(runner),
+        Checkout(branch="b", path=MemoryWorkspace.ROOT, base="base1"),
+        RunLimits(),
+        base="base1",
+        head="h-api",
+        changed_lines=1,
+    )
+    [row] = record["findings"]
+    assert row["severity"] == "blocking"
+    assert ("needs_owner" in row) is recorded

@@ -5,9 +5,11 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
   - [application: build](classes-process-application-build.md)
   - [application: checks (parte 1)](classes-process-application-checks-1.md)
   - [application: checks (parte 2)](classes-process-application-checks-2.md)
-  - [application: definition](classes-process-application-definition.md)
+  - [application: definition (parte 1)](classes-process-application-definition-1.md)
+  - [application: definition (parte 2)](classes-process-application-definition-2.md)
   - [application: landing (parte 1)](classes-process-application-landing-1.md)
   - [application: landing (parte 2)](classes-process-application-landing-2.md)
+  - [application: landing_batch](classes-process-application-landing_batch.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
   - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
@@ -40,6 +42,7 @@ classDiagram
     class ports__Inbox["Inbox"]
     class ports__InstalledProducts["InstalledProducts"]
     class ports__InternalPaths["InternalPaths"]
+    class ports__IssueComment["IssueComment"]
 ```
 
 ## Relaciones con otras páginas
@@ -47,6 +50,7 @@ classDiagram
 - [application: support (parte 1)](classes-process-application-support-1.md)
   - `ci_push.PushFailed` hereda de `ports.GitError`
 - [application: support (parte 10)](classes-process-application-support-10.md)
+  - `ports.HeldListMayBeCut` hereda de `ports.TrackerCallFailed`
   - `ports.UnstageablePath` hereda de `ports.GitError`
 - [application: support (parte 7)](classes-process-application-support-7.md)
   - `ports.Ports` se asocia con `ports.FlagVocabulary`
@@ -55,5 +59,4 @@ classDiagram
 - [application: support (parte 8)](classes-process-application-support-8.md)
   - `ports.RemergeDiffUnsupported` hereda de `ports.GitError`
 - [application: support (parte 9)](classes-process-application-support-9.md)
-  - `ports.HeldListMayBeCut` hereda de `ports.TrackerCallFailed`
   - `ports.SystemRepo` se asocia con `ports.Inbox`

@@ -2,7 +2,9 @@
 
 import pytest
 
+from agentic.core.process.application.closed import closed_documents
 from agentic.core.process.domain import cost_history, rules, size_budget
+from tests.fakes import memory_ports
 
 
 def doc(n_subtasks, cost, **more):
@@ -246,3 +248,18 @@ def test_a_history_without_sizes_prints_no_size_block():
     text = cost_history.render(cost_history.build([doc(1, 5.0)]))
 
     assert "planned hand-written size" not in text
+
+
+def test_regression_guard_a_rerooted_document_stays_out_of_the_history_and_the_size_ratio():
+    """Regression guard, green before GH-1680 too: with no `closed_at` it is not history."""
+    ports = memory_ports()
+    for i in range(size_budget.PROVEN_PAIRS):
+        ports.documents.save({**sized(10, 100, 20, 200), "id": f"GH-{i}"})
+    before = closed_documents(ports)
+    ratio = cost_history.size_ratio(cost_history.build(before))
+    rerooted = {**sized(10, 100, 90, 900, cost=1000), "id": "GH-99", "status": "rerooted"}
+    del rerooted["closed_at"]
+    ports.documents.save({**rerooted, "finished_at": "2026-12-29T10:00:00+00:00"})
+    after = closed_documents(ports)
+    assert after == before
+    assert cost_history.size_ratio(cost_history.build(after)) == ratio == (2.0, 2.0)

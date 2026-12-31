@@ -176,6 +176,16 @@ def test_a_broken_delivery_checks_at_the_base_is_an_error_naming_key_and_source(
         GitStack(product).delivery_checks(base)
 
 
+def test_full_on_ci_is_read_from_the_commit_asked(product):
+    declared = (
+        'checks:\n  tests: pytest\naffected_checks:\n  tests: "pytest --base {base}"\nci: [ci-ok]\n'
+    )
+    base = commit_stack(product, declared + "full_on_ci: [tests]\n")
+    commit_stack(product, declared)
+    assert GitStack(product).full_on_ci(base) == ("tests",)
+    assert GitStack(product).full_on_ci("HEAD") == ()
+
+
 def test_merge_inert_is_read_from_the_revision_asked(product):
     with_key = commit_stack(
         product,
@@ -316,6 +326,16 @@ def test_an_invalid_risk_area_is_an_error_naming_the_key(product):
     )
     with pytest.raises(ValueError, match=r"stack.yaml: .*`risk_areas`"):
         GitStack(product).risk_areas(base)
+
+
+def test_security_paths_are_read_from_the_revision_asked(product):
+    with_key = commit_stack(
+        product, "checks:\n  tests: pytest\nsecurity_paths:\n  secrets: [ops/vault/*]\n"
+    )
+    without = commit_stack(product, "checks:\n  tests: pytest\n")
+
+    assert GitStack(product).security_paths(with_key) == {"secrets": ("ops/vault/*",)}
+    assert GitStack(product).security_paths(without) == {}
 
 
 def test_adr_naming_is_read_from_the_revision_asked(product):
@@ -469,6 +489,17 @@ def test_a_bad_internal_paths_glob_is_an_error_even_beside_an_unknown_key(produc
 def test_internal_paths_of_a_stack_that_is_not_a_mapping_are_empty(product):
     base = commit_stack(product, "- internal_paths\n")
     assert GitStack(product).internal_paths(base) == InternalPaths((), ())
+
+
+def test_merge_batch_is_read_at_the_given_revision_and_defaults_to_off(product):
+    off = commit_stack(product, "checks:\n  tests: pytest\n")
+    on = commit_stack(product, "checks:\n  tests: pytest\nmerge_batch: true\n")
+    bad = commit_stack(product, "checks:\n  tests: pytest\nmerge_batch: 'true'\n")
+    assert GitStack(product).merge_batch(off) is False
+    assert GitStack(product).merge_batch(on) is True
+    assert GitStack(product).merge_batch(off) is False  # the revision decides, not HEAD
+    with pytest.raises(ValueError, match="expected `merge_batch`"):
+        GitStack(product).merge_batch(bad)
 
 
 def test_a_stack_declaration_that_is_not_yaml_raises_value_error_never_a_yaml_error(product):
@@ -630,6 +661,7 @@ GATES = [
     ("merge_inert", "merge_inert: [notes/*.txt]\n", ("notes/*.txt",), ()),
     ("adr_naming", "adr_naming: dated\n", "dated", "numbered"),
     ("merge_disjoint", "merge_disjoint: true\n", True, False),
+    ("merge_batch", "merge_batch: true\n", True, False),
     ("stacking", "stacking: true\n", True, False),
     ("footprint_admission", "footprint_admission: false\n", False, True),
     (
@@ -658,6 +690,7 @@ def test_a_gate_reads_its_value_without_an_unknown_key_and_its_closed_default_wi
         ("merge_inert", "merge_inert: []\n"),
         ("adr_naming", "adr_naming: dates\n"),
         ("merge_disjoint", "merge_disjoint: 'true'\n"),
+        ("merge_batch", "merge_batch: 'true'\n"),
         ("stacking", "stacking: 'true'\n"),
         ("footprint_admission", "footprint_admission: 'no'\n"),
         ("internal_paths", "internal_paths:\n  tests: ['*']\n"),
@@ -715,6 +748,7 @@ def test_broken_yaml_is_chained_and_its_text_is_not_in_the_message(product):
         ("merge_inert", ()),
         ("adr_naming", "numbered"),
         ("merge_disjoint", stack.StackUnreadable),
+        ("merge_batch", stack.StackUnreadable),
         ("stacking", stack.StackUnreadable),
         ("footprint_admission", stack.StackUnreadable),
         ("internal_paths", InternalPaths((), ())),
@@ -737,6 +771,7 @@ FAILS_CLOSED = frozenset(
         "merge_inert",
         "adr_naming",
         "merge_disjoint",
+        "merge_batch",
         "stacking",
         "footprint_admission",
         "internal_paths",
@@ -757,9 +792,11 @@ READS_KNOWN = {
     "rerun_checks": "a form of a check that the full run on the integrated head covers",
     "ci_covers": "re-checked at merge: the covering CI job must be green",
     "ci_dispatch": "only picks which workflow judges a head",
+    "full_on_ci": "only names checks whose full form CI, which it requires, runs on the head",
     "api_break_line": "an obligation: the line a pull request body must carry",
     "check_budgets": "an obligation: a time bound compared on the full run",
     "risk_areas": "an obligation: more areas of risk for the PjM to classify",
+    "security_paths": "an obligation: it only adds areas to a security review",
     "generated": "excludes paths from a size budget, never from a check",
     "verifications": "an obligation: a long run a Developer must complete",
     "check_timeouts": "qualifies an obligation: the wall a check may take",

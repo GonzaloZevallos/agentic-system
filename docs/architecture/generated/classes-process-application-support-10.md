@@ -5,9 +5,11 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
   - [application: build](classes-process-application-build.md)
   - [application: checks (parte 1)](classes-process-application-checks-1.md)
   - [application: checks (parte 2)](classes-process-application-checks-2.md)
-  - [application: definition](classes-process-application-definition.md)
+  - [application: definition (parte 1)](classes-process-application-definition-1.md)
+  - [application: definition (parte 2)](classes-process-application-definition-2.md)
   - [application: landing (parte 1)](classes-process-application-landing-1.md)
   - [application: landing (parte 2)](classes-process-application-landing-2.md)
+  - [application: landing_batch](classes-process-application-landing_batch.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
   - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
@@ -26,6 +28,8 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__Tracker["Tracker"]
+    class ports__TrackerCallFailed["TrackerCallFailed"]
     class ports__TrackerRateLimited["TrackerRateLimited"]
     class ports__TrackerRefused["TrackerRefused"]
     class ports__TrackerTimedOut["TrackerTimedOut"]
@@ -39,25 +43,29 @@ classDiagram
     class preflight__RunsOnItsOwnCheckout["RunsOnItsOwnCheckout"]
     class preflight__ScratchInARepository["ScratchInARepository"]
     class run_role__Escalating["Escalating"]
-    class run_role__EstimateCapReached["EstimateCapReached"]
+    ports__TrackerRateLimited --|> ports__TrackerCallFailed
+    ports__TrackerTimedOut --|> ports__TrackerCallFailed
+    ports__TrackerTransient --|> ports__TrackerCallFailed
     ports__TrackerTurnRefused --|> ports__TrackerTransient
-    run_role__EstimateCapReached --|> run_role__Escalating
+    ports__TrackerUnreachable --|> ports__TrackerCallFailed
 ```
 
 ## Relaciones con otras páginas
 
 - [application: landing (parte 1)](classes-process-application-landing-1.md)
   - `landing_plan.LandingContext` se asocia con `ports.Upstream`
+- [application: reflection (parte 2)](classes-process-application-reflection-2.md)
+  - `reflect_branch.Verdict` se asocia con `ports.Upstream`
 - [application: support (parte 11)](classes-process-application-support-11.md)
+  - `run_role.EstimateCapReached` hereda de `run_role.Escalating`
   - `run_role.PromptFailure` hereda de `run_role.Escalating`
   - `run_role.RoleFailure` hereda de `run_role.Escalating`
   - `run_role.TaskCapReached` hereda de `run_role.Escalating`
 - [application: support (parte 4)](classes-process-application-support-4.md)
+  - `ports.HeldListMayBeCut` hereda de `ports.TrackerCallFailed`
   - `ports.UnstageablePath` hereda de `ports.GitError`
 - [application: support (parte 7)](classes-process-application-support-7.md)
+  - `ports.Ports` se asocia con `ports.Tracker`
   - `ports.Ports` se asocia con `ports.Workspace`
 - [application: support (parte 9)](classes-process-application-support-9.md)
-  - `ports.TrackerRateLimited` hereda de `ports.TrackerCallFailed`
-  - `ports.TrackerTimedOut` hereda de `ports.TrackerCallFailed`
-  - `ports.TrackerTransient` hereda de `ports.TrackerCallFailed`
-  - `ports.TrackerUnreachable` hereda de `ports.TrackerCallFailed`
+  - `ports.SystemRepo` se asocia con `ports.Tracker`

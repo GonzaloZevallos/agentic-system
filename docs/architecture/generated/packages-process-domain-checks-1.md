@@ -25,6 +25,8 @@ graph TD
     m_domain__check_schedule["domain.check_schedule"]
     m_domain__ci["domain.ci"]
     m_domain__ci_push["domain.ci_push"]
+    m_domain__ci_rerun["domain.ci_rerun"]
+    m_domain__ci_rerun_record["domain.ci_rerun_record"]
     m_domain__ci_workflow["domain.ci_workflow"]
     m_domain__coverage["domain.coverage"]
     m_domain__design_size["domain.design_size"]
@@ -33,4 +35,8 @@ graph TD
     m_domain__ci --> g_domain__checks__2
     m_domain__ci --> g_domain__machine
     m_domain__ci --> g_domain__state
+    m_domain__ci_rerun --> g_domain__checks__2
+    m_domain__ci_rerun --> g_domain__state
+    m_domain__ci_rerun --> m_domain__ci
+    m_domain__ci_rerun --> m_domain__ci_rerun_record
 ```

@@ -31,6 +31,7 @@ graph TD
     m_domain__gh_calls["domain.gh_calls"]
     m_domain__git_objects["domain.git_objects"]
     m_domain__github_access["domain.github_access"]
+    m_domain__github_budget["domain.github_budget"]
     m_domain__account_reset --> g_domain__state
     m_domain__exempt_queue --> g_domain__state
     m_domain__footprint --> g_domain__checks

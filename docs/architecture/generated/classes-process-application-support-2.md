@@ -5,9 +5,11 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
   - [application: build](classes-process-application-build.md)
   - [application: checks (parte 1)](classes-process-application-checks-1.md)
   - [application: checks (parte 2)](classes-process-application-checks-2.md)
-  - [application: definition](classes-process-application-definition.md)
+  - [application: definition (parte 1)](classes-process-application-definition-1.md)
+  - [application: definition (parte 2)](classes-process-application-definition-2.md)
   - [application: landing (parte 1)](classes-process-application-landing-1.md)
   - [application: landing (parte 2)](classes-process-application-landing-2.md)
+  - [application: landing_batch](classes-process-application-landing_batch.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
   - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
@@ -26,6 +28,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__AttemptFailed["AttemptFailed"]
     class ports__BatchGit["BatchGit"]
     class ports__Board["Board"]
     class ports__BoardSchema["BoardSchema"]
@@ -40,14 +43,14 @@ classDiagram
     class ports__CheckRuns["CheckRuns"]
     class ports__CheckScheduler["CheckScheduler"]
     class ports__CheckTool["CheckTool"]
+    ports__AttemptFailed --> ports__CheckRuns
 ```
 
 ## Relaciones con otras páginas
 
-- [application: support (parte 1)](classes-process-application-support-1.md)
-  - `ports.AttemptFailed` se asocia con `ports.CheckRuns`
 - [application: support (parte 11)](classes-process-application-support-11.md)
   - `run_role.Output` se asocia con `ports.CheckRuns`
 - [application: support (parte 7)](classes-process-application-support-7.md)
   - `ports.Ports` se asocia con `ports.CheckScheduler`
+- [application: support (parte 8)](classes-process-application-support-8.md)
   - `ports.RawResult` se asocia con `ports.CheckRuns`

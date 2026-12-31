@@ -9,6 +9,7 @@ Esta página muestra los módulos del grupo `landing` de `application` y los imp
   - [application: definition (parte 1)](packages-process-application-definition-1.md)
   - [application: definition (parte 2)](packages-process-application-definition-2.md)
   - [application: landing (parte 1)](packages-process-application-landing-1.md)
+  - [application: landing_batch](packages-process-application-landing_batch.md)
   - [application: lifecycle (parte 1)](packages-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](packages-process-application-lifecycle-2.md)
   - [application: reflection (parte 1)](packages-process-application-reflection-1.md)
@@ -29,7 +30,7 @@ graph TD
     m_application__landing_slice["application.landing_slice"]
     m_application__landing_sync["application.landing_sync"]
     m_application__merge["application.merge"]
-    m_application__merge_trust_gate["application.merge_trust_gate"]
+    m_application__merge_batch["application.merge_batch"]
     m_application__tracker_items["application.tracker_items"]
     m_application__landing_plan --> g_application__build
     m_application__landing_plan --> g_application__lifecycle
@@ -56,9 +57,7 @@ graph TD
     m_application__merge --> g_pkg__agentic__shared
     m_application__merge --> g_pkg__domain
     m_application__merge --> m_application__landing_plan
-    m_application__merge --> m_application__merge_trust_gate
-    m_application__merge_trust_gate --> g_application__support
-    m_application__merge_trust_gate --> g_pkg__domain
+    m_application__merge_batch --> m_application__merge
     m_application__tracker_items --> g_application__support
     m_application__tracker_items --> g_pkg__domain
 ```

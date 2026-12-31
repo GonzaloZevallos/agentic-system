@@ -50,13 +50,24 @@ class Veto:
     everything: bool = False
 
 
-def design_veto(prototype: str, captures: Sequence[Capture]) -> Veto:
+def design_veto(prototype: str, captures: Sequence[Capture], visual_globs: Sequence[str]) -> Veto:
     """The veto of a design block: the prototype and each capture image, literally (escaped, so
-    a name with `[` matches itself), and each capture's `paths` as written. A capture with no
-    `paths` vetoes everything: `drawing.screens_due` holds it always due."""
+    a name with `[` matches itself), each capture's `paths` as written, and `visual_globs` as
+    globs. A capture with no `paths` vetoes everything: `drawing.screens_due` holds it always due.
+
+    The caller passes `(*visual.paths, *visual.harness)` of the `design.visual` block (GH-1527),
+    or `()` when there is none: `harness` too, because a change to what takes the pictures must
+    not skip the design roles. `criteria`, `examples` and `calibration` are not vetoed by this
+    argument: a product that wants them vetoed keeps them under `docs/product/` or off its
+    allow-list."""
     directory = glob.escape(prototype)
     return Veto(
-        globs=(directory, f"{directory}/**", *(glob.escape(c.image) for c in captures)),
+        globs=(
+            directory,
+            f"{directory}/**",
+            *(glob.escape(c.image) for c in captures),
+            *visual_globs,
+        ),
         capture_globs=tuple(pattern for c in captures for pattern in c.paths),
         everything=any(not c.paths for c in captures),
     )

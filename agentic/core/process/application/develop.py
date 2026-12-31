@@ -23,15 +23,21 @@ from agentic.shared.configuration import Configuration
 from ..domain import check_results as reuse_rules
 from ..domain import check_runs, coverage, presubmit, restart, rules, run_check, task
 from ..domain.gate_priority import gate_priority
-from ..domain.presubmit import AffectedPlan
 from ..domain.roles import DEVELOPER, DEVELOPER_INTEGRATOR
 from ..domain.task import INTEGRATION, TaskState
-from . import archive, ci_excerpt, ci_flakes, docs_settlement, promotion
+from . import archive, ci_flakes, ci_rerun, docs_settlement, promotion
 from .checkouts import SetupFailed, subtask_checkout_in_thread, task_base
 from .coverage_guard import InvariantCoverageGuard, checkout_view
 from .ports import GitError, Ports
-from .presubmit import CheckoutPresubmit, declared_checks, fast_tier, readiness_of, reuse_of
-from .run_check import RunCheck, resolved_walls
+from .presubmit import (
+    CheckoutPresubmit,
+    affected_plan,
+    declared_checks,
+    fast_tier,
+    readiness_of,
+    reuse_of,
+)
+from .run_check import RunCheck, hand_run_refusal, resolved_walls
 from .run_role import finish, run_role, with_context
 
 
@@ -146,10 +152,13 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
         notices.append(rules.screens_notice(screens, compare))
     notice_text = "\n\n".join(notices)
     before = ports.workspace.head(checkout.path)
-    # The failed CI jobs' excerpt for a Developer a red CI `full_checks` reopened (GH-743): read
-    # once, in a thread, and handed to `run_role`'s `extra_input` alone. Never state.
-    excerpt = await anyio.to_thread.run_sync(
-        ci_excerpt.developer_excerpt, state, ports, subtask_id, before
+    # The failed CI jobs' excerpt for a Developer a red CI `full_checks` reopened (GH-743) and
+    # the plan of the tests CI failed: one log read at most, in a thread. The excerpt goes to
+    # `run_role`'s `extra_input` alone. Neither is state.
+    base = task_base(state, ports)
+    rerun_forms = ports.stack.rerun_checks(base)
+    excerpt, rerun_plan = await anyio.to_thread.run_sync(
+        ci_rerun.excerpt_and_plan, state, ports, subtask_id, before, rerun_forms
     )
     checks = declared_checks(state, ports)
     # What the previous run of this unit left green (`RoleRun.green_heads`), kept only for the
@@ -160,21 +169,18 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
     # The delivery gate runs the fast tier of a product that declares one (GH-358), the same
     # narrowing `presubmit.delivery_checks` makes over the checks already read here; all of
     # them otherwise. The prompt keeps listing every declared check: the product's.
-    base = task_base(state, ports)
     fast_names = ports.stack.delivery_checks(base)
     fast = fast_tier(checks, fast_names)
-    # The affected-only forms (ADR-0046), read at the task's base like every other key
-    # and measured against that same base, which only `task_base` computes. A product
-    # that declares none gets no plan: the gate of before, byte for byte. Only the checks
-    # the gate runs are in the plan: a check outside the fast tier never runs here.
-    affected_commands = {
-        name: command for name, command in ports.stack.affected_checks(base).items() if name in fast
-    }
-    plan = (
-        AffectedPlan(base, affected_commands, ports.stack.affected_fallback(base))
-        if affected_commands
-        else None
-    )
+    # The affected-only forms (ADR-0046) and the checks whose full form CI runs (ADR-0125),
+    # read at the task's base like every other key and measured against that same base, which
+    # only `task_base` computes. A product that declares no form gets no plan: the gate of
+    # before, byte for byte. The plan holds the checks the gate runs and the listed ones: a
+    # listed check outside the fast tier never runs in the gate, but `run_check` and the Bash
+    # hook need its affected form.
+    listed = ports.stack.full_on_ci(base)
+    plan = affected_plan(ports, base, [*fast, *listed], full_on_ci=listed)
+    affected_commands = plan.commands if plan is not None else {}
+    on_ci = [n for n in checks if run_check.left_to_ci_listed(n, listed, affected_commands)]
     # One priority per attempt (GH-680): the delivery gate and the `run_check` presubmit ask
     # the same, decided by the step (a live landing pass, the integration, a plain subtask).
     priority = gate_priority(subtask_id, rules.landing_pass_live(state), rules.lane_last(state))
@@ -191,7 +197,7 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
         affected=plan,
         criteria_base=base,
         reuse=reuse_of(ports, base),
-        rerun_forms=ports.stack.rerun_checks(base),
+        rerun_forms=rerun_forms,
         flake_gate="delivery",
         readiness=readiness_of(ports, base, cfg.check_cores),
         docs=ports.stack.docs(base),
@@ -199,6 +205,8 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
         # the integrator shares this function and the `run_check` instance below never does.
         advance_base=True,
         green_heads=seeds,
+        # The delivery gate alone runs the tests CI failed: `run_check` never does.
+        ci_plan=rerun_plan,
     )
     # The `run_check` tool (ADR-0065): every declared check, not only the fast tier, over a
     # presubmit of its own that shares the gate's checkout, witness, budget and `Reuse`, so
@@ -228,8 +236,7 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
     opened.discard("")
 
     def red() -> frozenset[str]:
-        rows = presubmit.final_results(delivery_presubmit.results or [])
-        return opened | {row["name"] for row in rows if not row["passed"]}
+        return opened | presubmit.red_names(delivery_presubmit.results or [])
 
     check_tool = (
         RunCheck(
@@ -271,22 +278,20 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
         else None
     )
 
-    def hand_run_refusal(command: str) -> str | None:
-        """The Bash hook's share of `suite_refusal`: an exact call of a declared full command."""
-        found = check_runs.match(command, checks)
-        if found is None or found.check is None:
-            return None
-        return run_check.suite_refusal(
-            found.check,
+    def refuse_hand_run(command: str) -> str | None:
+        return hand_run_refusal(
+            command,
+            checks=checks,
             delivery=tuple(fast),
             affected=affected_commands,
             verifications=verifications,
             red=red(),
             base=base,
-            stores=None,
+            full_on_ci=listed,
+            has_tool=check_tool is not None,
         )
 
-    refuse = hand_run_refusal if check_tool is not None else None
+    refuse = refuse_hand_run if check_tool is not None or on_ci else None
     # The product's own declared suppression cage (issue #38), at the task's base like
     # every other key here, never the branch's own: keyword-only through `run_role`, so
     # every other caller of it is untouched. `None`/empty is the explicit no-op, wired
@@ -360,20 +365,26 @@ async def develop(state: TaskState, cfg: Configuration, ports: Ports) -> TaskSta
         forbidden=forbidden,
         check_tool=check_tool,
         declared_checks=check_runs.declared_forms(
-            checks, ports.stack.affected_checks(base), ports.stack.rerun_checks(base)
+            checks, ports.stack.affected_checks(base), rerun_forms
         ),
         refuse=refuse,
-        tiers=presubmit.tier_section(list(fast), [n for n in checks if n not in fast])
+        tiers=presubmit.tier_section(list(fast), [n for n in checks if n not in fast], on_ci)
         if fast_names
         else "",
         subtask=subtask_id,
         invariants=rules.invariants_markdown(state),
         branches=_branches(state),
-        checks=presubmit.describe_checks(checks),
+        # One message per prompt: the tier section says it when there is one.
+        checks=presubmit.describe_checks(checks, on_ci=() if fast_names else on_ci),
     )
     if output is not None:
+        # What became of the tests CI failed: written on the run, and said first.
+        patch, lead = ci_rerun.recorded(
+            patch, rerun_plan, delivery_presubmit.ci_verdict, ports, checkout.path
+        )
         record = delivery_presubmit.markdown()
-        lead = [rules.cold_fallback_note()] if output.cold_fallback else []
+        if output.cold_fallback:
+            lead.append(rules.cold_fallback_note())
         if record is not None:
             lead.append(record)
             if fast_names:

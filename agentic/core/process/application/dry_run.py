@@ -31,6 +31,7 @@ from agentic.core.process.application.ports import (
     GitError,
     HealReport,
     Launcher,
+    MergeStepUnread,
     Ports,
     RunLock,
     RunRegistry,
@@ -100,11 +101,11 @@ def _names(text: str) -> frozenset[str]:
 # document saved, a spawn is a write. `RunRegistry.exclusive` mkdirs, so it is a write. The
 # adapters are `adapters/github/tracker.py` (Tracker), `filesystem/documents.py`,
 # `filesystem/lock.py`, `filesystem/run_registry.py`, `filesystem/scratch.py`,
-# `filesystem/free_space.py`, `filesystem/experiment_file.py`, `github/inbox.py`, and
-# `git/workspace.py`; the READS of each create and delete nothing (the filesystem ones are
-# audited in test_dry_run). The one declared exception is `Workspace.upstream` (the fetch), a
-# read. The other fetchers (`fetch_commit`, `merge_base`, `merge_conflicts`, `contains`) write
-# git objects, so they are writes below.
+# `filesystem/free_space.py`, `filesystem/experiment_file.py`, `filesystem/run_limit_store.py`,
+# `github/inbox.py`, and `git/workspace.py`; the READS of each create and delete nothing (the
+# filesystem ones are audited in test_dry_run). The one declared exception is
+# `Workspace.upstream` (the fetch), a read. The other fetchers (`fetch_commit`, `merge_base`,
+# `merge_conflicts`, `contains`) write git objects, so they are writes below.
 READS = {
     "Tracker": _names(
         """branch_ci changed_files ci_report ci_reports dispatched_ci held_issues issue_comments
@@ -112,33 +113,38 @@ READS = {
         pull_request_body
         pull_requests_on queue queue_entries timestamped_comments watched_branch_ci"""
     ),
-    "TaskDocuments": _names("flakes_since ids ids_touched_since load path_for text"),
+    "TaskDocuments": _names("flakes_since ids ids_touched_since load path_for status text"),
     "Workspace": _names(
         """added_adrs added_lines adr_first_date ancestry base_of branch_head branches
-        changed_lines changed_paths checkout_names checkout_path commit_date commit_messages
-        dependency_state differs_outside fast_forward_view fetched_upstream first_parent_commits
-        first_parent_since full_head full_sha gain_paths git_version head introduced_paths
-        is_ancestor is_checkout is_clean is_committed is_ignored merge_head merge_in_progress
-        merge_resolution numstat owned_drift paths_naming remote_dispatch_refs remote_refs
-        repository_at setup_tree show touched_paths tree tree_changes tree_names upstream
-        worktrees"""
+        changed_lines changed_paths checkout_names checkout_path checkout_size commit_date
+        commit_messages dependency_state differs_outside fast_forward_view fetched_upstream
+        first_parent_commits first_parent_since full_head full_sha gain_paths git_version head
+        head_on_a_ref introduced_paths is_ancestor is_checkout is_clean is_committed is_ignored
+        merge_head merge_in_progress merge_resolution numstat owned_drift paths_naming
+        remote_dispatch_refs remote_refs repository_at setup_tree show touched_paths tree
+        tree_changes tree_names upstream worktrees"""
     ),
     "RunLock": _names("read refusal"),
     "RunRegistry": _names("exempt_attempts exempt_waits land_waits launch_attempts live spend"),
     "Scratch": _names("kept_folders listing partitions product_key"),
     "FreeSpace": _names("read"),
+    "RunLimitStore": _names("read"),
     "Inbox": _names("issue_of open_issue_bodies open_issue_refs open_issues task task_id"),
     "ProductStack": _names(
         """adr_naming affected_checks affected_fallback api_break_line check_budgets
         check_timeouts checks ci ci_covers ci_dispatch delivery_checks design docs docs_pathspecs
-        footprint_admission footprint_ignore forbidden generated hotspots internal_paths
-        merge_disjoint merge_inert not_ready_exit parallel_checks performance product
-        prototype_files rerun_checks risk_areas setup stacking verifications witness"""
+        footprint_admission footprint_ignore forbidden full_on_ci generated hotspots internal_paths
+        merge_batch merge_disjoint merge_inert not_ready_exit parallel_checks performance product
+        prototype_files rerun_checks risk_areas security_paths setup stacking verifications
+        witness"""
     ),
     "ExperimentFile": _names("read"),
+    "LiveTasks": _names("snapshot"),
     "Launcher": frozenset(),
     # GH-1134: `stored` is a `load` of the store: no claim, no put, no `gh` call.
     "GithubBudget": _names("stored"),
+    "BatchGit": _names("tree_of"),
+    "MasterHealthStore": _names("load"),
 }
 
 # Writes whose return annotation admits `None`: noted, and `None` comes back.
@@ -165,6 +171,8 @@ NONE_WRITES = {
         unregister"""
     ),
     "Scratch": _names("sweep"),
+    "RunLimitStore": _names("clear_manual set_manual"),
+    "BatchGit": _names("publish_batch"),
 }
 
 
@@ -195,6 +203,11 @@ WRITES_VALUED: dict[str, dict[str, Factory]] = {
         "merge_base": _unreadable_base,  # its Protocol answer is a sha or a `GitError`
     },
     "Launcher": {"spawn": lambda inner, args: 0},
+    # `merge_step` writes a prefix commit and `fetch_commit` objects: neither runs.
+    "BatchGit": {
+        "merge_step": lambda inner, args: MergeStepUnread(),
+        "fetch_commit": lambda inner, args: False,
+    },
 }
 
 # Writes with no neutral value: no round reaches them, and if one does it is refused like an
@@ -207,6 +220,7 @@ UNREACHED = {
     ),
     "Scratch": _names("ensure_kept open"),
     "GithubBudget": _names("current"),  # claims the read in the store: a write
+    "MasterHealthStore": _names("save"),  # the master-health step skips a dry round
 }
 
 # Ports that are not ports: `Ports` carries the run's limits and its clock beside them. The
@@ -239,6 +253,10 @@ _LABELS = {
     "scratch": "Scratch",
     "free_space": "FreeSpace",
     "github_budget": "GithubBudget",
+    "live": "LiveTasks",
+    "run_limits_store": "RunLimitStore",
+    "batch_git": "BatchGit",
+    "master_health": "MasterHealthStore",
 }
 
 

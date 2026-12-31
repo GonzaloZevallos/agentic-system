@@ -2,6 +2,7 @@
 which form the tool ran and why, what it stored and under which key, and what it says."""
 
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from agentic.core.process.application.run_check import RunCheck
 from agentic.core.process.domain import check_results
 from agentic.core.process.domain.check_schedule import CheckPriority
 from agentic.core.process.domain.presubmit import AffectedPlan
+from agentic.core.process.domain.run_check import render
 from agentic.shared.configuration import Configuration
 from tests.core.process.application.test_delivery_tier import building
 from tests.fakes import (
@@ -362,3 +364,65 @@ async def test_the_tools_forms_are_recorded_when_the_gate_never_ran(tmp_path):
     run = patch["runs"][-1]
     assert [(f["check"], f["via"]) for f in run["forms"]] == [("tests", "tool"), ("lint", "tool")]
     assert "forms_dropped" not in run
+
+
+# A check whose full form is left to CI (`AffectedPlan.full_on_ci`).
+
+LISTED_PLAN = replace(PLAN, full_on_ci=frozenset({"tests", "lint"}))
+LEFT = "form: affected-only, full form left to CI"
+
+
+def test_a_listed_pass_runs_only_the_affected_form_and_is_never_a_full_pass():
+    handler, store, workspace, commands, _ = tool(plan=LISTED_PLAN)
+    reply = handler("tests")
+    assert [c for _, c in commands.ran] == [AFFECTED]
+    assert "passed: yes" in reply and "form: affected-only\n" in reply
+    ((stored, _, _),) = store.puts
+    assert stored == key(workspace.tree(PATH), AFFECTED)
+    assert store.get(key(workspace.tree(PATH), "pytest"), time.time()) is None
+
+
+def test_a_listed_red_never_runs_the_full_form_and_says_it_is_left_to_ci():
+    handler, store, _, commands, _ = tool(
+        MemoryCommands(**{AFFECTED: [RED, RED]}), plan=LISTED_PLAN
+    )
+    reply = handler("tests")
+    assert [c for _, c in commands.ran] == [AFFECTED]
+    assert "passed: no" in reply and f"{LEFT} (cause: affected_red)" in reply
+    assert store.puts == [] and handler.gate.stuck_full == set()
+
+
+@pytest.mark.parametrize(("code", "cause"), [(8, "script_empty"), (9, "script_refused")])
+def test_a_listed_check_that_decided_nothing_is_neither_passed_nor_failed(code, cause):
+    commands = MemoryCommands(**{AFFECTED: [CommandResult(code, "nothing")]})
+    handler, store, _, commands, _ = tool(commands, plan=LISTED_PLAN)
+    run = handler.run("tests")
+    reply = render(run)
+    assert [c for _, c in commands.ran] == [AFFECTED]
+    assert run.undecided and run.outcome is None
+    assert "outcome:" not in reply and "passed:" not in reply and "did not pass" not in reply
+    assert "nothing was decided" in reply and "CI runs the full form" in reply
+    assert f"{LEFT} (cause: {cause})" in reply
+    assert run.unrecorded == "the affected form decided nothing" and store.puts == []
+
+
+def test_a_listed_check_on_a_fallback_glob_runs_the_affected_form_and_names_the_glob():
+    handler, _, _, commands, _ = tool(paths=("uv.lock",), plan=LISTED_PLAN)
+    reply = handler("tests")
+    assert [c for _, c in commands.ran] == [AFFECTED]
+    assert f"{LEFT} (cause: fallback_glob, glob: *.lock, path: uv.lock)" in reply
+
+
+def test_run_check_opens_on_a_red_listed_check_and_runs_the_affected_form_only():
+    base, _, _, commands, _ = tool(plan=LISTED_PLAN)
+    inputs = {"delivery": ("tests",), "affected": PLAN.commands, "base": "abc"}
+    refused = RunCheck(base.gate, **inputs).run("tests").refused
+    assert refused is not None and "CI" in refused and "in full" not in refused
+    red = RunCheck(base.gate, red=lambda: frozenset({"tests"}), **inputs)
+    assert red.run("tests").passed
+    assert [c for _, c in commands.ran] == [AFFECTED]
+
+
+def test_the_listed_names_are_the_ones_that_have_an_affected_form():
+    assert tool(plan=LISTED_PLAN)[0].full_on_ci_names == ("tests",)
+    assert tool()[0].full_on_ci_names == () == tool(plan=None)[0].full_on_ci_names

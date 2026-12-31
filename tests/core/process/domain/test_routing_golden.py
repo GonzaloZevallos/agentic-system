@@ -46,6 +46,7 @@ BY_STATUS = [
     ("split", None, None),
     ("tracker_only", None, None),
     ("evaluated", None, None),
+    ("rerooted", None, None),
 ]
 
 # (label, state facts as pairs, after_validate, resume_target).

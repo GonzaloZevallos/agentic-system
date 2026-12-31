@@ -38,14 +38,17 @@ escalates only because its markdown fell short of the heading. Both this functio
 `subtasks_block` read fences the same bounded way: a fence opens with up to 3 spaces
 of indentation and 3 or more equal backticks or tildes, with an optional info
 string; it closes with a line of the same character, at least as many, and no info
-string; a fence that never closes runs to the end of the text."""
+string; a fence that never closes runs to the end of the text.
+
+`critique_input` and `critic_proposed` are the same kind of view model for the plan
+critic's output, as the Tech Lead reads it on its one revision."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from .task import INTEGRATION, PartRecord, Subtask
 from .task_path import TEXT_MAX
@@ -405,4 +408,33 @@ def raised_estimate_line(
     return (
         f"The system raised the estimate from {declared_usd:.2f} to {raised_usd:.2f} USD: "
         f"{raise_cause(cause, spent_usd, median_usd)}."
+    )
+
+
+def critique_input(findings: list[dict[str, Any]]) -> str:
+    """The critic's findings as the Tech Lead reads them on its one revision."""
+    lines = [
+        "## Plan critic: findings",
+        "",
+        "A critic reviewed your draft in a fresh context. Revise the plan once: fix what is "
+        "blocking, take what is important unless you can say why not, and leave an "
+        "observation if it does not change the plan.",
+        "",
+    ]
+    for number, finding in enumerate(findings, 1):
+        lines.append(f"{number}. [{finding['severity']}] {finding['place']}: {finding['claim']}")
+        if finding.get("evidence"):
+            lines.append(f"   Evidence: {finding['evidence']}")
+    if not findings:
+        lines.append("The critic found nothing it could back; deliver the plan as it stands.")
+    return "\n".join(lines)
+
+
+def critic_proposed(invariants: list[str]) -> str:
+    """What the critic proposed, for the revision's `{{proposed_invariants}}`: the Tech Lead
+    adopts or rejects each one with a reason, as with the ephemeral's."""
+    listed = "\n".join(f"- {line}" for line in invariants) or "- none"
+    return (
+        "The plan critic proposed these invariants after reading your draft. Adopt or reject "
+        f"each one, with a reason, in the plan:\n\n{listed}"
     )

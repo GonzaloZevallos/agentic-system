@@ -2,6 +2,7 @@ from dataclasses import replace
 from typing import Any, get_args
 
 import pytest
+import yaml
 
 from agentic.core.process.domain import roles
 from agentic.core.process.domain.playbook import (
@@ -13,6 +14,7 @@ from agentic.core.process.domain.playbook import (
     HELPFUL_CAP,
     KEEP_CONFIDENCE,
     KEEP_MIN_TASKS,
+    LESSON_CATEGORIES,
     PLAYBOOK_MAX_CHARS,
     PLAYBOOK_MAX_ITEMS,
     PLAYBOOK_ROLES,
@@ -24,10 +26,13 @@ from agentic.core.process.domain.playbook import (
     Delta,
     Demotion,
     Evidence,
+    Invalid,
     Item,
     Pending,
     Playbook,
+    Reading,
     Rejected,
+    Reserved,
     Scored,
     ScoredTask,
     accountable,
@@ -40,10 +45,14 @@ from agentic.core.process.domain.playbook import (
     in_grace,
     keep,
     lesson_refusal,
+    merge_into,
     normalise,
     over_cap,
     parse,
+    read,
     render_file,
+    report_line,
+    reserved_for,
     return_backing,
     returned_categories,
     score,
@@ -51,9 +60,9 @@ from agentic.core.process.domain.playbook import (
     section,
     shared_term,
 )
-from agentic.core.process.domain.task import FindingCategory
+from agentic.core.process.domain.task import UNOFFERED_CATEGORIES, FindingCategory
 
-CATEGORIES = get_args(FindingCategory)
+CATEGORIES = tuple(c for c in get_args(FindingCategory) if c not in UNOFFERED_CATEGORIES)
 PLANNER = {"plan-calibration", "integration-crosscut"}
 TASK_TYPES = ("feature", "bug", "platform_enhancement")
 LESSON = "Run the whole suite before delivering, never only the file you touched."
@@ -178,6 +187,12 @@ def test_accountable_reads_a_review_return_through_the_table(
     subtask = "integration" if integration else "s1"
     expected = expected_slug("review", task_type, category, "integration" if integration else "")
     assert accountable(entry(category, subtask), task_type) == expected
+
+
+def test_the_security_category_is_neither_a_lesson_category_nor_accountable():
+    assert "security" not in LESSON_CATEGORIES
+    assert "security" not in {key[2] for key in ACCOUNTABLE}
+    assert "process-check-timeout" in LESSON_CATEGORIES
 
 
 def test_every_accountable_slug_is_a_role():
@@ -572,6 +587,141 @@ def test_parse_names_the_file_problem(text: str, needle: str) -> None:
 def test_parse_refuses_an_item_that_breaks_the_text_rules_naming_the_id():
     with pytest.raises(ValueError, match="developer-1"):
         parse(_file(lesson="x" * 241), "developer")
+
+
+# ---- the tolerant reader (GH-1650) ---------------------------------------------------
+
+GOOD: dict[str, Any] = {
+    "id": "developer-1",
+    "lesson": LESSON,
+    "category": "process-suite-red",
+    "since": "empty",
+    "seen_in": ["GH-1"],
+    "added_at": NOW,
+}
+BAD = {**GOOD, "id": "developer-2"}
+
+
+def _items(*entries: object) -> str:
+    return yaml.safe_dump({"items": list(entries)}, sort_keys=False)
+
+
+@pytest.mark.parametrize(
+    ("entry", "item_id", "reason", "message"),
+    [
+        ("text", "", "not_a_mapping", "an item is not a mapping"),
+        (
+            {**BAD, "bogus": 1},
+            "developer-2",
+            "unknown_key",
+            "item developer-2 has unknown key bogus",
+        ),
+        ({"id": "developer-2"}, "developer-2", "missing_key", "item developer-2 is missing lesson"),
+        (
+            {**BAD, "helpful": -1},
+            "developer-2",
+            "bad_count",
+            "item developer-2: helpful is not a whole number of 0 or more",
+        ),
+        ({**BAD, "since": 5}, "developer-2", "wrong_type", "item developer-2: since is not text"),
+        (
+            {**BAD, "seen_in": "GH-1"},
+            "developer-2",
+            "wrong_type",
+            "item developer-2: seen_in is not a list of task ids",
+        ),
+        (
+            {**BAD, "scored_until": "x"},
+            "developer-2",
+            "bad_scored_until",
+            "item developer-2: scored_until is not ended|task_id",
+        ),
+        (
+            {**BAD, "lesson": "use `x`"},
+            "developer-2",
+            "lesson_refused",
+            "item developer-2: the lesson contains a backtick",
+        ),
+        (
+            {**BAD, "category": "vibes"},
+            "developer-2",
+            "unknown_category",
+            "item developer-2: category vibes is unknown",
+        ),
+        (dict(GOOD), "developer-1", "duplicate_id", "duplicate id developer-1"),
+        (
+            {**BAD, "category": "vibes", "bogus": 1},
+            "developer-2",
+            "unknown_key",
+            "item developer-2 has unknown key bogus",
+        ),
+    ],
+)
+def test_parse_and_read_reject_the_same_entry(entry, item_id, reason, message):
+    text = _items(GOOD, entry)
+    with pytest.raises(ValueError) as raised:
+        parse(text, "developer")
+    assert str(raised.value) == f"playbook developer: {message}"
+    reading = read(text, "developer")
+    assert [i.id for i in reading.playbook.items] == ["developer-1"]
+    assert reading.invalid == (Invalid(item_id, 2, reason, entry),)
+
+
+def test_read_lists_the_invalid_entries_in_file_order_and_only_a_kept_item_claims_its_id():
+    refused = {**GOOD, "lesson": "a `b`"}
+    text = _items(refused, GOOD, GOOD, "text")
+    reading = read(text, "developer")
+    assert reading.playbook == parse(_items(GOOD), "developer")
+    assert [(i.position, i.reason) for i in reading.invalid] == [
+        (1, "lesson_refused"),
+        (3, "duplicate_id"),
+        (4, "not_a_mapping"),
+    ]
+    # per entry, in today's order: the duplicate is met before the entry after it
+    with pytest.raises(ValueError, match="duplicate id"):
+        parse(_items(GOOD, GOOD, "text"), "developer")
+
+
+@pytest.mark.parametrize(
+    "text", ["items: [unclosed", "- a\n- b\n", "items: []\nextra: 1\n", "items: nope\n"]
+)
+def test_a_file_level_fault_raises_in_both_readers(text):
+    for reader in (parse, read):
+        with pytest.raises(ValueError, match="playbook developer"):
+            reader(text, "developer")
+
+
+def test_read_of_a_valid_file_is_parse_with_nothing_invalid():
+    for text in ("", _items(GOOD)):
+        assert read(text, "developer") == Reading(parse(text, "developer"), ())
+
+
+@pytest.mark.parametrize(
+    "bad_id",
+    [
+        "pm-1",
+        "developer-\u0661",
+        "developer-1x",
+        "developer-1\n",
+        "developer-",
+        "x developer-1",
+        7,
+        ["developer-1"],
+    ],
+)
+def test_the_report_line_names_the_position_when_the_id_is_not_a_slug_and_a_number(bad_id):
+    (skipped,) = read(_items({**GOOD, "id": bad_id, "lesson": "SECRET `x`"}), "developer").invalid
+    assert skipped.id == ""
+    assert report_line("developer.yaml", skipped) == (
+        f"agentic: playbook developer.yaml: item at position 1 skipped: {skipped.reason}"
+    )
+
+
+def test_the_report_line_names_the_id_and_the_reason_and_never_the_lesson():
+    (skipped,) = read(_items({**GOOD, "lesson": "SECRET `x`"}), "developer").invalid
+    assert report_line("developer.yaml", skipped) == (
+        "agentic: playbook developer.yaml: item developer-1 skipped: lesson_refused"
+    )
 
 
 # ---- keep and archive_due (GH-296) ---------------------------------------------------
@@ -1385,3 +1535,135 @@ def test_a_demoted_lesson_waits_for_a_task_it_had_not_counted_then_returns():
         "GH-1",
         "GH-2",
     )
+
+
+# ---- skipped entries: preserved on write and never absent (GH-1651) ---------------------
+
+
+def test_render_file_appends_the_raw_of_each_skipped_entry_after_the_valid_items():
+    bad = {"id": "developer-2", "lesson": "a `b`", "extra": [1]}
+    reading = read(yaml.safe_dump({"items": [bad, _data(item(1))]}), "developer")
+    text = render_file(reading.playbook, reading.invalid)
+    assert yaml.safe_load(text)["items"] == [_data(item(1)), bad]
+    assert render_file(reading.playbook, ()) == render_file(reading.playbook)
+
+
+def _data(it: Item) -> dict[str, Any]:
+    return yaml.safe_load(render_file(Playbook("developer", (it,))))["items"][0]
+
+
+def test_an_add_never_takes_a_reserved_id():
+    out = apply(
+        Playbook("developer", (item(1, "Lesson number one."),)),
+        [add()],
+        EVIDENCE,
+        (),
+        section_hash="abc123",
+        now=NOW,
+        reserved=Reserved(ids=frozenset({"developer-7"})),
+    )
+    assert [i.id for i in out.playbook.items] == ["developer-1", "developer-8"]
+
+
+@pytest.mark.parametrize("category", ["process-suite-red", "spec-scope"])
+def test_an_add_of_a_reserved_lesson_is_refused_whatever_its_category(category):
+    held = Reserved(lessons=frozenset({normalise(LESSON)}))
+    out = apply(
+        empty(),
+        [add(LESSON.upper(), category=category)],
+        {"GH-1": evidence(category)},
+        (),
+        section_hash="abc123",
+        now=NOW,
+        reserved=held,
+    )
+    assert out.playbook.items == () and out.candidates == ()
+    assert [r.reason for r in out.refused] == ["the lesson belongs to an entry that was not read"]
+
+
+def test_a_merge_rewording_into_a_reserved_lesson_is_refused():
+    young = replace(item(1, "An older wording."), last_applied=NOW)
+    out = apply(
+        Playbook("developer", (young,)),
+        [merge_into("developer-1", "GH-2", slug="developer", wording=LESSON)],
+        EVIDENCE,
+        (),
+        section_hash="abc123",
+        now=NOW,
+        reserved=Reserved(lessons=frozenset({normalise(LESSON)})),
+    )
+    assert out.playbook.items == (young,) and len(out.refused) == 1
+
+
+def _skipped(raw: object) -> Invalid:
+    return Invalid("", 1, "wrong_type", raw)
+
+
+def _add_with(held: Reserved, archived: tuple[Archived, ...] = ()) -> Applied:
+    return apply(
+        empty(),
+        [add()],
+        EVIDENCE,
+        (),
+        section_hash="abc123",
+        now=NOW,
+        archived=archived,
+        reserved=held,
+    )
+
+
+@pytest.mark.parametrize("raw_id", ["developer-7", "tech_lead-7", "anything-7"])
+def test_a_skipped_playbook_entry_reserves_its_id_and_lesson_for_the_role_of_its_file(raw_id):
+    other = {"id": raw_id, "lesson": "Another lesson, never proposed."}
+    held = reserved_for("developer", (_skipped(other),), (), ())
+    assert [i.id for i in _add_with(held).playbook.items] == ["developer-8"]
+    same = {"id": raw_id, "lesson": f"  {LESSON.upper()}  "}
+    assert _add_with(reserved_for("developer", (_skipped(same),), (), ())).refused
+
+
+def test_an_archived_row_gives_its_id_and_never_its_lesson_so_an_add_still_restores_it():
+    shelved = Archived(item(4), ARCHIVE_STALE, NOW)
+    other = {"id": "developer-9", "lesson": "Another lesson, never proposed."}
+    held = reserved_for("developer", (), (shelved,), (_skipped(other),))
+    out = _add_with(held, (shelved,))
+    assert [i.id for i in out.playbook.items] == ["developer-4"] and out.archived == ()
+    fresh = reserved_for("developer", (), (Archived(item(4, "Gone."), "stale", NOW),), ())
+    assert [i.id for i in _add_with(fresh).playbook.items] == ["developer-5"]
+
+
+@pytest.mark.parametrize(
+    ("raw_id", "refused"),
+    [
+        ("developer-3", True),
+        ("tech_lead-3", False),
+        ("nobody-3", True),
+        (["developer"], True),
+        (None, True),
+    ],
+)
+def test_a_skipped_archived_lesson_belongs_to_the_role_of_its_id_else_to_every_role(
+    raw_id, refused
+):
+    row = {"id": raw_id, "lesson": LESSON}
+    out = _add_with(reserved_for("developer", (), (), (_skipped(row),)))
+    assert bool(out.refused) is refused
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "text",
+        None,
+        ["developer-9"],
+        {},
+        {"id": 5},
+        {"id": "developer-²"},
+        {"id": "developer-" + "9" * 5000},
+        {"id": ["developer-9"], "lesson": ["a list"]},
+        {"lesson": "   "},
+        {"lesson": 7},
+    ],
+)
+def test_a_malformed_skipped_entry_reserves_nothing_unreadable_and_never_raises(raw):
+    held = reserved_for("developer", (_skipped(raw),), (), (_skipped(raw),))
+    assert [i.id for i in _add_with(held).playbook.items] == ["developer-1"]

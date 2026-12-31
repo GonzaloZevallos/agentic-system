@@ -83,3 +83,125 @@ Cabeza del orden y a los que la siguen. Este ADR registra las reglas que ese có
 22. **Fuera a propósito.** Los lotes disjuntos en paralelo sobre carriles.
 23. **Riesgos aceptados.** Un lote colgado puede retener los merges del producto durante dos fases de
     plazo, y la cota N+1 supone un master quieto.
+
+## Adenda (GH-1477): el árbol del último lote verde y `green_at`
+
+- **Punto abierto del 11.** El árbol se guarda en la clave `batch_green` del documento de la tarea
+  dueña, con exactamente `tree` (el árbol del último prefijo) y `at` (el instante). Va aparte de
+  `merge_batch` porque lo sobrevive. `next_record` la escribe sólo al cerrar por `merged` un lote que
+  pasó verde, y vale la de `at` más nuevo.
+- **`green_at`.** Clave opcional dentro de `merge_batch`: el instante en que se vio verde la corrida
+  del lote. Abre la segunda fase de plazo del punto 14; una vez escrita, el veredicto del CI ya no se
+  lee. Un registro sin esa clave se sigue leyendo.
+
+## Adenda 2026-12-29 (GH-1689): las lecturas del lote son locales
+
+- **Leer no baja nada.** `merge_step` y `tree_of` de `BatchGit`
+  (`agentic/core/process/application/ports.py`) leen sólo la base de objetos local. Un commit que
+  falta da `MergeStepUnread` y `None`: un head que falta es no leído, nunca un conflicto
+  (`GitBatch._has`, `agentic/core/process/adapters/git/batch_git.py`). Las llamadas de lectura llevan
+  `GIT_NO_LAZY_FETCH=1`, para que un clon parcial tampoco baje nada por su cuenta
+  (`GitBatch._local_env`).
+- **Bajar es un paso aparte y acotado.** `GitBatch.fetch_commit` baja un commit de `origin` con el
+  plazo `bounded.FETCH_TIMEOUT_S` (`agentic/core/process/adapters/git/bounded.py`), contesta si el
+  commit quedó en la base de objetos y no levanta excepción por un fetch fallido o vencido.
+- **Por qué.** La ronda del lote leerá dentro del lock del registro (`registry.exclusive()`), donde
+  no puede haber red. Antes la lectura incluía el fetch (`GitBatch._has` usaba `bounded.has_commit`):
+  eso estaba en el código, y ningún punto numerado de este ADR cambia. `Workspace.merge_conflicts`
+  (`agentic/core/process/adapters/git/workspace.py`) sigue bajando al leer.
+- **Las claves sobreviven a un guardado.** `merge_batch`, `batch_spent` y `batch_green` están en
+  `TaskState` (`agentic/core/process/domain/task.py`) y `document.render` las escribe sin
+  interpretarlas cuando son un mapping no vacío (`_batch_fields`,
+  `agentic/core/process/domain/document.py`); las interpreta
+  `agentic/core/process/domain/landing_batch.py`.
+- **Límites.** Un git que no conozca `GIT_NO_LAZY_FETCH` la ignora (`GitBatch._local_env`). En un
+  clon parcial, un miembro con blobs ausentes sigue no leído aun después de bajar su commit
+  (`GitBatch.merge_step`, `GitBatch.fetch_commit`).
+
+## Adenda (GH-1481, 2026-12-30): la cobertura dentro del verbo `merge`
+
+- **Dónde se pregunta.** `agentic/core/process/application/merge.py:merge_task` consulta
+  `batch_cover.py:BatchCover` una sola vez, cuando la decisión es `ci_run` y antes de pedir la
+  corrida fresca; nunca después de una. Si cubre, `rules.auto_merge_decision` vuelve a decidir con
+  `MergeFacts.batch_covered` y el `merge` reemplaza esa corrida. Ningún rechazo ni `wait` cambia.
+  El merge sigue atado al head del miembro y el verbo no escribe `merge_batch`, `batch_spent` ni
+  `batch_green`.
+- **Nombres sólo del plan.** Un miembro con `ci_plan_only` no vacío no se cubre: la corrida del lote
+  no responde por los nombres que pide su plan. Tampoco uno cuyo `ci_untrusted` no sea `False`.
+- **Evidencia.** `auto_merge_ci` lleva una sola fila, `{"name": "landing batch <id>", "link": …}`,
+  con el `run_id` o, si no lo hay, el `ci_ref`; el comentario `CI relied on:` la muestra. No hay
+  clave nueva en el documento. Para el registro de confianza, la corrida del lote cuenta como una
+  corrida: un merge cubierto nunca queda como `trust`.
+- **Límite aceptado.** La cobertura no ve el lock de corrida ni el rechazo de merge de otro miembro.
+  Es seguro porque igual se exige el árbol exacto del prefijo.
+
+## Adenda 2026-12-30 (GH-1690): la ronda del lote
+
+- **Dónde corre cada paso** (`agentic/core/process/application/landing_batch_round.py`). `read` antes del lock del registro, con red. `decide`
+  dentro de `registry.exclusive()`, con git local y documentos. `launch` después, con red. No
+  hay un hijo exento esperando el CI: ocuparía uno de los dos cupos exentos de la máquina y
+  frenaría los aterrizajes de los que no son miembros, y el punto 16 le da la disolución a la
+  ronda.
+- **Veredicto.** La corrida se pide por `ci_dispatch`, así que se juzga con `ci.dispatch_verdict`
+  y no con `ci.full_tier_verdict` (`agentic/core/process/application/landing_batch_verdict.py:_verdict`).
+- **Ventana conocida.** Una rebanada puede pasar su chequeo de retención justo antes de que se
+  guarde el registro: el lote termina como `master_moved` y se pierde una corrida de CI
+  (`landing_batch.next_record`).
+- **Rebanada ya abierta.** Cuando un lote aterriza, se rechaza porque master se movió, y ese
+  rechazo cuenta (aceptado en el punto 23; `agentic/core/process/application/landing_slice.py`).
+- **Regla del lector.** `merge_batch` se lee sólo con `parse_merge_batch` y se juzga sólo en
+  `agentic/core/process/domain/landing_batch.py`.
+- **`land_playbook`** (`agentic/core/process/application/playbook_land.py`) no tiene llamador de
+  producción: quien lo cablee tiene que aplicar la retención del lote.
+- **Hechos de los miembros** (`agentic/core/process/application/landing_batch_round.py:decide`). Uno mergeado o ilegible queda con `head=None`; se
+  deja afuera sólo si no mergeó ni tiene un pull request abierto. Los hijos de merge terminados
+  se observan antes de que `read` baje master.
+- **Límites conocidos.** Con menos de dos miembros entre los 8 merges no se compone nada
+  (`landing_batch.compose`, `landing_batch_round.py:MERGE_STEPS_PER_ROUND`); un lote puede
+  componerse sobre un master que se acaba de mover, sin guarda (`landing_batch_round.py:decide`);
+  las retenciones no vencen mientras el fetch de master siga fallando
+  (`landing_batch_verdict.py:_master`, `landing_batch.next_record`).
+- **Para las partes que siguen.** Quien lea el lote baja master antes de leer
+  (`landing_batch_round.py:read`), y no hay candidato de merge antes de `green_at`
+  (`landing_batch.next_record`, `landing_batch.batch_covers`).
+
+## Adenda (GH-1482, 2026-12-30): el hijo de merge del lote
+
+- **El verbo.** `agentic merge --issue <dueño> --batch 12,15,18` (`agentic/cli.py`) mergea los
+  miembros en el orden dado. Un valor mal formado, vacío o con un issue repetido es un error de
+  argumento antes de correr nada. El hijo se registra una sola vez, como `merge` bajo la tarea de
+  `--issue`, y nunca deriva un dueño de `--batch`. Cada miembro se mergea y se cierra bajo el lock
+  de corrida de su propia tarea; un cierre que falla se dice y no corta el lote. El orden lo camina
+  `agentic/core/process/application/merge_batch.py:merge_batch`, que termina en el primer resultado
+  que no sea `merged`. **Nada en producción lanza este hijo todavía**: el candidato del poller es
+  un issue posterior.
+- **Modo lote.** `merge_task(batch_only=True)` según la primera decisión:
+
+  | Primera decisión | Modo lote |
+  |---|---|
+  | `refuse` | el rechazo de hoy y sus escrituras |
+  | `wait` | el `stopped` de hoy |
+  | `run_checks` | `batch_uncovered`: no corre nada ni se cuenta un intento |
+  | `ci_run` | cubierto: mergea; si no, `batch_uncovered`, antes de pedir la corrida |
+  | `merge` | también se pregunta a `BatchCover`: cubierto mergea, si no `batch_uncovered` |
+
+  Un miembro que no pasa `rules.batch_may_cover` (la confianza no consta o su plan pide nombres
+  propios) no está cubierto, aunque su primera decisión sea `merge`. Un miembro cubierto conserva
+  sus propios links de CI cuando su corrida sostiene el merge y si no lleva la fila
+  `landing batch <id>`; nunca queda como `trust`.
+- **Motivos cerrados.** `batch_uncovered` y `member_busy` (el lock del miembro está tomado) son
+  motivos de `stopped`, no rechazos: sólo dejan una línea de log y el miembro sigue por el camino
+  de un solo miembro, que coexiste sin cambios (`batch_only=False`).
+- **Límite aceptado: sin reloj.** El hijo no mira la hora. Si un lock tomado demora que se quite el
+  registro vencido, puede aterrizar un miembro cubierto más; igual se exige el árbol exacto del
+  prefijo.
+- **Límite aceptado: sin reintento.** Un `wait`, un lock tomado o un fallo transitorio terminan el
+  hijo, y el lote se disuelve como `merge_stopped` con su corrida gastada (punto 15).
+
+## Adenda 2026-12-31 (GH-1691): el seguidor apilado
+
+- **Qué hace.** Un miembro rechazado exactamente por `stack_parent_unmerged` se juzga de nuevo con
+  `stack=None` sobre los hechos leídos antes del CI
+  (`agentic/core/process/application/landing_batch_facts.py:_decision`).
+- **Límite.** Con un gate de CI declarado, ese segundo juicio da `wait` y el miembro no entra al
+  lote: su CI nunca se leyó, así que falla cerrado (`rules.auto_merge_decision`).

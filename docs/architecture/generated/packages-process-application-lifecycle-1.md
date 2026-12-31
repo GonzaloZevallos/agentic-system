@@ -10,6 +10,7 @@ Esta página muestra los módulos del grupo `lifecycle` de `application` y los i
   - [application: definition (parte 2)](packages-process-application-definition-2.md)
   - [application: landing (parte 1)](packages-process-application-landing-1.md)
   - [application: landing (parte 2)](packages-process-application-landing-2.md)
+  - [application: landing_batch](packages-process-application-landing_batch.md)
   - [application: lifecycle (parte 2)](packages-process-application-lifecycle-2.md)
   - [application: reflection (parte 1)](packages-process-application-reflection-1.md)
   - [application: reflection (parte 2)](packages-process-application-reflection-2.md)
@@ -22,28 +23,30 @@ graph TD
     g_application__checks["checks (grupo)"]
     g_application__definition["definition (grupo)"]
     g_application__landing["landing (grupo)"]
+    g_application__landing_batch["landing_batch (grupo)"]
     g_application__lifecycle__2["lifecycle parte 2 (grupo)"]
     g_application__reflection["reflection (grupo)"]
     g_application__support["support (grupo)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
     g_pkg__domain["domain (paquete)"]
     m_application__archive["application.archive"]
-    m_application__budget_round["application.budget_round"]
     m_application__carve_out["application.carve_out"]
+    m_application__closed["application.closed"]
     m_application__dry_run["application.dry_run"]
+    m_application__effective_limit["application.effective_limit"]
     m_application__landing_regenerate["application.landing_regenerate"]
     m_application__notify["application.notify"]
     m_application__poll["application.poll"]
     m_application__promotion["application.promotion"]
-    m_application__registration["application.registration"]
     m_application__archive --> g_application__support
     m_application__archive --> g_pkg__domain
-    m_application__budget_round --> g_application__support
-    m_application__budget_round --> g_pkg__domain
     m_application__carve_out --> g_application__reflection
     m_application__carve_out --> g_application__support
     m_application__carve_out --> g_pkg__domain
+    m_application__closed --> g_application__support
     m_application__dry_run --> g_application__support
+    m_application__effective_limit --> g_application__support
+    m_application__effective_limit --> g_pkg__domain
     m_application__landing_regenerate --> g_application__checks
     m_application__landing_regenerate --> g_application__landing
     m_application__landing_regenerate --> g_application__lifecycle__2
@@ -56,14 +59,13 @@ graph TD
     m_application__poll --> g_application__checks
     m_application__poll --> g_application__definition
     m_application__poll --> g_application__landing
+    m_application__poll --> g_application__landing_batch
     m_application__poll --> g_application__lifecycle__2
     m_application__poll --> g_application__reflection
     m_application__poll --> g_application__support
     m_application__poll --> g_pkg__agentic__shared
     m_application__poll --> g_pkg__domain
+    m_application__poll --> m_application__effective_limit
     m_application__poll --> m_application__notify
-    m_application__poll --> m_application__registration
     m_application__promotion --> g_pkg__domain
-    m_application__registration --> g_application__support
-    m_application__registration --> g_pkg__domain
 ```

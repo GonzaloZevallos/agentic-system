@@ -8,7 +8,8 @@ one bounded fix issue. It is the only caller of `MasterHealthStore.save`, under 
 The gate (`due`): the round is not a dry run, the volume is not held (`held` is the volume hold
 only: a failed agentic-hold read still runs the step), the port exists, the tip is 40-hex, the
 fetch worked, no local commit is left out, the ref is not `HEAD`, and the stack declares
-`merge_disjoint` at the tip. Otherwise nothing is read, loaded, saved or asked of the tracker.
+`merge_disjoint` or `merge_batch` at the tip. Otherwise nothing is read, loaded, saved or asked of
+the tracker. The `trust held` line and the fix issue need `merge_disjoint`.
 
 The table (the verdict comes only from `ci.ci_state` and `runs_completed`): a completed green is
 `green` at the tip; a completed red is `red` at the tip with the previous `last_green`; anything
@@ -36,6 +37,7 @@ at most `FIRST_PARENT_LIMIT + 1` commits of history, no work that grows with the
 
 from __future__ import annotations
 
+import functools
 import re
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -160,16 +162,19 @@ def observe(
     held: bool,
     documents: Documents,
     monotonic: Callable[[], float] = time.monotonic,
+    merge_batch: bool = False,
 ) -> list[str]:
-    """One round of the step; the lines to print. Never raises."""
+    """One round of the step; the lines to print. Never raises. `merge_batch` is that stack key
+    at the tip, read by the caller."""
     store = ports.master_health
     tip = upstream.sha
     if store is None or tip is None:
         return []
+    disjoint = functools.cache(lambda: _disjoint(ports, tip))
     if not due(
         has_store=True,
         upstream=upstream,
-        merge_disjoint=lambda: _disjoint(ports, tip),
+        merge_disjoint=lambda: merge_batch or disjoint(),
         dry_run=dry_run,
         held=held,
     ):
@@ -179,7 +184,7 @@ def observe(
     try:
         read = _read_and_save(ports, store, upstream, tip, now, started, monotonic, lines)
         health = None if read is None else read.health
-        if read is not None and health is not None and health.state == "red":
+        if read is not None and health is not None and health.state == "red" and disjoint():
             lines.append(
                 "agentic: poll: trust held: master red at "
                 f"{health.red_sha}, last green {health.last_green or 'unknown'}"

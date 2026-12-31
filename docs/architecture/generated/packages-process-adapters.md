@@ -22,9 +22,11 @@ graph TD
     m_adapters__offline["adapters.offline"]
     m_adapters__playbook_land_record["adapters.playbook_land_record"]
     m_adapters__plugins["adapters.plugins"]
+    m_adapters__reflection_record["adapters.reflection_record"]
     m_adapters__telemetry["adapters.telemetry"]
     m_adapters__evaluation --> g_pkg__application
     m_adapters__evaluation --> g_pkg__domain
     m_adapters__playbook_land_record --> g_pkg__domain
+    m_adapters__reflection_record --> g_pkg__domain
     m_adapters__telemetry --> g_pkg__domain
 ```

@@ -508,3 +508,62 @@ def test_a_pause_without_asks_leaves_the_patch_questions_as_they_were(monkeypatc
 def test_a_pause_without_asks_keeps_a_question_the_patch_carried_twice(monkeypatch):
     held = _escalate_with_asks(monkeypatch, {"questions_for_human": ["Own?", "Own?"]}, ())
     assert held["questions_for_human"] == ["Own?", "Own?"]
+
+
+MARKED = "Marked visible (one drawing check each): "
+
+
+def _ask_three(visible):
+    text = "\n\n".join(f"❓ **Q{n}** - **Scope**: which?\n\n➡️ a" for n in (1, 2, 3))
+    data = {"markdown": text, "done": False, "invariants": [], "visible": list(visible)}
+    return RawResult(data, 0.05, 2, "q")
+
+
+async def _pm_prompts(cfg, visible, design=DESIGN):
+    """What the PM receives in a first and a resumed round that mark `visible`."""
+    answered = _answer([_check(f"Q{n}") for n in set(visible)])
+    runner = ScriptedRunner(
+        **{
+            ASK: [_ask_three(visible), _ask_three(visible), _ask(done=True, visible=())],
+            ANSWER: [answered, answered],
+        }
+    )
+    await interview(TASK, INTERVIEW_DEFINITION, cfg, _ports(runner, design))
+    return runner.prompts(ANSWER)
+
+
+async def test_the_pm_prompt_ends_with_the_marked_questions_and_is_otherwise_unchanged(cfg):
+    unmarked = await _pm_prompts(cfg, ())
+    marked = await _pm_prompts(cfg, (3, 1, 3))
+    assert len(unmarked) == 2 and not any(MARKED in p for p in unmarked)
+    assert marked == [f"{p}\n\n{MARKED}Q1, Q3" for p in unmarked]
+
+
+async def test_the_pm_prompt_has_no_marked_line_without_a_design(cfg):
+    assert await _pm_prompts(cfg, (1, 3), None) == await _pm_prompts(cfg, (), None)
+
+
+async def test_a_retake_first_round_ends_with_the_marked_line(cfg):
+    runner = ScriptedRunner(
+        **{
+            ASK: [_ask(session="q4"), _ask(done=True, visible=(), session="q4")],
+            ANSWER: [_answer([_check()], session="a3")],
+        }
+    )
+    await interview(_rejected_state(), INTERVIEW_DEFINITION, cfg, _ports(runner))
+    (prompt,) = runner.prompts(ANSWER)
+    assert prompt.endswith(f"\n\n{MARKED}Q1")
+
+
+def test_only_the_interviewee_of_the_seats_table_is_told_the_marks():
+    told = set()
+    for spec in (
+        INTERVIEW_DEFINITION,
+        INTERVIEW_SOLUTION,
+        INTERVIEW_SOLUTION_PLATFORM,
+        INTERVIEW_SOLUTION_STACK,
+    ):
+        for role in (spec.interviewer, spec.interviewee, spec.consultant):
+            if role is not None and interview_drawing.marked_line_for(role, DESIGN, (1,)):
+                told.add(role.slug)
+    assert told == {ANSWER}

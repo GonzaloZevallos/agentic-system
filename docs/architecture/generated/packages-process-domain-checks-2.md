@@ -28,6 +28,8 @@ graph TD
     m_domain__run_check["domain.run_check"]
     m_domain__speculation["domain.speculation"]
     m_domain__suppressions["domain.suppressions"]
+    m_domain__surface_derivation["domain.surface_derivation"]
+    m_domain__visual["domain.visual"]
     m_domain__internal_paths --> g_domain__roles
     m_domain__internal_paths --> m_domain__master_gain
     m_domain__master_gain --> g_domain__checks__1
@@ -38,4 +40,8 @@ graph TD
     m_domain__presubmit --> g_domain__state
     m_domain__run_check --> m_domain__presubmit
     m_domain__speculation --> g_domain__state
+    m_domain__surface_derivation --> g_domain__roles
+    m_domain__surface_derivation --> g_domain__state
+    m_domain__visual --> g_domain__roles
+    m_domain__visual --> m_domain__master_gain
 ```

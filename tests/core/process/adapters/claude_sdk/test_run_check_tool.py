@@ -24,7 +24,7 @@ from agentic.core.process.application.presubmit import CheckoutPresubmit, Reuse
 from agentic.core.process.application.run_check import RunCheck, resolved_walls
 from agentic.core.process.domain.check_schedule import CheckPriority
 from agentic.core.process.domain.roles import DEVELOPER, DEVELOPER_INTEGRATOR, ROLES
-from agentic.core.process.domain.run_check import DESCRIPTION, Verification
+from agentic.core.process.domain.run_check import DESCRIPTION, Verification, description
 from tests.fakes import MemoryCheckResults, MemoryCommands, MemoryWorkspace, memory_ports
 
 STORE = Path("/state/agentic/check-results")
@@ -325,3 +325,14 @@ def test_the_ceiling_the_watchdog_gets_is_the_deadline_the_tool_timeout_declares
 
     asyncio.run(run_check_tool(Spy(), activity).handler({"name": "compare"}))
     assert seen == [clock_value + int(tool_timeout_ms(handler)) / 1000]
+
+
+def test_the_description_names_the_listed_checks_and_qualifies_how_they_run():
+    class Listed(SlowTool):
+        full_on_ci_names = ("tests", "types")
+
+    text = run_check_tool(Listed()).description
+    assert "tests, types" in text and "CI runs the full one" in text
+    assert "then the full command if it is not green, except" in text
+    assert text.endswith("The reply states which form ran.")
+    assert description((), ()) == DESCRIPTION == run_check_tool(SlowTool()).description

@@ -327,6 +327,45 @@ def test_an_escalating_sibling_never_discards_the_deltas_of_the_others():
     assert set(after["sections"]) == set(ORDER)
 
 
+SECURITY_ROW = {**finding_of("review"), "category": "security", "security_area": "secrets"}
+
+
+@pytest.mark.parametrize("returner", ["final_validation", "qa_performance"])
+@pytest.mark.parametrize("row_in", ["state", "patch", None])
+def test_the_reason_appended_to_an_escalation_names_only_the_area_of_a_security_task(
+    returner, row_in
+):
+    state = approved_state(findings=[SECURITY_ROW] if row_in == "state" else [])
+    patches: Any = {
+        "full_checks": patch_of("full_checks", "escalated", state),
+        returner: patch_of(returner, "returned", state),
+    }
+    patches[returner]["subtasks"][INTEGRATION]["reason"] = "CLAIM-MARK"
+    patches[returner]["change_history"][0]["reason"] = "CLAIM-MARK"
+    if row_in == "patch":
+        patches[returner]["findings"].append(SECURITY_ROW)
+
+    combined = rules.combined_return(state, patches)
+
+    said = "CLAIM-MARK" if row_in is None else "security findings in: secrets"
+    assert (
+        combined["escalated"] == f"limit of full_checks: full_checks reason\n\n{returner}: {said}"
+    )
+    # Only the public text is replaced: the local document keeps the returner's own.
+    assert f"{returner}: CLAIM-MARK" in combined["subtasks"][INTEGRATION]["reason"]
+    assert combined["change_history"][0]["reason"] == "CLAIM-MARK"
+
+
+def test_every_returner_beside_an_escalation_of_a_security_task_is_named_with_the_area():
+    state, _, patches = scenario(False, ("escalated", "returned", "returned"))
+    state = {**state, "findings": [SECURITY_ROW]}
+    said = "security findings in: secrets"
+    assert rules.combined_return(state, patches)["escalated"] == (
+        f"limit of full_checks: full_checks reason\n\n"
+        f"final_validation: {said}\n\nqa_performance: {said}"
+    )
+
+
 def test_a_returner_that_did_not_reach_its_limit_keeps_its_return_count_beside_an_escalation():
     state, _, patches = scenario(False, ("returned", "approved", "escalated"))
     combined = rules.combined_return(state, patches)

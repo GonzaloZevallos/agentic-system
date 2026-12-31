@@ -287,6 +287,15 @@ def test_an_invalid_glob_is_unreadable_not_none():
         assert task_path.risk_hits((("bad", (glob,)),), ["a.py"]) == task_path.RiskUnreadable()
 
 
+@pytest.mark.parametrize(
+    ("glob", "usable"),
+    [("src/billing/*", True), (7, False), ("", False), ("a[b", False)],
+    ids=["compiles", "not-a-string", "empty", "unclosed-bracket"],
+)
+def test_usable_glob(glob, usable):
+    assert task_path.usable_glob(glob) is usable
+
+
 def request(kind, text=None, from_role="Developer"):
     return {"kind": kind, "from_role": from_role, "text": text}
 

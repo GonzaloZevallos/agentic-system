@@ -32,8 +32,9 @@ def check_server(check: CheckTool, activity: HookActivity | None = None) -> McpS
 def run_check_tool(check: CheckTool, activity: HookActivity | None = None) -> SdkMcpTool[Any]:
     # A tool that declares no verification has the description it always had (invariant 5).
     verifications = getattr(check, "verification_names", ())
+    full_on_ci = getattr(check, "full_on_ci_names", ())
 
-    @tool(TOOL, description(verifications), {"name": str})
+    @tool(TOOL, description(verifications, full_on_ci), {"name": str})
     async def run_check(args: dict[str, Any]) -> dict[str, Any]:
         with activity.running(ceiling_s=check.timeout_s) if activity is not None else nullcontext():
             try:

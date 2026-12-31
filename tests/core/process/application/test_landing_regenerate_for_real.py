@@ -83,7 +83,7 @@ def test_a_docs_only_conflict_is_regenerated_on_top_of_the_merge_and_read_as_car
     )
     state = resume.load_document("GH-5", ports)
 
-    outcome = regenerate(ports, cfg, state, head, upstream, clock=lambda: AT)
+    outcome = regenerate(ports, cfg, state, head, upstream, clock=lambda: AT, log=lambda line: None)
 
     path = checkout.path
     assert outcome == "regenerated"

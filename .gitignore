@@ -13,6 +13,7 @@ __pycache__/
 .agentic/state.sqlite
 .agentic/worktrees/
 .agentic/tasks/*.md
+.agentic/tasks/*.lock
 # El documento de una revisión de stack (ADR-0034) tampoco: nada lo vuelve a leer, una
 # corrida del mismo día lo pisa, y su valor es diagnóstico, no evidencial.
 .agentic/stack-reviews/
