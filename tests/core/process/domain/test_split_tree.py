@@ -215,8 +215,9 @@ def test_a_node_without_a_depth_is_refused_before_it_is_read() -> None:
     stored = node("2")
     loaded = {key: value for key, value in stored.items() if key != "depth"}
 
-    with pytest.raises(ValueError, match="node 2 has no depth"):
-        flatten(tree(node("1"), TreeNode(**loaded)))
+    for read in (flatten, shape):
+        with pytest.raises(ValueError, match="node 2 has no depth"):
+            read(tree(node("1"), TreeNode(**loaded)))
 
 
 def test_the_text_of_a_split_node_is_never_needed() -> None:
