@@ -540,7 +540,7 @@ def test_a_batch_in_flight_holds_only_its_members_conflict_lanes(
 ) -> None:
     control, world = _in_flight(tmp_path / "off", key=False), _in_flight(tmp_path / "on")
     for each in (control, world):
-        each.cfg = replace(each.cfg, max_conflict_lanes=2)
+        each.cfg = Configuration(product_dir=each.cfg.product_dir, max_conflict_lanes=2)
         if lane == 3:
             each.ready(3)
         _conflicts(each, lane)
