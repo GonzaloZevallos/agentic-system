@@ -123,6 +123,11 @@ sequenceDiagram
    `agentic/core/process/application/batch_cover.py:BatchCover`. Si un lote verde cubre al miembro,
    `agentic/core/process/domain/rules.py:_ci_run_decision` responde `merge` en vez de `ci_run` y no
    hay corrida propia; en cualquier otro caso sigue el camino de hoy.
+   **El hijo de merge del lote (GH-1482).** `agentic merge --issue <dueño> --batch 12,15,18` mergea
+   los miembros en orden (`agentic/core/process/application/merge_batch.py:merge_batch`), cada uno
+   con `merge_task(batch_only=True)`: ahí la cobertura se pregunta también ante un `merge`, un
+   miembro no cubierto termina como `batch_uncovered` sin checks ni corrida, y el primero que no se
+   mergea corta el lote. Nada en producción lanza este hijo todavía.
 2. **El poller lanza `land`.** `agentic/core/process/application/poll.py:gather_merges`
    reúne también los candidatos a aterrizar, pero solo los de la Cabeza del orden de aterrizaje
    de cada producto. `agentic/core/process/application/poll.py:evaluate_landing_order` (solo

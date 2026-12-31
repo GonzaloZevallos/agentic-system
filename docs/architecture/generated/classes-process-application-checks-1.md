@@ -35,4 +35,5 @@ classDiagram
     class coverage_guard__InvariantCoverageGuard["InvariantCoverageGuard"]
     class drawing_probe__DrawingCarry["DrawingCarry"]
     class master_health__MasterRedCarry["MasterRedCarry"]
+    class merge_batch__BatchOutcome["BatchOutcome"]
 ```

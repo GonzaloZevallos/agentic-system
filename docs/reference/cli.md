@@ -123,11 +123,14 @@ options:
 ## `agentic merge`
 
 ```text
-usage: agentic merge [-h] --issue N [--product-dir PRODUCT_DIR]
+usage: agentic merge [-h] --issue N [--batch N,N] [--product-dir PRODUCT_DIR]
 
 options:
   -h, --help            show this help message and exit
   --issue N
+  --batch N,N           the members of a green landing batch, in order (GH-1482, ADR-0121): each one
+                        is merged only on the batch's run, and the first that is not merged ends the
+                        command; --issue is the task the command is registered under
   --product-dir PRODUCT_DIR
                         root of the product repo (AGENTIC_PRODUCT_DIR)
 ```
