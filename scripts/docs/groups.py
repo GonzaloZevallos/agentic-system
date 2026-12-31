@@ -124,6 +124,7 @@ CLUSTERS: Mapping[str, str] = {
     "application.issue_reads": "reflection",
     "application.landing": "landing",
     "application.landing_adr": "landing",
+    "application.landing_batch_facts": "landing_batch",
     "application.landing_batch_round": "landing_batch",
     "application.landing_batch_verdict": "landing_batch",
     "application.landing_body": "support",

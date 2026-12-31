@@ -164,3 +164,11 @@ Cabeza del orden y a los que la siguen. Este ADR registra las reglas que ese có
 - **Para las partes que siguen.** Quien lea el lote baja master antes de leer
   (`landing_batch_round.py:read`), y no hay candidato de merge antes de `green_at`
   (`landing_batch.next_record`, `landing_batch.batch_covers`).
+
+## Adenda 2026-12-31 (GH-1691): el seguidor apilado
+
+- **Qué hace.** Un miembro rechazado exactamente por `stack_parent_unmerged` se juzga de nuevo con
+  `stack=None` sobre los hechos leídos antes del CI
+  (`agentic/core/process/application/landing_batch_facts.py:_decision`).
+- **Límite.** Con un gate de CI declarado, ese segundo juicio da `wait` y el miembro no entra al
+  lote: su CI nunca se leyó, así que falla cerrado (`rules.auto_merge_decision`).

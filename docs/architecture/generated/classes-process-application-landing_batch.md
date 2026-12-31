@@ -28,8 +28,11 @@ Esta página muestra las clases públicas de los módulos del grupo `landing_bat
 
 ```mermaid
 classDiagram
+    class landing_batch_facts__Collector["Collector"]
+    class landing_batch_facts__MemberReading["MemberReading"]
     class landing_batch_round__ComposeFacts["ComposeFacts"]
     class landing_batch_round__Decision["Decision"]
+    class landing_batch_round__DissolvedBatch["DissolvedBatch"]
     class landing_batch_round__Launch["Launch"]
     class landing_batch_round__Launched["Launched"]
     class landing_batch_verdict__BatchRead["BatchRead"]
