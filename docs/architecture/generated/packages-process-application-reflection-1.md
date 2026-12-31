@@ -10,6 +10,7 @@ Esta página muestra los módulos del grupo `reflection` de `application` y los 
   - [application: definition (parte 2)](packages-process-application-definition-2.md)
   - [application: landing (parte 1)](packages-process-application-landing-1.md)
   - [application: landing (parte 2)](packages-process-application-landing-2.md)
+  - [application: landing_batch](packages-process-application-landing_batch.md)
   - [application: lifecycle (parte 1)](packages-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](packages-process-application-lifecycle-2.md)
   - [application: reflection (parte 2)](packages-process-application-reflection-2.md)
@@ -18,7 +19,6 @@ Esta página muestra los módulos del grupo `reflection` de `application` y los 
 
 ```mermaid
 graph TD
-    g_application__landing["landing (grupo)"]
     g_application__lifecycle["lifecycle (grupo)"]
     g_application__reflection__2["reflection parte 2 (grupo)"]
     g_application__support["support (grupo)"]
@@ -26,6 +26,7 @@ graph TD
     g_pkg__domain["domain (paquete)"]
     m_application__board_migrate["application.board_migrate"]
     m_application__board_sync["application.board_sync"]
+    m_application__budget_round["application.budget_round"]
     m_application__early_size["application.early_size"]
     m_application__issue_cache["application.issue_cache"]
     m_application__issue_reads["application.issue_reads"]
@@ -33,13 +34,14 @@ graph TD
     m_application__plan_carve_out["application.plan_carve_out"]
     m_application__playbook_land["application.playbook_land"]
     m_application__reflect["application.reflect"]
-    m_application__reflect_branch["application.reflect_branch"]
     m_application__board_migrate --> g_application__support
     m_application__board_migrate --> g_pkg__domain
     m_application__board_sync --> g_application__lifecycle
     m_application__board_sync --> g_application__support
     m_application__board_sync --> g_pkg__domain
-    m_application__early_size --> g_application__landing
+    m_application__budget_round --> g_application__support
+    m_application__budget_round --> g_pkg__domain
+    m_application__early_size --> g_application__lifecycle
     m_application__early_size --> g_application__support
     m_application__early_size --> g_pkg__agentic__shared
     m_application__early_size --> g_pkg__domain
@@ -62,6 +64,4 @@ graph TD
     m_application__reflect --> g_application__support
     m_application__reflect --> g_pkg__agentic__shared
     m_application__reflect --> g_pkg__domain
-    m_application__reflect_branch --> g_application__support
-    m_application__reflect_branch --> g_pkg__domain
 ```

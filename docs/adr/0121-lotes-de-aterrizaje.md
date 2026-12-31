@@ -135,6 +135,36 @@ Cabeza del orden y a los que la siguen. Este ADR registra las reglas que ese có
 - **Límite aceptado.** La cobertura no ve el lock de corrida ni el rechazo de merge de otro miembro.
   Es seguro porque igual se exige el árbol exacto del prefijo.
 
+## Adenda 2026-12-30 (GH-1690): la ronda del lote
+
+- **Dónde corre cada paso** (`agentic/core/process/application/landing_batch_round.py`). `read` antes del lock del registro, con red. `decide`
+  dentro de `registry.exclusive()`, con git local y documentos. `launch` después, con red. No
+  hay un hijo exento esperando el CI: ocuparía uno de los dos cupos exentos de la máquina y
+  frenaría los aterrizajes de los que no son miembros, y el punto 16 le da la disolución a la
+  ronda.
+- **Veredicto.** La corrida se pide por `ci_dispatch`, así que se juzga con `ci.dispatch_verdict`
+  y no con `ci.full_tier_verdict` (`agentic/core/process/application/landing_batch_verdict.py:_verdict`).
+- **Ventana conocida.** Una rebanada puede pasar su chequeo de retención justo antes de que se
+  guarde el registro: el lote termina como `master_moved` y se pierde una corrida de CI
+  (`landing_batch.next_record`).
+- **Rebanada ya abierta.** Cuando un lote aterriza, se rechaza porque master se movió, y ese
+  rechazo cuenta (aceptado en el punto 23; `agentic/core/process/application/landing_slice.py`).
+- **Regla del lector.** `merge_batch` se lee sólo con `parse_merge_batch` y se juzga sólo en
+  `agentic/core/process/domain/landing_batch.py`.
+- **`land_playbook`** (`agentic/core/process/application/playbook_land.py`) no tiene llamador de
+  producción: quien lo cablee tiene que aplicar la retención del lote.
+- **Hechos de los miembros** (`agentic/core/process/application/landing_batch_round.py:decide`). Uno mergeado o ilegible queda con `head=None`; se
+  deja afuera sólo si no mergeó ni tiene un pull request abierto. Los hijos de merge terminados
+  se observan antes de que `read` baje master.
+- **Límites conocidos.** Con menos de dos miembros entre los 8 merges no se compone nada
+  (`landing_batch.compose`, `landing_batch_round.py:MERGE_STEPS_PER_ROUND`); un lote puede
+  componerse sobre un master que se acaba de mover, sin guarda (`landing_batch_round.py:decide`);
+  las retenciones no vencen mientras el fetch de master siga fallando
+  (`landing_batch_verdict.py:_master`, `landing_batch.next_record`).
+- **Para las partes que siguen.** Quien lea el lote baja master antes de leer
+  (`landing_batch_round.py:read`), y no hay candidato de merge antes de `green_at`
+  (`landing_batch.next_record`, `landing_batch.batch_covers`).
+
 ## Adenda (GH-1482, 2026-12-30): el hijo de merge del lote
 
 - **El verbo.** `agentic merge --issue <dueño> --batch 12,15,18` (`agentic/cli.py`) mergea los

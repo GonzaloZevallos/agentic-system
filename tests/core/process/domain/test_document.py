@@ -11,6 +11,7 @@ from agentic.core.process.application import resume
 from agentic.core.process.domain import (
     document,
     format_retakes,
+    landing_batch,
     legacy_names,
     presubmit,
     roles,
@@ -1512,6 +1513,7 @@ _OPAQUE_PATCHES = {
         {"status": "escalated", "pull_request": "u/pull/1", "pause_log": [], "landing": []},
         at="2026-10-15T12:00:00+00:00",
     ),
+    "batch_patches[issue]": lambda: dict.fromkeys(landing_batch.BatchPatch.__annotations__),
 }
 
 

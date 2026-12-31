@@ -10,6 +10,7 @@ Esta página muestra los módulos del grupo `reflection` de `application` y los 
   - [application: definition (parte 2)](packages-process-application-definition-2.md)
   - [application: landing (parte 1)](packages-process-application-landing-1.md)
   - [application: landing (parte 2)](packages-process-application-landing-2.md)
+  - [application: landing_batch](packages-process-application-landing_batch.md)
   - [application: lifecycle (parte 1)](packages-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](packages-process-application-lifecycle-2.md)
   - [application: reflection (parte 1)](packages-process-application-reflection-1.md)
@@ -19,12 +20,12 @@ Esta página muestra los módulos del grupo `reflection` de `application` y los 
 ```mermaid
 graph TD
     g_application__definition["definition (grupo)"]
-    g_application__landing["landing (grupo)"]
     g_application__lifecycle["lifecycle (grupo)"]
     g_application__reflection__1["reflection parte 1 (grupo)"]
     g_application__support["support (grupo)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
     g_pkg__domain["domain (paquete)"]
+    m_application__reflect_branch["application.reflect_branch"]
     m_application__reflect_notice["application.reflect_notice"]
     m_application__reflect_run["application.reflect_run"]
     m_application__scratch_sweep["application.scratch_sweep"]
@@ -34,14 +35,17 @@ graph TD
     m_application__stage0_failure["application.stage0_failure"]
     m_application__stage0_prune["application.stage0_prune"]
     m_application__worktree_sweep["application.worktree_sweep"]
+    m_application__reflect_branch --> g_application__support
+    m_application__reflect_branch --> g_pkg__domain
     m_application__reflect_notice --> g_application__support
     m_application__reflect_notice --> g_pkg__domain
     m_application__reflect_notice --> m_application__reflect_run
-    m_application__reflect_run --> g_application__landing
+    m_application__reflect_run --> g_application__lifecycle
     m_application__reflect_run --> g_application__reflection__1
     m_application__reflect_run --> g_application__support
     m_application__reflect_run --> g_pkg__agentic__shared
     m_application__reflect_run --> g_pkg__domain
+    m_application__reflect_run --> m_application__reflect_branch
     m_application__scratch_sweep --> g_application__support
     m_application__scratch_sweep --> g_pkg__agentic__shared
     m_application__scratch_sweep --> g_pkg__domain
