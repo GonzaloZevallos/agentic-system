@@ -62,6 +62,7 @@ from ..domain.boot import boot_verdict
 from ..domain.conflict_memo import ConflictMemo
 from ..domain.github_budget import RESOURCES, is_fresh
 from ..domain.landing import IssueRef, LandingStep, LandingStepKind
+from ..domain.landing_batch import poller_may_launch
 from ..domain.landing_order import Turn
 from ..domain.pull_memo import PullMemo
 from ..domain.retakes import (
@@ -5421,6 +5422,15 @@ def _round(
         if _asked(stop):
             return cut()
         cache_notes = _save_issue_cache(ports, served, loaded_entries, queued_all)
+        # A landing batch holds these launches. After `acting`, so a held issue is no orphan.
+        merges = [n for n in merges if poller_may_launch(batch.holds, n, "merge")]
+        lands = [c for c in lands if poller_may_launch(batch.holds, c.issue, "land")]
+        held_lanes: list[str] = []
+        for lane in list(lane_round.candidates):
+            if not poller_may_launch(batch.holds, lane.number, "conflict_lane"):
+                lane_round.candidates.remove(lane)
+                held_lanes += [lane.waiting_line] if lane.waiting_line else []
+        merge_lines += held_lanes
         tasks_root = (cfg.product_dir / document.TASKS_SUBDIR).resolve()
         own_key = rules.root_key(str(tasks_root))
         # GH-500: the exempt queue. The records of tasks a fact closed go first; every candidate

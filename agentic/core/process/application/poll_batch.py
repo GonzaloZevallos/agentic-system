@@ -14,6 +14,7 @@ from types import TracebackType
 
 from agentic.shared.configuration import Configuration
 
+from ..domain.landing_batch import within_deadline
 from ..domain.merge_trust import MasterHealth
 from . import landing_batch_facts, landing_batch_round
 from .landing_batch_verdict import BatchRead, stored_batch
@@ -58,6 +59,13 @@ class BatchStep:
     _collector: landing_batch_facts.Collector = field(default_factory=landing_batch_facts.Collector)
     _read: tuple[BatchRead, BatchGit, LiveTasks] | None = None
     _decision: landing_batch_round.Decision | None = None
+    _unread: LiveTasks | None = None
+    _held: tuple[int, ...] = ()
+
+    @property
+    def holds(self) -> tuple[int, ...]:
+        """The members of the live batch, after `decide`: what the poller's launches wait on."""
+        return self._held if self._decision is None else self._decision.holds
 
     @property
     def collector(self) -> landing_batch_facts.Collector | None:
@@ -88,6 +96,7 @@ class BatchStep:
             )
         except (ValueError, OSError, GitError):
             self.lines.append("agentic: poll: batch: read failed")
+            self._unread = live
         else:
             self._read = (seen, git, live)
         return key
@@ -100,6 +109,8 @@ class BatchStep:
         starts_nothing: bool,
     ) -> None:
         """The caller holds `registry.exclusive()`: local git and documents only."""
+        if self._unread is not None:
+            self._held = self._stored_holds(self._unread)
         if self._read is None:
             return
         seen, git, live = self._read
@@ -138,6 +149,17 @@ class BatchStep:
             self.lines.append(
                 f"agentic: poll: batch #{dissolved.owner}: dissolved ({dissolved.cause})"
             )
+
+    def _stored_holds(self, live: LiveTasks) -> tuple[int, ...]:
+        """The members of the stored batches within their deadline: a failed read lifts no
+        hold."""
+        records = landing_batch_facts.stored_records(self.ports, live.snapshot(), True)
+        return tuple(
+            member.issue
+            for record in records
+            if within_deadline(record, self.now)
+            for member in record.members
+        )
 
     def _health(self) -> MasterHealth | None:
         if self.ports.master_health is None:
