@@ -147,7 +147,7 @@ CLUSTERS: Mapping[str, str] = {
     "application.plan_carve_out": "reflection",
     "application.playbook_land": "reflection",
     "application.poll": "lifecycle",
-    "application.poll_batch": "landing_batch",
+    "application.poll_batch": "lifecycle",
     "application.ports": "support",
     "application.pre_pr_fix": "build",
     "application.preflight": "support",
