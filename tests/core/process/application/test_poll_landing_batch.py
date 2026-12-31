@@ -6,12 +6,16 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from agentic.core.process.application import landing_batch_facts, master_health, poll
+from agentic.core.process.application import landing_batch_facts, master_health, merge, poll
+from agentic.core.process.application.conflict_lane_round import ConflictLaneCandidate
 from agentic.core.process.application.ports import (
+    IssueComment,
     IssueState,
     LiveSnapshot,
     LockRecord,
@@ -22,8 +26,14 @@ from agentic.core.process.application.ports import (
 )
 from agentic.core.process.application.stack_facts import StackMemo
 from agentic.core.process.domain import rules
-from agentic.core.process.domain.ci import CiCheck, CiReport, CiUnreadable, DispatchedRun
-from agentic.core.process.domain.landing_batch import ParentUnmerged
+from agentic.core.process.domain.ci import (
+    CI_WAIT_MAX_S,
+    CiCheck,
+    CiReport,
+    CiUnreadable,
+    DispatchedRun,
+)
+from agentic.core.process.domain.landing_batch import ParentUnmerged, serialize_merge_batch
 from agentic.core.process.domain.merge_trust import MasterHealth
 from agentic.core.process.domain.task import PullRequest, StackParent
 from agentic.shared.configuration import Configuration
@@ -451,3 +461,196 @@ def test_a_stacked_follower_stays_out_of_the_batch_its_parent_joins(tmp_path: Pa
     record = world.record()
     assert isinstance(record, dict)
     assert [member["issue"] for member in record["members"]] == [1, 2]
+
+
+def _launched(world: World) -> set[tuple[str, int]]:
+    """The `(verb, issue)` of every child the round spawned for an issue."""
+    return {
+        (argv[1], int(argv[argv.index("--issue") + 1]))
+        for argv in world.launcher.spawned
+        if "--issue" in argv
+    }
+
+
+def _in_flight(tmp_path: Path, *, key: bool = True, age_s: float = 10) -> World:
+    """A stored batch of GH-1 and GH-2."""
+    world = World(tmp_path, key=key)
+    record = serialize_merge_batch(a_record(age_s=age_s))
+    world.documents.record_closure("GH-1", {"merge_batch": record})
+    return world
+
+
+def _non_member_heads(world: World) -> None:
+    """GH-3, no member, queued before both of them."""
+    world.ready(3)
+    world.documents.record_closure("GH-3", {"landing_queued_at": "2026-11-01T00:00:00+00:00"})
+
+
+def _conflicts(world: World, number: int) -> None:
+    world.workspace.conflict_answers[(sha(f"head {number}"), MASTER)] = True
+
+
+def _break_the_read(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(commit: str) -> str | None:
+        raise OSError("disk")
+
+    monkeypatch.setattr(world.git, "tree_of", broken)
+
+
+@pytest.mark.parametrize("unread", [False, True])
+@pytest.mark.parametrize("head", [1, 3])
+def test_a_batch_in_flight_holds_every_merge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, head: int, unread: bool
+) -> None:
+    control, world = _in_flight(tmp_path / "off", key=False), _in_flight(tmp_path / "on")
+    for each in (control, world):
+        if head == 3:
+            _non_member_heads(each)
+    if unread:
+        _break_the_read(world, monkeypatch)
+
+    control.round()
+    lines = world.round()
+
+    assert ("merge", head) in _launched(control)
+    assert not _launched(world)
+    assert ("agentic: poll: batch: read failed" in lines) is unread
+
+
+@pytest.mark.parametrize("unread", [False, True])
+@pytest.mark.parametrize(("head", "lands"), [(1, False), (3, True)])
+def test_a_batch_in_flight_holds_only_its_members_landings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, head: int, lands: bool, unread: bool
+) -> None:
+    control, world = _in_flight(tmp_path / "off", key=False), _in_flight(tmp_path / "on")
+    for each in (control, world):
+        if head == 3:
+            _non_member_heads(each)
+        _conflicts(each, head)
+    if unread:
+        _break_the_read(world, monkeypatch)
+
+    control.round()
+    world.round()
+
+    assert ("land", head) in _launched(control)
+    assert (("land", head) in _launched(world)) is lands
+
+
+@pytest.mark.parametrize(("lane", "goes"), [(2, False), (3, True)])
+def test_a_batch_in_flight_holds_only_its_members_conflict_lanes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lane: int, goes: bool
+) -> None:
+    world = _in_flight(tmp_path)
+    if lane == 3:
+        world.ready(3)
+    gather = poll.gather_merges
+    waiting = f"agentic: poll: auto-merge #{lane} -> waiting (conflicts) behind #1"
+
+    def with_a_lane(*args: Any, **kwargs: Any) -> list[int]:
+        found = gather(*args, **kwargs)
+        kwargs["conflict_lanes"].candidates = [
+            ConflictLaneCandidate(lane, "sync_master", "land_model", False, waiting)
+        ]
+        kwargs["conflict_lanes"].head = 1
+        return found
+
+    monkeypatch.setattr(poll, "gather_merges", with_a_lane)
+
+    lines = world.round()
+
+    assert (("land", lane) in _launched(world)) is goes
+    assert (waiting in lines) is not goes  # a held lane still says what it waits on
+
+
+@pytest.mark.parametrize("record", ["expired", "unreadable"])
+def test_a_failed_read_holds_nothing_without_a_readable_record_within_its_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, record: str
+) -> None:
+    world = _in_flight(tmp_path, age_s=CI_WAIT_MAX_S)
+    if record == "unreadable":
+        world.documents.record_closure("GH-1", {"merge_batch": {"id": "half a record"}})
+    _break_the_read(world, monkeypatch)
+
+    world.round()
+
+    assert ("merge", 1) in _launched(world)
+
+
+@pytest.mark.parametrize("quiet", ["dry", "starts_nothing"])
+def test_a_failed_read_holds_in_a_round_that_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quiet: str
+) -> None:
+    world = _in_flight(tmp_path)
+    _break_the_read(world, monkeypatch)
+    if quiet == "starts_nothing":
+        world.tracker.held_issues_error = TrackerUnreachable("gh down")
+
+    received: list[tuple[int, ...]] = []
+    past = poll._past_batch_holds
+
+    def seen(holds: tuple[int, ...], *args: Any) -> Any:
+        received.append(holds)
+        return past(holds, *args)
+
+    monkeypatch.setattr(poll, "_past_batch_holds", seen)
+
+    lines = world.round(dry_run=quiet == "dry")
+
+    assert received == [(1, 2)]
+    assert not [line for line in lines if line.startswith("would merge")]
+    assert not _launched(world)
+
+
+def test_a_held_merge_stays_among_what_the_round_acts_on_for_the_orphans(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _in_flight(tmp_path)
+    acted: list[set[int]] = []
+
+    def orphans(*args: Any, **kwargs: Any) -> tuple[dict[int, int], list[str]]:
+        acted.append(set(args[5]))
+        return {}, []
+
+    monkeypatch.setattr(poll, "gather_orphans", orphans)
+
+    world.round()
+
+    assert acted == [{1}]
+
+
+def test_a_resume_goes_ahead_during_a_batch(tmp_path: Path) -> None:
+    world = _in_flight(tmp_path)
+    cut = {"kind": "failure", "value": "account_limit", "section": "Developer"}
+    world.documents.save(
+        {
+            "id": "GH-4",
+            "escalated": "Developer failed 2 times: API Error: 429",
+            "pause_log": [cut, cut, {"kind": "escalation", "value": "failure"}],
+        }
+    )
+    world.tracker.timestamped["GH-4"] = [
+        IssueComment(body="Escalated: API Error: 429", created_at="2026-12-01T00:00:00Z")
+    ]
+
+    world.round()
+
+    assert _launched(world) == {("resume", 4)}
+
+
+def test_a_person_s_merge_order_on_a_member_goes_ahead_during_a_batch(tmp_path: Path) -> None:
+    world = _in_flight(tmp_path)
+    world.round()
+    assert not _launched(world)  # the round holds the member's merge
+    # the verb ages a CI run by the wall clock, so the order needs one opened just now
+    green = CiCheck("test", "COMPLETED", "SUCCESS", "https://github.com/o/r/actions/runs/1", None)
+    opened = (datetime.now(UTC) - timedelta(seconds=60)).isoformat()
+    assert isinstance(world.tracker.ci_answers, dict)
+    world.tracker.ci_answers[URL.format(1)] = CiReport(
+        sha("head 1"), "master", MASTER, opened, (green,)
+    )
+    upstream = world.workspace.upstream_answer
+
+    result = merge.merge_task("GH-1", 1, world.cfg, world.ports, upstream, frozenset(), print)
+
+    assert result.kind == "merged"

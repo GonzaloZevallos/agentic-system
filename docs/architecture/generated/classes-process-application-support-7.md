@@ -28,6 +28,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__OwnerRuleEntry["OwnerRuleEntry"]
     class ports__PendingPaths["PendingPaths"]
     class ports__PerfLock["PerfLock"]
     class ports__PerfRunner["PerfRunner"]
@@ -42,7 +43,6 @@ classDiagram
     class ports__QueueEntry["QueueEntry"]
     class ports__RateLimitWatch["RateLimitWatch"]
     class ports__RawResult["RawResult"]
-    class ports__ReflectionRecord["ReflectionRecord"]
     ports__Ports --> ports__ProcessReaper
     ports__Ports --> ports__ProductKnowledge
     ports__Ports --> ports__ProductStack
@@ -69,8 +69,8 @@ classDiagram
 - [application: support (parte 3)](classes-process-application-support-3.md)
   - `ports.Ports` se asocia con `ports.Commands`
   - `ports.Ports` se asocia con `ports.CpuPlacement`
-  - `ports.Ports` se asocia con `ports.FlagVocabulary`
 - [application: support (parte 4)](classes-process-application-support-4.md)
+  - `ports.Ports` se asocia con `ports.FlagVocabulary`
   - `ports.Ports` se asocia con `ports.GhCallLog`
   - `ports.Ports` se asocia con `ports.Inbox`
 - [application: support (parte 8)](classes-process-application-support-8.md)

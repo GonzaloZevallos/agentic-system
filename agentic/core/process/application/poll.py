@@ -62,6 +62,7 @@ from ..domain.boot import boot_verdict
 from ..domain.conflict_memo import ConflictMemo
 from ..domain.github_budget import RESOURCES, is_fresh
 from ..domain.landing import IssueRef, LandingStep, LandingStepKind
+from ..domain.landing_batch import poller_may_launch
 from ..domain.landing_order import Turn
 from ..domain.pull_memo import PullMemo
 from ..domain.retakes import (
@@ -4982,6 +4983,28 @@ def run_once(
     return [*result.lines, line]
 
 
+def _past_batch_holds(
+    holds: tuple[int, ...],
+    merges: list[int],
+    lands: list[rules.LandCandidate],
+    lane_round: ConflictLanes,
+) -> tuple[list[int], list[rules.LandCandidate], list[str]]:
+    """The merges and lands a landing batch leaves of the round's. A held lane candidate leaves
+    `lane_round`, and its waiting line comes back to be printed."""
+    kept, lines = [], []
+    for lane in lane_round.candidates:
+        if poller_may_launch(holds, lane.number, "lane"):
+            kept.append(lane)
+        elif lane.waiting_line:
+            lines.append(lane.waiting_line)
+    lane_round.candidates = kept
+    return (
+        [n for n in merges if poller_may_launch(holds, n, "merge")],
+        [c for c in lands if poller_may_launch(holds, c.issue, "land")],
+        lines,
+    )
+
+
 def _round(
     cfg: Configuration,
     ports: Ports,
@@ -5421,6 +5444,9 @@ def _round(
         if _asked(stop):
             return cut()
         cache_notes = _save_issue_cache(ports, served, loaded_entries, queued_all)
+        # After `acting`, so a held issue is no orphan.
+        merges, lands, held_lines = _past_batch_holds(batch.holds, merges, lands, lane_round)
+        merge_lines += held_lines
         tasks_root = (cfg.product_dir / document.TASKS_SUBDIR).resolve()
         own_key = rules.root_key(str(tasks_root))
         # GH-500: the exempt queue. The records of tasks a fact closed go first; every candidate

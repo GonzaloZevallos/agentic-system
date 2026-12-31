@@ -19,6 +19,7 @@ from tests.core.process.application.landing_batch_doubles import (
     a_record,
     make_ports,
     sha,
+    snapshot,
     store,
 )
 from tests.fakes import MemoryWorkspace
@@ -228,3 +229,34 @@ def test_a_regeneration_cut_after_its_push_is_unsettled(lane):
     }
 
     assert _facts_of(_reading(raw)).regeneration_unsettled
+
+
+def test_the_stored_records_are_the_readable_ones(monkeypatch: pytest.MonkeyPatch) -> None:
+    ports = make_ports()
+    store(ports, a_record(), 1, 2, 3)
+    ports.documents.record_closure("GH-2", {"merge_batch": {"id": "half a record"}})
+    ports.documents.record_closure("GH-3", {"merge_batch": {"id": "whatever"}})
+    seen = snapshot(ports)
+    load = ports.documents.load
+
+    def broken(task_id: str):
+        if task_id == "GH-3":
+            raise ValueError("opaque")
+        return load(task_id)
+
+    monkeypatch.setattr(ports.documents, "load", broken)
+
+    assert facts_of_batch.stored_records(ports, seen, True) == (a_record(),)
+
+
+def test_with_the_key_off_no_document_is_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
+    ports = make_ports()
+    store(ports, a_record(), 1)
+    seen = snapshot(ports)
+
+    def refused(task_id: str):
+        raise AssertionError(f"loaded {task_id}")
+
+    monkeypatch.setattr(ports.documents, "load", refused)
+
+    assert facts_of_batch.stored_records(ports, seen, False) == ()

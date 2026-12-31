@@ -22,7 +22,7 @@ stack switch `merge_batch`: off, there is no batch and nothing is spent.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal, TypedDict, TypeGuard, get_args
@@ -51,6 +51,11 @@ BatchCause = Literal[
     "merge_stopped",
 ]
 """Why a batch was dissolved: the closed set of ADR-0121."""
+
+HeldAction = Literal["merge", "land", "lane"]
+"""What the poller may launch and a batch may hold: `land` is a landing or a regeneration, `lane` a
+conflict lane, named apart from the mark's key, which only `conflict_lane.py` and its readers
+spell."""
 
 
 @dataclass(frozen=True)
@@ -366,7 +371,8 @@ def in_flight(
     master_tree: str | None,
     key: bool,
 ) -> InFlight | None:
-    """The batch still running, or `None`: the only reader of `merge_batch`. Judged by tree, not
+    """The batch still running, or `None`. `parse_merge_batch` is the only parser of
+    `merge_batch`, and only functions of this module judge the record. Judged by tree, not
     by queue position: master's tree is the base's or that of a prefix short of the whole batch,
     which says how many landed, and every pending member keeps its head and waits on no human."""
     if not key or record is None or master_tree is None:
@@ -420,6 +426,25 @@ def _is_stale(member: BatchMember, now: MemberNow | None) -> bool:
     return now is None or now.waits_on_human or now.head not in (None, member.head)
 
 
+def within_deadline(record: MergeBatch, now: datetime) -> bool:
+    """Whether `record` has not run out: less than `CI_WAIT_MAX_S` since `green_at`, or since `at`
+    while its run was not seen green."""
+    return (now - (record.green_at or record.at)).total_seconds() < CI_WAIT_MAX_S
+
+
+def poller_may_launch(holds: Collection[int], issue: int, action: HeldAction) -> bool:
+    """Whether the poller may launch `action` on `issue` while the members `holds` are in a batch.
+    No merge goes, a member's or not, since it would move master. Landings and conflict lanes stop
+    only for members; a slice landing, which merges, is held apart by `holds_slice`."""
+    return not holds or (action != "merge" and issue not in holds)
+
+
+def holds_slice(records: Iterable[MergeBatch], key: bool, now: datetime) -> bool:
+    """Whether a slice of any task waits: the key is on and some stored record is within its
+    deadline."""
+    return key and any(within_deadline(record, now) for record in records)
+
+
 def next_record(old: MergeBatch, facts: RoundFacts) -> Merge | Dissolved | Running:
     """What the round does with the stored batch `old`; the writer only applies the patches. The
     first rule that holds wins. Pending members are those after the ones master's tree shows as
@@ -451,7 +476,7 @@ def next_record(old: MergeBatch, facts: RoundFacts) -> Merge | Dissolved | Runni
         cause = facts.verdict
     elif old.green_at is not None and facts.merge_ended:
         cause = "merge_stopped"
-    elif (facts.now - (old.green_at or old.at)).total_seconds() >= CI_WAIT_MAX_S:
+    elif not within_deadline(old, facts.now):
         cause = "expired"
     if cause is not None:
         return Dissolved(cause, _dissolution(old, cause, pending))

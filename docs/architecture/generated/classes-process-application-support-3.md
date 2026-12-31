@@ -28,6 +28,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__Checkout["Checkout"]
     class ports__CheckoutCorrupt["CheckoutCorrupt"]
     class ports__CiLogs["CiLogs"]
     class ports__CommandResult["CommandResult"]
@@ -42,7 +43,6 @@ classDiagram
     class ports__ExperimentFile["ExperimentFile"]
     class ports__FailurePolicy["FailurePolicy"]
     class ports__FastForwardView["FastForwardView"]
-    class ports__FlagVocabulary["FlagVocabulary"]
 ```
 
 ## Relaciones con otras páginas
@@ -50,4 +50,3 @@ classDiagram
 - [application: support (parte 7)](classes-process-application-support-7.md)
   - `ports.Ports` se asocia con `ports.Commands`
   - `ports.Ports` se asocia con `ports.CpuPlacement`
-  - `ports.Ports` se asocia con `ports.FlagVocabulary`

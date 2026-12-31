@@ -332,6 +332,11 @@ La Cabeza del orden y los que la siguen en el Orden de aterrizaje, de 2 a 4 miem
 _Avoid_: tren de merges, Carril rápido (baja miembros disjuntos uno por uno, cada uno con sus propios chequeos)
 _Campo_: batch de una merge queue (Bors, GitHub merge queue)
 
+**Retención por lote**:
+La espera de un merge o de un landing mientras un lote está en vuelo. El poller (`poller_may_launch` en `agentic/core/process/domain/landing_batch.py`) no lanza el merge de ninguna tarea ni el landing o el carril de conflicto de un miembro, y el landing del slice (`land_slice` en `agentic/core/process/application/landing_slice.py`, con `holds_slice`) no abre ni mergea. No es un rechazo: no anota nada en `refused_slices`. Termina cuando el lote se disuelve o al vencer su plazo, con una excepción: si el fetch de master sigue fallando, el poller retiene sin límite. Estado: no actúa mientras el stack no declare `merge_batch`.
+_Avoid_: rechazo, bloqueo (`Blocked by:` es otra cosa)
+_Campo_: sin término de arte
+
 **Sondeo de prefijos del lote**:
 Lo que pasará cuando un lote no termine verde: se disolverá en miembros sueltos que se probarán en orden, con N+1 corridas como máximo para un lote de N, contando la del lote y con el master quieto. Estado: decidido en GH-1458; no actúa mientras el stack no declare `merge_batch`. Las reglas están en `docs/adr/0121-lotes-de-aterrizaje.md`.
 _Avoid_: bisección (la binaria se descarta porque rompe la cota de N+1), rearmado del lote

@@ -1,6 +1,7 @@
 """The readings of a poller round turned into the facts of a landing batch (ADR-0121, GH-1691):
 `batch_facts` to compose one and `members_now` to judge the stored one. `domain/landing_batch`
 judges; this module transcribes. The poller fills a `Collector`, `None` with the key off.
+`stored_records` loads the records a hold reads, for the poller and the slice landing.
 
 Local git and documents only: its callers hold the registry lock."""
 
@@ -18,8 +19,29 @@ from ..domain.landing_batch import (
     MergeBatch,
     ParentUnmerged,
     parse_batch_spent,
+    parse_merge_batch,
 )
-from .ports import GitError, Ports, Workspace
+from .ports import GitError, LiveSnapshot, Ports, Workspace
+
+
+def stored_records(ports: Ports, snapshot: LiveSnapshot, key: bool) -> tuple[MergeBatch, ...]:
+    """The `merge_batch` records the corpus holds, closed documents included, for a hold: a
+    document that cannot be loaded and an unreadable record are skipped. With the key off nothing
+    is loaded."""
+    if not key:
+        return ()
+    found = []
+    for task_id in snapshot.ids_with("merge_batch"):
+        try:
+            document = ports.documents.load(task_id) or {}
+        # A broken document raises what its parser does, YAML's errors among them, which this
+        # layer may not name.
+        except Exception:
+            continue
+        record = parse_merge_batch(document.get("merge_batch"))
+        if record is not None:
+            found.append(record)
+    return tuple(found)
 
 
 @dataclass(frozen=True)

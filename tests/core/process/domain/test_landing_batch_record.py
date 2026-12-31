@@ -22,6 +22,7 @@ from agentic.core.process.domain.landing_batch import (
     BatchSpent,
     BatchVerdict,
     Dissolved,
+    HeldAction,
     InFlight,
     MemberNow,
     Merge,
@@ -29,15 +30,18 @@ from agentic.core.process.domain.landing_batch import (
     RoundFacts,
     Running,
     batch_covers,
+    holds_slice,
     latest_green_tree,
     may_spend,
     next_record,
     parse_batch_green,
     parse_batch_spent,
     parse_merge_batch,
+    poller_may_launch,
     serialize_batch_green,
     serialize_merge_batch,
     spent,
+    within_deadline,
 )
 
 AT = datetime(2026, 12, 22, 10, tzinfo=UTC)
@@ -60,6 +64,37 @@ def _record(size: int = 3, runs: int = 1, green_at: datetime | None = None) -> M
         AT,
         green_at,
     )
+
+
+@pytest.mark.parametrize("green_at", [None, AT + timedelta(minutes=5)])
+def test_a_record_is_within_its_deadline_until_exactly_the_ci_wait(
+    green_at: datetime | None,
+) -> None:
+    record = _record(green_at=green_at)
+    deadline = (green_at or AT) + timedelta(seconds=CI_WAIT_MAX_S)
+    assert within_deadline(record, deadline - timedelta(seconds=1))
+    assert not within_deadline(record, deadline)
+
+
+def test_a_slice_is_held_while_the_key_is_on_and_some_record_is_within_its_deadline() -> None:
+    late = AT + timedelta(seconds=CI_WAIT_MAX_S)
+    expired, live = _record(), replace(_record(), at=late)
+    assert holds_slice((expired, live), True, late)
+    assert not holds_slice((expired, live), False, late)
+    assert not holds_slice((expired,), True, late)
+    assert not holds_slice((), True, late)
+
+
+@pytest.mark.parametrize(
+    ("action", "member", "other"),
+    [("merge", False, False), ("land", False, True), ("lane", False, True)],
+)
+def test_a_batch_holds_every_merge_and_only_its_members_other_actions(
+    action: HeldAction, member: bool, other: bool
+) -> None:
+    assert poller_may_launch((1, 2), 2, action) is member
+    assert poller_may_launch((1, 2), 3, action) is other
+    assert poller_may_launch((), 2, action)
 
 
 def test_may_spend_only_while_the_fall_back_to_singletons_still_fits() -> None:

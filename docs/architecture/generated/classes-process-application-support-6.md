@@ -28,6 +28,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__MasterHealthStore["MasterHealthStore"]
     class ports__MasterWindow["MasterWindow"]
     class ports__MergeCallFailed["MergeCallFailed"]
     class ports__MergeConflict["MergeConflict"]
@@ -42,5 +43,4 @@ classDiagram
     class ports__NullGhCallLog["NullGhCallLog"]
     class ports__OpenPullRequestRow["OpenPullRequestRow"]
     class ports__OpenPullRequests["OpenPullRequests"]
-    class ports__OwnerRuleEntry["OwnerRuleEntry"]
 ```

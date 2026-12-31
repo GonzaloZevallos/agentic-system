@@ -38,7 +38,7 @@ sequenceDiagram
     else budget spent, ledger only
         Land->>GitHub: escalate_ledger asks the human once, then none
     else budget spent, a clean slice exists
-        Land->>GitHub: land_slice lands what is approved
+        Land->>GitHub: land_slice lands what is approved, or waits while a landing batch holds it
     else budget spent, no slice
         Land->>Land: diagnose, then sync_master, restart or escalate
     end
@@ -496,3 +496,10 @@ sequenceDiagram
 ## El paso del lote en la ronda
 
 Con `merge_batch`, `BatchStep.decide` (`agentic/core/process/application/poll_batch.py`) corre dentro del lock, después de `gather_merges` y antes de `poll_plan` (`_round` en `agentic/core/process/application/poll.py`). Ver [lote de aterrizaje](lote-de-aterrizaje.md).
+
+Mientras hay un lote en vuelo se retienen lanzamientos:
+
+- **Poller.** `_round` aplica `poller_may_launch` (`agentic/core/process/domain/landing_batch.py`) sobre `BatchStep.holds`: no lanza ningún merge, tampoco los del carril rápido, ni el landing o el carril de conflicto de un miembro. Los aterrizajes y carriles de conflicto de quienes no son miembros salen igual. El carril de conflicto termina en un push y no en un merge. Un aterrizaje cuyo paso es `land_slice` sí mergea, así que también para quien no es miembro lo frena la retención del slice (abajo). El filtro va después de armar lo que `gather_orphans` da por atendido, así que un issue retenido no se lanza como huérfano. Si la lectura del lote falla, retiene a los miembros de los registros guardados que siguen en plazo (`within_deadline`).
+- **Slice.** `land_slice` (`agentic/core/process/application/landing_slice.py`) pregunta a `holds_slice` en dos puntos: antes de abrir el pull request del slice, cuando todavía no hay ninguno (no construye nada, vuelve a sellar `at` y termina), y justo antes de `tracker.merge` (termina sin mergear). Ninguno llama a `_refuse` ni agrega a `refused_slices`.
+
+La retención termina cuando el lote se disuelve o al vencer su plazo, con una excepción: si el fetch de master sigue fallando, `next_record` devuelve `Running` antes de mirar el plazo, y el poller retiene sin límite mientras el slice deja de retener al vencer. Los demás límites están en [lote de aterrizaje](lote-de-aterrizaje.md).
