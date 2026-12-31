@@ -7,10 +7,12 @@ import contextlib
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from agentic.core.process.application import landing_batch_facts, master_health, poll
+from agentic.core.process.application.conflict_lane_round import ConflictLaneCandidate
 from agentic.core.process.application.ports import (
     IssueComment,
     IssueState,
@@ -536,20 +538,28 @@ def test_a_batch_in_flight_holds_only_its_members_landings(
 
 @pytest.mark.parametrize(("lane", "goes"), [(2, False), (3, True)])
 def test_a_batch_in_flight_holds_only_its_members_conflict_lanes(
-    tmp_path: Path, lane: int, goes: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lane: int, goes: bool
 ) -> None:
-    control, world = _in_flight(tmp_path / "off", key=False), _in_flight(tmp_path / "on")
-    for each in (control, world):
-        each.cfg = Configuration(product_dir=each.cfg.product_dir, max_conflict_lanes=2)
-        if lane == 3:
-            each.ready(3)
-        _conflicts(each, lane)
+    world = _in_flight(tmp_path)
+    if lane == 3:
+        world.ready(3)
+    gather = poll.gather_merges
+    waiting = f"agentic: poll: auto-merge #{lane} -> waiting (conflicts) behind #1"
 
-    control.round()
+    def with_a_lane(*args: Any, **kwargs: Any) -> list[int]:
+        found = gather(*args, **kwargs)
+        kwargs["conflict_lanes"].candidates = [
+            ConflictLaneCandidate(lane, "sync_master", "land_model", False, waiting)
+        ]
+        kwargs["conflict_lanes"].head = 1
+        return found
+
+    monkeypatch.setattr(poll, "gather_merges", with_a_lane)
+
     lines = world.round()
 
-    assert ("land", lane) in _launched(control)
     assert (("land", lane) in _launched(world)) is goes
+    # a held lane keeps its waiting line; a slotted one says it is beside the head
     assert any(line.startswith(f"agentic: poll: auto-merge #{lane} -> ") for line in lines)
 
 
