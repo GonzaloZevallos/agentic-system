@@ -37,6 +37,9 @@ class Lock:
             raise LockHeld(DEAD, f"{task_id} is running")
         return DEAD if task_id in self.dead else None
 
+    def refusal(self, task_id: str) -> str | None:
+        return f"{task_id} is running" if task_id in self.held else None
+
     def release(self, task_id: str) -> None:
         self.events.append(("release", task_id))
 

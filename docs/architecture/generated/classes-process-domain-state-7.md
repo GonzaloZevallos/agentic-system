@@ -44,12 +44,6 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
-    class task__DrawingEscalationPatch["DrawingEscalationPatch"]
-    class task__DrawingRow["DrawingRow"]
-    class task__EarlySplitRow["EarlySplitRow"]
-    class task__EscalationPatch["EscalationPatch"]
-    class task__EscalationPauseEntry["EscalationPauseEntry"]
-    class task__EstimateRecord["EstimateRecord"]
     class task__EstimateRevision["EstimateRevision"]
     class task__EvaluatedPatch["EvaluatedPatch"]
     class task__EvaluationRef["EvaluationRef"]
@@ -58,7 +52,13 @@ classDiagram
     class task__FindingRecord["FindingRecord"]
     class task__FinishedPatch["FinishedPatch"]
     class task__FlakeRecord["FlakeRecord"]
-    task__DrawingEscalationPatch --|> task__EscalationPatch
+    class task__FormatHold["FormatHold"]
+    class task__FormatIssueRecord["FormatIssueRecord"]
+    class task__FormatReleased["FormatReleased"]
+    class task__FullCheckEntry["FullCheckEntry"]
+    class task__FullChecksJob["FullChecksJob"]
+    class task__FullChecksRead["FullChecksRead"]
+    class task__FullChecksRecord["FullChecksRecord"]
     task__EvaluatedPatch --|> task__FinishedPatch
 ```
 
@@ -66,9 +66,6 @@ classDiagram
 
 - [domain: state (parte 11)](classes-process-domain-state-11.md)
   - `task.TaskState` se asocia con `task.EvaluationRef`
+  - `task.TaskState` se asocia con `task.FullChecksRecord`
 - [domain: state (parte 5)](classes-process-domain-state-5.md)
-  - `spec_route.SpecRefusalPatch` hereda de `task.EscalationPatch`
-- [domain: state (parte 6)](classes-process-domain-state-6.md)
-  - `task.DrawingEscalationPatch` se asocia con `task.DrawingEscalation`
-- [domain: state (parte 9)](classes-process-domain-state-9.md)
-  - `task.PlanHeld` se asocia con `task.EstimateRecord`
+  - `task.FullChecksJob` hereda de `task.CiLogRecord`

@@ -58,4 +58,5 @@ classDiagram
     class hold_record__HoldUnknown["HoldUnknown"]
     class hold_record__LabelEvent["LabelEvent"]
     class hold_record__Unreadable["Unreadable"]
+    class lead_time__Known["Known"]
 ```

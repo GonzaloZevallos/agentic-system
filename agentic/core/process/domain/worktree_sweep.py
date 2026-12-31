@@ -1,7 +1,8 @@
 """The worktree sweep's decisions (GH-824): which task a directory under
 `.agentic/worktrees` belongs to, which tasks one round looks at, what a round remembers and
-what it says only once. Pure: no I/O, no clock; a round is a counter the caller advances by
-calling `due`. The application module reads the tracker and the disk and removes."""
+what it says only once, and what a pass reports it did with each task (`Verdict`). Pure: no
+I/O, no clock; a round is a counter the caller advances by calling `due`. The application
+module reads the tracker and the disk and removes."""
 
 from __future__ import annotations
 
@@ -28,6 +29,36 @@ Outcome = Literal[
 ]
 Fate = Literal["empty", "clean", "changes", "unreadable", "off_ref"]
 Reason = Literal["split", "closed"]
+# What one pass did with one task.
+VerdictOutcome = Literal[
+    "removed",
+    "kept",
+    "open",
+    "held",
+    "busy",
+    "moved_on",
+    "not_reached",
+    "read_failed",
+    "not_read",
+    "removal_failed",
+    "no_space",
+]
+
+# What each verdict is remembered as (None: nothing, the next round looks again) and whether it
+# is a failure. Indexed with no default: a new member without a row is a `KeyError`.
+VERDICT_OUTCOMES: Mapping[VerdictOutcome, tuple[Outcome | None, bool]] = {
+    "removed": ("removed", False),
+    "kept": ("dirty", False),
+    "open": ("open", False),
+    "held": ("held", False),
+    "busy": (None, False),
+    "moved_on": (None, False),
+    "not_reached": (None, False),
+    "read_failed": ("read_failed", True),
+    "not_read": (None, True),
+    "removal_failed": ("removal_failed", True),
+    "no_space": ("no_space", True),
+}
 
 # Rounds an outcome is not looked at again; 0 means the next round looks again.
 MEMO_TTL_ROUNDS: dict[Outcome, int] = {
@@ -46,6 +77,43 @@ SCRATCH_PREFIXES = ("merge", "slice")
 _SCRATCH = "|".join(SCRATCH_PREFIXES)
 _TASK_NAME = re.compile(rf"^(?:(?:{_SCRATCH})-)?(GH-\d+)(?:\..+)?$")
 _SCRATCH_NAME = re.compile(rf"^(?:{_SCRATCH})-GH-\d+$")
+
+
+@dataclass(frozen=True)
+class SweepLimits:
+    """How far one pass goes: at most `tasks` of them, none started after `wall_s` seconds.
+    None means no limit."""
+
+    tasks: int | None
+    wall_s: float | None
+
+
+POLLER_LIMITS = SweepLimits(tasks=SWEEP_READS_MAX, wall_s=SWEEP_WALL_S)
+FULL_PASS_LIMITS = SweepLimits(tasks=None, wall_s=None)
+
+
+@dataclass(frozen=True)
+class CheckoutVerdict:
+    """What became of one checkout. `size` is its bytes, None when not measured or unreadable;
+    `gone` is True only when a listing made after the removal no longer had it."""
+
+    name: str
+    fate: Fate
+    size: int | None
+    gone: bool
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """What one pass did with one task. `reason` is why it was eligible, None when the pass
+    never got as far as judging its checkouts; `checkouts` can be empty with a reason set, when
+    judging them raised. `error` is the error or lock text, when there is one."""
+
+    task: str
+    outcome: VerdictOutcome
+    reason: Reason | None
+    error: str | None
+    checkouts: tuple[CheckoutVerdict, ...]
 
 
 def task_of(name: str) -> str | None:
@@ -76,18 +144,20 @@ def _number(task: str) -> int:
     return int(task.removeprefix("GH-"))
 
 
-def due(names: Mapping[str, list[str]], memory: SweepMemory) -> tuple[list[str], SweepMemory]:
+def due(
+    names: Mapping[str, list[str]], memory: SweepMemory, limits: SweepLimits = POLLER_LIMITS
+) -> tuple[list[str], SweepMemory]:
     """The task ids to read this round and the next memory. `names` maps each task id with a
     listed checkout to its names. Ids go by issue number from the one after the cursor,
     wrapping to the smallest; those whose memo is within its TTL are skipped; at most
-    `SWEEP_READS_MAX` come back and the cursor becomes the last of them (unchanged when none).
+    `limits.tasks` come back and the cursor becomes the last of them (unchanged when none).
     Memos and said pairs of tasks with no listed checkout are dropped."""
     now = memory.round + 1
     ordered = sorted(names, key=_number)
     after = [t for t in ordered if _number(t) > memory.cursor]
     before = [t for t in ordered if _number(t) <= memory.cursor]
     ready = [t for t in after + before if not _fresh(memory, t, now)]
-    ids = ready[:SWEEP_READS_MAX]
+    ids = ready[: limits.tasks]
     return ids, SweepMemory(
         memos={t: m for t, m in memory.memos.items() if t in names},
         cursor=_number(ids[-1]) if ids else memory.cursor,
@@ -108,6 +178,13 @@ def eligibility(status: str | None, issue_state: str | None) -> Reason | None:
     if status == "split":
         return "split"
     return "closed" if issue_state == "CLOSED" else None
+
+
+def full_pass_order(statuses: Mapping[str, str | None]) -> list[str]:
+    """The order a pass over every task takes them in, from each one's document status: the
+    ones its status alone makes eligible (no `gh` call) first, then the ones that need their
+    issue, each group by issue number."""
+    return sorted(statuses, key=lambda t: (eligibility(statuses[t], None) is None, _number(t)))
 
 
 def checkout_fate(

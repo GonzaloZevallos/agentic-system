@@ -61,5 +61,5 @@ classDiagram
 
 ## Relaciones con otras páginas
 
-- [domain: state (parte 10)](classes-process-domain-state-10.md)
+- [domain: state (parte 9)](classes-process-domain-state-9.md)
   - `landing.ApiBreakAnswer` se asocia con `task.ReleasePatch`

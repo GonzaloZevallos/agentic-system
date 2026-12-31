@@ -44,23 +44,9 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
-    class task__TrackerActionDone["TrackerActionDone"]
-    class task__TrackerFailure["TrackerFailure"]
-    class task__TrackerFailureRecord["TrackerFailureRecord"]
-    class task__TrackerPosted["TrackerPosted"]
-    class task__TreeNode["TreeNode"]
-    class task__WorktreeReleaseLapse["WorktreeReleaseLapse"]
-    class task_path__PathDecision["PathDecision"]
-    class task_path__PromoteRequest["PromoteRequest"]
-    class task_path__Promotion["Promotion"]
-    class task_path__RiskHit["RiskHit"]
-    class task_path__RiskNone["RiskNone"]
     class task_path__RiskUnreadable["RiskUnreadable"]
+    class worktree_sweep__CheckoutVerdict["CheckoutVerdict"]
+    class worktree_sweep__SweepLimits["SweepLimits"]
     class worktree_sweep__SweepMemory["SweepMemory"]
+    class worktree_sweep__Verdict["Verdict"]
 ```
-
-## Relaciones con otras páginas
-
-- [domain: state (parte 11)](classes-process-domain-state-11.md)
-  - `task.Subtask` se asocia con `task_path.PromoteRequest`
-  - `task.TaskState` se asocia con `task_path.Promotion`
