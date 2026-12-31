@@ -542,3 +542,19 @@ def test_a_split_removal_that_raises_halfway_logs_what_went_as_split(
 
     assert lines[0] == "agentic: sweep: GH-7: removal failed: worktree is locked"
     assert capsys.readouterr().err == "agentic: sweep: GH-7: removed merge-GH-7 (split)\n"
+
+
+def test_a_dead_lock_then_a_raising_removal_says_both_lines_and_forgets_the_takeover() -> None:
+    ports, workspace, _ = world("GH-7", closed=(7,))
+    workspace.cleanup_error = "worktree is locked"
+    lock = Lock(dead={"GH-7"})
+
+    lines, memory = sweep(ports, lock, SweepMemory(), Clock())
+
+    assert lines == [
+        "agentic: sweep: GH-7: took over the lock left by pid 4242 on host "
+        "(2026-11-16T08:00:00Z), no longer running",
+        "agentic: sweep: GH-7: removal failed: worktree is locked",
+    ]
+    assert lock.events[-1] == ("release", "GH-7")
+    assert ("GH-7", "dead_lock_taken") not in memory.said
