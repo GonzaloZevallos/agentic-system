@@ -179,6 +179,13 @@ def eligibility(status: str | None, issue_state: str | None) -> Reason | None:
     return "closed" if issue_state == "CLOSED" else None
 
 
+def full_pass_order(statuses: Mapping[str, str | None]) -> list[str]:
+    """The order a pass over every task takes them in, from each one's document status: the
+    ones its status alone makes eligible (no `gh` call) first, then the ones that need their
+    issue, each group by issue number."""
+    return sorted(statuses, key=lambda t: (eligibility(statuses[t], None) is None, _number(t)))
+
+
 def checkout_fate(
     is_checkout: bool, clean: bool | None, on_ref: bool | None, scratch: bool
 ) -> Fate:

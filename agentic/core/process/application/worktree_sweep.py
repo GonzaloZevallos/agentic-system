@@ -1,13 +1,15 @@
 """The worktree sweep (GH-824): removes the checkouts under `.agentic/worktrees` of tasks that
 are split or whose issue is CLOSED. The decisions are `domain/worktree_sweep.py`'s; this reads
-the task document, the tracker and the disk and removes, and the poller calls `sweep` from
-`poll.run_once`. A split task keeps its issue open until its parts land, so its document's
+the task document, the tracker and the disk and removes. The poller calls `sweep` from
+`poll.run_once`; `sweep_all` is the full pass over every task, which no command calls yet.
+A split task keeps its issue open until its parts land, so its document's
 status alone takes it, with no `gh` call.
 
 `_task` sweeps one task and reports a `VerdictOutcome`; it fills a fresh `_Facts` as things
 happen, so a removal that raises halfway still leaves what was done. `_exception_outcome` turns
 what it raised into an outcome, and the loop builds the `Verdict` from both. The lines said once
 and the memory are the poller's, kept beside the verdict (`_Voice`, `VERDICT_OUTCOMES`).
+`sweep_all` has neither, and its dry run takes no lock and stops before removing.
 
 Per task, under the task's own run lock (`merge` and `land` hold it too, so a live one is
 `LockHeld` and the task is left): eligibility is read again and the task's checkouts are listed
@@ -24,6 +26,7 @@ import sys
 from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 from ..domain.worktree_sweep import (
@@ -39,6 +42,7 @@ from ..domain.worktree_sweep import (
     checkout_fate,
     due,
     eligibility,
+    full_pass_order,
     is_scratch,
     remember,
     rewind,
@@ -172,6 +176,66 @@ def sweep(
     return lines, memory
 
 
+def sweep_all(
+    ports: Ports,
+    lock: RunLock,
+    monotonic: Callable[[], float],
+    *,
+    limits: SweepLimits,
+    dry_run: bool,
+    busy: Callable[[], frozenset[str]],
+    on_verdict: Callable[[Verdict], None],
+    on_dead: Callable[[str, LockRecord], None],
+    measure: Callable[[Path], int] | None = None,
+    log: Callable[[str], None] = _to_stderr,
+) -> list[Verdict]:
+    """The full pass: one `Verdict` for every task with a checkout, in `full_pass_order`, with
+    no memory, TTL or cursor. A task `limits` leaves out is `not_reached`; one in `busy()`,
+    asked just before each task, is `busy` and not read. A `dry_run` judges and removes
+    nothing. `measure` reads the size of each checkout that goes, before it does; a size it
+    cannot read is None. A `TrackerCallFailed` stops only the GitHub reads (`not_read`) and a
+    full disk stops nothing. `log` (one line per checkout removed) and `on_dead` run under
+    the task's lock, so their errors count against it. `on_verdict` gets each verdict after
+    that lock is released, and what it raises propagates."""
+    started = monotonic()
+    names = _listed(ports)
+    ordered = full_pass_order({task: ports.documents.status(task) for task in names})
+    verdicts: list[Verdict] = []
+    tracker_failed = False
+    for position, task in enumerate(ordered):
+        facts = _Facts()
+        outcome: VerdictOutcome
+        error: str | None = None
+        if (limits.tasks is not None and position >= limits.tasks) or (
+            limits.wall_s is not None and monotonic() - started >= limits.wall_s
+        ):
+            outcome = "not_reached"
+        else:
+            try:
+                if task in busy():
+                    outcome = "busy"
+                else:
+                    outcome, error = _task(
+                        ports,
+                        lock,
+                        task,
+                        facts,
+                        tracker_failed,
+                        partial(on_dead, task),
+                        lambda _outcome, _error: None,
+                        log,
+                        dry_run,
+                        measure,
+                    )
+            except (TrackerCallFailed, LockHeld, GitError, OSError, ValueError) as exc:
+                outcome, error = _exception_outcome(exc)
+                tracker_failed = tracker_failed or isinstance(exc, TrackerCallFailed)
+        verdict = facts.verdict(task, outcome, error)
+        verdicts.append(verdict)
+        on_verdict(verdict)
+    return verdicts
+
+
 def _exception_outcome(
     exc: LockHeld | GitError | OSError | ValueError,
 ) -> tuple[VerdictOutcome, str]:
@@ -230,11 +294,15 @@ def _task(
     on_dead: Callable[[LockRecord], None],
     on_result: Callable[[VerdictOutcome, str | None], None],
     log: Callable[[str], None] = _to_stderr,
+    dry_run: bool = False,
+    measure: Callable[[Path], int] | None = None,
 ) -> tuple[VerdictOutcome, str | None]:
     """Sweeps one task: its outcome and the error text, when there is one. `tracker_failed`
     says an earlier issue read failed this round: nothing more is asked. `on_dead` gets the
     record of a dead lock as soon as it is taken over, `on_result` what was done, both under
-    the lock. Raises what `_exception_outcome` takes."""
+    the lock. A `dry_run` asks `RunLock.refusal` instead of taking the lock, judges the same
+    way and stops there: `removed` then means it would be. Raises what `_exception_outcome`
+    takes."""
     state: str | None = None
     status = ports.documents.status(task)
     if eligibility(status, None) is None:
@@ -249,12 +317,16 @@ def _task(
             return "read_failed", str(exc)
         if eligibility(status, state) is None:
             return "open", None
+    if dry_run:
+        if (refused := lock.refusal(task)) is not None:
+            return "held", refused
+        return _judge_task(ports, task, state, facts, measure), None
     dead = lock.acquire(task, "sweep")
     try:
         if dead is not None:
             on_dead(dead)
         # A closed issue needs no second `gh` call.
-        outcome: VerdictOutcome = _judge_task(ports, task, state, facts)
+        outcome: VerdictOutcome = _judge_task(ports, task, state, facts, measure)
         error: str | None = None
         if outcome == "removed" and (left := _remove(ports, task, facts, log)):
             outcome, error = "removal_failed", f"{', '.join(left)} still on disk"
@@ -264,10 +336,16 @@ def _task(
         lock.release(task)
 
 
-def _judge_task(ports: Ports, task: str, state: str | None, facts: _Facts) -> VerdictOutcome:
+def _judge_task(
+    ports: Ports,
+    task: str,
+    state: str | None,
+    facts: _Facts,
+    measure: Callable[[Path], int] | None,
+) -> VerdictOutcome:
     """What is to be done with a task's checkouts, `removed` meaning every one may go. Reads
-    eligibility and lists again, fills `facts`, takes no lock and removes nothing. The sweep
-    calls it under the task's lock."""
+    eligibility and lists again, fills `facts`, takes no lock and removes nothing. A real
+    sweep calls it under the task's lock, a dry run after `RunLock.refusal` answered None."""
     # Read again: a split task may have moved on since.
     if (reason := eligibility(ports.documents.status(task), state)) is None:
         return "moved_on"
@@ -276,7 +354,19 @@ def _judge_task(ports: Ports, task: str, state: str | None, facts: _Facts) -> Ve
         return "moved_on"
     facts.reason = reason
     facts.fates = _judge(ports, names)
-    return "kept" if any(fate in _KEPT for fate in facts.fates.values()) else "removed"
+    if any(fate in _KEPT for fate in facts.fates.values()):
+        return "kept"
+    if measure is not None:
+        _measure(ports, facts, measure)
+    return "removed"
+
+
+def _measure(ports: Ports, facts: _Facts, measure: Callable[[Path], int]) -> None:
+    """The size of each judged checkout, read while it is still there. A read that fails
+    leaves that one unknown and changes nothing else."""
+    for name in facts.fates:
+        with suppress(GitError, OSError, ValueError):
+            facts.sizes[name] = measure(ports.workspace.checkout_path(name))
 
 
 def _judge(ports: Ports, names: list[str]) -> dict[str, Fate]:
