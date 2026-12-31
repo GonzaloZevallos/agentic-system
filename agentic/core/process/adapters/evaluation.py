@@ -162,6 +162,7 @@ class EvaluationWorkspace:
             "commit_messages",
             "checkout_names",
             "checkout_path",
+            "checkout_size",
             "cleanup",
             "commit_all",
             "commit_archived_document",
