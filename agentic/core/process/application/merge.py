@@ -163,6 +163,13 @@ class MergeResult:
     method: str | None = None
 
 
+# The closed reasons only the batch merge child stops with (GH-1482). Not a `MergeRefusal`: they
+# leave the member to today's path and are only logged.
+BatchStop = Literal["batch_uncovered", "member_busy"]
+BATCH_UNCOVERED: BatchStop = "batch_uncovered"
+MEMBER_BUSY: BatchStop = "member_busy"
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
@@ -236,7 +243,10 @@ def merge_task(
     sleep: Callable[[float], None] = time.sleep,
     registry: RunRegistry | None = None,
     label_timeline: LabelTimeline | None = None,
+    batch_only: bool = False,
 ) -> MergeResult:
+    """`batch_only` is the batch merge child's mode (GH-1482, ADR-0121): the member lands only on
+    a green batch run that covers it, so no check runs and no CI run is requested for it."""
     raw = ports.documents.load(task_id)
     reference = raw.get("pull_request") if raw else None
     if raw is None or not reference:
@@ -415,6 +425,8 @@ def merge_task(
     decision = rules.auto_merge_decision(facts)
     if decision.kind == "wait":
         return MergeResult("stopped", _wait_reason(facts))
+    if batch_only and decision.kind == "run_checks":
+        return _uncovered(task_id, log)
     if decision.kind == "run_checks":
         assert head is not None  # a decision never asks for checks without a head
         run_checks(task_id, raw, head, master, base, cfg, ports, facts.attempts + 1, log)
@@ -424,10 +436,12 @@ def merge_task(
         decision = rules.auto_merge_decision(facts)
     cause: CiCause | None = None
     batch: MergeBatch | None = None
-    if decision.kind == "ci_run":
-        assert head is not None  # a decision never asks for a run without a head
-        # GH-1481: asked once, only here; a green batch run stands in for this member's own.
-        batch = BatchCover(ports, number, raw, head, master, log).covering()
+    if decision.kind == "ci_run" or (batch_only and decision.kind == "merge"):
+        assert head is not None  # neither decision is reached without a head
+        # GH-1481: asked once, only here; a green batch run stands in for this member's own. In
+        # batch mode (GH-1482) a `merge` needs it too, so the predicate is asked here as well.
+        if not batch_only or rules.batch_may_cover(facts):
+            batch = BatchCover(ports, number, raw, head, master, log).covering()
         if batch is not None:
             batched = replace(facts, batch_covered=True)
             again = rules.auto_merge_decision(batched)
@@ -435,6 +449,8 @@ def merge_task(
                 facts, decision = batched, again
             else:
                 batch = None
+        if batch_only and batch is None:
+            return _uncovered(task_id, log)
     if decision.kind == "ci_run":
         # GH-463: a `ci:` product never runs its suite here; one fresh GitHub run decides.
         assert head is not None  # a decision never asks for a run without a head
@@ -505,7 +521,7 @@ def merge_task(
         head=head,
     )
     relied = _ci_links(report, facts.ci_required) if _merges_on_ci(facts) else None
-    if rules.declares_ci(facts) and relied is None:
+    if relied is None and (rules.declares_ci(facts) or batch is not None):
         # A `ci:` product never merged on a local check (GH-463): a recorded GitHub pass or a
         # fresh run decided it, and only the fresh run has a report of its own to link.
         relied = _ci_links(report, facts.ci_required) if fresh_runs else []
@@ -541,6 +557,11 @@ def merge_task(
         bodies,
         record,
     )
+
+
+def _uncovered(task_id: str, log: Callable[[str], None]) -> MergeResult:
+    log(f"agentic: merge: {task_id}: {BATCH_UNCOVERED}: no green landing batch covers it")
+    return MergeResult("stopped", BATCH_UNCOVERED)
 
 
 def _with_ci_flakes(

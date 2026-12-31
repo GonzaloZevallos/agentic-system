@@ -165,6 +165,39 @@ Cabeza del orden y a los que la siguen. Este ADR registra las reglas que ese có
   (`landing_batch_round.py:read`), y no hay candidato de merge antes de `green_at`
   (`landing_batch.next_record`, `landing_batch.batch_covers`).
 
+## Adenda (GH-1482, 2026-12-30): el hijo de merge del lote
+
+- **El verbo.** `agentic merge --issue <dueño> --batch 12,15,18` (`agentic/cli.py`) mergea los
+  miembros en el orden dado. Un valor mal formado, vacío o con un issue repetido es un error de
+  argumento antes de correr nada. El hijo se registra una sola vez, como `merge` bajo la tarea de
+  `--issue`, y nunca deriva un dueño de `--batch`. Cada miembro se mergea y se cierra bajo el lock
+  de corrida de su propia tarea; un cierre que falla se dice y no corta el lote. El orden lo camina
+  `agentic/core/process/application/merge_batch.py:merge_batch`, que termina en el primer resultado
+  que no sea `merged`. **Nada en producción lanza este hijo todavía**: el candidato del poller es
+  un issue posterior.
+- **Modo lote.** `merge_task(batch_only=True)` según la primera decisión:
+
+  | Primera decisión | Modo lote |
+  |---|---|
+  | `refuse` | el rechazo de hoy y sus escrituras |
+  | `wait` | el `stopped` de hoy |
+  | `run_checks` | `batch_uncovered`: no corre nada ni se cuenta un intento |
+  | `ci_run` | cubierto: mergea; si no, `batch_uncovered`, antes de pedir la corrida |
+  | `merge` | también se pregunta a `BatchCover`: cubierto mergea, si no `batch_uncovered` |
+
+  Un miembro que no pasa `rules.batch_may_cover` (la confianza no consta o su plan pide nombres
+  propios) no está cubierto, aunque su primera decisión sea `merge`. Un miembro cubierto conserva
+  sus propios links de CI cuando su corrida sostiene el merge y si no lleva la fila
+  `landing batch <id>`; nunca queda como `trust`.
+- **Motivos cerrados.** `batch_uncovered` y `member_busy` (el lock del miembro está tomado) son
+  motivos de `stopped`, no rechazos: sólo dejan una línea de log y el miembro sigue por el camino
+  de un solo miembro, que coexiste sin cambios (`batch_only=False`).
+- **Límite aceptado: sin reloj.** El hijo no mira la hora. Si un lock tomado demora que se quite el
+  registro vencido, puede aterrizar un miembro cubierto más; igual se exige el árbol exacto del
+  prefijo.
+- **Límite aceptado: sin reintento.** Un `wait`, un lock tomado o un fallo transitorio terminan el
+  hijo, y el lote se disuelve como `merge_stopped` con su corrida gastada (punto 15).
+
 ## Adenda 2026-12-31 (GH-1691): el seguidor apilado
 
 - **Qué hace.** Un miembro rechazado exactamente por `stack_parent_unmerged` se juzga de nuevo con
