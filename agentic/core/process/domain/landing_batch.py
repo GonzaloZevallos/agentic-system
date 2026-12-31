@@ -22,7 +22,7 @@ stack switch `merge_batch`: off, there is no batch and nothing is spent.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal, TypedDict, TypeGuard, get_args
@@ -430,29 +430,10 @@ def within_deadline(record: MergeBatch, now: datetime) -> bool:
     return (now - (record.green_at or record.at)).total_seconds() < CI_WAIT_MAX_S
 
 
-def stored_records(
-    task_ids: Iterable[str], load: Callable[[str], Mapping[str, object] | None], key: bool
-) -> tuple[MergeBatch, ...]:
-    """The `merge_batch` records of `task_ids`, read through `load`, for a hold: an unreadable
-    record or document is skipped. With the key off nothing is loaded."""
-    if not key:
-        return ()
-    found = []
-    for task_id in task_ids:
-        try:
-            document = load(task_id) or {}
-        except (OSError, ValueError):
-            continue
-        record = parse_merge_batch(document.get("merge_batch"))
-        if record is not None:
-            found.append(record)
-    return tuple(found)
-
-
 def poller_may_launch(holds: Collection[int], issue: int, action: HeldAction) -> bool:
     """Whether the poller may launch `action` on `issue` while the members `holds` are in a batch.
-    No merge goes, a member's or not, since it would move master. Landings and conflict lanes,
-    which end in a push, stop only for members."""
+    No merge goes, a member's or not, since it would move master. Landings and conflict lanes stop
+    only for members; a slice landing, which merges, is held apart by `holds_slice`."""
     return not holds or (action != "merge" and issue not in holds)
 
 

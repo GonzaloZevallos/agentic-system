@@ -11,14 +11,22 @@ import pytest
 
 from agentic.core.process.adapters.github.tracker import pull_request_number
 from agentic.core.process.application import landing, landing_plan, landing_slice
-from agentic.core.process.application.ports import RawResult, TrackerTurnRefused, Upstream
+from agentic.core.process.application.ports import (
+    LiveDocument,
+    LiveSnapshot,
+    RawResult,
+    TrackerTurnRefused,
+    Upstream,
+)
 from agentic.core.process.domain import ci, landing_order
 from agentic.core.process.domain import landing as landing_rules
 from agentic.core.process.domain.ci import CiCheck, CiReport
+from agentic.core.process.domain.document import Summary
 from agentic.core.process.domain.landing_batch import MergeBatch
 from agentic.core.process.domain.presubmit import ApiBreakLine
 from agentic.core.process.domain.task import PullRequest
 from tests.core.process.application.landing_batch_doubles import a_record, snapshot, store
+from tests.core.process.application.test_batch_cover import BrokenDocuments
 from tests.core.process.application.test_landing_batch_facts import _merge_facts
 from tests.core.process.application.test_poll import _cfg
 from tests.core.process.application.test_poll_merge import HEAD, MASTER, URL, _HeldLocks, _ports
@@ -626,6 +634,27 @@ def test_an_expired_or_unreadable_record_holds_no_slice(unreadable: bool):
     _land(ports)
 
     assert ports.tracker.merge_calls == [(SLICE_URL, SLICE_HEAD)]
+
+
+@pytest.mark.parametrize("beside", [False, True])
+def test_a_document_with_broken_yaml_is_skipped_and_a_readable_record_beside_it_still_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, beside: bool
+):
+    ports = _batch_world()
+    broken = BrokenDocuments(tmp_path, "GH-9")
+    load = ports.documents.load
+    monkeypatch.setattr(
+        ports.documents, "load", lambda i: broken.load(i) if i == "GH-9" else load(i)
+    )
+    listed = ports.live.snapshot
+    opaque = LiveDocument("GH-9", Summary(False, True, frozenset(), None, False))
+    monkeypatch.setattr(ports.live, "snapshot", lambda: LiveSnapshot((opaque, *listed().documents)))
+    if beside:
+        store(ports, _batch(), 1)
+
+    _land(ports)
+
+    assert ports.tracker.merge_calls == ([] if beside else [(SLICE_URL, SLICE_HEAD)])
 
 
 @pytest.mark.parametrize("unreadable", [False, True])

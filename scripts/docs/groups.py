@@ -114,7 +114,9 @@ CLUSTERS: Mapping[str, str] = {
     "application.footprint_round": "definition",
     "application.format_hold": "checks",
     "application.format_issue": "support",
-    "application.format_release": "support",
+    # Here and `landing_batch_facts` in support: the slice landing reads the facts too, and the
+    # `application` page has no room for a `landing -> landing_batch` arrow.
+    "application.format_release": "landing_batch",
     "application.full_checks": "checks",
     "application.github_budget": "support",
     "application.integrate": "build",
@@ -124,7 +126,7 @@ CLUSTERS: Mapping[str, str] = {
     "application.issue_reads": "reflection",
     "application.landing": "landing",
     "application.landing_adr": "landing",
-    "application.landing_batch_facts": "landing_batch",
+    "application.landing_batch_facts": "support",
     "application.landing_batch_round": "landing_batch",
     "application.landing_batch_verdict": "landing_batch",
     "application.landing_body": "support",

@@ -14,7 +14,7 @@ from types import TracebackType
 
 from agentic.shared.configuration import Configuration
 
-from ..domain.landing_batch import stored_records, within_deadline
+from ..domain.landing_batch import within_deadline
 from ..domain.merge_trust import MasterHealth
 from . import landing_batch_facts, landing_batch_round
 from .landing_batch_verdict import BatchRead, stored_batch
@@ -153,8 +153,7 @@ class BatchStep:
     def _stored_holds(self, live: LiveTasks) -> tuple[int, ...]:
         """The members of the stored batches within their deadline: a failed read lifts no
         hold."""
-        ids = live.snapshot().ids_with("merge_batch")
-        records = stored_records(ids, self.ports.documents.load, True)
+        records = landing_batch_facts.stored_records(self.ports, live.snapshot(), True)
         return tuple(
             member.issue
             for record in records

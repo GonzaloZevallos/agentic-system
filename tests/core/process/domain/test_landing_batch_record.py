@@ -41,7 +41,6 @@ from agentic.core.process.domain.landing_batch import (
     serialize_batch_green,
     serialize_merge_batch,
     spent,
-    stored_records,
     within_deadline,
 )
 
@@ -443,24 +442,3 @@ def test_every_round_writes_only_what_it_may() -> None:
             for verdict in get_args(BatchVerdict):
                 assert next_record(record, replace(facts, verdict=verdict)) == result
     assert seen == {"Merge", "Dissolved", "Running"}
-
-
-def test_the_stored_records_are_the_readable_ones() -> None:
-    documents = {
-        "GH-1": {"merge_batch": serialize_merge_batch(_record())},
-        "GH-2": {"merge_batch": {"id": "half a record"}},
-    }
-
-    def load(task_id: str) -> dict[str, object] | None:
-        if task_id == "GH-3":
-            raise ValueError("opaque")
-        return documents.get(task_id)
-
-    assert stored_records(["GH-1", "GH-2", "GH-3", "GH-4"], load, True) == (_record(),)
-
-
-def test_with_the_key_off_no_document_is_loaded() -> None:
-    def refused(task_id: str) -> None:
-        raise AssertionError(f"loaded {task_id}")
-
-    assert stored_records(["GH-1"], refused, False) == ()

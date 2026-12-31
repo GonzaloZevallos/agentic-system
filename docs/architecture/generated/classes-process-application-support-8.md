@@ -28,6 +28,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__ReflectionRecord["ReflectionRecord"]
     class ports__RemergeDiffUnsupported["RemergeDiffUnsupported"]
     class ports__RepoOrigin["RepoOrigin"]
     class ports__RiskArea["RiskArea"]
@@ -42,7 +43,6 @@ classDiagram
     class ports__SampleAppHandle["SampleAppHandle"]
     class ports__SchemaGuard["SchemaGuard"]
     class ports__Scratch["Scratch"]
-    class ports__SentEntry["SentEntry"]
 ```
 
 ## Relaciones con otras páginas

@@ -34,7 +34,8 @@ classDiagram
     class ci_push__Pushed["Pushed"]
     class ci_trust__TrustRead["TrustRead"]
     class format_issue__FormatFiling["FormatFiling"]
-    class format_release__FormatReleaseCarry["FormatReleaseCarry"]
+    class landing_batch_facts__Collector["Collector"]
+    class landing_batch_facts__MemberReading["MemberReading"]
     class limits__RunLimits["RunLimits"]
     class ports__Activity["Activity"]
     class ports__ActivityFailed["ActivityFailed"]
@@ -42,13 +43,10 @@ classDiagram
     class ports__ActivityRow["ActivityRow"]
     class ports__AddedAdr["AddedAdr"]
     class ports__AddedLine["AddedLine"]
-    class ports__AttemptFailed["AttemptFailed"]
 ```
 
 ## Relaciones con otras páginas
 
-- [application: support (parte 2)](classes-process-application-support-2.md)
-  - `ports.AttemptFailed` se asocia con `ports.CheckRuns`
 - [application: support (parte 4)](classes-process-application-support-4.md)
   - `ci_push.PushFailed` hereda de `ports.GitError`
 - [application: support (parte 7)](classes-process-application-support-7.md)

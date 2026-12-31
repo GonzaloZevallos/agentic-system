@@ -33,8 +33,8 @@ graph TD
     m_application__ci_trust["application.ci_trust"]
     m_application__docs_settlement["application.docs_settlement"]
     m_application__format_issue["application.format_issue"]
-    m_application__format_release["application.format_release"]
     m_application__github_budget["application.github_budget"]
+    m_application__landing_batch_facts["application.landing_batch_facts"]
     m_application__landing_body["application.landing_body"]
     m_application__batch_cover --> g_application__landing
     m_application__batch_cover --> g_application__lifecycle
@@ -54,10 +54,10 @@ graph TD
     m_application__docs_settlement --> g_pkg__domain
     m_application__format_issue --> g_application__support__2
     m_application__format_issue --> g_pkg__domain
-    m_application__format_release --> g_application__support__2
-    m_application__format_release --> g_pkg__domain
     m_application__github_budget --> g_application__support__2
     m_application__github_budget --> g_pkg__domain
+    m_application__landing_batch_facts --> g_application__support__2
+    m_application__landing_batch_facts --> g_pkg__domain
     m_application__landing_body --> g_application__checks
     m_application__landing_body --> g_application__landing
     m_application__landing_body --> g_application__lifecycle

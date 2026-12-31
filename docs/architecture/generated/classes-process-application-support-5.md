@@ -28,6 +28,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__IssueRow["IssueRow"]
     class ports__IssueState["IssueState"]
     class ports__LabelTimeline["LabelTimeline"]
     class ports__LandRecord["LandRecord"]
@@ -42,7 +43,6 @@ classDiagram
     class ports__LockHeld["LockHeld"]
     class ports__LockRecord["LockRecord"]
     class ports__Mail["Mail"]
-    class ports__MasterHealthStore["MasterHealthStore"]
     ports__LockHeld o-- ports__LockRecord
 ```
 
