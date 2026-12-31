@@ -9,6 +9,7 @@ Esta página muestra los módulos del grupo `landing` de `application` y los imp
   - [application: definition (parte 1)](packages-process-application-definition-1.md)
   - [application: definition (parte 2)](packages-process-application-definition-2.md)
   - [application: landing (parte 2)](packages-process-application-landing-2.md)
+  - [application: landing_batch](packages-process-application-landing_batch.md)
   - [application: lifecycle (parte 1)](packages-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](packages-process-application-lifecycle-2.md)
   - [application: reflection (parte 1)](packages-process-application-reflection-1.md)
@@ -26,7 +27,6 @@ graph TD
     g_pkg__agentic__shared["agentic.shared (paquete)"]
     g_pkg__domain["domain (paquete)"]
     m_application__close_issues["application.close_issues"]
-    m_application__closed["application.closed"]
     m_application__landing["application.landing"]
     m_application__landing_adr["application.landing_adr"]
     m_application__landing_fix["application.landing_fix"]
@@ -34,7 +34,6 @@ graph TD
     m_application__landing_lane["application.landing_lane"]
     m_application__close_issues --> g_application__support
     m_application__close_issues --> g_pkg__domain
-    m_application__closed --> g_application__support
     m_application__landing --> g_application__build
     m_application__landing --> g_application__landing__2
     m_application__landing --> g_application__lifecycle

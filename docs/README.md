@@ -33,6 +33,7 @@ Flujos clave, como diagramas de secuencia:
 
 - [De un issue a su merge](architecture/flujos/de-issue-a-merge.md)
 - [Aterrizaje](architecture/flujos/aterrizaje.md)
+- [Lote de aterrizaje](architecture/flujos/lote-de-aterrizaje.md) (todavía sin llamador)
 - [Reanudación tras un escalado](architecture/flujos/reanudacion.md)
 - [Reflexión sobre las tareas cerradas](architecture/flujos/reflexion.md)
 

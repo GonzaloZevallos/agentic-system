@@ -9,6 +9,7 @@ Esta página muestra las clases públicas de los módulos del grupo `lifecycle` 
   - [application: definition (parte 2)](classes-process-application-definition-2.md)
   - [application: landing (parte 1)](classes-process-application-landing-1.md)
   - [application: landing (parte 2)](classes-process-application-landing-2.md)
+  - [application: landing_batch](classes-process-application-landing_batch.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - [application: reflection (parte 1)](classes-process-application-reflection-1.md)
@@ -27,7 +28,6 @@ Esta página muestra las clases públicas de los módulos del grupo `lifecycle` 
 
 ```mermaid
 classDiagram
-    class poll__ConflictLanes["ConflictLanes"]
     class poll__CrashRetake["CrashRetake"]
     class poll__HealCarry["HealCarry"]
     class poll__LandingRound["LandingRound"]

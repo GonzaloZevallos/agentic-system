@@ -174,6 +174,8 @@ files = [
     "agentic/core/process/application/stage0_escalation.py",
     "agentic/core/process/application/stage0_failure.py",
     "agentic/core/process/application/notify.py",
+    "agentic/core/process/application/landing_batch_round.py",
+    "agentic/core/process/application/landing_batch_verdict.py",
     "agentic/core/process/adapters/shell/stage0_candidate.py",
     "scripts/poll_waits.py",
     "scripts/gate_concurrency.py",
