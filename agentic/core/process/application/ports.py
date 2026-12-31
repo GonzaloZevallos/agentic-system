@@ -1951,6 +1951,15 @@ class Workspace(Protocol):
         never raises: an `OSError` answers False."""
         ...
 
+    def checkout_size(self, path: Path) -> int:
+        """The disk allocated to the checkout directory at `path`, in bytes: the sum of
+        `st_blocks * 512` from `lstat` over it and everything under it. No symlink is followed.
+        A non-directory with more than one hard link is not counted (removing the checkout
+        would not free it); a directory always is. An entry below `path` that vanishes during
+        the walk is skipped. Raises `OSError` for anything else that cannot be read, `path`
+        missing or not a directory included. Filesystem only: no git."""
+        ...
+
     def contains(self, head: str, master: str) -> Containment:
         """Whether the commit `head` has the commit `master` among its ancestors (GH-216),
         after fetching both shas: `yes` or `no`, and `unknown` for anything that could not

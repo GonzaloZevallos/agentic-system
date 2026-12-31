@@ -44,25 +44,24 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
-    class task__PlanRoute["PlanRoute"]
-    class task__PlanSettledRow["PlanSettledRow"]
-    class task__PullRequest["PullRequest"]
-    class task__PullRequestCommit["PullRequestCommit"]
-    class task__RefusalNoted["RefusalNoted"]
-    class task__RefusalRepair["RefusalRepair"]
-    class task__ReintegrationRecord["ReintegrationRecord"]
-    class task__ReleasePatch["ReleasePatch"]
-    class task__ReplacedPart["ReplacedPart"]
     class task__RerootedAs["RerootedAs"]
     class task__RestartPending["RestartPending"]
     class task__RestartSettledRow["RestartSettledRow"]
     class task__Restoration["Restoration"]
     class task__ResumedPauseEntry["ResumedPauseEntry"]
+    class task__ReviewScopeRecord["ReviewScopeRecord"]
+    class task__RoleRun["RoleRun"]
+    class task__SettledRow["SettledRow"]
+    class task__ShadowRecord["ShadowRecord"]
+    class task__SlicesClosedPatch["SlicesClosedPatch"]
+    class task__SplitTree["SplitTree"]
+    class task__StackParent["StackParent"]
+    class task__StackPause["StackPause"]
+    class task__StackRestack["StackRestack"]
+    class task__StackUnfetchable["StackUnfetchable"]
 ```
 
 ## Relaciones con otras páginas
 
-- [domain: landing (parte 2)](classes-process-domain-landing-2.md)
-  - `landing.ApiBreakAnswer` se asocia con `task.ReleasePatch`
-- [domain: state (parte 11)](classes-process-domain-state-11.md)
-  - `task.TaskState` se asocia con `task.PlanRoute`
+- [domain: landing (parte 6)](classes-process-domain-landing-6.md)
+  - `stacking.ParentLink` se asocia con `task.StackParent`

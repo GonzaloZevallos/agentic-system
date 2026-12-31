@@ -1056,6 +1056,8 @@ class MemoryWorkspace:
         self.not_checkouts: set[Path] = set()
         # Paths whose HEAD is on no ref (`head_on_a_ref` is True for every other one).
         self.off_refs: set[Path] = set()
+        # What `checkout_size` answers per path, 0 for every other one.
+        self.checkout_sizes: dict[Path, int] = {}
         # ADR-0065: the tree a checkout holds (scripted per path; `tree:<path>` otherwise),
         # the setup-tree records `record_setup_tree` made and each call in order.
         self.trees: dict[Path, str] = {}
@@ -1863,6 +1865,9 @@ class MemoryWorkspace:
 
     def is_checkout(self, path: Path) -> bool:
         return path not in self.not_checkouts
+
+    def checkout_size(self, path: Path) -> int:
+        return self.checkout_sizes.get(path, 0)
 
     def remove_checkout(self, name: str) -> None:
         self._noted("remove", name)

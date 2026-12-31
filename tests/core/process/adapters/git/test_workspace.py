@@ -5,6 +5,7 @@ import subprocess
 import time
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -2202,6 +2203,117 @@ def test_full_sha_resolves_a_short_rev_to_the_whole_commit_id_and_raises_for_an_
         ws.full_sha(product, "deadbeef")
     with pytest.raises(GitError):
         ws.full_sha(product, "not-a-rev")
+
+
+def allocated(*paths: Path) -> int:
+    return sum(os.lstat(path).st_blocks * 512 for path in paths)
+
+
+def test_checkout_size_is_the_allocated_blocks_of_its_files_and_directories(tmp_path):
+    root = tmp_path / "checkout"
+    (root / "sub").mkdir(parents=True)
+    (root / "a").write_bytes(b"x" * 10_000)
+    (root / "sub" / "b").write_bytes(b"y")
+    with (root / "sparse").open("wb") as sparse:
+        sparse.truncate(10_000_000)  # apparent length only: nothing is allocated
+
+    size = GitWorkspace(tmp_path, IDENTITY).checkout_size(root)
+
+    assert size == allocated(root, root / "a", root / "sub", root / "sub" / "b", root / "sparse")
+    assert size < 10_000_000
+
+
+def test_checkout_size_counts_no_hard_linked_file_and_follows_no_symlink(tmp_path):
+    root, outside = tmp_path / "checkout", tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (outside / "shared").write_bytes(b"x" * 100_000)
+    (outside / "target").write_bytes(b"x" * 100_000)
+    (root / "own").write_bytes(b"x" * 10_000)
+    os.link(outside / "shared", root / "linked")
+    (root / "to_file").symlink_to(outside / "target")
+    (root / "to_directory").symlink_to(outside)
+
+    size = GitWorkspace(tmp_path, IDENTITY).checkout_size(root)
+
+    assert size == allocated(root, root / "own", root / "to_file", root / "to_directory")
+
+
+def test_checkout_size_counts_a_directory_whatever_its_link_count(tmp_path, monkeypatch):
+    root = tmp_path / "checkout"
+    (root / "sub" / "nested").mkdir(parents=True)  # `sub` has more than one hard link
+    lstat = os.lstat
+
+    def one_block_each(path, **kwargs):
+        # A tmpfs directory allocates no block, so the real figure cannot show it counted.
+        real = lstat(path, **kwargs)
+        return SimpleNamespace(st_mode=real.st_mode, st_nlink=real.st_nlink, st_blocks=1)
+
+    monkeypatch.setattr(os, "lstat", one_block_each)
+
+    assert GitWorkspace(tmp_path, IDENTITY).checkout_size(root) == 3 * 512
+
+
+def test_checkout_size_raises_for_a_subdirectory_it_cannot_list(tmp_path, monkeypatch):
+    root = tmp_path / "checkout"
+    (root / "locked").mkdir(parents=True)
+    refuse_listing(monkeypatch, root / "locked", PermissionError)
+
+    with pytest.raises(PermissionError):
+        GitWorkspace(tmp_path, IDENTITY).checkout_size(root)
+
+
+def refuse_listing(monkeypatch, refused: Path, error: type[OSError]) -> None:
+    scandir = os.scandir
+
+    def refusing(path):
+        if os.fspath(path) == os.fspath(refused):
+            raise error(0, "refused", os.fspath(path))
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", refusing)
+
+
+def test_checkout_size_skips_an_entry_that_vanished_and_counts_the_rest(tmp_path, monkeypatch):
+    root = tmp_path / "checkout"
+    (root / "gone_directory").mkdir(parents=True)
+    (root / "kept").write_bytes(b"x" * 10_000)
+    (root / "gone_file").write_bytes(b"x" * 10_000)
+    expected = allocated(root, root / "kept", root / "gone_directory")
+    refuse_listing(monkeypatch, root / "gone_directory", FileNotFoundError)
+    lstat = os.lstat
+
+    def vanishing(path, **kwargs):
+        if os.fspath(path) == os.fspath(root / "gone_file"):
+            raise FileNotFoundError(os.fspath(path))
+        return lstat(path, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", vanishing)
+
+    assert GitWorkspace(tmp_path, IDENTITY).checkout_size(root) == expected
+
+
+@pytest.mark.parametrize("error", [PermissionError, FileNotFoundError])
+def test_checkout_size_raises_for_a_root_it_cannot_list(tmp_path, monkeypatch, error):
+    root = tmp_path / "checkout"
+    root.mkdir()
+    refuse_listing(monkeypatch, root, error)
+
+    with pytest.raises(error):
+        GitWorkspace(tmp_path, IDENTITY).checkout_size(root)
+
+
+def test_checkout_size_raises_for_a_missing_root(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        GitWorkspace(tmp_path, IDENTITY).checkout_size(tmp_path / "absent")
+
+
+def test_checkout_size_does_not_follow_a_root_that_is_a_symlink(tmp_path):
+    (tmp_path / "real").mkdir()
+    (tmp_path / "checkout").symlink_to(tmp_path / "real")
+
+    with pytest.raises(NotADirectoryError):
+        GitWorkspace(tmp_path, IDENTITY).checkout_size(tmp_path / "checkout")
 
 
 # -- GH-1581: the archived task document stays local -------------------------------------------

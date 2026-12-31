@@ -44,25 +44,28 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
-    class task__LaneAdmitted["LaneAdmitted"]
-    class task__LaneMerge["LaneMerge"]
-    class task__LapsePauseEntry["LapsePauseEntry"]
-    class task__MergeCiRecord["MergeCiRecord"]
-    class task__MergeConflictRecord["MergeConflictRecord"]
-    class task__MergeOutcome["MergeOutcome"]
-    class task__MergeRefusalRecord["MergeRefusalRecord"]
-    class task__ObjectsPause["ObjectsPause"]
     class task__OutOfBoundsLine["OutOfBoundsLine"]
     class task__OwnerRuleElsewhere["OwnerRuleElsewhere"]
     class task__PartRecord["PartRecord"]
     class task__PathRevision["PathRevision"]
     class task__PendingCloseDocs["PendingCloseDocs"]
     class task__PlanHeld["PlanHeld"]
+    class task__PlanRoute["PlanRoute"]
+    class task__PlanSettledRow["PlanSettledRow"]
+    class task__PullRequest["PullRequest"]
+    class task__PullRequestCommit["PullRequestCommit"]
+    class task__RefusalNoted["RefusalNoted"]
+    class task__RefusalRepair["RefusalRepair"]
+    class task__ReintegrationRecord["ReintegrationRecord"]
+    class task__ReleasePatch["ReleasePatch"]
+    class task__ReplacedPart["ReplacedPart"]
 ```
 
 ## Relaciones con otras páginas
 
+- [domain: landing (parte 2)](classes-process-domain-landing-2.md)
+  - `landing.ApiBreakAnswer` se asocia con `task.ReleasePatch`
 - [domain: state (parte 11)](classes-process-domain-state-11.md)
-  - `task.TaskState` se asocia con `task.ObjectsPause`
-- [domain: state (parte 7)](classes-process-domain-state-7.md)
+  - `task.TaskState` se asocia con `task.PlanRoute`
+- [domain: state (parte 6)](classes-process-domain-state-6.md)
   - `task.PlanHeld` se asocia con `task.EstimateRecord`

@@ -59,5 +59,5 @@ classDiagram
 
 ## Relaciones con otras páginas
 
-- [domain: state (parte 11)](classes-process-domain-state-11.md)
+- [domain: state (parte 10)](classes-process-domain-state-10.md)
   - `stacking.ParentLink` se asocia con `task.StackParent`

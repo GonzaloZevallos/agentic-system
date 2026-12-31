@@ -24,11 +24,13 @@ never by pulling, checking out, resetting or fast-forwarding the human's checkou
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -367,8 +369,11 @@ class GitWorkspace:
         return tuple(name for name in result.stdout.split("\0") if name)
 
     def is_clean(self, path: Path) -> bool:
-        # Explicit: `status.showUntrackedFiles=no` must not hide a file.
-        return not self._git("status", "--porcelain", "--untracked-files=normal", cwd=path)
+        # Explicit: `status.showUntrackedFiles=no` must not hide a file. No optional locks: a
+        # plain `status` refreshes stale stat data by rewriting the index, and this is a read.
+        return not self._git(
+            "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal", cwd=path
+        )
 
     def pending_paths(self, path: Path) -> tuple[str, ...]:
         # `_run`, never `_git`: `_git` strips, and the first record of an unstaged edit starts
@@ -1241,6 +1246,28 @@ class GitWorkspace:
             return (path / ".git").exists()
         except OSError:
             return False
+
+    def checkout_size(self, path: Path) -> int:
+        def unreadable(error: OSError) -> None:
+            # `os.walk` drops a directory it cannot list unless told otherwise. One below
+            # the root that vanished is no longer there to count; the rest is an error.
+            if not isinstance(error, FileNotFoundError) or error.filename == os.fspath(path):
+                raise error
+
+        root = os.lstat(path)
+        if not stat.S_ISDIR(root.st_mode):
+            # `os.walk` would list through a symlinked root.
+            raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), os.fspath(path))
+        total = root.st_blocks * 512
+        for directory, subdirectories, files in os.walk(path, onerror=unreadable):
+            for name in (*subdirectories, *files):
+                try:
+                    status = os.lstat(os.path.join(directory, name))
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISDIR(status.st_mode) or status.st_nlink == 1:
+                    total += status.st_blocks * 512
+        return total
 
     def _git_env(self) -> dict[str, str]:
         return bounded.git_env(self.identity)

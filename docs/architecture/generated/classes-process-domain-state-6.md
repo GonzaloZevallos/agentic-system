@@ -44,11 +44,6 @@ Esta página muestra las clases públicas de los módulos del grupo `state` de `
 
 ```mermaid
 classDiagram
-    class task__CiTiming["CiTiming"]
-    class task__CloseDocs["CloseDocs"]
-    class task__DepartureAnswer["DepartureAnswer"]
-    class task__DepartureRecord["DepartureRecord"]
-    class task__DependencyState["DependencyState"]
     class task__DesignAnswerRecord["DesignAnswerRecord"]
     class task__DesignDirectionRecord["DesignDirectionRecord"]
     class task__DesignItemRecord["DesignItemRecord"]
@@ -58,9 +53,19 @@ classDiagram
     class task__DirectionVerdict["DirectionVerdict"]
     class task__DrawingChecksRecord["DrawingChecksRecord"]
     class task__DrawingEscalation["DrawingEscalation"]
+    class task__DrawingEscalationPatch["DrawingEscalationPatch"]
+    class task__DrawingRow["DrawingRow"]
+    class task__EarlySplitRow["EarlySplitRow"]
+    class task__EscalationPatch["EscalationPatch"]
+    class task__EscalationPauseEntry["EscalationPauseEntry"]
+    class task__EstimateRecord["EstimateRecord"]
+    task__DrawingEscalationPatch --> task__DrawingEscalation
+    task__DrawingEscalationPatch --|> task__EscalationPatch
 ```
 
 ## Relaciones con otras páginas
 
-- [domain: state (parte 7)](classes-process-domain-state-7.md)
-  - `task.DrawingEscalationPatch` se asocia con `task.DrawingEscalation`
+- [domain: state (parte 4)](classes-process-domain-state-4.md)
+  - `spec_route.SpecRefusalPatch` hereda de `task.EscalationPatch`
+- [domain: state (parte 9)](classes-process-domain-state-9.md)
+  - `task.PlanHeld` se asocia con `task.EstimateRecord`
