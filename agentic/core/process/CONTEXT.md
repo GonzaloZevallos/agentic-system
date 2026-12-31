@@ -345,7 +345,7 @@ _Campo_: sin término de arte
 **`batch_green`**:
 La marca en el documento de la tarea dueña de que su lote pasó verde y se mergeó entero: el árbol del último prefijo (`tree`) y el instante (`at`). Va aparte de `merge_batch` porque lo sobrevive; el árbol de la marca más nueva es el `last_green_tree` con el que se compone el siguiente. Estado: decidido en GH-1477; no actúa mientras el stack no declare `merge_batch`. Las reglas están en `docs/adr/0121-lotes-de-aterrizaje.md`.
 _Avoid_: Salud del master (es otra cosa y no cambia), `last_green` (es un sha; esto es un árbol)
-_Campo_: sin término de arte
+_Campo_: sin término de arte El poller la lee con `merge_disjoint` o con `merge_batch`, y abre la issue de arreglo solo con `merge_disjoint` (`observe` en `agentic/core/process/application/master_health.py`).
 
 **Cupo reservado para aterrizaje**:
 El único cupo por encima del tope de concurrencia que sólo puede usar un aterrizaje que gasta modelo (`land_model`) de una tarea entregada: ni un lanzamiento, ni una reanudación, ni una retoma lo usan. Lo ocupa el aterrizaje mientras vive y, después, la reanudación que lanzó, que el aterrizaje espera ver registrada antes de terminar; así las corridas vivas que cuentan llegan a lo sumo al tope más uno. No es una exención: el aterrizaje y su reanudación cuentan. No arranca mientras una pausa por límite de cuenta del mismo producto espera su calendario. Lo que ve el resto de los productos mientras ese aterrizaje espera es la Espera de aterrizaje.

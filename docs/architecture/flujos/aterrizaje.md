@@ -486,3 +486,7 @@ sequenceDiagram
    humano, lo dice sin mencionar `--fresh`, y si la forma del escalado solo la mueve un reinicio
    (libro mayor, diagnóstico de profundidad 1) lo dice en vez de enviar a `land`, que responde
    `not_live` o `escalated_needs_restart` sin escribir nada.
+
+## El paso del lote en la ronda
+
+Con `merge_batch`, `BatchStep.decide` (`agentic/core/process/application/poll_batch.py`) corre dentro del lock, después de `gather_merges` y antes de `poll_plan` (`_round` en `agentic/core/process/application/poll.py`). Ver [lote de aterrizaje](lote-de-aterrizaje.md).

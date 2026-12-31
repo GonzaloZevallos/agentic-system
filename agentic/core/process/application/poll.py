@@ -2148,7 +2148,8 @@ def gather_merges(
     (`landing.waits_on_human`, as the order read it): footprint admission's only view of the merge
     pass. `collector` (GH-1691, when given) takes the pass's readings, order and queue for a
     landing batch: output only. `conflict_lanes` (GH-1335, when given) turns the conflict lanes on
-    over its `available` slots: a waiting member chosen as a lane, or one whose lane is open (the retake), is no longer
+    over its `available` slots:
+    a waiting member chosen as a lane, or one whose lane is open (the retake), is no longer
     skipped with its waiting line but collected in `conflict_lanes.candidates` (the retakes first)
     with that line stored, to be printed after the plan if it is not slotted; it asks
     `_landing_step` for the `conflict_lane` turn, which reads and writes nothing."""
