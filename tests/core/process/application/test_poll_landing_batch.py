@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -638,18 +639,18 @@ def test_a_resume_goes_ahead_during_a_batch(tmp_path: Path) -> None:
 
 
 def test_a_person_s_merge_order_on_a_member_goes_ahead_during_a_batch(tmp_path: Path) -> None:
-    control, world = _in_flight(tmp_path / "off", key=False), _in_flight(tmp_path / "on")
+    world = _in_flight(tmp_path)
     world.round()
     assert not _launched(world)  # the round holds the member's merge
+    # the verb ages a CI run by the wall clock, so the order needs one opened just now
+    green = CiCheck("test", "COMPLETED", "SUCCESS", "https://github.com/o/r/actions/runs/1", None)
+    opened = (datetime.now(UTC) - timedelta(seconds=60)).isoformat()
+    assert isinstance(world.tracker.ci_answers, dict)
+    world.tracker.ci_answers[URL.format(1)] = CiReport(
+        sha("head 1"), "master", MASTER, opened, (green,)
+    )
+    upstream = world.workspace.upstream_answer
 
-    def order(of: World) -> merge.MergeResult:
-        upstream = of.workspace.upstream_answer
-        return merge.merge_task(
-            "GH-1", 1, of.cfg, of.ports, upstream, frozenset(), lambda line: None
-        )
+    result = merge.merge_task("GH-1", 1, world.cfg, world.ports, upstream, frozenset(), print)
 
-    result = order(world)
-
-    # the verb reaches its own CI gate, exactly as with the key off: nothing holds it
-    assert result == order(control)
-    assert result.reason == "ci_wait"
+    assert result.kind == "merged"
