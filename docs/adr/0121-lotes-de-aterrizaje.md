@@ -118,6 +118,23 @@ Cabeza del orden y a los que la siguen. Este ADR registra las reglas que ese có
   clon parcial, un miembro con blobs ausentes sigue no leído aun después de bajar su commit
   (`GitBatch.merge_step`, `GitBatch.fetch_commit`).
 
+## Adenda (GH-1481, 2026-12-30): la cobertura dentro del verbo `merge`
+
+- **Dónde se pregunta.** `agentic/core/process/application/merge.py:merge_task` consulta
+  `batch_cover.py:BatchCover` una sola vez, cuando la decisión es `ci_run` y antes de pedir la
+  corrida fresca; nunca después de una. Si cubre, `rules.auto_merge_decision` vuelve a decidir con
+  `MergeFacts.batch_covered` y el `merge` reemplaza esa corrida. Ningún rechazo ni `wait` cambia.
+  El merge sigue atado al head del miembro y el verbo no escribe `merge_batch`, `batch_spent` ni
+  `batch_green`.
+- **Nombres sólo del plan.** Un miembro con `ci_plan_only` no vacío no se cubre: la corrida del lote
+  no responde por los nombres que pide su plan. Tampoco uno cuyo `ci_untrusted` no sea `False`.
+- **Evidencia.** `auto_merge_ci` lleva una sola fila, `{"name": "landing batch <id>", "link": …}`,
+  con el `run_id` o, si no lo hay, el `ci_ref`; el comentario `CI relied on:` la muestra. No hay
+  clave nueva en el documento. Para el registro de confianza, la corrida del lote cuenta como una
+  corrida: un merge cubierto nunca queda como `trust`.
+- **Límite aceptado.** La cobertura no ve el lock de corrida ni el rechazo de merge de otro miembro.
+  Es seguro porque igual se exige el árbol exacto del prefijo.
+
 ## Adenda 2026-12-30 (GH-1690): la ronda del lote
 
 - **Dónde corre cada paso** (`agentic/core/process/application/landing_batch_round.py`). `read` antes del lock del registro, con red. `decide`

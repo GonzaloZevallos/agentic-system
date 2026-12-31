@@ -72,6 +72,7 @@ from .core.process.adapters.filesystem.stage0_users import ProcStage0Users
 from .core.process.adapters.filesystem.write_gate import WRITE_TURN_FILE, FilesystemWriteGate
 from .core.process.adapters.git import GitWorkspace
 from .core.process.adapters.git.ancestry import GitAncestry
+from .core.process.adapters.git.batch_git import GitBatch
 from .core.process.adapters.git.master_window import MIRROR, GitMasterWindow
 from .core.process.adapters.git.workspace import WORKTREES, GitRepoOrigin
 from .core.process.adapters.github import GhInbox, GhLabelTimeline, GhTracker, account
@@ -849,6 +850,7 @@ def _ports(
         documents=documents,
         # The same instance: one adapter answers both.
         live=documents,
+        batch_git=GitBatch(cfg.product_dir, cfg.git_identity),
         knowledge=FilesystemKnowledge(cfg.product_dir),
         prompts=FilesystemPrompts(cfg.product_dir),
         flags=FilesystemFlags(cfg.product_dir),

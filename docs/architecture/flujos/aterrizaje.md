@@ -16,6 +16,7 @@ sequenceDiagram
     participant GitHub
     Poller->>Merge: spawn merge --issue N
     Merge->>GitHub: auto_merge_decision
+    Merge->>Merge: BatchCover, only on ci_run: a covered member merges with no fresh run
     GitHub-->>Merge: refusal (CI, findings, master moved...)
     Poller->>Land: spawn land --issue N
     Note over Land: --turn head (default); --turn conflict_lane (inert until GH-1335) skips recovery and release, takes only sync_master and marks its entry as the lane's
@@ -116,6 +117,12 @@ sequenceDiagram
    que cuenta esa entrada como tomada solo si el `stack_since` pedido es `None` o igual al suyo. Así
    una espera liberada por una persona, con la cabeza aún sin poder traerse, empieza otra de 12 h y
    escala de nuevo, mientras `merge.py` y `resume.py`, que no pasan el valor, la leen como tomada.
+   **Cobertura de lote (GH-1481, [ADR-0121](../../adr/0121-lotes-de-aterrizaje.md)).** Antes de
+   pedir una corrida fresca, y sólo cuando la decisión es `ci_run`,
+   `agentic/core/process/application/merge.py:merge_task` pregunta una vez a
+   `agentic/core/process/application/batch_cover.py:BatchCover`. Si un lote verde cubre al miembro,
+   `agentic/core/process/domain/rules.py:_ci_run_decision` responde `merge` en vez de `ci_run` y no
+   hay corrida propia; en cualquier otro caso sigue el camino de hoy.
 2. **El poller lanza `land`.** `agentic/core/process/application/poll.py:gather_merges`
    reúne también los candidatos a aterrizar, pero solo los de la Cabeza del orden de aterrizaje
    de cada producto. `agentic/core/process/application/poll.py:evaluate_landing_order` (solo

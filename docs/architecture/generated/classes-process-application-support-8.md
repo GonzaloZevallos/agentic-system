@@ -28,6 +28,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__RemergeDiffUnsupported["RemergeDiffUnsupported"]
     class ports__RepoOrigin["RepoOrigin"]
     class ports__RiskArea["RiskArea"]
     class ports__RoleRunner["RoleRunner"]
@@ -42,13 +43,14 @@ classDiagram
     class ports__SchemaGuard["SchemaGuard"]
     class ports__Scratch["Scratch"]
     class ports__SentEntry["SentEntry"]
-    class ports__SentMemory["SentMemory"]
 ```
 
 ## Relaciones con otras páginas
 
-- [application: support (parte 10)](classes-process-application-support-10.md)
+- [application: support (parte 11)](classes-process-application-support-11.md)
   - `run_role.GuardChain` agrega a `ports.SchemaGuard`
+- [application: support (parte 4)](classes-process-application-support-4.md)
+  - `ports.RemergeDiffUnsupported` hereda de `ports.GitError`
 - [application: support (parte 7)](classes-process-application-support-7.md)
   - `ports.Ports` se asocia con `ports.RoleRunner`
   - `ports.Ports` se asocia con `ports.RunLimitStore`

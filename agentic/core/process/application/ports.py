@@ -824,8 +824,8 @@ class ProductStack(Protocol):
     def merge_batch(self, revision: str) -> bool:
         """Whether several approved pull requests may land on one shared CI run
         (`core.knowledge`), as the commit `revision` declares it. Opt-in: `False` when the key is
-        absent. Nothing uses it yet. Raises `ValueError` when the key is there but not a
-        boolean."""
+        absent. The merge verb's batch cover reads it; nothing composes a batch yet. Raises
+        `ValueError` when the key is there but not a boolean."""
         ...
 
     def security_paths(self, revision: str) -> Mapping[SecurityArea, tuple[str, ...]]:
@@ -3545,10 +3545,14 @@ class Ports:
     # The GitHub account's budget (GH-1085). `None` reads none, which is how every run went
     # before it existed; nothing acts on it yet.
     github_budget: GithubBudget | None = None
-    # The view of the main tasks corpus a round reads (GH-1498). `None` offers none; nothing
-    # reads it yet. Where a caller replaces only `documents` (`cli.py`, `langgraph/graph.py`,
-    # `schedule.py`) it keeps pointing at the main corpus, safe while the poller alone reads it.
+    # The view of the main tasks corpus (GH-1498). `None` offers none. The poll round, the CLI
+    # and the merge verb's batch cover (GH-1481) read it. Where a caller replaces only
+    # `documents` (`cli.py`, `langgraph/graph.py`, `schedule.py`) it keeps pointing at the main
+    # corpus, so none of those readers may run on replaced ports.
     live: LiveTasks | None = None
+    # The git reads of a landing batch (GH-1481). `None` covers no merge with a batch run, which
+    # is how every merge went before it existed.
+    batch_git: BatchGit | None = None
 
 
 class Stage0Store(Protocol):

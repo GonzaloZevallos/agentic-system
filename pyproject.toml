@@ -129,6 +129,7 @@ files = [
     "agentic/core/process/application/master_health.py",
     "agentic/core/process/application/merge_trust_gate.py",
     "agentic/core/process/application/merge_trust_cover.py",
+    "agentic/core/process/application/batch_cover.py",
     "agentic/core/process/application/evaluated.py",
     "agentic/core/process/application/ci_rerun.py",
     "agentic/core/process/application/close_issues.py",
