@@ -175,7 +175,12 @@ class World:
         )
 
     def observe(
-        self, *, dry_run: bool = False, held: bool = False, carry: mh.MasterRedCarry | None = None
+        self,
+        *,
+        dry_run: bool = False,
+        held: bool = False,
+        carry: mh.MasterRedCarry | None = None,
+        merge_batch: bool = False,
     ) -> list[str]:
         return mh.observe(
             ports=self.ports(),
@@ -187,6 +192,7 @@ class World:
             held=held,
             documents=lambda: self.documents,
             monotonic=lambda: self.clock[0],
+            merge_batch=merge_batch,
         )
 
     def ci(self, read: CiReport | CiUnreadable, branch: str = "master") -> None:
@@ -252,6 +258,14 @@ def test_a_stack_without_the_key_reads_nothing() -> None:
     world = red_world()
     world.stack = MemoryStack(merge_disjoint=False, ci={TIP: ("ci",)})
     assert world.observe() == [] and world.reads == []
+
+
+def test_merge_batch_alone_reads_and_saves_health_and_opens_no_issue() -> None:
+    world = red_world()
+    world.stack = MemoryStack(merge_disjoint=False, ci={TIP: ("ci",)})
+    assert world.observe(merge_batch=True) == []
+    assert [health.state for health in world.store.saved] == ["red"]
+    assert world.opened == [] and world.inbox.refs_calls == 0
 
 
 def test_due_asks_the_stack_last() -> None:

@@ -197,6 +197,31 @@ def test_the_refusal_is_no_error_a_gatherer_handles():
     assert not banned & set(DryRunRefused.__mro__)
 
 
+def test_a_dry_round_reads_trees_and_health_and_publishes_or_fetches_nothing():
+    class Inner:
+        def tree_of(self, commit: str) -> str:
+            return "tree"
+
+        def load(self) -> None:
+            return None
+
+    wrapped, *_, log = read_only_ports(
+        memory_ports(batch_git=Inner(), master_health=Inner()), Raises(), Raises(), None
+    )
+    git, health = wrapped.batch_git, wrapped.master_health
+    assert git is not None and health is not None
+    assert git.tree_of("c") == "tree" and health.load() is None
+    assert git.merge_step("a", "b") == ports.MergeStepUnread()
+    assert git.fetch_commit("a") is False
+    assert git.publish_batch("GH-1", "a") is None
+    assert [line.split()[1] for line in log.writes] == [
+        "batchgit.merge_step",
+        "batchgit.fetch_commit",
+        "batchgit.publish_batch",
+    ]
+    assert log.refused == []
+
+
 def test_every_port_comes_back_wrapped_and_the_untabled_ones_refuse():
     base = memory_ports(experiment=Raises(), scratch=Raises(), free_space=Raises())
     wrapped, reg, lck, launcher, log = read_only_ports(base, Raises(), Raises(), None)
