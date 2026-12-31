@@ -22,10 +22,10 @@ from pathlib import Path
 from ..domain import ci, presubmit, rules
 from ..domain import landing as landing_rules
 from ..domain.check_schedule import CheckPriority
-from ..domain.landing_batch import holds_slice
+from ..domain.landing_batch import holds_slice, stored_records
 from ..domain.pull_request import with_required_lines
 from ..domain.task import TaskState, add_flakes
-from . import api_break, ci_flakes, landing_batch_facts, landing_plan
+from . import api_break, ci_flakes, landing_plan
 from .checkouts import task_base
 from .landing_plan import LandingContext
 from .poll import ci_gate, read_criteria
@@ -91,7 +91,8 @@ def _batch_holds(context: LandingContext, master: str) -> bool:
         return False
     if not key:
         return False
-    records = landing_batch_facts.stored_records(ports, ports.live.snapshot(), key)
+    ids = ports.live.snapshot().ids_with("merge_batch")
+    records = stored_records(ids, ports.documents.load, key)
     return holds_slice(records, key, datetime.fromisoformat((context.clock or _now)()))
 
 

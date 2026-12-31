@@ -57,7 +57,7 @@ El poller (`_round` en `agentic/core/process/application/poll.py`), con `BatchSt
 
 Las retenciones mientras hay un lote en vuelo usan estas piezas:
 
-- `BatchStep.holds` (`agentic/core/process/application/poll_batch.py`) es `Decision.holds`. Si la lectura del lote falló, son los miembros de los registros guardados en plazo, leídos con `stored_records` (`agentic/core/process/application/landing_batch_facts.py`), sin escribir nada ni usar la red.
+- `BatchStep.holds` (`agentic/core/process/application/poll_batch.py`) es `Decision.holds`. Si la lectura del lote falló, son los miembros de los registros guardados en plazo, leídos con `stored_records` (`agentic/core/process/domain/landing_batch.py`), sin escribir nada ni usar la red.
 - `_round` filtra sus lanzamientos con `poller_may_launch` (`agentic/core/process/domain/landing_batch.py`).
 - `land_slice` (`agentic/core/process/application/landing_slice.py`) usa `stored_records` y `holds_slice`, con la clave `merge_batch` leída en master.
 
