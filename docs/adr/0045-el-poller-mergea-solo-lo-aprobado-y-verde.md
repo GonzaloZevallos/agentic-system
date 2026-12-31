@@ -291,7 +291,8 @@ se mueve al correr los chequeos. Cada vuelta del poller lanzaba `agentic merge` 
   es `gh_unavailable`; cualquier otro fallo de `repo view`, o un JSON ilegible, es
   `gh_unreadable`; ningún método permitido es `no_merge_method`; un `pr merge` que sale con
   error es `gh_rejected`. No se lee stderr para elegir la clase. Un `ValueError` común que
-  llegue al verbo cuenta como `gh_unreadable`.
+  llegue al verbo cuenta como `gh_unreadable`. (GH-1517 agrega `gh_transient` y corrige cómo
+  se elige la clase: ver la adenda al final.)
 - **La clase terminal cuesta una llamada.** Repetir no cambia `no_merge_method`, así que el
   verbo gasta todo el presupuesto de una vez (`TERMINAL_MERGE_FAILURES`).
 - **La clave `merge_failures`.** `{head, count, failure}` en el documento de la tarea. El
@@ -852,3 +853,56 @@ Decisión:
 - **Registro `merge_trust`.** Un registro por merge de un producto que declara la clave, armado por un solo constructor. El `mode` efectivo es lo que el merge realmente omitió: un merge que corrió todo nunca se registra como `trust` ni `affected`. Va separado del `verdict` y la `cause` de la regla, y el registro lleva además el master verde, el master actual, la cabeza y `at`. La línea `CI relied on: …` del comentario de merge se arma solo desde ese registro, con la misma regla de shas, enteros y frases fijas.
 - **§7.** Salidas nuevas: el archivo de salud, la línea `trust held` del poller, el issue de master rojo, el registro `merge_trust` y la línea `CI relied on:` del comentario. No se agrega ni se mueve ninguna métrica, span ni etiqueta; los valores cerrados de `cause` son datos del documento, no etiquetas.
 - **§8.** Qué se permite ahora y a quién: un merge puede omitir los chequeos del producto, y `merge_ci` si el producto declara `ci:`, solo cuando el producto optó, `delta_verdict` dice `trust`, la salud del master es verde y más joven que 900 s, y hay menos de 3 merges de confianza sin verificar. Costo: por ronda y por producto que declara la clave, una lectura del CI de push del master y una lectura acotada del primer padre, más una lectura `gain_paths` por par en el verbo de merge, solo cuando el master se movió. Es lineal en los productos que declaran la clave, no en la cola; la antigüedad queda acotada por los 900 s.
+
+## Adenda (2026-12-24): un 5xx de GitHub al mergear es `gh_transient` (GH-1517)
+
+Un error de servidor de GitHub se clasificaba como `gh_rejected`, igual que una protección de
+rama. Corrige la viñeta «Conjunto cerrado», incluida la frase «No se lee stderr para elegir
+la clase».
+
+- **Conjunto cerrado.** `MergeFailure` = `no_merge_method`, `gh_unavailable`,
+  `gh_unreadable`, `gh_rejected`, `gh_transient`.
+- **Cómo se elige.** Por el estado HTTP y nada más del texto, leído solo con `http_status`:
+  500 o más, en `gh pr merge` o en el `repo view` previo, es `gh_transient`. Un timeout, el
+  límite de tasa y un GitHub inalcanzable no cambian de clase, aunque su salida traiga un
+  estado. Un error de `pr merge` sin estado HTTP sigue siendo `gh_rejected`. La llamada de
+  merge no se reintenta. El umbral no es el conjunto que se reintenta: un 501 es
+  `gh_transient` y no se reintenta (ADR-0050, [adenda GH-1517](0050-toda-llamada-a-gh-tiene-un-limite-de-tiempo.md#adenda-gh-1517)).
+- **Cuenta.** No es terminal ni se saltea el contador: suma en `merge_failures.count`.
+- **Efecto en un pull request `OPEN`.** Un 5xx de `repo view` antes era `gh_unreadable` y
+  conservaba el registro `merge_trust`; ahora lo borra, que es correcto porque el merge nunca
+  se mandó. Un 5xx de `pr merge` escribe lo mismo que escribía `gh_rejected`.
+- **Riesgo conocido.** Un 504 que sí mergeó, con el pull request todavía leído como `OPEN`,
+  borra el registro `merge_trust`, hasta que una parte posterior de GH-1490 lo trate.
+
+No se agrega ni se mueve ninguna métrica, etiqueta, span ni prompt.
+
+## Adenda (2026-12-25): un 5xx no gasta el presupuesto de merge, espera y reintenta (GH-1518)
+
+Corrige las viñetas «Cuenta» y «Efecto en un pull request `OPEN`» de la adenda GH-1517.
+
+- **Dos contadores.** El registro `merge_failures` (`domain/rules.py:merge_failure_record`, el
+  único que lo escribe) suma en `count` las clases contadas y en la clave opcional `transient`
+  las de `UNCOUNTED_MERGE_FAILURES` (`gh_transient`), con la fecha en la opcional `transient_at`.
+  `merge_failure_facts` es el único lector. Un registro viejo se lee sin transitorios ni espera,
+  y un `gh_transient` ya sumado en `count` sigue contado para ese head.
+- **Espera.** `transient_merge_delay` da 120, 240, 480, 960 y 1800 s (tope). Nadie duerme:
+  mientras `merge_delay_left` no es `None`, `auto_merge_decision` contesta `wait`, el poller no
+  lee el CI (`application/poll.py:assess_merge`, `merge_retry_line`) y el verbo devuelve
+  `stopped`/`transient_wait`. Un head nuevo pone `transient` en cero y conserva la espera.
+  Antes de leer el pull request, la tanda de CI de la ronda (`gather_merges`) lo deja afuera
+  según `recorded_delay_left`, la misma espera leída para el head del registro: si el head se
+  movió, a lo sumo ese CI se lee solo en vez de en tanda.
+- **Cota.** A los `MERGE_TRANSIENT_MAX` (6) transitorios del mismo head la decisión es
+  `merge_failed`, con un solo comentario y sin séptima llamada.
+- **Efecto en un pull request `OPEN`.** Si el merge no se mandó (`merge_sent=False`, el
+  `repo view`), `application/merge.py:_after_failure` no vuelve a leer el PR: borra
+  `auto_merge_head` y repone el `merge_trust` anterior. Si se mandó, borra solo
+  `auto_merge_head` y el registro `merge_trust` queda, como tras `gh_unreadable`. Un PR `MERGED`
+  cierra la tarea; una lectura que falla deja la intención.
+- **Lo que sí cuenta.** Los chequeos o el CI que se repiten porque el master se movió durante la
+  caída siguen contando para sus propios topes (`MergeFacts.attempts`).
+- **Límites conocidos.** `_withdraw` todavía puede borrar un registro de confianza anterior tras
+  otras clases; la cota gastada usa el camino de aterrizaje de `merge_failed` hasta la parte 3
+  de GH-1490; los merges de rebanadas (`application/landing_slice.py`) y del playbook
+  (`application/playbook_land.py`) no esperan entre llamadas.

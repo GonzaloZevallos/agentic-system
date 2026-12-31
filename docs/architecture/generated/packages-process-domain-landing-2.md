@@ -29,6 +29,7 @@ graph TD
     m_domain__plan_view["domain.plan_view"]
     m_domain__pull_memo["domain.pull_memo"]
     m_domain__pull_request["domain.pull_request"]
+    m_domain__reroot["domain.reroot"]
     m_domain__stacking["domain.stacking"]
     m_domain__merge_trust --> g_domain__checks
     m_domain__merge_trust --> g_domain__machine

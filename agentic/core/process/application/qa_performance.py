@@ -298,7 +298,8 @@ def _return(
         patch["changes_requested"] = rules.record_return(state, pair)
         patch["change_history"] = [rules.change_entry(pair, "standard-other", reason)]
     else:
-        text = f"{rules.limit_reached(pair, limit, reason)}\n\n{table}\n\n{CLOSE_THE_PR}"
+        said = rules.limit_reached(pair, limit, reason, rows=state.get("findings", []))
+        text = f"{said}\n\n{table}\n\n{CLOSE_THE_PR}"
         patch |= rules.escalation("returns", text)
         patch = rules.logged(patch, at=at)
         patch["status"] = WAITING_ON_HUMAN

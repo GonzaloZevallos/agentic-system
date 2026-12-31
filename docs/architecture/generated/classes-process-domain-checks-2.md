@@ -10,6 +10,8 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
   - [domain: landing (parte 4)](classes-process-domain-landing-4.md)
+  - [domain: landing (parte 5)](classes-process-domain-landing-5.md)
+  - [domain: landing (parte 6)](classes-process-domain-landing-6.md)
   - [domain: machine (parte 1)](classes-process-domain-machine-1.md)
   - [domain: machine (parte 2)](classes-process-domain-machine-2.md)
   - [domain: machine (parte 3)](classes-process-domain-machine-3.md)
@@ -17,8 +19,10 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
   - [domain: machine (parte 5)](classes-process-domain-machine-5.md)
   - [domain: machine (parte 6)](classes-process-domain-machine-6.md)
   - [domain: machine (parte 7)](classes-process-domain-machine-7.md)
+  - [domain: machine (parte 8)](classes-process-domain-machine-8.md)
   - [domain: playbook (parte 1)](classes-process-domain-playbook-1.md)
   - [domain: playbook (parte 2)](classes-process-domain-playbook-2.md)
+  - [domain: playbook (parte 3)](classes-process-domain-playbook-3.md)
   - [domain: roles (parte 1)](classes-process-domain-roles-1.md)
   - [domain: roles (parte 2)](classes-process-domain-roles-2.md)
   - [domain: roles (parte 3)](classes-process-domain-roles-3.md)
@@ -28,6 +32,7 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
   - [domain: state (parte 1)](classes-process-domain-state-1.md)
   - [domain: state (parte 10)](classes-process-domain-state-10.md)
   - [domain: state (parte 11)](classes-process-domain-state-11.md)
+  - [domain: state (parte 12)](classes-process-domain-state-12.md)
   - [domain: state (parte 2)](classes-process-domain-state-2.md)
   - [domain: state (parte 3)](classes-process-domain-state-3.md)
   - [domain: state (parte 4)](classes-process-domain-state-4.md)
@@ -44,13 +49,17 @@ classDiagram
     class ci__GhostWatch["GhostWatch"]
     class ci__HeaderScan["HeaderScan"]
     class ci__JobLog["JobLog"]
+    class ci_rerun__CiRerunPlan["CiRerunPlan"]
+    class ci_rerun__GateVerdict["GateVerdict"]
+    class ci_rerun_record__CiRerunRecord["CiRerunRecord"]
     class ci_workflow__WorkflowNames["WorkflowNames"]
     class ci_workflow__WrongId["WrongId"]
     class coverage__Entry["Entry"]
     class coverage__Parsed["Parsed"]
     class coverage__Refusal["Refusal"]
-    class coverage__Rejected["Rejected"]
-    class design_size__Flag["Flag"]
-    class design_size__Sizes["Sizes"]
-    coverage__Rejected --> coverage__Refusal
 ```
+
+## Relaciones con otras páginas
+
+- [domain: checks (parte 3)](classes-process-domain-checks-3.md)
+  - `coverage.Rejected` se asocia con `coverage.Refusal`

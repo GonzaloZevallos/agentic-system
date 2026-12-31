@@ -21,6 +21,7 @@ from . import (
     adr_dated,
     adr_numbers,
     ci,
+    cost_history,
     design_answer,
     drawing,
     escalation_prompts,
@@ -35,6 +36,7 @@ from . import (
     presubmit,
     restart,
     retakes,
+    security_surface,
     size_budget,
     stacking,
     task_path,
@@ -78,7 +80,7 @@ from .roles import (
     developer_section,
     pair_for,
 )
-from .schemas import LIGHT_SUBTASK_CAP, FitDecision, TaskType
+from .schemas import LIGHT_SUBTASK_CAP, FitDecision, TaskType, plan_fits
 from .scratch import INODE_FLOOR, SpaceReading
 from .size_budget import LEGACY_FILES, UNPROVEN_RATIO, PlanSize
 from .spec_delivery import SpecContract
@@ -136,6 +138,9 @@ from .task import (
     timeout_rows,
 )
 
+# Defined in `task`, which `restart` can import; re-exported, callers ask for it through `rules`.
+from .task import UNSTAGEABLE as UNSTAGEABLE
+
 # The return-limit decision and the count it reads live in `restart` (GH-593); every caller asks
 # them through `rules`, like any other rule.
 on_return_limit = restart.on_return_limit
@@ -145,10 +150,6 @@ ESCALATION_PROMPTS = escalation_prompts.ESCALATION_PROMPTS
 
 # The category the system stamps on PM's returns of the PRD (ADR-0016).
 PRD_RETURN: ChangeCategory = "definition"
-
-# The paths the system keeps on the machine and never stages on a delivery branch: the task
-# documents, the run records, the logs and the worktrees. Closed: the one place that names them.
-UNSTAGEABLE = (".agentic/tasks/", ".agentic/runs/", ".agentic/logs/", ".agentic/worktrees/")
 
 
 def unstageable(relative: str) -> bool:
@@ -263,6 +264,36 @@ def lower_landing_blocks(
     return settled, lowered
 
 
+_ATTACK_PATH = ("attacker", "sends", "gets")
+
+
+def lower_unattacked(
+    items: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """The security findings with every one that lacks an attack path made an `observation`
+    when it was `blocking` or `important`, and a line for each. A blank or all-spaces
+    `attacker`, `sends` or `gets` is a missing path; `reported_severity` keeps what the
+    reviewer said, and one already there is kept. The lines are built from the area, the
+    severity and the field names alone, never from the finding's detail. It runs on the
+    `security_findings` items, before their conversion to rows, which drops the path, and
+    before `lower_unbacked_blocks`."""
+    settled, lowered = [], []
+    for item in items:
+        blank = [name for name in _ATTACK_PATH if not item[name].strip()]
+        if blank and item["severity"] != "observation":
+            lowered.append(
+                f"security ({item['area']}) {item['severity']} lowered to observation: "
+                f"no attack path ({', '.join(blank)})"
+            )
+            item = {
+                **item,
+                "reported_severity": item.get("reported_severity", item["severity"]),
+                "severity": "observation",
+            }
+        settled.append(item)
+    return settled, lowered
+
+
 NO_LANDING_GATE = "none: this product declares no CI"
 
 
@@ -336,7 +367,8 @@ def finding_records(
     evidence is either the reviewer's own hunch or a `blocking` the system lowered for
     having none, and neither is something to hand the next role as a live objection.
     Everything else enters `open`; only a reviewer saying so closes it. `reported_severity`
-    is written only when the system lowered the severity, never otherwise."""
+    is written only when the system lowered the severity, never otherwise. `needs_owner` is
+    written for a finding that carries a marker: the caller has already verified it."""
     return [_record(subtask_id, version, item) for item in findings]
 
 
@@ -355,8 +387,12 @@ def _record(subtask_id: str, version: int, item: dict[str, Any]) -> FindingRecor
     }
     if "reported_severity" in item:
         record["reported_severity"] = item["reported_severity"]
+    if "security_area" in item:
+        record["security_area"] = item["security_area"]
     if item.get("landing_checks"):
         record["landing_checks"] = list(item["landing_checks"])
+    if item.get("needs_owner") is not None:
+        record["needs_owner"] = True
     return record
 
 
@@ -420,7 +456,10 @@ def findings_rows(state: TaskState) -> list[FindingRecord]:
 
     A row only a clean restart closed (`restart_settled`, GH-593) reads `dismissed`, never
     `fixed`: the attempt was thrown away, nobody fixed anything, and the findings report
-    must not credit a fix."""
+    must not credit a fix.
+
+    `needs_owner` is on a row that reads `open` when a record of its key that nothing closed
+    or discarded carries it, and on no other row."""
     # A reviewer's word never closes a `full_checks:` row: only `full_checks_settles` does.
     settled = {
         norm
@@ -455,29 +494,43 @@ def findings_rows(state: TaskState) -> list[FindingRecord]:
         )
         return record["subtask"] in bars and record["version"] < bars[record["subtask"]]
 
+    def closed_by_word(record: FindingRecord, key: tuple[str, str]) -> bool:
+        """A reviewer, an approval or a check closed this record."""
+        return (
+            _covered(record, key, approved)
+            or qa_settles(record, qa_approved)
+            or full_checks_settles(record, green)
+            or (key in plan_settled and record["version"] < plan_settled[key])
+        )
+
     def closed(row: FindingRecord, key: tuple[str, str]) -> FindingStatus:
         """`fixed` when a reviewer, an approval or a check closed the row, `dismissed` when the
         only thing that closed it is a restart discarding its subtask's attempt, `open` else."""
         if _norm(row["location"]) in settled:
             return "fixed"
         records = open_records[key]
-        by_word = [
-            _covered(record, key, approved)
-            or qa_settles(record, qa_approved)
-            or full_checks_settles(record, green)
-            or (key in plan_settled and record["version"] < plan_settled[key])
-            for record in records
-        ]
+        by_word = [closed_by_word(record, key) for record in records]
         if not all(word or discarded(record) for word, record in zip(by_word, records)):
             return "open"
         return "fixed" if any(by_word) else "dismissed"
 
-    return [
-        {**row, "status": status}
-        if row["status"] == "open" and (status := closed(row, key)) != "open"
-        else row
-        for key, row in rows.items()
-    ]
+    def folded(key: tuple[str, str], row: FindingRecord) -> FindingRecord:
+        if row["status"] == "open" and (status := closed(row, key)) != "open":
+            row = {**row, "status": status}
+        live = open_records[key] if row["status"] == "open" else []
+        return _marked(row, (r for r in live if not (closed_by_word(r, key) or discarded(r))))
+
+    return [folded(key, row) for key, row in rows.items()]
+
+
+def _marked(row: FindingRecord, live: Iterable[FindingRecord]) -> FindingRecord:
+    """`row` with `needs_owner` exactly when one of its `live` records has it: its base is
+    the first record, which may be one that no longer counts."""
+    out = row.copy()
+    out.pop("needs_owner", None)
+    if any("needs_owner" in record for record in live):
+        out["needs_owner"] = True
+    return out
 
 
 def qa_approved_version(state: TaskState) -> int:
@@ -772,13 +825,14 @@ def invariants_markdown(state: TaskState) -> str:
 
 
 def finished(
-    status: Literal["discarded", "split", "tracker_only", "evaluated"], at: str
+    status: Literal["discarded", "split", "tracker_only", "evaluated", "rerooted"], at: str
 ) -> FinishedPatch:
     """The patch that ends a task with no delivery: its `status` and `finished_at`, the
     clock the Reflector's decision gate reads (ADR-0056). The only place the key is set."""
-    if status not in ("discarded", "split", "tracker_only", "evaluated"):
+    if status not in ("discarded", "split", "tracker_only", "evaluated", "rerooted"):
         raise ValueError(
-            f"finished_at is for discarded, split, tracker_only and evaluated tasks, not {status}"
+            "finished_at is for discarded, split, tracker_only, evaluated and rerooted tasks, "
+            f"not {status}"
         )
     return {"status": status, "finished_at": at}
 
@@ -1292,6 +1346,12 @@ def objects_retry_at(at: datetime) -> datetime:
     return at + timedelta(seconds=git_objects.HEAL_CORRUPT_RETRY_S)
 
 
+def rerooted(state: TaskState) -> bool:
+    """Whether the task's work moved to another issue: its loaded document holds
+    `rerooted_as`. Reads the key, never the status. No production caller yet."""
+    return "rerooted_as" in state
+
+
 def objects_paused(state: TaskState) -> tuple[str, datetime] | None:
     """The `(common_dir, at)` of the document's `objects_pause` (GH-1296), read with `get` and
     nothing else: `None` when the key is missing, malformed or its instant unreadable."""
@@ -1370,17 +1430,39 @@ def setup_unprepared(
     }
 
 
-def limit_reached(pair: Pair, limit: int, reason: str) -> str:
+def limit_reached(
+    pair: Pair, limit: int, reason: str, *, rows: Iterable[Mapping[str, object]]
+) -> str:
     """The escalation text when `pair` used up its returns: the pair, the limit and the
-    verifier's reason, written for the human."""
-    return f"{pair.key} hit {limit} returns: {reason}"
+    verifier's reason, written for the human.
+
+    The text is public. `rows` is the task's raw `findings`: with a `security` row among
+    them, at any status, severity or subtask, the areas stand in for `reason`, which may
+    quote it."""
+    return f"{pair.key} hit {limit} returns: {security_surface.security_reason(rows) or reason}"
 
 
-def return_repeated(pair: Pair, keys: Sequence[tuple[str, str]], reason: str) -> str:
+def return_repeated(
+    pair: Pair,
+    keys: Sequence[tuple[str, str]],
+    reason: str,
+    *,
+    rows: Sequence[Mapping[str, object]] = (),
+    task_id: str = "",
+) -> str:
     """The escalation text when `pair` returned the same findings again (GH-1489): the pair,
-    each repeated `(file, category)` once, in order, and the verifier's reason."""
-    named = ", ".join(f"{file} ({category})" for file, category in dict.fromkeys(keys))
-    return f"{pair.key} returned the same findings again: {named}. {reason}"
+    each repeated `(file, category)` once, in order, and the verifier's reason.
+
+    A `security` key never prints its file: after the others comes the public text of each
+    `security` row in `rows`, once. `reason` is not sanitised here: the caller passes one
+    that is safe to publish."""
+    security = security_surface.SECURITY_CATEGORY
+    named = [f"{file} ({kind})" for file, kind in dict.fromkeys(keys) if kind != security]
+    shown = [security_surface.public_text(row, task_id) for row in rows]
+    if not any(shown) and any(kind == security for _, kind in keys):
+        shown = [security_surface.public_text({"category": security}, task_id)]
+    named += dict.fromkeys(text for text in shown if text is not None)
+    return f"{pair.key} returned the same findings again: {', '.join(named)}. {reason}"
 
 
 # The motive of a failed attempt (issue #66; `docs/product/role-failures.md`): "the
@@ -3327,7 +3409,9 @@ def full_checks_return(
         patch["changes_requested"] = record_return(state, pair)
         patch["change_history"] = [change_entry(pair, "process-suite-red", reason)]
     else:
-        said = limit_reached(pair, limit, f"{reason} {repeat}" if repeat else reason)
+        # `rows=()`: code built this reason from check names, a short sha and `repeat`, never
+        # from a reviewer's text.
+        said = limit_reached(pair, limit, f"{reason} {repeat}" if repeat else reason, rows=())
         stopped = logged({**escalation("returns", said)}, at=at)
         patch = {**patch, **stopped, "status": WAITING_ON_HUMAN}
     return patch
@@ -3551,7 +3635,8 @@ def combined_return(state: TaskState, patches: Mapping[Verifier, TaskState]) -> 
     With several returners the target is returned by the first (`returned_by`) with the others
     in `returned_with`, its `reason` each returner's own prefixed by the verifier's name. Any
     escalating patch escalates the whole, with the class of the first one and a text that
-    carries every returner's reason; the others' deltas are kept, a pair that returned without
+    carries every returner's reason, or the security areas in place of each when the task has a
+    `security` row; the others' deltas are kept, a pair that returned without
     reaching its limit keeps its increment. `pending_close_docs` is whatever `final_validation`
     left, and any return clears it."""
     ordered = [(name, patches[name]) for name in VERIFIER_ORDER if name in patches]
@@ -3583,12 +3668,16 @@ def combined_return(state: TaskState, patches: Mapping[Verifier, TaskState]) -> 
         alone = merged["subtasks"][target].copy()
         del alone["returned_with"]
         merged["subtasks"] = {**merged["subtasks"], target: alone}
+    # Public, unlike the units' reasons. The rows of `state` and the ones this set just raised.
+    areas = security_surface.security_reason(
+        [*state.get("findings", []), *merged.get("findings", [])]
+    )
     for name, patch in ordered:
         if not (text := patch.get("escalated")):
             continue
         for other, _, entry, _ in returns:
-            reason = entry.get("reason", "")
-            if other != name and reason not in text:
+            reason = areas or entry.get("reason", "")
+            if other != name and (areas or reason not in text):
                 text = f"{text}\n\n{other}: {reason}"
         merged |= escalation(
             patch.get("escalation_class") or "failure", text, spec=state.get("spec")
@@ -3738,14 +3827,22 @@ def after_tracker_only(state: TaskState) -> str | None:
 
 def run_ended(status: Status) -> bool:
     """Whether the Corrida (the whole task, ADR-0003) ended: delivered
-    (`ready_for_review`) or discarded (issue #65). Every other status, including a
+    (`ready_for_review`) or ended with no delivery (`discarded`, issue #65; `split`,
+    `tracker_only`, `evaluated`, `rerooted`). Every other status, including a
     pause on escalation, leaves the Corrida resumable — the checkpoint allows it and
     the system cannot know whether anyone will — so `TaskRun.finish` (ADR-0008,
     2026-09-18 second addendum) does not emit its task gauges for it: a task paused
     twice would otherwise leave two samples of its accumulated total. `"crashed"` is
     not a `Status`: the CLI fabricates it only for its own telemetry when a process
     dies mid-run, so it cannot appear in this predicate's own type."""
-    return status in ("ready_for_review", "discarded", "split", "tracker_only", "evaluated")
+    return status in (
+        "ready_for_review",
+        "discarded",
+        "split",
+        "tracker_only",
+        "evaluated",
+        "rerooted",
+    )
 
 
 # Pause and resume (ADR-0003): an escalation pauses the task; the human's answer resumes
@@ -3767,6 +3864,8 @@ def resumed_status(state: TaskState) -> Status:
         return "discarded"
     if state.get("status") == "split":
         return "split"  # the same: an end, not a pause
+    if state.get("status") == "rerooted":
+        return "rerooted"  # the same: the work is another issue's now
     if state.get("status") == "tracker_only":
         return "tracker_only"  # the same: the checklist is posted, the human has it
     subtasks = state.get("subtasks", {})
@@ -4396,6 +4495,7 @@ def resume_target(state: TaskState) -> str | None:
     request ends the road unless the head or the conflict lane reopened the stage under it
     (`reopened_under_pr`), or a stopped run
     still owes it the approved head (`publish_owed`, GH-373): that goes to `deliver`. A
+    `rerooted` task has nowhere to go, whatever it owes: its work is another issue's. A
     re-plan owed (`plan_due`, GH-798) goes to `plan`, whatever the status says. An owner decision
     routed (`owner_decision_route`, GH-873) goes back to PM (`define`, never `definition_entry`,
     which would skip PM on `definition_ready`) or to the integration Developer (`integrate`), after
@@ -4407,6 +4507,8 @@ def resume_target(state: TaskState) -> str | None:
             return "deliver"
         if not reopened_under_pr(state):
             return None
+    if state.get("status") == "rerooted":
+        return None  # an end, read before any owed re-plan or routed decision
     if state.get("owner_decision_route") == "pm":
         return "define"
     if state.get("owner_decision_route") == "developer":
@@ -6408,9 +6510,10 @@ def poll_plan(
     needs a human now, same as any other escalation, and must not freeze every launch
     in the product until one acts. A retake spends a slot exactly as a resume does, and
     never changes the rule above: a waiting resume still blocks every launch.
-    `available_slots` already reflects the machine-wide cap
-    (`AGENTIC_MAX_CONCURRENT_RUNS`) minus every run alive right now, counted by the
-    caller; this function never reads the registry itself.
+    `available_slots` already reflects the machine-wide effective run limit (Límite en
+    vigor: a manual value, else a fresh automatic one, else the setting) minus every run
+    alive right now, counted by the caller; this function never reads the registry or the
+    limit store itself.
 
     `merges` (GH-178) are the issues `rules.auto_merge_decision` found ready to merge or
     to check. A merge child runs no model, so `counts_against_cap` is false for it: it takes
@@ -6752,14 +6855,96 @@ MERGE_ATTEMPTS_MAX = 3
 # round would call `gh pr merge` again.
 MERGE_CALLS_MAX = 3
 
-MergeFailure = Literal["no_merge_method", "gh_unavailable", "gh_unreadable", "gh_rejected"]
+MergeFailure = Literal[
+    "no_merge_method", "gh_unavailable", "gh_unreadable", "gh_rejected", "gh_transient"
+]
 """Why a `Tracker.merge` call failed, a closed set decided where the error is raised (the
-adapter, never by reading `gh`'s stderr): `no_merge_method` the repository allows none,
-`gh_unavailable` the CLI is not installed, `gh_unreadable` its answer about the
-repository's settings could not be read, `gh_rejected` `gh pr merge` itself failed."""
+adapter, which reads nothing of `gh`'s text but the HTTP status): `no_merge_method` the
+repository allows none, `gh_unavailable` the CLI is not installed, `gh_unreadable` its
+answer about the repository's settings could not be read, or the call gave no answer (a
+timeout, the rate limit, no connection), `gh_rejected` `gh pr merge` itself failed,
+`gh_transient` GitHub answered either call with a server error (500 or more)."""
 
 # A class that repeating cannot change costs one call, not `MERGE_CALLS_MAX`.
 TERMINAL_MERGE_FAILURES: frozenset[MergeFailure] = frozenset({"no_merge_method"})
+
+# A class that says nothing about the pull request (GH-1518) spends none of `MERGE_CALLS_MAX`:
+# it has its own counter, spaced by `transient_merge_delay` and bounded by `MERGE_TRANSIENT_MAX`.
+UNCOUNTED_MERGE_FAILURES: frozenset[MergeFailure] = frozenset({"gh_transient"})
+MERGE_TRANSIENT_MAX = 6
+
+
+def transient_merge_delay(transients: int) -> int:
+    """Seconds between the last recorded transient and the next merge call: 60 doubled once
+    per transient, capped at 1800. The exponent is capped too, past which the cap decides."""
+    return min(60 * (1 << min(transients, 5)), 1800)
+
+
+def _stored_count(value: object) -> int:
+    return value if isinstance(value, int) and value >= 0 else 0
+
+
+def merge_failure_record(
+    old: object, head: str, failure: MergeFailure, at: datetime
+) -> dict[str, object]:
+    """The only writer of the document's `merge_failures` record: `old` with the failed merge
+    call of `head` at `at` added. The tables alone choose the counter: an uncounted class adds
+    one to `transient` and stamps `transient_at`, keeping `count`; a terminal one spends
+    `count`, any other adds one to it, both keeping `transient` and `transient_at`. A new head
+    resets both counters and keeps `transient_at`. A key with no value is left out."""
+    record = dict(old) if isinstance(old, Mapping) else {}
+    same_head = record.get("head") == head
+    count = _stored_count(record.get("count")) if same_head else 0
+    stored_transient = record.pop("transient", None)
+    transient = _stored_count(stored_transient) if same_head else 0
+    if failure in UNCOUNTED_MERGE_FAILURES:
+        transient += 1
+        record["transient_at"] = at.isoformat()
+    elif failure in TERMINAL_MERGE_FAILURES:
+        count = MERGE_CALLS_MAX
+    else:
+        count += 1
+    record.update(head=head, count=count, failure=failure)
+    if transient:
+        record["transient"] = transient
+    return record
+
+
+class MergeFailureFacts(TypedDict):
+    """The `MergeFacts` fields read off a `merge_failures` record."""
+
+    merge_failures: int
+    merge_failure: MergeFailure | None
+    merge_transient: int
+    merge_transient_since_s: float | None
+
+
+def merge_failure_facts(
+    record: object, pr_head: str | None, now: datetime | None
+) -> MergeFailureFacts:
+    """The only reader of the `merge_failures` record. The counters and the class count only
+    for `pr_head`; the seconds since `transient_at` are read whatever the head, so a new one
+    does not end the delay. No `now`, or an absent or unparseable `transient_at`, is no age
+    (no delay); an instant without a timezone reads as UTC."""
+    stored: Mapping[str, object] = record if isinstance(record, Mapping) else {}
+    mine = stored.get("head") == pr_head
+    failure = next((f for f in get_args(MergeFailure) if f == stored.get("failure")), None)
+    anchor = stored.get("transient_at")
+    since: float | None = None
+    if now is not None and isinstance(anchor, str):
+        try:
+            then = datetime.fromisoformat(anchor)
+        except ValueError:
+            pass
+        else:
+            since = (now - (then if then.tzinfo else then.replace(tzinfo=UTC))).total_seconds()
+    return {
+        "merge_failures": _stored_count(stored.get("count")) if mine else 0,
+        "merge_failure": failure if mine else None,
+        "merge_transient": _stored_count(stored.get("transient")) if mine else 0,
+        "merge_transient_since_s": since,
+    }
+
 
 MERGE_FAILURE_ADVICE: dict[MergeFailure, str] = {
     "gh_rejected": (
@@ -6771,6 +6956,10 @@ MERGE_FAILURE_ADVICE: dict[MergeFailure, str] = {
     ),
     "gh_unavailable": "`gh` is not installed where the poller runs.",
     "gh_unreadable": "`gh` could not read the repository's merge settings.",
+    "gh_transient": (
+        "GitHub answered with a server error, so the code is not at fault; the approved "
+        "pull request can be merged by hand."
+    ),
 }
 
 # For a document whose stored class is missing or invalid.
@@ -7019,7 +7208,10 @@ class MergeFacts:
     before any worktree exists, the verb after); `current_master` is `None` when the
     upstream sha could not be read. `merge_failures` counts the failed merge calls on this
     head and `merge_failure` is the last one's class, which only the refusal comment reads
-    (GH-196). The `ci_*` facts (GH-216) are read only when `ci_required`, the check names
+    (GH-196). `merge_transient` (GH-1518) counts the uncounted ones on this head and
+    `merge_transient_since_s` is the seconds since the last of them on any head (None: none);
+    all four come from `merge_failure_facts`. The `ci_*` facts
+    (GH-216) are read only when `ci_required`, the check names
     the product declares as its merge gate, is not empty: `ci_head` is the commit the CI
     report was read for, `ci_verdict` its classification (`ci.ci_state`), `ci_unreadable`
     the closed cause when it could not be read, `ci_fresh` whether it ran on a tree holding
@@ -7098,6 +7290,8 @@ class MergeFacts:
     thread_unread: bool = False
     merge_failures: int = 0
     merge_failure: MergeFailure | None = None
+    merge_transient: int = 0
+    merge_transient_since_s: float | None = None
     ci_required: tuple[str, ...] = ()
     ci_head: str | None = None
     ci_verdict: ci.CiVerdict | None = None
@@ -7149,6 +7343,9 @@ class MergeFacts:
     ci_dispatch_declared: bool = False
     ci_covered: bool | None = None
     ci_run_inert: bool | None = None
+    # GH-1481: a green landing batch tested the tree this merge would leave; only the verb's
+    # `application.batch_cover` answers it, and only `_ci_run_decision` reads it.
+    batch_covered: bool = False
     # GH-855: the stacked start's facts; `None` for a task that is not stacked, which decides as
     # it always did and triggers no stacking read.
     stack: stacking.StackFacts | None = None
@@ -7304,8 +7501,9 @@ class MergeDecision:
     """`merge`: call `Tracker.merge`. `run_checks`: the recorded checks do not cover this
     head on this master and attempts remain. `ci_run` (GH-463): the same for a product that
     declares `ci:`, where the answer is one fresh GitHub run of the head on the current master
-    and never a local check. `wait`: the CI is not decidable yet; nothing
-    is refused, counted or written, and the next round asks again. `refuse`: leave it,
+    and never a local check. `wait`: the CI is not decidable yet, or a transient merge delay is
+    pending (`merge_delay_left` tells them apart); nothing is refused, counted or written, and
+    the next round asks again. `refuse`: leave it,
     `reason` says why."""
 
     kind: Literal["merge", "run_checks", "ci_run", "wait", "refuse"]
@@ -7509,6 +7707,32 @@ def _drawing_covers(facts: MergeFacts) -> bool:
     return drawing_settles(record, facts.close_docs, facts.pr_head, facts.drawing_screens_due)
 
 
+def merge_transient_spent(facts: MergeFacts) -> bool:
+    """Whether this head spent its `MERGE_TRANSIENT_MAX` transient merge failures."""
+    return facts.merge_transient >= MERGE_TRANSIENT_MAX
+
+
+def merge_delay_left(facts: MergeFacts) -> float | None:
+    """The seconds left of the transient merge delay, or None when nothing is pending."""
+    return _delay_left(facts.merge_transient, facts.merge_transient_since_s)
+
+
+def recorded_delay_left(record: object, now: datetime) -> float | None:
+    """`merge_delay_left` as a `merge_failures` record alone tells it, read for the record's own
+    head, for a caller that has not read the pull request. A head that moved since can only make
+    this longer than the decision's, never shorter."""
+    head = record.get("head") if isinstance(record, Mapping) else None
+    facts = merge_failure_facts(record, head, now)
+    return _delay_left(facts["merge_transient"], facts["merge_transient_since_s"])
+
+
+def _delay_left(transients: int, since_s: float | None) -> float | None:
+    if since_s is None:
+        return None
+    left = transient_merge_delay(transients) - since_s
+    return left if left > 0 else None
+
+
 def auto_merge_decision(facts: MergeFacts) -> MergeDecision:
     """The one place the conditions of an automatic merge live (GH-178, ADR-0045); no
     adapter, CLI or poller re-derives any of them. Checked in this order and refused at the
@@ -7520,7 +7744,8 @@ def auto_merge_decision(facts: MergeFacts) -> MergeDecision:
     `open_findings`, `eval_set_unreadable`, `eval_set`, `stacking.refusal` (only when `stack` is
     not `None`: `stack_parent_unmerged`, `stack_restack_due` or `stack_base_orphaned`, GH-855; a
     task that is not stacked is decided as it always was), `merge_conflict` (only when
-    `conflicts is True`; unread or clean change nothing), `merge_failed`, then, only when the
+    `conflicts is True`; unread or clean change nothing), `merge_failed` (either bound spent),
+    a `wait` while a transient merge delay is pending (GH-1518), then, only when the
     product declares its CI or the plan requires checks (`ci_required`): `ci_unreadable`, a `wait`
     for a head that is not the reviewed one, `ci_failed` and
     `ci_missing` -- or, when GitHub reads the head as conflicting and no required check has a
@@ -7540,8 +7765,9 @@ def auto_merge_decision(facts: MergeFacts) -> MergeDecision:
     fact, so nothing is run for a pull request that is refused anyway, and a run is asked
     for only when the recorded one does not cover this head on this master. `attempts`
     bounds those runs per head (`MERGE_ATTEMPTS_MAX`), here and nowhere else; `merge_failures`
-    bounds the failed merge calls per head (`MERGE_CALLS_MAX`), here and nowhere else, ahead
-    of the checks so a spent head is not sent back to run them when master moves. The class
+    bounds the failed merge calls per head (`MERGE_CALLS_MAX`) and `merge_transient` the
+    transient ones (`MERGE_TRANSIENT_MAX`), here and nowhere else, ahead of the checks so a
+    spent head is not sent back to run them when master moves. The class
     of the last failure (`merge_failure`) is never read."""
     if facts.status != "ready_for_review":
         return MergeDecision("refuse", "not_ready")
@@ -7586,8 +7812,10 @@ def auto_merge_decision(facts: MergeFacts) -> MergeDecision:
         return MergeDecision("refuse", stacked)
     if facts.conflicts is True:
         return MergeDecision("refuse", "merge_conflict")
-    if facts.merge_failures >= MERGE_CALLS_MAX:
+    if facts.merge_failures >= MERGE_CALLS_MAX or merge_transient_spent(facts):
         return MergeDecision("refuse", "merge_failed")
+    if merge_delay_left(facts) is not None:
+        return MergeDecision("wait", None)
     if facts.ci_required:
         gate = _ci_gate(facts)
         if gate is not None and gate.kind != "merge":
@@ -7627,19 +7855,30 @@ def _ci_run_decision(facts: MergeFacts) -> MergeDecision:
     that touches the CI's definition when the stack has no `ci_dispatch`; `ci_stale_exhausted`
     once its bound is spent; `ci_run` while the head's `no_verdict` pair of the current master
     can still be reread (`merge_ci.rereadable`, until a terminal reread spends it);
-    `ci_no_verdict` once its bound is spent; else `ci_run`, one fresh GitHub run."""
+    `ci_no_verdict` once its bound is spent; else `ci_run`, one fresh GitHub run. Both `ci_run`
+    answers are `merge` for a member a green landing batch covers (`batch_covered`, GH-1481,
+    ADR-0121), unless its trust is not known to hold (`ci_untrusted` not `False`) or its plan
+    requires names of its own (`ci_plan_only`), which the batch run does not vouch for."""
     if facts.ci_covered is True and _covered_trusted(facts):
         return MergeDecision("merge", None)
     if facts.ci_untrusted is True and not facts.ci_dispatch_declared:
         return MergeDecision("refuse", "ci_untrusted_no_dispatch")
+    batched = facts.batch_covered and batch_may_cover(facts)
+    run = MergeDecision("merge" if batched else "ci_run", None)
     counts = merge_ci.pair_counts(facts.merge_ci, facts.pr_head)
     if counts.stale >= ci.CI_STALE_PAIRS_MAX:
         return MergeDecision("refuse", "ci_stale_exhausted")
     if merge_ci.rereadable(facts.merge_ci, facts.pr_head, facts.current_master) is not None:
-        return MergeDecision("ci_run", None)
+        return run
     if counts.no_verdict >= ci.CI_NO_VERDICT_PAIRS_MAX:
         return MergeDecision("refuse", "ci_no_verdict")
-    return MergeDecision("ci_run", None)
+    return run
+
+
+def batch_may_cover(facts: MergeFacts) -> bool:
+    """Whether a green landing batch run may stand in for this member's own CI (GH-1481,
+    ADR-0121): its trust is known to hold and its plan requires no name of its own."""
+    return facts.ci_untrusted is False and not facts.ci_plan_only
 
 
 def _covered_trusted(facts: MergeFacts) -> bool:
@@ -8138,6 +8377,26 @@ _PARTS_FIELD = (
 
 def _at_depth_cap(part_of: tuple[str, int, int] | None) -> bool:
     return part_of is not None and part_of[2] >= MAX_SPLIT_DEPTH
+
+
+def part_size_ratio(
+    history: cost_history.History, part_of: tuple[str, int, int] | None
+) -> size_budget.Ratio:
+    """The ratio the declared size of a task is judged at, from its own marker (`part_of`):
+    `size_budget.NO_MARGIN` for a part at the depth cap, which has no split left, and the
+    history's (`cost_history.size_ratio`) for everything else."""
+    if _at_depth_cap(part_of):
+        return size_budget.NO_MARGIN
+    return cost_history.size_ratio(history)
+
+
+def part_fit(
+    data: dict[str, Any],
+    history: cost_history.History,
+    part_of: tuple[str, int, int] | None,
+) -> FitDecision:
+    """Whether a delivered plan fits, at the ratio its task is judged at (`part_size_ratio`)."""
+    return plan_fits(data, history, size_ratio=part_size_ratio(history, part_of))
 
 
 def parts_remedy_text(part_of: tuple[str, int, int] | None) -> str:

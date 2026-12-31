@@ -49,6 +49,7 @@ BASE_INPUT = {
         "integration": "",
         "ci_required": [],
         "ci_none_reason": "The issue requires no external check.",
+        "security_surfaces": [],
         "api_break": "",
     },
     FinalValidation: {

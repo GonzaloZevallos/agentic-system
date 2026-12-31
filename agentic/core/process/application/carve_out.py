@@ -38,7 +38,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from typing import Any, TypedDict, Unpack, cast
 
-from ..domain import carve_out, document, rules
+from ..domain import carve_out, document, reroot, rules
 from ..domain.carve_out import CarveOut
 from ..domain.roles import TECH_LEAD
 from ..domain.schemas import FitDecision
@@ -304,6 +304,7 @@ def _open(
         f"`{document.relative_path(task_id)}`.",
         carve["kind"],
         task_id=task_id,
+        lineage=reroot.carry(state["description"]),
     )
     try:
         return ports.tracker.open_issue(carve["title"], body, labels=copied), current

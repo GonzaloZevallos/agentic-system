@@ -103,6 +103,8 @@ EXCLUDES = (
     # The task documents (GH-420): the system keeps them on the machine and never stages
     # them, so a product that does not track them never sees them as untracked either.
     f"{TASKS_DIR}/*.md",
+    # The lock sidecar `record_closure` leaves next to a task document.
+    f"{TASKS_DIR}/*.lock",
     # The evaluation runs' roots and documents (GH-470), never the product's.
     f"{EVAL_DIR}/",
     # What `eval run` writes into a root: the frozen entry and the experiment (GH-470).
@@ -726,6 +728,10 @@ class GitWorkspace:
         return result.returncode == 1
 
     def push(self, branch: str, *, lease: str | None = None) -> None:
+        # The archive holds the task document, with the detail no public text carries
+        # (GH-1581): it stays in the local repository.
+        if branch.removeprefix("refs/heads/").startswith(_ARCHIVE_NAMESPACE):
+            raise GitError(f"{branch} is an archived ref: it is under archive/ and is never pushed")
         if lease is None:
             self._git("push", "-u", "origin", branch)
             return

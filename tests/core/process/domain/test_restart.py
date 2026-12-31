@@ -112,6 +112,15 @@ def test_restart_patch_writes_every_key_in_one_patch():
     assert patch["sections"] == {"Restart a": "the brief"}
 
 
+def test_restart_drops_the_axis_key_with_the_attempt_and_keeps_the_surface():
+    state = _state(security_axis=True, security_surface=["secrets"])
+
+    fresh = restart.restart_patch(state, "a", PAIR, "b", "h")["subtasks"]["a"]
+
+    assert "security_axis" not in fresh
+    assert fresh["security_surface"] == ["secrets"]
+
+
 def test_restart_closes_the_open_rows_of_the_subtask_and_forgets_its_session():
     state = _state()
     state["findings"] = [_finding(version=2), _finding("b", location="y.py:2", version=2)]
@@ -406,6 +415,139 @@ def test_every_owner_decision_cause_has_a_questions_prompt_with_the_exact_texts(
         prompts.RESUME,
         (prompts.RESUME, prompts.CLOSE_UNPLANNED),
     )
+
+
+# The owner-citable list and the needs_owner verification (GH-1487).
+
+SPEC = {"path": "docs/specs/s.md"}
+CITABLE = ["invariant:1", "forbidden:.agentic/tasks/", "spec:docs/specs/s.md"]
+
+
+def test_citable_lists_the_invariants_then_the_system_paths_then_the_spec() -> None:
+    state: Any = {"invariants": ["one", "two"], "spec": SPEC}
+    assert restart.citable(state) == [
+        "invariant:1",
+        "invariant:2",
+        *(f"forbidden:{prefix}" for prefix in rules.UNSTAGEABLE),
+        "spec:docs/specs/s.md",
+    ]
+
+
+def test_citable_without_invariants_or_a_spec_is_the_system_paths_alone() -> None:
+    assert restart.citable({}) == [f"forbidden:{prefix}" for prefix in rules.UNSTAGEABLE]
+
+
+@pytest.mark.parametrize(
+    ("cites", "ok"),
+    [
+        (["invariant:1"], True),
+        (CITABLE, True),
+        (["invariant:1", "invariant:2"], False),
+        ([], False),
+        (["invariant:1 "], False),
+        (["Invariant:1"], False),
+        (["forbidden:.agentic/tasks"], False),
+    ],
+)
+def test_owner_cites_match_the_citable_list_exactly(cites: list[str], ok: bool) -> None:
+    assert restart.owner_cites_ok(cites, CITABLE) is ok
+
+
+def _marked(severity: str = "blocking", **marker: Any) -> Any:
+    return {
+        "location": "x.py:1",
+        "claim": "wrong",
+        "evidence": "e",
+        "severity": severity,
+        "scope": "subtask",
+        "category": "spec-behaviour",
+        "needs_owner": {
+            "question": "Which one?",
+            "options": ["this", "that"],
+            "cites": ["invariant:1"],
+            **marker,
+        },
+    }
+
+
+@pytest.mark.parametrize("options", [["a", "b"], ["a", "b", "c", "d"]])
+def test_a_well_formed_marker_with_listed_cites_is_kept(options: list[str]) -> None:
+    item = _marked(options=options)
+    assert restart.verified_markers([item], CITABLE) == ([item], (0, 0))
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        _marked(severity="important"),
+        _marked(severity="observation"),
+        _marked(question=""),
+        _marked(question="  "),
+        _marked(question="one\ntwo"),
+        _marked(options=[]),
+        _marked(options=["only"]),
+        _marked(options=["a", "b", "c", "d", "e"]),
+        _marked(options=["a", ""]),
+        _marked(options=["a", "b\nc"]),
+        _marked(severity="important", cites=["invariant:9"]),
+    ],
+)
+def test_a_malformed_marker_is_removed_and_counted_once_as_malformed(item: Any) -> None:
+    before = dict(item)
+    findings, dropped = restart.verified_markers([item], CITABLE)
+    assert findings == [{**item, "needs_owner": None}]
+    assert dropped == restart.Dropped(cites=0, malformed=1)
+    assert item == before
+
+
+@pytest.mark.parametrize("cites", [[], ["invariant:9"], ["invariant:1", "made:up"]])
+def test_a_marker_with_cites_off_the_list_is_removed_and_counted_as_a_bad_cite(
+    cites: list[str],
+) -> None:
+    item = _marked(cites=cites)
+    findings, dropped = restart.verified_markers([item], CITABLE)
+    assert findings == [{**item, "needs_owner": None}]
+    assert dropped == restart.Dropped(cites=1, malformed=0)
+
+
+def test_a_finding_without_a_marker_passes_through_unchanged() -> None:
+    bare = {"severity": "blocking"}
+    none = {"severity": "blocking", "needs_owner": None}
+    assert restart.verified_markers([bare, none], CITABLE) == ([bare, none], (0, 0))
+
+
+def test_the_citable_block_is_the_heading_and_one_entry_per_line() -> None:
+    assert restart.citable_block(CITABLE) == (
+        "Owner-citable (cite exactly one of these in needs_owner.cites):\n"
+        "invariant:1\nforbidden:.agentic/tasks/\nspec:docs/specs/s.md"
+    )
+
+
+@pytest.mark.parametrize(
+    ("dropped", "text"),
+    [
+        ((0, 0), ""),
+        (
+            (2, 0),
+            "\n\nSystem: 2 needs_owner cite(s) dropped (not in the owner-citable list)",
+        ),
+        (
+            (0, 1),
+            "\n\nSystem: 1 needs_owner marker(s) dropped (malformed, or the finding is not "
+            "blocking)",
+        ),
+        (
+            (1, 1),
+            "\n\nSystem: 1 needs_owner cite(s) dropped (not in the owner-citable list)"
+            "\n\nSystem: 1 needs_owner marker(s) dropped (malformed, or the finding is not "
+            "blocking)",
+        ),
+    ],
+)
+def test_the_system_lines_say_what_was_dropped_and_nothing_when_nothing_was(
+    dropped: tuple[int, int], text: str
+) -> None:
+    assert restart.dropped_lines(restart.Dropped(*dropped)) == text
 
 
 # --- repeated_return (GH-1489) ------------------------------------------------------------

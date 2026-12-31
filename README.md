@@ -415,8 +415,9 @@ como chequeo secundario.
   conjunto contra el que se la juzga. Documentación, ADRs, README y prompts son escritos a mano.
 - **Piso.** Los archivos y las líneas a mano declarados se juzgan por 1,5 (redondeado hacia
   arriba) hasta que 10 tareas cerradas tengan plan y medida; desde entonces, por el p90 del
-  cociente real. Un plan anterior, sin campos de tamaño, se juzga como antes (línea de costo y
-  40 archivos).
+  cociente real. Una parte al tope de profundidad no puede partirse: se juzga por lo que
+  declara, sin margen (`rules.part_size_ratio`). Un plan anterior, sin campos de tamaño, se juzga
+  como antes (línea de costo y 40 archivos).
 - **Medida.** Al entregar, el sistema mide la diferencia con detección de renombres y base de
   tres puntos (`Workspace.numstat`) y guarda `planned_size` y `actual_size`; el historial y
   `eval compare` muestran cuánto divergen.
@@ -1428,8 +1429,11 @@ especificadores `%`), exige que existan `git`, `gh`, `uv` y `claude` y que
 `~/.config/systemd/user/agentic-poll-<ruta>.service` y lo habilita con
 `systemctl --user enable --now`. `--print` solo muestra la unidad. No necesita root. La
 unidad usa `Restart=on-failure`, `RestartSec=30`, `StartLimitIntervalSec=0` y
-`KillMode=process`: este último deja vivas las corridas que el poller lanzó con
-`--detach` (viven en su cgroup) cuando el poller se reinicia. El `.env` lo lee el propio
+`KillMode=process`. Cada corrida (`run`, `resume`, `merge`, `land`) se pasa a un scope
+propio dentro de `agentic.slice`, con peso de CPU 10 y nice 10 (`agentic/cli.py:_low_priority`,
+[ADR-0128](docs/adr/0128-las-corridas-tienen-prioridad-baja-de-cpu.md)); `KillMode=process`
+sigue dejando vivas, cuando el poller se reinicia, las que no se pudieron ubicar y siguen en su
+cgroup. El `.env` lo lee el propio
 poller desde el directorio de trabajo (el stage0), por eso no hay `EnvironmentFile=`. Los
 logs están en `journalctl --user -u <unidad>`.
 

@@ -160,6 +160,10 @@ groups paths (two task footprints overlap when each has a path matching the same
 segment matcher cannot read, and a glob repeated within its key. `footprint_admission` is a strict
 boolean, absent reading as `True`; `false` turns footprint-aware admission off.
 
+**`merge_batch`**: optional, a strict boolean, absent reading as `False`. `true` lets several
+approved pull requests land on one shared CI run: the poller composes the batch and the merge
+verb reads it.
+
 **`merge_inert`**: optional. A non-empty list of path globs the product promises none of its
 checks reads: master's gain since a recorded check pass that touches only those paths cannot
 change the pass, and the merge reuses it (ADR-0045, amendment). Each entry goes through
@@ -172,6 +176,14 @@ kebab-case slug, unique in the list and never one of the six built-in ids (`BUIL
 `description` a non-empty single line; `paths` an optional non-empty list of non-empty fnmatch
 globs, parsed and returned and matched by nothing yet. Absent it reads as `()`. Present and empty,
 or any invalid shape, fails at load, so the Puerta de arranque refuses it before anything is spent.
+
+**`security_paths`**: optional (GH-1585). A non-empty mapping from a security area id
+(`process/domain/security_surface.py`) to a non-empty list of fnmatch globs the product adds to
+that area's built-in ones, for the security surface the review derives. Globs only add: no value
+removes or replaces a built-in pattern. Matching is case-sensitive, `*` crosses `/`, and `*/x`
+misses an `x` at the root. The key is read at the task's base, so an edit governs from the next
+task. Absent it reads as `{}`. An unknown area, an empty list or an unusable glob fails at load;
+at review a key that cannot be read counts as every area.
 
 **`docs`**: optional. A mapping of `generate`, the one-line command that rewrites every generated
 doc artifact, and `paths`, the non-empty list of globs it owns. With it the system adds one check,
@@ -229,7 +241,9 @@ from agentic.core.process.domain.presubmit import (
 )
 from agentic.core.process.domain.presubmit import FlakeGate as FlakeGate
 from agentic.core.process.domain.run_check import Verification
+from agentic.core.process.domain.security_surface import SECURITY_AREAS, SecurityArea
 from agentic.core.process.domain.suppressions import Forbidden
+from agentic.core.process.domain.task_path import usable_glob
 
 from . import stack_checks
 
@@ -260,6 +274,7 @@ KEYS = (
     "check_budgets",
     "merge_inert",
     "risk_areas",
+    "security_paths",
     "docs",
     "generated",
     "verifications",
@@ -271,6 +286,7 @@ KEYS = (
     "footprint_ignore",
     "footprint_admission",
     "merge_disjoint",
+    "merge_batch",
 )
 # The six risk ids every product has (GH-591). The process side defines its own `BUILTIN_RISKS`
 # and a test pins the two equal: this tuple is only here so `risk_areas` can refuse a repeat.
@@ -723,6 +739,20 @@ def merge_disjoint(data: object, source: object) -> bool:
     return value
 
 
+def merge_batch(data: object, source: object) -> bool:
+    """Whether several approved pull requests may land on one shared CI run. Opt-in: a key
+    absent is `False`, one landing per run. Present, it must be a real bool, as
+    `merge_disjoint` does: a typo never reads as a yes. The poller composes the batch and the
+    merge verb reads it."""
+    declared = _declared(data, source)
+    if "merge_batch" not in declared:
+        return False
+    value = declared["merge_batch"]
+    if not isinstance(value, bool):
+        raise ValueError(f"{source}: expected `merge_batch` to be true or false, a boolean")
+    return value
+
+
 def ci(data: object, source: object) -> tuple[str, ...]:
     """The check-run names that gate a merge when the product trusts its GitHub CI
     (ADR-0045, GH-216 amendment), in the file's order.
@@ -815,6 +845,38 @@ def _risk_area(entry: object, source: object) -> DeclaredRiskArea:
             raise ValueError(f"{where} needs every glob under `paths` to be a non-empty string")
         paths = tuple(glob.strip() for glob in globs)
     return DeclaredRiskArea(identifier, description.strip(), paths)
+
+
+def security_paths(data: object, source: object) -> dict[SecurityArea, tuple[str, ...]]:
+    """The globs the product adds to each security area, in file order. Absent is `{}`.
+    Present, a non-empty mapping of area id to a non-empty list of usable globs; any other
+    shape fails at load naming `security_paths`, the offending entry and the valid areas."""
+    declared = _declared(data, source)
+    if "security_paths" not in declared:
+        return {}
+    found = _declared_nonempty(declared, source, "security_paths")
+    areas = f"the areas are {', '.join(SECURITY_AREAS)}"
+    if not isinstance(found, dict):
+        raise ValueError(
+            f"{source}: expected `security_paths` to be a mapping of area to globs; {areas}"
+        )
+    paths: dict[SecurityArea, tuple[str, ...]] = {}
+    for name, globs in found.items():
+        where = f"{source}: {name!r} under `security_paths`"
+        area = next((known for known in SECURITY_AREAS if known == name), None)
+        if area is None:
+            raise ValueError(f"{where} is not a security area; {areas}")
+        if not isinstance(globs, list) or not globs:
+            raise ValueError(f"{where} needs a non-empty list of globs; {areas}")
+        kept: list[str] = []
+        for glob in globs:
+            if not isinstance(glob, str) or not glob.strip():
+                raise ValueError(f"{where} has {glob!r}, not a non-blank string; {areas}")
+            if not usable_glob(glob.strip()):
+                raise ValueError(f"{where} has {glob!r}, not a usable glob; {areas}")
+            kept.append(glob.strip())
+        paths[area] = tuple(kept)
+    return paths
 
 
 def affected_checks(data: object, source: object) -> dict[str, str]:
@@ -1923,6 +1985,16 @@ KEY_REFERENCE: tuple[KeyReference, ...] = (
         "the PjM classifies against besides the built-in ones",
     ),
     KeyReference(
+        "security_paths",
+        security_paths,
+        (),
+        Computed(),
+        "mapping of security area (`" + "`, `".join(SECURITY_AREAS) + "`) to a non-empty list "
+        "of fnmatch globs (case-sensitive, `*` crosses `/`, so `*/x` misses an `x` at the root) "
+        "that only add to the built-in patterns of the area; read at the task's base, so an edit "
+        "governs from the next task",
+    ),
+    KeyReference(
         "docs",
         docs,
         DOCS_KEYS,
@@ -2011,5 +2083,14 @@ KEY_REFERENCE: tuple[KeyReference, ...] = (
         "boolean: true lets a merge rely on the pull request's green checks when master's delta "
         "since that pass is disjoint, once a consumer reads it; absent means false, the merge "
         "of today",
+    ),
+    KeyReference(
+        "merge_batch",
+        merge_batch,
+        (),
+        Computed(),
+        "boolean: true lets several approved pull requests land on one shared CI run; absent "
+        "means false; the merge verb lets a member of a green batch merge with no fresh CI run, "
+        "and the poller composes the batch from approved pull requests",
     ),
 )

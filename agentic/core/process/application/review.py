@@ -29,14 +29,19 @@ from __future__ import annotations
 
 import sys
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import anyio
 
-from agentic.shared.configuration import Configuration, ReviewMode, experiment_snapshot
+from agentic.shared.configuration import (
+    Configuration,
+    ReviewMode,
+    experiment_snapshot,
+    with_review_mode,
+)
 
 from ..domain import (
     ambient_reads,
@@ -47,9 +52,12 @@ from ..domain import (
     presubmit,
     restart,
     rules,
+    security_surface,
     speculation,
+    surface_derivation,
 )
 from ..domain.roles import QA_PERFORMANCE, TECH_LEAD, pair_for, reviewer_for
+from ..domain.security_surface import SecurityArea
 from ..domain.task import (
     INTEGRATION,
     WAITING_ON_HUMAN,
@@ -59,11 +67,19 @@ from ..domain.task import (
     returns,
     timeout_rows,
 )
-from . import ci_push, ci_trust, promotion, review_scope, shadow_review, spec_guard
+from . import (
+    ci_push,
+    ci_trust,
+    promotion,
+    review_scope,
+    security_axis,
+    shadow_review,
+    spec_guard,
+)
 from .checkouts import SetupFailed, subtask_checkout_in_thread, task_base
 from .ci_review import CI_SECTION, CiEvidence, read_ci
 from .ports import Checkout, GitError, Ports
-from .presubmit import declared_checks
+from .presubmit import affected_plan, declared_checks
 from .run_role import Output, finish, run_role
 
 SYSTEM_APPROVAL = "approved by the system: review_mode single"
@@ -86,6 +102,7 @@ async def run_reviewer(
     from_base: str | None = None,
     resolution: bool = False,
     head: str | None = None,
+    surface: Sequence[SecurityArea] = (),
 ) -> tuple[Output | None, TaskState]:
     """One reviewer run over `checkout` (GH-473): the role for `mode`, its sections, the
     product's checks and affected forms read at `base`, the plan's invariants, the docs
@@ -98,6 +115,10 @@ async def run_reviewer(
     (`review` wrote it), which is added. `head` is the commit under review when the caller
     already read it (no second look); the shadow passes none of the three: its call is unchanged.
 
+    `surface` is the security areas the change touches. It is never derived here: non-empty, the
+    one call also carries the security axis (`security_axis.reviewer_with_axis`); empty, the
+    default the shadow keeps, the call has nothing of it.
+
     `with_developer` puts the Developer's own section in front of the reviewer; the
     integration's `single` review leaves it out. A non-empty `ci_names` means `state` already
     holds the system's CI section (`review` read it), which is added. Returns what `run_role`
@@ -108,10 +129,11 @@ async def run_reviewer(
     # The affected-only forms (ADR-0046) are read at the same base as `checks`, and the
     # `{base}` they carry is the task's start, never the increment under review.
     forms = ports.stack.affected_checks(base)
-    plan = (
-        presubmit.AffectedPlan(base, forms, ports.stack.affected_fallback(base)) if forms else None
+    # The names only change the text: CI runs the full form of a listed check (ADR-0125).
+    plan = affected_plan(ports, base, list(checks), full_on_ci=ports.stack.full_on_ci(base))
+    reviewer, tiers = security_axis.reviewer_with_axis(
+        reviewer_for(checks, subtask_id, mode=mode, affected=forms or None), surface, ports.prompts
     )
-    reviewer = reviewer_for(checks, subtask_id, mode=mode, affected=forms or None)
     return await run_role(
         state,
         reviewer,
@@ -142,6 +164,8 @@ async def run_reviewer(
         checks=presubmit.describe_checks(checks, affected=plan),
         docs_review=docs.review_text(ports.stack.docs(base)),
         landing_gate=rules.landing_gate_text(ci_names),
+        extra_input=restart.citable_block(restart.citable(state)),
+        tiers=tiers,
     )
 
 
@@ -190,9 +214,6 @@ async def review(
     subtask = state["subtasks"][subtask_id]
     reviewed_before = bool(subtask.get("reviewed_head"))
     base = task_base(state, ports)
-    # Only the role's slug and kind are read from this (the experiment record below); its
-    # tools come from the checks `run_reviewer` reads.
-    reviewer = reviewer_for({}, subtask_id, mode=cfg.review_mode)
     try:
         checkout = await subtask_checkout_in_thread(state, subtask_id, cfg, ports)
     except SetupFailed as unprepared:
@@ -205,12 +226,14 @@ async def review(
         # The delivery's spec is not what was approved at this head (GH-594, part 4b-3): no
         # push, no reviewer and no counter, only the finding and the escalation for the human.
         return finish(state, _spec_refusal(state, subtask_id, version, head, result, ports), ports)
-    experiment = experiment_snapshot(cfg, cfg.model_for(reviewer.slug, reviewer.kind))
     if rules.system_approves(state, subtask_id, cfg.review_mode):
         # The `single` arm (GH-473): the branch is approved on the head it delivered, with
         # no role, no push and no finding; the integration review is the one that reads it.
         patch = apply(
-            {"sections": {section: SYSTEM_APPROVAL}, "experiment": experiment},
+            {
+                "sections": {section: SYSTEM_APPROVAL},
+                "experiment": _experiment(cfg, subtask_id, cfg.review_mode),
+            },
             rules.approval_patch(state, subtask_id, subtask, version, [], head),
         )
         return finish(state, patch, ports)
@@ -260,6 +283,10 @@ async def review(
             },
         }
     from_base = tip if verdict.scope in ("carried", "resolution") else None
+    surface = _security_surface(state, base, checkout, head, ports)
+    # Resolved once, for the call and for the record of what ran.
+    mode = security_axis.review_mode(cfg.review_mode, subtask_id, surface)
+    experiment = _experiment(cfg, subtask_id, mode)
 
     async def reviewed() -> tuple[Output | None, TaskState]:
         return await run_reviewer(
@@ -269,12 +296,13 @@ async def review(
             ports,
             checkout,
             base=base,
-            mode=cfg.review_mode,
+            mode=mode,
             with_developer=not (cfg.review_mode == "single" and subtask_id == INTEGRATION),
             ci_names=names if evidence is not None else (),
             from_base=from_base,
             resolution=resolving,
             head=head,
+            surface=surface,
         )
 
     reviewed_run = reviewed
@@ -308,15 +336,23 @@ async def review(
     # A promotion this review asks for (GH-591): stored on the unit it reviewed, whatever the
     # verdict, and only applied by the serialized code that reads it (`task_path.promote`).
     subtask = promotion.requested(
-        {k: v for k, v in subtasks[subtask_id].items() if k != "prd_recheck"},
+        {
+            k: v
+            for k, v in subtasks[subtask_id].items()
+            if k not in ("prd_recheck", "security_surface")
+        },
         section,
         output.data.get("promote"),
     )
+    if surface:
+        # There is an output here, so a reviewer that got the block answered a
+        # `SecurityReview`. Written from this pass alone: a later one with no surface keeps it.
+        subtask = {**subtask, "security_surface": surface, "security_axis": True}
     # The landing lowering is first (GH-441): a finding that asks for what only the pull
     # request's CI can give is an observation before any other rule reads its severity.
-    findings, landed = rules.lower_landing_blocks(output.data["findings"])
-    findings, unbacked = rules.lower_unbacked_blocks(findings)
-    lowered = [*landed, *unbacked]
+    findings, lowered, detail = security_axis.settle(output.data, surface)
+    # Only the reviewer's own findings: the system's rows are added below and carry no marker.
+    findings, dropped = restart.verified_markers(findings, restart.citable(state))
     own = findings
     if evidence is not None and evidence.head is not None:
         # After the lowering, so the system's own blocking finding, which always carries
@@ -342,6 +378,14 @@ async def review(
     )
     if refusal:
         markdown += f"\n\nPath revision refused by the system: `{refusal}`."
+    markdown += restart.dropped_lines(dropped)
+    if detail:
+        # The attack path lives only here, in the local task document.
+        markdown += f"\n\n### Security findings\n\n{detail}"
+    # The section above holds the reviewer's own reason; every later reader gets this one,
+    # which names only the areas once any row is a security one.
+    rows = [*own, *system, *state.get("findings", [])]
+    reason = security_surface.security_reason(rows) or reason
     patch = apply(patch, {"sections": {section: markdown}, **revised})
     # Appended, never folded: a sister branch is reviewing at the same time and cannot
     # see this. Whoever builds the next prompt resolves the table (issue #42).
@@ -455,7 +499,10 @@ def _return_decision(
     the previous pass (GH-1489) escalates before the limit is asked, so it wins over `count` and
     over `restart`. `patch` is this review's so far: a row of `before` it closed is progress.
     The new rows are built from this review's findings, never picked from the table by
-    `version`, which other verifiers number with their own counters."""
+    `version`, which other verifiers number with their own counters.
+
+    The text is public: `reason` is the public one `review` built, which names only the areas
+    once a `security` row exists in this pass or anywhere in the task."""
     pair = pair_for(subtask_id)
 
     def blocking(findings: list[dict[str, Any]]) -> list[FindingRecord]:
@@ -466,11 +513,13 @@ def _return_decision(
         rows = rules.findings_rows(document)
         return {(r["location"], r["claim"]): r for r in rows if r["status"] == "open"}
 
-    before = {
+    unit = {
         key: row
         for key, row in open_rows(state).items()
-        if row["severity"] == "blocking" and subtask_id in row["subtask"].split(", ")
+        if subtask_id in row["subtask"].split(", ")
     }
+    before = {key: row for key, row in unit.items() if row["severity"] == "blocking"}
+    seen: list[Mapping[str, object]] = [*own, *system, *state.get("findings", [])]
     after, added = blocking(own), blocking(system)
     if rules.repeated_return(
         list(before.values()),
@@ -484,9 +533,37 @@ def _return_decision(
         system=added,
     ):
         keys = [restart.finding_key(row) for row in (*after, *added)]
-        return "escalate", rules.return_repeated(pair, keys, reason)
+        raw = [item for item in (*own, *system) if item["severity"] == "blocking"]
+        return "escalate", rules.return_repeated(
+            pair, keys, reason, rows=raw, task_id=state.get("id", "")
+        )
     decision = rules.on_return_limit(state, pair, limit, subtask_id)
-    return decision, rules.limit_reached(pair, limit, reason)
+    return decision, rules.limit_reached(pair, limit, reason, rows=seen)
+
+
+def _security_surface(
+    state: TaskState, stack_base: str, checkout: Checkout, head: str, ports: Ports
+) -> list[SecurityArea]:
+    """The security areas the unit stores (GH-1579): the plan's declaration and what the paths of
+    the whole branch hit, from `checkout.base` and never the increment of this pass. The
+    product's own `security_paths` globs are read at `stack_base`, the task's base, so a branch
+    cannot loosen its own review (GH-1585). A diff git cannot read, or a key that cannot be
+    read, is every area (`surface_derivation`). Non-empty, the review carries the security
+    axis (`security_axis`)."""
+    try:
+        extra = ports.stack.security_paths(stack_base)
+        paths = ports.workspace.touched_paths(checkout.base, head)
+    except (GitError, ValueError, OSError):
+        return surface_derivation.derive(state.get("security_surfaces", []), None)
+    return surface_derivation.derive(state.get("security_surfaces", []), paths, extra)
+
+
+def _experiment(cfg: Configuration, subtask_id: str, mode: ReviewMode) -> dict[str, str]:
+    """The `experiment` record of a review run in `mode`, with the model of the role that runs
+    in it. Only the role's slug and kind are read; its tools come from the checks."""
+    reviewer = reviewer_for({}, subtask_id, mode=mode)
+    model = cfg.model_for(reviewer.slug, reviewer.kind)
+    return experiment_snapshot(with_review_mode(cfg, mode), model)
 
 
 def _timeout_rows(

@@ -16,6 +16,7 @@ Nothing here decides what a lesson says: `playbook.apply` does that.
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -159,22 +160,32 @@ def reflected_from(candidates: Sequence[Candidate]) -> dict[str, float]:
 
 
 def rejected_from(
-    candidates: Sequence[Candidate], playbook_at_merge: Callable[[str, str], pb.Playbook]
+    candidates: Sequence[Candidate],
+    playbook_at_merge: Callable[[str, str], pb.Reading],
+    invalid_candidates_at_merge: Callable[[str], Sequence[pb.Invalid]],
 ) -> list[pb.Rejected]:
     """The lessons people refused. A PR closed unmerged refused every add it carried. A
     merged one refused an add only when the add is absent from that slug's playbook file
     *at the PR's merge commit* (`playbook_at_merge(commit, slug)`): at `HEAD` it could be
     missing because a later PR retired it, which is not a refusal. An open PR refused
-    nothing yet."""
+    nothing yet.
+
+    A skipped entry is never read as absence: an add whose lesson one holds, in that file or
+    in `candidates.yaml` at the commit (`invalid_candidates_at_merge(commit)`, asked only
+    when the playbook does not settle it, once per commit), was not refused, and neither was
+    one of a role a skipped entry with no readable lesson may be about."""
+    rows_at = functools.cache(invalid_candidates_at_merge)
     out: list[pb.Rejected] = []
     for candidate in candidates:
         if candidate.state == "CLOSED":
             refused = candidate.record.adds
         elif candidate.state == "MERGED" and candidate.merge_commit:
+            commit = candidate.merge_commit
             refused = tuple(
                 add
                 for add in candidate.record.adds
-                if not _present(playbook_at_merge(candidate.merge_commit, add.slug), add.lesson)
+                if not _held(add, playbook_at_merge(commit, add.slug))
+                and not _held_waiting(add, rows_at(commit))
             )
         else:
             continue
@@ -182,9 +193,33 @@ def rejected_from(
     return out
 
 
-def _present(playbook: pb.Playbook, lesson: str) -> bool:
-    text = pb.normalise(lesson)
-    return any(pb.normalise(item.lesson) == text for item in playbook.items)
+def _held(add: Add, reading: pb.Reading) -> bool:
+    """Whether the playbook file holds `add`, or a skipped entry of it may."""
+    text = pb.normalise(add.lesson)
+    if any(pb.normalise(item.lesson) == text for item in reading.playbook.items):
+        return True
+    skipped = (pb.raw_id_and_lesson(e.raw)[1] for e in reading.invalid)
+    return any(not lesson or pb.normalise(lesson) == text for lesson in skipped)
+
+
+def _held_waiting(add: Add, skipped: Sequence[pb.Invalid]) -> bool:
+    """Whether a skipped row of `candidates.yaml` may hold `add`. A valid waiting candidate
+    does not count: it is in no prompt."""
+    text = pb.normalise(add.lesson)
+    for row in skipped:
+        lesson = pb.raw_id_and_lesson(row.raw)[1]
+        if lesson:
+            if pb.normalise(lesson) == text:
+                return True
+        elif _row_role(row.raw) in (add.slug, ""):
+            return True
+    return False
+
+
+def _row_role(raw: object) -> str:
+    """The role a skipped candidate row names, or empty when it names none."""
+    slug = raw.get("slug") if isinstance(raw, dict) else None
+    return slug if isinstance(slug, str) and slug in pb.PLAYBOOK_ROLES else ""
 
 
 def merge_rejected(*groups: Sequence[pb.Rejected]) -> list[pb.Rejected]:
@@ -406,10 +441,10 @@ def decision_count(document: Mapping[str, Any]) -> int:
 
 def _decision_clock(document: Mapping[str, Any], closed_escalations: Collection[str]) -> str:
     """When a task ended without a kept delivery, or `""` when it did not (yet):
-    `discarded`, `split` and `tracker_only` by `finished_at`, a closed pull request by
-    `closed_at`, an escalation whose issue is closed by the end of its last run."""
+    `discarded`, `split`, `tracker_only` and `rerooted` by `finished_at`, a closed pull
+    request by `closed_at`, an escalation whose issue is closed by the end of its last run."""
     status = document.get("status")
-    if status in ("discarded", "split", "tracker_only"):
+    if status in ("discarded", "split", "tracker_only", "rerooted"):
         return str(document.get("finished_at") or "")
     if document.get("closed_at") and document.get("delivery_outcome") == "closed":
         return str(document["closed_at"])
@@ -491,22 +526,25 @@ def eligible(
 def in_prompt_since(
     item_id: str,
     merged_candidates: Sequence[Candidate],
-    playbook_at_merge: Callable[[str, str], pb.Playbook],
+    playbook_at_merge: Callable[[str, str], pb.Reading],
     commit_date: Callable[[str], str],
     *,
     not_before: str = "",
 ) -> str | None:
     """The date `item_id` reached a prompt: the merge date of the first merged candidate
     PR whose playbook, read at its merge commit (`playbook_at_merge(commit, slug)`),
-    contains the item's **id**. Never `added_at`, never the block's text: an item whose PR
-    never merged has not been in a prompt and does not age. `not_before` skips merges
-    before it (a restored item counts from the merge after its restore)."""
+    contains the item's **id** among its valid items. Never `added_at`, never the block's
+    text: an item whose PR never merged has not been in a prompt and does not age.
+    `not_before` skips merges before it (a restored item counts from the merge after its
+    restore)."""
     slug = item_id.rpartition("-")[0]
     dates = [
         date
         for candidate in merged_candidates
         if candidate.state == "MERGED" and candidate.merge_commit
-        if any(i.id == item_id for i in playbook_at_merge(candidate.merge_commit, slug).items)
+        if any(
+            i.id == item_id for i in playbook_at_merge(candidate.merge_commit, slug).playbook.items
+        )
         if (date := commit_date(candidate.merge_commit)) and date >= not_before
     ]
     return min(dates) if dates else None
@@ -537,12 +575,13 @@ def _demoted_at_seen(row: Mapping[str, Any]) -> int | None:
     if raw is None:
         return None
     if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
-        raise ValueError(f"demoted_at_seen {raw!r} is not a count")
+        raise pb.MalformedEntry(f"demoted_at_seen {raw!r} is not a count", "bad_count")
     return raw
 
 
-def render_candidates(pending: Sequence[pb.Pending]) -> str:
-    data = [_candidate_data(p) for p in pending]
+def render_candidates(pending: Sequence[pb.Pending], invalid: Sequence[pb.Invalid] = ()) -> str:
+    """`candidates.yaml`'s text: the skipped rows (`invalid`) go back after the valid ones."""
+    data = [*(_candidate_data(p) for p in pending), *(e.raw for e in invalid)]
     text: str = yaml.safe_dump(
         {"candidates": data}, sort_keys=False, allow_unicode=True, width=10**6
     )
@@ -552,33 +591,48 @@ def render_candidates(pending: Sequence[pb.Pending]) -> str:
 def parse_candidates(text: str) -> list[pb.Pending]:
     """Read `candidates.yaml`; empty text is an empty list, anything malformed raises
     `ValueError`. The lesson goes through `lesson_refusal` like any other."""
-    rows = _rows_of(text, "candidates")
-    out: list[pb.Pending] = []
-    for row in rows:
-        try:
-            confidence = str(row["confidence"])
-            if confidence not in pb.CONFIDENCES:
-                raise ValueError(f"confidence {confidence} is unknown")
-            lesson = str(row["lesson"])
-            if refusal := pb.lesson_refusal(lesson):
-                raise ValueError(refusal)
-            if str(row["category"]) not in pb.LESSON_CATEGORIES:
-                raise ValueError(f"category {row['category']} is unknown")
-            out.append(
-                pb.Pending(
-                    slug=str(row["slug"]),
-                    category=str(row["category"]),
-                    lesson=lesson.strip(),
-                    confidence=_confidence(confidence),
-                    seen_in=tuple(dict.fromkeys(str(t) for t in row.get("seen_in") or [])),
-                    sources=tuple(str(x) for x in row.get("sources") or []),
-                    added_at=str(row.get("added_at") or ""),
-                    demoted_at_seen=_demoted_at_seen(row),
-                )
-            )
-        except (KeyError, TypeError, ValueError) as error:
-            raise ValueError(f"candidates.yaml: a malformed entry ({error})") from error
-    return out
+    return [_candidate(row) for row in _rows_of(text, "candidates")]
+
+
+def read_candidates(text: str) -> tuple[list[pb.Pending], tuple[pb.Invalid, ...]]:
+    """`parse_candidates` that skips a bad row and lists it, named by position."""
+    return pb.sift(_rows_of(text, "candidates"), _candidate, lambda _row: "")
+
+
+def _candidate(row: Any) -> pb.Pending:
+    """One row of `candidates.yaml`, for both readers."""
+    try:
+        confidence = str(row["confidence"])
+        if confidence not in pb.CONFIDENCES:
+            raise pb.MalformedEntry(f"confidence {confidence} is unknown", "unknown_confidence")
+        lesson = str(row["lesson"])
+        if refusal := pb.lesson_refusal(lesson):
+            raise pb.MalformedEntry(refusal, "lesson_refused")
+        if str(row["category"]) not in pb.LESSON_CATEGORIES:
+            raise pb.MalformedEntry(f"category {row['category']} is unknown", "unknown_category")
+        return pb.Pending(
+            slug=str(row["slug"]),
+            category=str(row["category"]),
+            lesson=lesson.strip(),
+            confidence=_confidence(confidence),
+            seen_in=tuple(dict.fromkeys(str(t) for t in row.get("seen_in") or [])),
+            sources=tuple(str(x) for x in row.get("sources") or []),
+            added_at=str(row.get("added_at") or ""),
+            demoted_at_seen=_demoted_at_seen(row),
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        raise pb.MalformedEntry(
+            f"candidates.yaml: a malformed entry ({error})", _row_reason(error, row)
+        ) from error
+
+
+def _row_reason(error: Exception, row: object) -> pb.Reason:
+    """The code of a refused row, from the error's type and the row's shape, never its text."""
+    if isinstance(error, pb.MalformedEntry):
+        return error.reason
+    if isinstance(error, KeyError):
+        return "missing_key"
+    return "wrong_type" if isinstance(row, Mapping) else "not_a_mapping"
 
 
 def _confidence(text: str) -> pb.Confidence:
@@ -588,12 +642,17 @@ def _confidence(text: str) -> pb.Confidence:
         return "medium"
     if text == "high":
         return "high"
-    raise ValueError(f"confidence {text} is unknown")
+    raise pb.MalformedEntry(f"confidence {text} is unknown", "unknown_confidence")
 
 
-def render_archived(archived: Sequence[pb.Archived]) -> str:
+def render_archived(archived: Sequence[pb.Archived], invalid: Sequence[pb.Invalid] = ()) -> str:
+    """`archived.yaml`'s text: the skipped rows (`invalid`) go back after the valid ones."""
     data = [
-        {"reason": a.reason, "archived_at": a.archived_at, **pb.item_data(a.item)} for a in archived
+        *(
+            {"reason": a.reason, "archived_at": a.archived_at, **pb.item_data(a.item)}
+            for a in archived
+        ),
+        *(e.raw for e in invalid),
     ]
     text: str = yaml.safe_dump({"archived": data}, sort_keys=False, allow_unicode=True, width=10**6)
     return text
@@ -601,20 +660,30 @@ def render_archived(archived: Sequence[pb.Archived]) -> str:
 
 def parse_archived(text: str) -> list[pb.Archived]:
     """Read `archived.yaml`: each row an item plus `reason` and `archived_at`."""
-    out: list[pb.Archived] = []
-    for row in _rows_of(text, "archived"):
-        if not isinstance(row, dict):
-            raise ValueError("archived.yaml: an entry is not a mapping")
-        rest = {k: v for k, v in row.items() if k not in ("reason", "archived_at")}
-        slug = str(row.get("id", "")).rpartition("-")[0]
-        out.append(
-            pb.Archived(
-                pb.parse_item(rest, slug),
-                str(row.get("reason") or ""),
-                str(row.get("archived_at") or ""),
-            )
-        )
-    return out
+    return [_archived(row) for row in _rows_of(text, "archived")]
+
+
+def read_archived(text: str) -> tuple[list[pb.Archived], tuple[pb.Invalid, ...]]:
+    """`parse_archived` that skips a bad row and lists it, whole. Ids may repeat, as in the
+    strict reader."""
+    return pb.sift(
+        _rows_of(text, "archived"),
+        _archived,
+        lambda row: pb.printable_id(row.get("id")) if isinstance(row, dict) else "",
+    )
+
+
+def _archived(row: object) -> pb.Archived:
+    """One row of `archived.yaml`, for both readers."""
+    if not isinstance(row, dict):
+        raise pb.MalformedEntry("archived.yaml: an entry is not a mapping", "not_a_mapping")
+    rest = {k: v for k, v in row.items() if k not in ("reason", "archived_at")}
+    slug = str(row.get("id", "")).rpartition("-")[0]
+    return pb.Archived(
+        pb.parse_item(rest, slug),
+        str(row.get("reason") or ""),
+        str(row.get("archived_at") or ""),
+    )
 
 
 def _rows_of(text: str, key: str) -> list[Any]:

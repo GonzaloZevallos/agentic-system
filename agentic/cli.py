@@ -81,6 +81,7 @@ from .core.process.adapters.filesystem.heartbeats import FilesystemHeartbeats
 from .core.process.adapters.filesystem.stage0_store import FilesystemStage0Store
 from .core.process.adapters.git.workspace import GitError
 from .core.process.adapters.langgraph.graph import ESCALATE, PIPELINE
+from .core.process.adapters.reflection_record import FilesystemReflectionRecord
 from .core.process.adapters.shell import EventStopFlag, NullStopFlag, inhibitor
 from .core.process.adapters.telemetry import NoTelemetry, Telemetry
 from .core.process.application import (
@@ -100,12 +101,14 @@ from .core.process.application.conflict_record import ConflictCarry
 from .core.process.application.delivered import files_patch, size_patch
 from .core.process.application.drawing_probe import DrawingCarry
 from .core.process.application.dry_run import DryRunRefused, read_only_ports
+from .core.process.application.effective_limit import clear_limit, set_limit, show_limit
 from .core.process.application.escalate import NEEDS_HUMAN
 from .core.process.application.footprint_round import FootprintCarry
 from .core.process.application.format_release import FormatReleaseCarry
 from .core.process.application.landing import land
 from .core.process.application.master_health import MasterRedCarry
-from .core.process.application.merge import merge_task
+from .core.process.application.merge import MEMBER_BUSY, MergeResult, merge_task
+from .core.process.application.merge_batch import merge_batch
 from .core.process.application.notify import NotifyCarry
 from .core.process.application.ports import (
     GhCallLog,
@@ -118,6 +121,7 @@ from .core.process.application.ports import (
     Ports,
     ProcessReaper,
     RateLimitWatch,
+    ReflectionRecord,
     RunLock,
     RunRegistry,
     RunStopped,
@@ -142,6 +146,7 @@ from .core.process.application.preflight import (
     refuse_its_own_checkout,
     unfixed_stage0,
 )
+from .core.process.application.reflect_notice import with_failure_notice
 from .core.process.application.registration import (
     REGISTER_WAIT_S,
     ResumeStart,
@@ -450,6 +455,14 @@ def build_parser() -> CommandTree:
         "with the upstream master (GH-178, ADR-0045); the poller spawns it, nobody else needs to",
     )
     merge.add_argument("--issue", type=int, metavar="N", required=True)
+    merge.add_argument(
+        "--batch",
+        type=_batch_members,
+        metavar="N,N",
+        help="the members of a green landing batch, in order (GH-1482, ADR-0121): each one is "
+        "merged only on the batch's run, and the first that is not merged ends the command; "
+        "--issue is the task the command is registered under",
+    )
     merge.add_argument("--product-dir", help="root of the product repo (AGENTIC_PRODUCT_DIR)")
     land = add(
         ("land",),
@@ -725,10 +738,11 @@ def build_parser() -> CommandTree:
         "poll",
         help="a long-lived process per product (GH-137): closes merged pull requests, "
         "retakes a pause an external API cut caused once its own wait elapses, and "
-        "launches the next unblocked issue; role runs never pass "
-        "AGENTIC_MAX_CONCURRENT_RUNS, plus one reserved slot that only a land step for a "
-        "delivered task may use (`rules.LAND_HEADROOM`, ADR-0045), while a merge or "
-        "checks-only land child runs beside them, at most one per machine",
+        "launches the next unblocked issue; role runs never pass the effective run limit "
+        "(`agentic runs-limit`; AGENTIC_MAX_CONCURRENT_RUNS is its last fallback), plus one "
+        "reserved slot that only a land step for a delivered task may use (`rules.LAND_HEADROOM`, "
+        "ADR-0045), while a merge or checks-only land child runs beside them, at most one per "
+        "machine",
     )
     poll_parser.add_argument("--product-dir", help="root of the product repo (AGENTIC_PRODUCT_DIR)")
     poll_parser.add_argument(
@@ -793,6 +807,39 @@ def build_parser() -> CommandTree:
         metavar="PATH",
         help="copy PATH from the product's HEAD into the measured checkout (repeatable)",
     )
+    runs_limit = add(
+        ("runs-limit",),
+        sub,
+        "runs-limit",
+        help="this machine's run limit: how many runs every product's poller keeps alive at "
+        "once; the evaluation launcher does not obey it yet (#1641)",
+    )
+    runs_limit_sub = runs_limit.add_subparsers(dest="runs_limit_command", required=True)
+    runs_limit_set = add(
+        ("runs-limit", "set"),
+        runs_limit_sub,
+        "set",
+        help="set the limit by hand; the next poll round obeys it, the evaluation launcher does "
+        "not yet (#1641)",
+    )
+    runs_limit_set.add_argument("value", type=int, metavar="N", help="runs at once, 1 or more")
+    runs_limit_set.add_argument(
+        "--until",
+        metavar="TIME",
+        help="ISO 8601 instant the value ends at, local time when it has no zone; default no end",
+    )
+    add(
+        ("runs-limit", "auto"),
+        runs_limit_sub,
+        "auto",
+        help="remove the value set by hand",
+    )
+    add(
+        ("runs-limit", "show"),
+        runs_limit_sub,
+        "show",
+        help="print the limit in force, its source, its end and where it is stored",
+    )
     # Only this instance: a bad flag on `perf` is a refusal (3), on every other verb it stays 2.
     perf_parser.error = partial(_perf_usage_error, perf_parser)
     for command in (run, resume):
@@ -833,6 +880,8 @@ def main() -> None:
 
     if args.command == "perf":
         sys.exit(_perf_main(args))
+    if args.command == "runs-limit":
+        sys.exit(_runs_limit(args))
     if args.command == "board":
         sys.exit(_board_migrate(args))
     if args.command == "stage0":
@@ -883,6 +932,7 @@ def main() -> None:
         os.environ[ENV_PREFIX + "VERBOSE"] = "1"
     if getattr(args, "task_budget", None) is not None:
         os.environ[ENV_PREFIX + "TASK_BUDGET_USD"] = str(args.task_budget)
+    guard: Callable[..., Awaitable[None]] = _signal_guarded
     try:
         cfg = Configuration.from_sources({}, os.environ)
         # Every command but `stack review` still refuses byte for byte on a directory
@@ -915,6 +965,10 @@ def main() -> None:
                 if gh_retry is None
                 else default_ports(cfg, stop_flag, gh_retry=gh_retry)
             )
+        # Once per process: `poll`, `merge` and `close` record closures, which leave a lock
+        # sidecar, without ever opening a checkpointer. A dry run writes nothing.
+        if not getattr(args, "dry_run", False):
+            composition.exclude_system_files(cfg)
         if args.command not in (
             "close",
             "eval",
@@ -1015,6 +1069,7 @@ def main() -> None:
                 cfg,
                 bind_task(ports, task_id),
                 composition.label_timeline(cfg),
+                batch=args.batch,
             )
         elif args.command == "land":
             task_id = ports.inbox.task_id(args.issue)
@@ -1092,6 +1147,8 @@ def main() -> None:
             log_file = None if args.dry_run else _log_file_for(cfg, "poll")
             rotation_store, rotation_heartbeats = _stage0_wiring(stage0_paths.DEFAULT_ROOT)
             budget = _poll_budget_wiring(cfg.product_dir)
+            request = _StopRequest()
+            guard = partial(_signal_guarded, on_stop=request.ask)
             work = partial(
                 _poll,
                 cfg,
@@ -1107,6 +1164,7 @@ def main() -> None:
                 gh_calls=budget.gh_calls,
                 budget_telemetry=budget.sink,
                 watch=watch,
+                stop=request.asked,
             )
         else:
             if args.issue_input is not None:
@@ -1157,7 +1215,7 @@ def main() -> None:
     try:
         # Only `run`/`resume` carry a `StopCause`: the other commands release as ever.
         guard_args = (work,) if stop is None else (work, stop)
-        anyio.run(_signal_guarded, *guard_args)
+        anyio.run(guard, *guard_args)
     except CannotStart as exc:
         parser.exit(exc.code, f"agentic: {exc}\n")
 
@@ -1361,6 +1419,45 @@ def _stage0_smoke(product_dir: str) -> int:
     return 0
 
 
+def _runs_limit(args: argparse.Namespace) -> int:
+    """`agentic runs-limit set|auto|show`. The limit is the machine's, so the configuration
+    takes the working directory as its product and only the store is built: no ports, no
+    preflight, no `.agentic/`. Exits 0; 2 on a refused argument, with nothing written; 1 on a
+    failed write or an unusable configuration."""
+
+    def fail(code: int, line: str) -> int:
+        print(f"agentic: runs-limit: {line}", file=sys.stderr)
+        return code
+
+    now = datetime.now(UTC)
+    try:
+        cfg = Configuration.from_sources({"product_dir": Path.cwd()}, os.environ)
+    except (MissingProductDir, ValueError) as exc:  # a `ValidationError` is a `ValueError`
+        return fail(1, f"the configuration is unusable ({type(exc).__name__})")
+    store = composition.run_limit_store(cfg)
+    try:
+        if args.runs_limit_command == "set":
+            until = None if args.until is None else _local_instant(args.until)
+            lines = set_limit(store, args.value, until, now)
+        elif args.runs_limit_command == "auto":
+            lines = clear_limit(store)
+        else:
+            lines = show_limit(store, cfg, composition.run_limit_directory(cfg), now)
+    except (ValueError, OverflowError) as exc:
+        return fail(2, f"refused: {exc}")
+    except OSError as exc:
+        return fail(1, f"could not write the limit: {exc}")
+    print("\n".join(lines))
+    return 0
+
+
+def _local_instant(text: str) -> datetime:
+    """`text` as an aware instant: with no zone it is this machine's local time on that date.
+    `ValueError` or `OverflowError` when it is not ISO 8601 or has no local form."""
+    instant = datetime.fromisoformat(text)
+    return instant if instant.utcoffset() is not None else instant.astimezone()
+
+
 def _perf_main(args: argparse.Namespace) -> int:
     """`agentic perf`: no preflight, no graph, no span. SIGTERM and SIGHUP raise
     `PerfInterrupted` for the run only, so the `finally` of `perf` removes the worktree and
@@ -1435,15 +1532,19 @@ def _round(value: float | None) -> str:
 @dataclass
 class StopCause:
     """Why this invocation was stopped, one per invocation and handed down as an
-    argument (never module state): `_signal_guarded` sets `signalled` and `at_shutdown`
-    before it cancels, `_invoke` sets `crashed` when the graph itself raised, and
+    argument (never module state): `_signal_guarded` sets `signalled` and asks for
+    `at_shutdown` before it cancels, `_invoke` sets `crashed` when the graph itself raised, and
     `_locked` reads all three in its `finally` to keep the lock record (marked for the
     shutdown, or marked as crashed) or release it.
 
     `flag` and `reaper` are what a signal acts on at once (only `run`/`resume` have them):
     the flag the commands of the run look at, and the reaper of the checks. `held` is the
     lock `_locked` took, so the hard deadline can settle it; `settle` makes sure exactly
-    one of the deadline and `_locked`'s `finally` touches it."""
+    one of the deadline and `_locked`'s `finally` touches it.
+
+    `probe` asks whether the system is shutting down (`_signal_guarded` hands it over).
+    `ask_shutdown` runs it once behind `probing`, so whoever reads `at_shutdown` after a
+    signal gets the answer even when the probe is still running (GH-1622)."""
 
     at_shutdown: bool = False
     crashed: bool = False
@@ -1453,17 +1554,31 @@ class StopCause:
     held: tuple[RunLock, str] | None = None
     lock_settled: bool = False
     settle: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    probe: Callable[[], bool] | None = None
+    probing: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def ask_shutdown(self) -> bool:
+        """`at_shutdown`, once the probe has answered. The probe runs once: a caller that
+        arrives while it runs waits for that answer. With no probe, the value stays."""
+        with self.probing:
+            if self.probe is not None:
+                self.at_shutdown = self.probe()
+                self.probe = None
+            return self.at_shutdown
 
     def settle_lock(self, lock: RunLock, task_id: str) -> None:
         """Keep the lock record or release it, once: whoever gets here second finds it done.
         Kept marked for the shutdown, marked as crashed when the graph raised with no signal,
         and kept untouched for any other signal (SIGTERM, SIGHUP, SIGINT): the record stays
         as it is, with no mark, so the poller retakes the dead run. Only `agentic stop` marks
-        a deliberate stop (`application/stop.py`, before it signals). Released otherwise."""
+        a deliberate stop (`application/stop.py`, before it signals). Released otherwise.
+        After a signal it first runs the shutdown probe, or waits for it (`ask_shutdown`)."""
         with self.settle:
             if self.lock_settled:
                 return
             self.lock_settled = True
+            if self.signalled:
+                self.ask_shutdown()  # the run may unwind before the signal's probe answered
             if self.at_shutdown:
                 lock.keep_at_shutdown(task_id)
             elif self.signalled:
@@ -1476,6 +1591,25 @@ class StopCause:
                 lock.keep_crashed(task_id, telemetry.system_version())
             else:
                 lock.release(task_id)
+
+
+class _StopRequest:
+    """The poller's cooperative stop (GH-1500): one boolean, set from a signal handler. No lock,
+    so no `threading.Event`: Python runs handlers on the main thread and they can nest, so a
+    second signal would deadlock on a non-reentrant lock the first one holds."""
+
+    def __init__(self) -> None:
+        self._asked = False
+
+    def ask(self) -> None:
+        self._asked = True
+
+    def asked(self) -> bool:
+        return self._asked
+
+
+def _asked(stop: Callable[[], bool] | None) -> bool:
+    return stop is not None and stop()
 
 
 def _system_is_stopping() -> bool:
@@ -1507,6 +1641,7 @@ async def _signal_guarded(
     deadline_s: float = reaping.STOP_DEADLINE_S,
     hard_exit: Callable[[int], object] = os._exit,
     flush: Callable[[], None] = telemetry.flush,
+    on_stop: Callable[[], None] | None = None,
 ) -> None:
     """Wraps `work` (`_run`/`_resume`, built in `main`) in a task group a SIGTERM, a SIGHUP
     or a SIGINT cancels (Tech Lead plan, subtask `signals`). This is the one place that
@@ -1539,12 +1674,21 @@ async def _signal_guarded(
     `async with tg:` block itself: anyio wraps whatever crosses it in an
     `ExceptionGroup`, even a lone exception, which would break `main`'s bare
     `except CannotStart` and change the exit code the invariants say must not move. A
-    `RunStopped` that reaches here is the signal's cancellation seen from a command."""
+    `RunStopped` that reaches here is the signal's cancellation seen from a command or a role.
+
+    `shutdown_probe` is kept in `stop` (`StopCause.ask_shutdown`): the signal asks it before it
+    cancels, and `_locked` asks it again, getting the same answer, when the run unwinds first.
+
+    `on_stop` (GH-1500) is called by the Python handler on every signal, with or without a
+    `stop`: it must be idempotent and take no lock. The poller's round is synchronous, so the
+    cancellation cannot reach it until it returns; this is how it hears of the signal."""
     caught: list[BaseException] = []
     interrupted = False
     previous = {number: signal.getsignal(number) for number in _STOP_SIGNALS}
     finished = threading.Event()
     first = threading.Lock()  # taken by the first signal, never released
+    if stop is not None:
+        stop.probe = shutdown_probe
 
     def hard_stop(cause: StopCause) -> None:
         pid = os.getpid()
@@ -1571,6 +1715,8 @@ async def _signal_guarded(
             hard_stop(cause)
 
     def on_signal(_signum: int, _frame: object) -> None:
+        if on_stop is not None:
+            on_stop()
         if stop is None or not first.acquire(blocking=False):
             return
         stop.signalled = True
@@ -1595,7 +1741,7 @@ async def _signal_guarded(
                     if stop is not None:
                         # Before the probe and the cancel: `_locked`'s `finally` reads both.
                         stop.signalled = True
-                        stop.at_shutdown = await anyio.to_thread.run_sync(shutdown_probe)
+                        await anyio.to_thread.run_sync(stop.ask_shutdown)
                     tg.cancel_scope.cancel()
                     return
         finally:
@@ -1883,8 +2029,21 @@ def _inhibited(why: str) -> Iterator[None]:
         yield
 
 
+def _low_priority(ports: Ports) -> None:
+    """Gives way to the owner's own work (GH-1623, ADR-0128): this process and what it starts
+    drop to low CPU priority. Best effort: where it cannot, the command goes on as it would
+    have, one stderr line the only trace. Asked before the lock, in the process that runs."""
+    if (reason := ports.cpu_placement.lower()) is not None:
+        print(f"agentic: low CPU priority unavailable: {reason}", file=sys.stderr)
+
+
 def _registry_for(cfg: Configuration) -> RunRegistry:
     return FilesystemRunRegistry(cfg.run_registry_dir)
+
+
+def _reflection_record_for(cfg: Configuration) -> ReflectionRecord:
+    """Beside the run registry, outside every checkout, so it survives a stage0 rotation."""
+    return FilesystemReflectionRecord(cfg.run_registry_dir.parent)
 
 
 @contextmanager
@@ -1934,6 +2093,7 @@ async def _poll(
     budget_telemetry: Telemetry | None = None,
     watch: RateLimitWatch | None = None,
     now: Callable[[], float] = time.time,
+    stop: Callable[[], bool] | None = None,
 ) -> None:
     """`agentic poll --product-dir <dir> [--detach]` (GH-137): a long-lived process per
     product, one `poll.run_once` round every `interval_s` seconds, under the same
@@ -1982,7 +2142,12 @@ async def _poll(
     The wait survives a re-exec in `AGENTIC_RATE_WAIT`, which the very first statement pops from
     `os.environ` (no spawn inherits it). `watch` is the latch and the reader of `gh api
     rate_limit`; `None` has neither, and a raised `TrackerRateLimited` still waits. `now` is the
-    clock of the wait, in epoch seconds."""
+    clock of the wait, in epoch seconds.
+
+    `stop` (GH-1500) is the cooperative stop. A turn that starts with it set only sleeps, where
+    the pending cancellation lands: no read, no round, no line, no beat. `run_once` reads it
+    between its steps; after a round with it set, the rate-limit block and the budget step are
+    skipped; `_reexec` does not replace a stopping process."""
     # The wait a re-exec carried; popped before anything can spawn a child that would inherit it.
     wait: RateWait | None = decode(os.environ.pop(RATE_WAIT_ENV, None), now())
     lock = run_lock if run_lock is not None else _lock_for(cfg)
@@ -2025,10 +2190,13 @@ async def _poll(
                 on_wait = wait if waiting(wait, turn) else None
                 if stage0 is not None:
                     if not _reexec(
-                        cfg, stage0, lock, hold, execve, executable, interval_s, told, on_wait
+                        cfg, stage0, lock, hold, execve, executable, interval_s, told, stop, on_wait
                     ):
                         return  # a live holder took the lock while this process was away
                 inherited = _reap_inherited(inherited, proc)
+                if _asked(stop):
+                    await sleep(interval_s)
+                    continue
                 beat("start")
                 if on_wait is not None:
                     # GH-988: no read, no round, no step: only the beats and the sleep.
@@ -2074,6 +2242,7 @@ async def _poll(
                             heal_carry=heal_carry,
                             drawing_carry=drawing_carry,
                             budget_carry=budget_carry,
+                            stop=stop,
                         ):
                             print(line, flush=True)
                     except TrackerRateLimited as exc:  # GitHub's limit ended this round
@@ -2082,24 +2251,25 @@ async def _poll(
                     except TrackerCallFailed as exc:  # a stalled `gh` ends this round
                         print(f"agentic: poll: round ended early: {exc}", flush=True)
                         clean = False
-                    if watch is not None and watch.take():
-                        limited = True  # a swallowed call met the limit
-                    if limited:
-                        stamp = now()
-                        wait = advance(wait, True, _reading(watch), stamp, key, stated)
-                        if watch is not None:
-                            watch.take()  # the reading's own marks start no second wait
-                        if wait is not None:
-                            print(
-                                "agentic: poll: GitHub rate limit; waiting "
-                                f"{round(wait.until - stamp)} s until the reset",
-                                flush=True,
-                            )
-                    elif clean:
-                        wait = advance(wait, False, None, now(), key)
+                    if not _asked(stop):
+                        if watch is not None and watch.take():
+                            limited = True  # a swallowed call met the limit
+                        if limited:
+                            stamp = now()
+                            wait = advance(wait, True, _reading(watch), stamp, key, stated)
+                            if watch is not None:
+                                watch.take()  # the reading's own marks start no second wait
+                            if wait is not None:
+                                print(
+                                    "agentic: poll: GitHub rate limit; waiting "
+                                    f"{round(wait.until - stamp)} s until the reset",
+                                    flush=True,
+                                )
+                        elif clean:
+                            wait = advance(wait, False, None, now(), key)
                     beat("end")
                 finally:
-                    if budget_step is not None:
+                    if budget_step is not None and not _asked(stop):
                         budget_step()
                 await sleep(interval_s)
         except anyio.get_cancelled_exc_class():
@@ -2322,6 +2492,7 @@ def _reexec(
     argv0: str,
     interval_s: float,
     told: set[Path],
+    stop: Callable[[], bool] | None = None,
     wait: RateWait | None = None,
 ) -> bool:
     """The re-exec check at the start of a round (GH-736): when `current` names a stage this
@@ -2333,7 +2504,8 @@ def _reexec(
     retries; after a failed exec the cwd and the lock are put back (the environment was
     never touched: the builders work on a copy). False only when a live holder refuses the
     lock back: this process holds nothing then and must end (exit 0), releasing and beating
-    nothing."""
+    nothing. With `stop` set after the flush (GH-1500) the process is not replaced: True, with
+    the lock still held."""
     try:
         sha = stage0.current()
         target = (stage0_paths.DEFAULT_ROOT / sha).resolve() if sha is not None else None
@@ -2357,6 +2529,8 @@ def _reexec(
         return True
     exe, argv, env, cwd = plan
     _flush_before_exec()
+    if _asked(stop):
+        return True
     try:
         lock.release(pollmod.LOCK_KEY)
     except OSError as exc:
@@ -2476,6 +2650,7 @@ async def _run(
         if detach:
             _detach(lock, task["id"], child_argv or [], log_file or "", spawn)
             return
+        _low_priority(ports)
         with (
             _locked(lock, task["id"], stop) as taken_over,
             _registered(registry, product_name(ports), task["id"]),
@@ -2665,6 +2840,17 @@ async def _refuse_a_started_task(app, config: RunnableConfig, task_id: str, port
     raise CannotStart(f"{task_id} {why}. {hint}")
 
 
+def _batch_members(text: str) -> tuple[int, ...]:
+    """`--batch`: comma-separated positive issue numbers, none of them twice."""
+    parts = text.split(",")
+    if not all(re.fullmatch(r"[1-9][0-9]*", part) for part in parts):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a list of issue numbers such as 12,15")
+    members = tuple(int(part) for part in parts)
+    if len(set(members)) != len(members):
+        raise argparse.ArgumentTypeError(f"{text!r} names an issue twice")
+    return members
+
+
 def _positive_usd(text: str) -> float:
     """An argparse type: a cost in USD above zero."""
     try:
@@ -2833,6 +3019,7 @@ async def _resume(
             _detach(lock, task_id, child_argv or [], log_file or "", spawn)
             return
 
+        _low_priority(ports)
         with (
             _locked(lock, task_id, stop) as taken_over,
             _registered(registry, product_name(ports), task_id),
@@ -3118,8 +3305,10 @@ def _upstream_eval_set(ports: Ports, upstream: Upstream) -> frozenset[int] | Non
 
 def _round_eval_set(ports: Ports, upstream: Upstream) -> frozenset[int] | None:
     """What one poll round hands `poll.run_once`: read from the round's `upstream` only when
-    some delivered task awaits a merge at all, the empty set otherwise, which nothing reads."""
-    if not pollmod.awaiting_merge(ports):
+    some delivered task awaits a merge at all, the empty set otherwise, which nothing reads. It
+    takes its own snapshot (GH-1499): the poll loop calls it outside `run_once`."""
+    snapshot = ports.live.snapshot() if ports.live is not None else None
+    if not pollmod.awaiting_merge(ports, snapshot=snapshot):
         return frozenset()
     return _upstream_eval_set(ports, upstream)
 
@@ -3182,6 +3371,8 @@ async def _merge(
     ports: Ports,
     label_timeline: LabelTimeline | None = None,
     gh_calls: GhCallLog | None = None,
+    *,
+    batch: tuple[int, ...] | None = None,
 ) -> None:
     """`agentic merge --issue N` (GH-178, ADR-0045): the task's pull request merged when
     `rules.auto_merge_decision` says so, after the checks ran on its head merged with the
@@ -3189,10 +3380,13 @@ async def _merge(
     money and opens no span, like `close`. The closure runs in this process once the pull
     request is merged. Whatever the outcome, the `gh` launches of the whole command are drained
     once and exported (`_report_gh_budget`); `gh_calls` is the log, the process one when left
-    out."""
+    out. With `batch` (GH-1482) the members are merged instead (`_merge_batch_pull_requests`)."""
     log = gh_calls if gh_calls is not None else composition.process_call_log()
     try:
-        await _merge_pull_request(task_id, issue, cfg, ports, label_timeline)
+        if batch is None:
+            await _merge_pull_request(task_id, issue, cfg, ports, label_timeline)
+        else:
+            _merge_batch_pull_requests(task_id, batch, cfg, ports, label_timeline)
     finally:
         _report_gh_budget("merge", log)
 
@@ -3205,6 +3399,7 @@ async def _merge_pull_request(
     label_timeline: LabelTimeline | None,
 ) -> None:
     lock = _lock_for(cfg)
+    _low_priority(ports)
     with (
         _locked(lock, task_id),
         _registered(_registry_for(cfg), product_name(ports), task_id, "merge"),
@@ -3212,23 +3407,78 @@ async def _merge_pull_request(
         raw = ports.documents.load(task_id)
         if raw is None or not raw.get("pull_request"):
             raise CannotStart(f"{task_id} has no pull request to merge")
-        upstream = ports.workspace.upstream()
-        result = merge_task(
-            task_id,
-            issue,
-            cfg,
-            ports,
-            upstream,
-            _upstream_eval_set(ports, upstream),
-            lambda line: print(line, flush=True),
-            registry=_registry_for(cfg),
-            label_timeline=label_timeline,
-        )
-        closed = (
-            _close_document(task_id, cfg, ports, label_timeline=label_timeline)
-            if result.kind == "merged"
-            else None
-        )
+        result, closed = _merge_locked(task_id, issue, cfg, ports, label_timeline)
+    _print_merge(task_id, result, closed)
+
+
+def _merge_batch_pull_requests(
+    owner_id: str,
+    members: tuple[int, ...],
+    cfg: Configuration,
+    ports: Ports,
+    label_timeline: LabelTimeline | None,
+) -> None:
+    """`agentic merge --batch` (GH-1482): one registration, under the `--issue` task, for the
+    whole command; each member under its own task's run lock, closure included."""
+    lock = _lock_for(cfg)
+    _low_priority(ports)
+
+    def merge_member(number: int) -> MergeResult:
+        task_id = ports.inbox.task_id(number)
+        closed = None
+        try:
+            with _locked(lock, task_id):
+                result, closed = _merge_locked(
+                    task_id,
+                    number,
+                    cfg,
+                    bind_task(ports, task_id),
+                    label_timeline,
+                    batch_only=True,
+                )
+        except CannotStart as exc:
+            if not isinstance(exc.__cause__, LockHeld):
+                raise
+            result = MergeResult("stopped", MEMBER_BUSY)
+        _print_merge(task_id, result, closed)
+        return result
+
+    with _registered(_registry_for(cfg), product_name(ports), owner_id, "merge"):
+        merge_batch(members, merge_member)
+
+
+def _merge_locked(
+    task_id: str,
+    issue: int,
+    cfg: Configuration,
+    ports: Ports,
+    label_timeline: LabelTimeline | None,
+    *,
+    batch_only: bool = False,
+) -> tuple[MergeResult, _ClosureOutcome | None]:
+    """The merge and, when it merged, the closure of a task whose run lock the caller holds."""
+    upstream = ports.workspace.upstream()
+    result = merge_task(
+        task_id,
+        issue,
+        cfg,
+        ports,
+        upstream,
+        _upstream_eval_set(ports, upstream),
+        lambda line: print(line, flush=True),
+        registry=_registry_for(cfg),
+        label_timeline=label_timeline,
+        batch_only=batch_only,
+    )
+    closed = (
+        _close_document(task_id, cfg, ports, label_timeline=label_timeline)
+        if result.kind == "merged"
+        else None
+    )
+    return result, closed
+
+
+def _print_merge(task_id: str, result: MergeResult, closed: _ClosureOutcome | None) -> None:
     suffix = f": {result.reason}" if result.reason else ""
     print(f"agentic: merge: {task_id} -> {result.kind}{suffix}", flush=True)
     if closed is not None and closed.status != "closed":
@@ -3376,6 +3626,7 @@ async def _land_step(
     lock = _lock_for(cfg)
     registry = _registry_for(cfg)
     resumer = _LandResume(cfg)
+    _low_priority(ports)
 
     with _registered(registry, product_name(ports), task_id, run_kind):
         upstream = ports.workspace.upstream()
@@ -3669,6 +3920,7 @@ async def _reflect(
     since: str | None,
     run_lock: RunLock | None = None,
     system: reflect_run.SystemRepo | None = None,
+    record: ReflectionRecord | None = None,
 ) -> None:
     """`agentic reflect --product-dir D [--issue N | --all] [--since YYYY-MM-DD]` (ADR-0043):
     the reflector over the closed tasks no earlier run reflected on, at most
@@ -3676,25 +3928,34 @@ async def _reflect(
     `agentic/playbook`. Under the run lock keyed `playbook`, so two invocations (the
     poller's and a person's) never reflect on the same task twice. It runs no task and
     writes to none: a reflection that fails is recorded in `reflected.yaml`, never raised
-    into a task."""
+    into a task. Inside the lock, the failure notice (`reflect_notice`) counts the runs that
+    fail in a row and keeps one issue in the product's tracker."""
     if ports.workspace.repository_at(cfg.product_dir) is None:
         raise CannotStart(f"{cfg.product_dir} is not a git repository, or git is not installed")
     lock = run_lock if run_lock is not None else _lock_for(cfg)
+    streaks = record if record is not None else _reflection_record_for(cfg)
+    product = reaping.product_key(str(cfg.product_dir.resolve()))
+
+    async def run() -> reflect_run.Outcome:
+        return await reflect_run.reflect(
+            cfg,
+            ports,
+            now=_now_iso(),
+            summarise=_window_summary,
+            since=since,
+            task_id=task_id,
+            system=system
+            if system is not None
+            else composition.system_repo(
+                composition.write_access(cfg, None, NullStopFlag()),
+                composition.process_call_log(),
+            ),
+        )
+
     try:
         with _locked(lock, reflect_run.TASK_ID):
-            outcome = await reflect_run.reflect(
-                cfg,
-                ports,
-                now=_now_iso(),
-                summarise=_window_summary,
-                since=since,
-                task_id=task_id,
-                system=system
-                if system is not None
-                else composition.system_repo(
-                    composition.write_access(cfg, None, NullStopFlag()),
-                    composition.process_call_log(),
-                ),
+            outcome = await with_failure_notice(
+                run(), streaks, ports.inbox, ports.tracker, product, _now_iso()
             )
     except (ValueError, GitError, OSError) as exc:
         raise CannotStart(f"reflect: {exc}") from exc

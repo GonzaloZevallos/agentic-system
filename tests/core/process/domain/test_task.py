@@ -98,6 +98,7 @@ def test_reducers_are_read_from_the_annotations():
         "split_issues",
         "carve_out",
         "fit_waived",
+        "no_size_margin",
         "fit_question",
         "plan_due",
         "proposed_invariants",

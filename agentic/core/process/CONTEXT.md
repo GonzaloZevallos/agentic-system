@@ -110,6 +110,11 @@ Una línea imperativa de a lo sumo 240 caracteres, para un rol, atada a una cate
 _Avoid_: regla, tip, instrucción (la instrucción es el prompt)
 _Campo_: item — ACE, el bullet del playbook; lesson learned en Reflexion
 
+**Entrada inválida**:
+Un ítem de un playbook, o una fila de `candidates.yaml` o `archived.yaml`, que el lector estricto rechaza. El lector tolerante (`playbook.read`, `read_candidates`, `read_archived`) la saltea y la lista como `Invalid`: posición, un código del conjunto cerrado `Reason` y la entrada original. Sigue en el archivo, y de ella solo se imprime el id, cuando tiene la forma `<rol>-<n>`. La reflexión la conserva al escribir, y su id y su lección quedan reservados (una fila inválida de `candidates.yaml` no reserva nada).
+_Avoid_: ítem roto, ítem descartado (no se borra)
+_Campo_: malformed record — lectura tolerante (lenient parsing)
+
 ### Trabajo
 
 **Tarea**:
@@ -243,6 +248,50 @@ Una ejecución de un rol dentro de una corrida. Una tarea tiene tantas como role
 contando repeticiones.
 _Campo_: invoke_agent — OpenTelemetry GenAI semantic conventions, hoy en estado Development. Es el único nombre preciso que existe: LangGraph dice super-step, OpenAI y el Claude Agent SDK turn, CrewAI iteration, Google ADK agent call, SWE-agent step
 
+**Límite de corridas** (`domain/run_limit.py`):
+Cuántas corridas admite la máquina a la vez, decidido por `decide` con las lecturas, los hechos, el estado anterior y `now`; da el límite, un motivo (`Reason`, conjunto cerrado) y el estado siguiente. El automático sube de a uno si está en uso, hay calma y lugar y no esperan aterrizar más de 2 tareas; baja a la mitad por presión del dueño, o de a uno por memoria o disco bajo su piso. Acotarlo entre el mínimo y el techo no es un recorte. Un valor manual reemplaza al límite devuelto, nunca al automático. Además puede nombrar una Corrida a detener (**Pedido de parada**): con un pedido abierto el automático queda en `min(límite, max(mínimo, corridas - 1))`, no sube, y ese tope no es un recorte. `decide` todavía no tiene quien lo llame; el poller topa con el **Límite en vigor**, y el lanzador de la evaluación todavía no (#1641).
+_Avoid_: tope de concurrencia (el valor fijo de la configuración), Límite de devoluciones
+_Campo_: adaptive concurrency limit — AIMD, como el control de congestión de TCP
+
+**Límite en vigor** (`domain/run_limit.py:limit_in_force`):
+Cuántas corridas pueden estar vivas ahora y quién lo dice. Vale, en este orden: el valor manual (`ManualLimit`) mientras no llegó su fin (deja de contar cuando `now` alcanza `until`; sin `until` no termina); si no, el automático (`AutomaticLimit`) mientras esté fresco (escrito a menos de 5 minutos de `now`, antes o después); si no, `max_concurrent_runs`. Los valores manual y automático se guardan en `limit/`, bajo el registro de corridas; un archivo dañado no da valor, deja una nota y se sigue con la fuente siguiente. Es el tope vivo del poller, que lo lee una vez por ronda (`application/poll.py:_round`, con `application/effective_limit.py:effective_limit`); `agentic runs-limit` pone, saca y muestra el valor manual. El lanzador de la evaluación todavía no lo obedece: sigue con `max_concurrent_runs` (#1641).
+_Avoid_: límite actual, tope efectivo
+_Campo_: effective limit
+
+**Corrida viva** (`LiveRun`):
+Una corrida que cuenta contra el límite, identificada por `root_key` y `task_id` juntos, nunca por el `task_id` solo. Los hechos traen la tupla de todas y solo de ellas (`rules.counts_against_cap`), y toda cuenta de corridas es su longitud. `stoppable` dice únicamente si se le puede pedir que pare (`rules.interrupted_run`).
+_Avoid_: corrida activa (no dice si cuenta contra el límite)
+_Campo_: sin término de arte
+
+**Pedido de parada** (`StopRequest`):
+El pedido de detener una sola corrida, emitido tras 5 ticks contados con la presión del dueño sobre 20% y la parte de las corridas sobre 15% a la vez, separados al menos 50 s: no menos de 200 s, unos 4 minutos a paso normal, más la ventana de `avg60`. Nombra la corrida detenible más joven sin Entrada reciente que la excluya. Hay a lo sumo uno abierto y vence a los 5 minutos. No se emite con un valor manual ni con las corridas en el mínimo o menos. Los umbrales están declarados, aún no medidos.
+_Avoid_: kill, cancelación
+_Campo_: load shedding
+
+**Respuesta a un pedido** (`Reply`):
+Lo que el llamador informa de un pedido por su `request_id`: `done`, `declined` o `ended` (la corrida terminó sola; vale como `done`). Actúa sobre el pedido abierto o, si dice que la corrida terminó, una sola vez sobre una Entrada reciente vencida o retirada. Un `done` tardío no retira un pedido más nuevo, así que puede haber una segunda parada.
+_Campo_: acknowledgement
+
+**Retiro de un pedido**:
+El cierre de un pedido porque las dos condiciones ya no se dan juntas o las corridas quedaron en el mínimo o menos. Una parada que ya pasó el chequeo de identidad del poller sigue adelante: el retiro no la puede deshacer. No excluye a la corrida.
+_Campo_: sin término de arte
+
+**Entrada reciente** (`RecentStop`):
+El rastro de un pedido cerrado: la corrida, el `request_id`, el resultado y hasta cuándo (`until`). Una parada cumplida (`done`, `ended`) dura 2 horas y reinicia los 15 minutos para subir; `declined`, vencida o retirada dura 30 minutos. Salvo la retirada, excluye a su corrida de un pedido nuevo. Un reloj que retrocede no la alarga.
+_Campo_: cooldown
+
+**Presencia del dueño**:
+Presente si la inactividad no pasa de 15 minutos, hay media o una llamada, el micrófono está en uso o alguna de esas tres lecturas es desconocida; ausente exige las tres conocidas. El techo presente es 5 y el ausente `min(away, present)`, o sea 5 hasta que una parte posterior sume las tareas aterrizadas. `owner_back` es estar presente con un límite entrante sobre el techo presente; las corridas de más siguen.
+_Campo_: presence / idle detection
+
+**Calma**:
+Desde cuándo (`calm_since`) la presión de CPU del dueño se conoce y no pasa del 20% (declarado, aún no medido). Presión mayor o desconocida la vacía; un hueco entre ticks mayor a `max_tick_gap` o un reloj que retrocede la reinician. Subir pide 15 minutos de calma, así que un host cuya presión no se puede leer nunca sube.
+_Campo_: sin término de arte
+
+**Lectura desconocida** (`Unknown`):
+Una lectura de la máquina que no se pudo tomar: nunca `None`, cero ni falso, y lleva su motivo. En la presencia vale como presente; solo la presión, la memoria o el disco desconocidos bloquean además una subida. Nunca recorta.
+_Campo_: sin término de arte
+
 **Corrida exenta del tope**:
 Un hijo de merge o un hijo de `land` que sólo chequea: no corre ningún modelo y no cuenta contra el tope de concurrencia. A lo sumo una está viva por producto y a lo sumo `EXEMPT_SLOTS_MAX` (2) en la máquina; a lo sumo una se arranca por producto y por vuelta. Un aterrizaje que gasta modelo (`land_model`) no es una corrida exenta: cuenta contra el tope y, cuando no queda cupo, usa el Cupo reservado para aterrizaje.
 _Avoid_: corrida libre, non-counting run
@@ -283,6 +332,11 @@ La Cabeza del orden y los que la siguen en el Orden de aterrizaje, de 2 a 4 miem
 _Avoid_: tren de merges, Carril rápido (baja miembros disjuntos uno por uno, cada uno con sus propios chequeos)
 _Campo_: batch de una merge queue (Bors, GitHub merge queue)
 
+**Retención por lote**:
+La espera de un merge o de un landing mientras un lote está en vuelo. El poller (`poller_may_launch` en `agentic/core/process/domain/landing_batch.py`) no lanza el merge de ninguna tarea ni el landing o el carril de conflicto de un miembro, y el landing del slice (`land_slice` en `agentic/core/process/application/landing_slice.py`, con `holds_slice`) no abre ni mergea. No es un rechazo: no anota nada en `refused_slices`. Termina cuando el lote se disuelve o al vencer su plazo, con una excepción: si el fetch de master sigue fallando, el poller retiene sin límite. Estado: no actúa mientras el stack no declare `merge_batch`.
+_Avoid_: rechazo, bloqueo (`Blocked by:` es otra cosa)
+_Campo_: sin término de arte
+
 **Sondeo de prefijos del lote**:
 Lo que pasará cuando un lote no termine verde: se disolverá en miembros sueltos que se probarán en orden, con N+1 corridas como máximo para un lote de N, contando la del lote y con el master quieto. Estado: decidido en GH-1458; no actúa mientras el stack no declare `merge_batch`. Las reglas están en `docs/adr/0121-lotes-de-aterrizaje.md`.
 _Avoid_: bisección (la binaria se descarta porque rompe la cota de N+1), rearmado del lote
@@ -291,6 +345,11 @@ _Campo_: lo más cercano es la bisección de lotes de Bors
 **`batch_spent`**:
 La marca en el documento de un miembro de que su head ya gastó su lote: no entrará a otro con ese mismo head. Estado: decidido en GH-1458; no actúa mientras el stack no declare `merge_batch`. Las reglas están en `docs/adr/0121-lotes-de-aterrizaje.md`.
 _Avoid_: exclusión permanente (con otro head puede volver a entrar a un lote)
+_Campo_: sin término de arte
+
+**`batch_green`**:
+La marca en el documento de la tarea dueña de que su lote pasó verde y se mergeó entero: el árbol del último prefijo (`tree`) y el instante (`at`). Va aparte de `merge_batch` porque lo sobrevive; el árbol de la marca más nueva es el `last_green_tree` con el que se compone el siguiente. Estado: decidido en GH-1477; no actúa mientras el stack no declare `merge_batch`. Las reglas están en `docs/adr/0121-lotes-de-aterrizaje.md`.
+_Avoid_: Salud del master (es otra cosa y no cambia), `last_green` (es un sha; esto es un árbol)
 _Campo_: sin término de arte
 
 **Cupo reservado para aterrizaje**:
@@ -416,7 +475,7 @@ _Avoid_: carried (es un alcance de revisión, `ReviewScope`), reutilizado (ese e
 _Campo_: sin término de arte
 
 **Forma completa dejada a CI**:
-Lo que la Puerta de entrega hace con un chequeo de `full_on_ci` que tiene forma afectada: corre solo la afectada y nunca la completa, que queda para CI, aunque un path cambiado la fuerce (ADR-0125). La fila y el `GateForm` guardan la causa. Un pase así no mueve G. Hoy ningún llamador pasa nombres.
+Lo que la Puerta de entrega hace con un chequeo de `full_on_ci` que tiene forma afectada: corre solo la afectada y nunca la completa, que queda para CI, aunque un path cambiado la fuerce (ADR-0125). La fila y el `GateForm` guardan la causa. Un pase así no mueve G. Los nombres los pasan, leídos en la base de la tarea, la puerta de entrega del Developer (y del integrador) y su `run_check`, las puertas de aterrizaje (`landing_adr._gate` y `landing_regenerate._green`), la pasada del ADR y el texto del revisor (`application/review.py`).
 En el código se llama `AffectedPlan.full_on_ci`, `PlannedForm.left_to_ci`, `left_to_ci` (campo opcional de la fila y del `GateForm`) y `left_to_ci_cause` (la única función que da la causa).
 _Avoid_: diferido (`deferred` es un timeout cubierto por CI, ADR-0064), salteado
 _Campo_: sin término de arte
@@ -490,7 +549,7 @@ _Avoid_: job en background (el modelo no tiene uno: la herramienta espera), cheq
 _Campo_: long-running verification / readiness probe — EX_TEMPFAIL (75) como convención de «reintentar más tarde»
 
 **Presupuesto de tamaño** (`size_budget`):
-Cuánto código escrito a mano admite un pull request: como mucho 15 archivos que no sean tests y 400 líneas agregadas que no sean tests, más un tope propio de 600 líneas agregadas de tests; los generados (lockfiles, `docs.paths` y `generated:` del stack, leídos del commit base) nunca cuentan, y documentación, ADRs, README y prompts sí. Los números viven solo en `size_budget`; `rules.estimate_fits` es la única puerta y la línea de 150 USD queda como chequeo secundario. Mientras no haya 10 tareas con plan y medida, lo declarado a mano se juzga por 1,5. Al entregar el sistema mide el diff y guarda `planned_size` y `actual_size`. Un plan anterior, sin campos de tamaño, se juzga con la línea de costo y 40 archivos. Ver ADR-0093.
+Cuánto código escrito a mano admite un pull request: como mucho 15 archivos que no sean tests y 400 líneas agregadas que no sean tests, más un tope propio de 600 líneas agregadas de tests; los generados (lockfiles, `docs.paths` y `generated:` del stack, leídos del commit base) nunca cuentan, y documentación, ADRs, README y prompts sí. Los números viven solo en `size_budget`; `rules.estimate_fits` es la única puerta y la línea de 150 USD queda como chequeo secundario. Mientras no haya 10 tareas con plan y medida, lo declarado a mano se juzga por 1,5. Una parte al tope de profundidad (`rules.MAX_SPLIT_DEPTH`) no puede partirse y se juzga por lo que declara, sin margen (`rules.part_size_ratio`). Al entregar el sistema mide el diff y guarda `planned_size` y `actual_size`. Un plan anterior, sin campos de tamaño, se juzga con la línea de costo y 40 archivos. Ver ADR-0093.
 _Avoid_: límite de archivos, tope de tamaño
 
 **Presupuesto de chequeo**:
@@ -589,6 +648,12 @@ En el código es `Due.unclaimed` (`domain/visual.py`).
 _Avoid_: archivo compartido (ese ya existía y da muestra)
 _Campo_: sin término de arte
 
+**gh_transient**:
+La clase de un merge que falló porque GitHub contestó con un error de servidor (estado HTTP 500 o más), en `gh pr merge` o en el `repo view` previo: la culpa no es del código y el pull request aprobado se puede mergear a mano. No gasta `merge_failures.count`: suma en la clave `transient` del mismo registro, deja una espera que se duplica (`transient_merge_delay`, tope 1800 s) durante la cual la decisión es `wait`, y a los `MERGE_TRANSIENT_MAX` (6) por cabeza la decisión es `merge_failed` (`domain/rules.py:auto_merge_decision`, ADR-0045, adenda GH-1518).
+En el código es un valor de `MergeFailure` (`domain/rules.py`); la decide `GhTracker.merge` por el estado que lee `http_status`, nunca por el texto del mensaje (ADR-0045, adenda GH-1517).
+_Avoid_: `gh_rejected` (GitHub contestó que no, o no hay estado HTTP), transitorio a secas (`TrackerTransient` es un reintento agotado)
+_Campo_: error 5xx de servidor (RFC 9110)
+
 **Ganancia inerte del master**:
 Lo que el master ganó desde que corrió un pase registrado, cuando ningún camino de esa ganancia puede cambiar el resultado de los chequeos: todos coinciden con un glob que el producto declara en `merge_inert` (leído de la cabeza del PR) y ninguno cae en el conjunto nunca-inerte (`.agentic/stack.yaml`, `.agentic/**` salvo `.agentic/tasks/*.md`, `.github/**`, `CODING_STANDARDS.md`, manifiestos y locks). Si lo es, el pase sigue valiendo sobre el master nuevo y el merge no corre la suite; ante cualquier duda (diff ilegible, master que no es ancestro, ganancia vacía, stack ilegible) no lo es y se corre. El sistema no declara nada por defecto (ADR-0045, adenda GH-353).
 En el código se llama `gain_inert` y `masters_covered` (dominio, `domain/master_gain.py`); la ganancia la lee `Workspace.gain_paths`.
@@ -597,7 +662,7 @@ _Campo_: sin término de arte; lo más cerca es el path filtering de CI (`paths-
 
 **Confianza del aterrizaje**:
 Lo que permite a un merge (el paso final del Aterrizaje) de un producto que optó por `merge_disjoint` confiar en el CI que ya vio cuando lo que el master ganó es disjunto de lo que cambia el pull request, bajo la red de seguridad del master: la salud del master debe ser verde y reciente, y los merges de confianza sin verificar deben ser pocos. Es una segunda ruta al mismo hecho que la Ganancia inerte del master, con otra causa, y solo vale donde el master del pase difiere del actual; el riesgo semántico de caminos disjuntos no cambia y se acepta a cambio del CI de push del master que lo juzga después. Un pull request apilado nunca confía, y ante cualquier duda el merge corre todo (ADR-0045, adenda GH-1241).
-En el código se llama `merge_trust.delta_verdict` (la regla pura: `trust`, `affected` o `full` con una causa cerrada), `merge_trust.ledger` (culpables y confianzas sin verificar, sobre el historial de primer padre), `trust_open` (la lectura de salud que habilita omitir), el registro `merge_trust` (el `mode` efectivo, aparte del `verdict`), `HEALTH_MAX_AGE_S` y `TRUST_UNVERIFIED_MAX`; además `merge_trust.merge_record` (el único constructor del registro), `merge_trust.effective_mode` (el único lugar que calcula el modo efectivo), `merge_trust.unclosed_trust` (un documento que confió sin registrar `merge_commit`), y en `application/merge_trust_gate.py` `trust_gate` (la compuerta: veredicto y apertura, o `None` sin `merge_disjoint` en la punta), `TrustDecision`, `held_by` (frena la confianza si otro documento quedó sin cerrar) y `UNCLOSED_READS_MAX` (tope de lecturas de pull request por llamada). El verbo de merge la llama a través de `TrustCover` (`application/merge_trust_cover.py`, uno por llamada a `merge_task`, nunca compartido): `consult` pregunta a `trust_gate` una vez por master registrado, `note_flip` guarda la decisión de modo `trust` que cubrió un pase, y `record` arma con `merge_record` el registro `merge_trust` (también el registro del mismo master: modo `full` con `open_cause` nulo, cuando el pase ya corrió en el master vigente). `decide` solo cambia filas de un master anterior: en la ruta local `_masters_covered` devuelve verdadero, en la ruta `ci:` `_with_ci_gain` marca `ci_run_inert` y `ci_covered`; las filas del mismo master y los carriles rápidos no cambian. El registro se escribe en el mismo `record_closure` que la intención, después de los rechazos `master_moved` y `merge_conflict`, y un producto sin la clave no escribe nada ni lee la salud. En modo `trust` el merge no corre `run_checks` ni una corrida fresca, no escribe `auto_merge_via` ni `auto_merge_ci`, y el comentario lleva una vez la línea `relied_on_line` armada con el registro en memoria de esa llamada. `_withdraw` limpia `auto_merge_head` y `merge_trust` en un mismo parche cuando nada se mergeó (turno rechazado, `TrackerUnreachable`, PR todavía `OPEN` tras `no_merge_method`, `gh_unavailable` o `gh_rejected`); tras `gh_unreadable` el registro se queda. Un registro que no puede armarse deshabilita la cobertura y los chequeos corren como hoy. La clave `merge_disjoint` se lee en la punta del upstream y en la cabeza del PR: una rama cortada antes de este cambio no la tiene y recibe `not_declared` y chequeos completos. Retención por confianza sin cerrar: `unclosed_trust` devuelve `read` para un registro de confianza sin `merge_commit` ni `auto_merged_at`, haya o no `auto_merge_head`, y `held_by` lee el pull request (a lo sumo `UNCLOSED_READS_MAX` por llamada); solo un PR `OPEN`, o `CLOSED` sin merge, libera la confianza, y una lectura que falla, sin referencia, sin PR o `MERGED` la mantiene frenada. Diferencias conocidas: los registros que quedan en tareas abandonadas cuestan una lectura de PR por consulta y seis de ellos llegan a `over_cap` y frenan la confianza del producto (falla cerrada); un `agentic merge` hecho a mano junto al hijo del poller no está serializado (el libro lo ve solo después); el cambio cita el addendum GH-1241 de ADR-0045 y no lo edita.
+En el código se llama `merge_trust.delta_verdict` (la regla pura: `trust`, `affected` o `full` con una causa cerrada), `merge_trust.ledger` (culpables y confianzas sin verificar, sobre el historial de primer padre), `trust_open` (la lectura de salud que habilita omitir), el registro `merge_trust` (el `mode` efectivo, aparte del `verdict`), `HEALTH_MAX_AGE_S` y `TRUST_UNVERIFIED_MAX`; además `merge_trust.merge_record` (el único constructor del registro), `merge_trust.effective_mode` (el único lugar que calcula el modo efectivo), `merge_trust.unclosed_trust` (un documento que confió sin registrar `merge_commit`), y en `application/merge_trust_gate.py` `trust_gate` (la compuerta: veredicto y apertura, o `None` sin `merge_disjoint` en la punta), `TrustDecision`, `held_by` (frena la confianza si otro documento quedó sin cerrar) y `UNCLOSED_READS_MAX` (tope de lecturas de pull request por llamada). El verbo de merge la llama a través de `TrustCover` (`application/merge_trust_cover.py`, uno por llamada a `merge_task`, nunca compartido): `consult` pregunta a `trust_gate` una vez por master registrado, `note_flip` guarda la decisión de modo `trust` que cubrió un pase, y `record` arma con `merge_record` el registro `merge_trust` (también el registro del mismo master: modo `full` con `open_cause` nulo, cuando el pase ya corrió en el master vigente). `decide` solo cambia filas de un master anterior: en la ruta local `_masters_covered` devuelve verdadero, en la ruta `ci:` `_with_ci_gain` marca `ci_run_inert` y `ci_covered`; las filas del mismo master y los carriles rápidos no cambian. El registro se escribe en el mismo `record_closure` que la intención, después de los rechazos `master_moved` y `merge_conflict`, y un producto sin la clave no escribe nada ni lee la salud. En modo `trust` el merge no corre `run_checks` ni una corrida fresca, no escribe `auto_merge_via` ni `auto_merge_ci`, y el comentario lleva una vez la línea `relied_on_line` armada con el registro en memoria de esa llamada. `_withdraw` limpia `auto_merge_head` y `merge_trust` en un mismo parche cuando nada se mergeó (turno rechazado, `TrackerUnreachable`, PR todavía `OPEN` tras `no_merge_method`, `gh_unavailable`, `gh_rejected`); tras `gh_unreadable`, o un `gh_transient` de un merge mandado, el registro se queda, y tras un `gh_transient` sin mandar se repone el anterior (`application/merge.py:_after_failure`). Un registro que no puede armarse deshabilita la cobertura y los chequeos corren como hoy. La clave `merge_disjoint` se lee en la punta del upstream y en la cabeza del PR: una rama cortada antes de este cambio no la tiene y recibe `not_declared` y chequeos completos. Retención por confianza sin cerrar: `unclosed_trust` devuelve `read` para un registro de confianza sin `merge_commit` ni `auto_merged_at`, haya o no `auto_merge_head`, y `held_by` lee el pull request (a lo sumo `UNCLOSED_READS_MAX` por llamada); solo un PR `OPEN`, o `CLOSED` sin merge, libera la confianza, y una lectura que falla, sin referencia, sin PR o `MERGED` la mantiene frenada. Diferencias conocidas: los registros que quedan en tareas abandonadas cuestan una lectura de PR por consulta y seis de ellos llegan a `over_cap` y frenan la confianza del producto (falla cerrada); un `agentic merge` hecho a mano junto al hijo del poller no está serializado (el libro lo ve solo después); el cambio cita el addendum GH-1241 de ADR-0045 y no lo edita.
 _Avoid_: merge sin verificar, Ganancia inerte del master (esa mira una lista que el producto declara; esta, la ganancia contra el PR), merge_inert
 _Campo_: Google TAP (Test Automation Platform) / post-submit — se confía en el presubmit y el CI posterior al merge atrapa lo que se escapó
 
@@ -607,7 +672,7 @@ En el código se llama `DeltaVerdict`, `DeltaMode`, `DeltaCause` y `delta_verdic
 _Avoid_: registro de merge (es lo que un merge efectivamente saltó; lo definen partes posteriores del cambio)
 
 **Salud del master**:
-Lo que el poller sabe del CI de la rama vigilada en la punta que acaba de traer: `green`, `red` o `pending`, con el último sha verde y el sha rojo, guardado por producto. Se lee y se guarda una vez por ronda del poller, sólo cuando el stack declara `merge_disjoint` en esa punta; mientras el master está rojo la ronda abre un único issue de arreglo, con texto fijo, y lo recuerda en memoria (una vez por sha). Un rojo que las flakes declaradas explican por completo (cada job rojo falla en un solo paso, sin líneas `ERROR`, con ids completos y todos dentro del bloque `agentic-flakes:` de su propio job, leído con los chequeos y las formas de rerun del último verde) no abre issue, pero sigue rojo y la confianza sigue frenada; esa cobertura vale `MASTER_RED_COVER_S` (una hora) y después el issue se abre igual. La decisión es pura (`merge_trust.flake_covered`); la lectura de los logs va por `Ports.master_ci_logs`.
+Lo que el poller sabe del CI de la rama vigilada en la punta que acaba de traer: `green`, `red` o `pending`, con el último sha verde y el sha rojo, guardado por producto. Se lee y se guarda una vez por ronda del poller, cuando el stack declara `merge_disjoint` o `merge_batch` en esa punta (`observe` en `agentic/core/process/application/master_health.py`); mientras el master está rojo y el stack declara `merge_disjoint` la ronda abre un único issue de arreglo, con texto fijo, y lo recuerda en memoria (una vez por sha). Un rojo que las flakes declaradas explican por completo (cada job rojo falla en un solo paso, sin líneas `ERROR`, con ids completos y todos dentro del bloque `agentic-flakes:` de su propio job, leído con los chequeos y las formas de rerun del último verde) no abre issue, pero sigue rojo y la confianza sigue frenada; esa cobertura vale `MASTER_RED_COVER_S` (una hora) y después el issue se abre igual. La decisión es pura (`merge_trust.flake_covered`); la lectura de los logs va por `Ports.master_ci_logs`.
 En el código se llama `MasterHealth` y `parse_master_health` (dominio, `domain/merge_trust.py`), `MasterRedCarry` y `observe` (`application/master_health.py`), `master_red_open` y `fix_issue_body` (el issue), `cover_in_force` y `MASTER_RED_COVER_S`.
 Diferencias conocidas: un issue cerrado a mano puede reabrirse tras reiniciar el poller (la memoria del sha se pierde); una lista de issues cortada no abre issue, pero la congelación se mantiene; un log truncado (más largo que los bytes de cola, o con `FAILED_IDS_MAX` ids) no cubre; una caída del intérprete o un umbral superado dentro del paso de tests sin línea de resumen se lee como cubierta (la congelación se mantiene y la hora de vigencia la termina); la memoria de la cobertura se pierde al reiniciar, así que una relectura que falla abre issue; un rojo cubierto dura como máximo `MASTER_RED_COVER_S` sin issue.
 _Avoid_: estado del CI (es el veredicto de un PR), salud del repo
@@ -668,6 +733,26 @@ Los hallazgos de todas las revisiones de una tarea, cada uno con su estado: abie
 _Avoid_: backlog, lista de issues, deuda
 _Campo_: sin término de arte; lo más cerca es la lista de alerts de GitHub code scanning, que vive en el repositorio y no muere con el cambio que la abrió
 
+**Superficie de seguridad**:
+La parte de un cambio que puede abrir un agujero, nombrada con una o más de ocho áreas cerradas: `sign-in`, `permissions`, `tenant-data`, `route-or-input`, `external-content`, `secrets`, `dependencies` y `ci-permissions`. Un diff ilegible, un glob inválido o una declaración malformada cuentan como todas; una clave ausente en un documento viejo, no. La declaración del plan y los globs del stack solo suman áreas a las derivadas, nunca quitan. En el código, `SecurityArea` y `SECURITY_AREAS` (`security_surface`), y en la unidad la clave `security_surface`.
+_Avoid_: superficie de ataque (es la de todo el producto; esta es la de un cambio), alcance, riesgo (Riesgo es otro término)
+_Campo_: attack surface — de la seguridad de aplicaciones (OWASP); acá recortada a lo que el cambio toca
+
+**Eje de seguridad**:
+Lo que la revisión técnica mira además, sobre un cambio con superficie de seguridad. Sus hallazgos llevan la categoría `security`, y el área en `security_area`. Que corrió se sabe solo por la clave `security_axis` de la unidad, nunca por la superficie guardada: tener superficie no dice que alguien la haya mirado.
+_Avoid_: revisión de seguridad (no es una revisión aparte), auditoría, pentest
+_Campo_: sin término de arte
+
+**Camino de ataque**:
+La historia que sostiene un hallazgo de seguridad, en tres partes: el atacante, lo que envía y lo que obtiene. Un hallazgo al que le falta una de las tres no bloquea ni es importante: el sistema lo baja a observación antes de leer su severidad. Queda en el documento de la tarea: ningún texto para el tracker o el playbook lo lleva, ni la afirmación, la evidencia o el lugar; solo el área y el id de la tarea.
+_Avoid_: exploit (no hace falta que esté escrito ni probado), escenario, vulnerabilidad
+_Campo_: attack path — del modelado de amenazas (threat modeling)
+
+**Cuenta de hallazgos de seguridad**:
+Cuántos hallazgos de categoría `security` tuvo una tarea. Es informativa: no entra en ninguna de las cuatro métricas de veredicto. Ni el área, ni la afirmación ni el lugar son atributo de span o etiqueta de métrica; la categoría `security` sí puede.
+_Avoid_: puntaje de seguridad, métrica de calidad
+_Campo_: sin término de arte
+
 **Revisión sombra**:
 Bajo `review_mode: single`, la revisión que cada rama recibía hasta ahora, corrida en paralelo a la revisión única de la integración, sobre la cabeza ya aprobada de cada rama, para medir qué ve de más. Nunca decide nada: no devuelve, no escala, no toca `findings`, estados ni `changes_requested`; solo deja un `ShadowRecord` en `shadow_reviews` (`ran`, `late`, `unavailable` o `skipped`, con su causa), su propia sección que ningún rol lee y su costo, que los topes no cuentan. No toma el cupo de roles de la corrida: sus plazas son `shadow_slots`, siempre una menos. En el código, `shadow_review` y `ShadowRecord` (ADR-0088).
 _Avoid_: revisión paralela (las ramas del fan-out también corren en paralelo y deciden), segunda revisión, revisión de respaldo
@@ -698,6 +783,11 @@ _Campo_: sin término de arte
 **Límite de devoluciones**:
 Máximo de devoluciones por par antes de que la decisión única (`rules.on_return_limit`) elija: seguir contando, reiniciar o escalar. Hoy 2. El par Tech Lead→Developer de una subtarea elegible reinicia (Reinicio limpio) en el primer límite y escala en el segundo; los demás pares escalan en el primero. Antes del límite, una revisión que repite la pasada anterior de la misma unidad (nada saldado, ningún par archivo y categoría nuevo) escala `returns` aunque queden devoluciones (`restart.repeated_return`, ADR-0123); la respuesta del dueño compra una pasada más (`repeat_floor`).
 _Campo_: sin término de arte; `max_iter` en CrewAI y `max_turns` en el OpenAI Agents SDK topean el loop de un agente solo, no el ida y vuelta entre dos
+
+**Bloqueante del dueño**:
+Un bloqueante cuya causa es una contradicción del plan o de la spec que solo el dueño puede resolver: el encargo choca con una invariante, una ruta prohibida o la spec. Se registra solo cuando sus citas fueron verificadas contra la lista cerrada de lo citable; la marca no cambia la severidad, el alcance, la categoría ni el veredicto. En el código, `needs_owner` en el hallazgo y en la fila de la tabla (`FindingRecord`), que guarda solo la marca.
+_Avoid_: bloqueo humano, escalación (la marca no escala)
+_Campo_: sin término de arte
 
 **Reparación de salida**:
 Arreglo mecánico de la salida cruda de un rol, aplicado dentro del mismo intento cuando el rechazo solo pide eso. El registro cerrado es `REPAIRS` (`domain/output_repair.py`) y tiene exactamente dos entradas: `reason_truncated` para `depends_on_reason_too_long` (corta cada razón larga en el último límite de palabra, con `…` al final, dentro de `TEXT_MAX`) y `parts_dropped_when_fits` para `parts_when_fits` (saca `parts`, solo si `subtasks` no está vacío; si lo está, el rechazo queda en pie). Cada regla se repara a lo sumo una vez por intento; la salida reparada se juzga de nuevo desde `schemas.validate` sobre el dict crudo, nunca desde el dato ya validado. La reparación se anota en el registro de su propio intento (`RoleRun.repairs` si entregó, `Failure.repairs` si el intento falló después) y la línea `System repair: <regla> on <campo>` (`repair_note`) entra en la sección solo si la reparación fue del intento que entregó. Ninguna reparación recalcula un ajuste, un tamaño ni un presupuesto: la regla que levantó el chequeo es su única evidencia. Las dos llamadas del plan que pasan `estimate_check` reciben `plan_repair`; el chequeo del resto del carve-out nunca repara, porque ese resto lo arma el sistema. Límite D-4ec9e036: ninguna reparación toca lo visible, las rutas del dibujo ni un dibujo aprobado.
@@ -741,6 +831,11 @@ _Campo_: sin término de arte
 **Solo tracker**:
 El final de una tarea cuyo plan es solo trabajo del tracker (sin subtareas, sin partes y cero archivos; ADR-0062): el nodo hace primero los ítems `comment` con `run_system_items`, publica el informe `DONE` (`Tracker work done by the system: `) con `done_marker` después de buscar ese marcador en los comentarios del issue, y termina la corrida sin llamar a un rol, sin pull request y sin resultado de entrega (`tracker_only`). Con solo ítems `comment` termina sin escalar; con ítems `human` los plantea como `questions` después del informe; si un comentario falla escala con `failure`, con los registros ya escritos en el parche, y la reanudación vuelve a este nodo, nunca al plan. Un documento antiguo con `tracker_checklist` comenta la lista una vez, con un marcador de contenido, como antes. Es un final, no una pausa: no se reanuda, salvo que un comentario haya fallado.
 _Avoid_: descartado (acá sí hay algo que hacer, pero lo hace el humano), partida (no se abren issues)
+_Campo_: sin término de arte
+
+**Re-enraizada**:
+El final de una tarea que era una parte de una Partida y cuyo trabajo pasó a otro issue (`rerooted`). Es un final como `split`, sin pull request: su tarjeta no tiene Etapa y una reanudación no tiene adónde ir, ni siquiera con un Re-plan debido. Ningún código lo escribe todavía (lo hará una parte posterior de GH-1454).
+_Avoid_: partida (no se abren issues), descartada (el trabajo sigue, en otro issue)
 _Campo_: sin término de arte
 
 **Trabajo de tracker**:
@@ -879,6 +974,18 @@ _Campo_: sin término de arte. `blackboard`, la palabra que uno esperaría, es d
 **Sección**:
 La parte del documento que escribe un rol. Cada rol declara qué secciones lee.
 _Campo_: sin término de arte
+
+**Resumen de documento** (`Summary`):
+Lo que se lee del frontmatter de un Documento de tarea recorriendo sus líneas, sin cargar el YAML: si está cerrado, qué claves tienen valor y su asignación. Un documento es **opaco** cuando tiene una línea que el recorrido no conoce, y entonces puede tener cualquier clave.
+_Campo_: proyección — la vista de solo lectura de CQRS
+
+**Documento vivo**:
+Un Documento de tarea que no se puede dar por cerrado, sea porque no tiene `closed_at` o porque su forma no permite asegurarlo. La duda se resuelve como vivo.
+_Campo_: sin término de arte
+
+**Foto de documentos** (`LiveSnapshot`):
+El Resumen de documento de todos los documentos de tarea en un momento, del que salen los ids vivos, los ids con una clave y las asignaciones de un experimento. La entrega el puerto `LiveTasks`. Cada documento de la foto es un `LiveDocument`, esté vivo o cerrado: su id, su Resumen de documento y, si no se pudo resumir, el error.
+_Campo_: snapshot
 
 **Parada deliberada**:
 Una corrida que `agentic stop --issue N` marcó y detuvo, y solo esa (GH-616, regla del dueño de 2026-11-12). El registro de lock se conserva con la marca `stopped_deliberately`, escrita por `agentic stop` antes de cualquier señal (o, sin registro, en uno propio), y con el pid, el id de arranque y el starttime de la corrida original. Una señal que no es un apagado (SIGTERM, SIGHUP, SIGINT) no la marca: `settle_lock` deja el lock como está y el poller retoma la corrida como Corrida interrumpida. El poller nunca la retoma, y no gasta el presupuesto de retomas; se continúa con `agentic resume --issue N`. Una pausa por el límite de la cuenta y una tarea que espera al dueño tampoco se retoman, pero no por esta marca: son escalados. Un `kill -9` no es una Parada deliberada: no deja marca y se retoma.

@@ -1201,7 +1201,9 @@ def test_every_process_module_has_a_cluster_and_the_pages_fit_the_caps_and_the_b
     # one page more.
     # 39 once domain.ambient_reads and domain.design_size (GH-1438) join the checks cluster: one
     # page more.
-    assert len(pages) <= 39
+    # 40 once application.landing_batch_round and landing_batch_verdict (GH-1690) take a cluster of
+    # their own: no application cluster holds them within the diagram budget.
+    assert len(pages) <= 40
     texts = render.package_pages(pages)
     for path, text in texts.items():
         assert render.diagram_budget(text) == [], path

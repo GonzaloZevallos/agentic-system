@@ -503,6 +503,42 @@ async def test_only_the_terminal_child_of_a_part_closes_the_parts_issue(tmp_path
     ]
 
 
+async def test_a_part_body_with_no_lineage_is_the_body_as_it_was(tmp_path):
+    ports = ports_with_numbered_issues()
+    part = {
+        **STATE,
+        "id": "GH-60",
+        "parts": GUARDED,
+        "description": f"Build it.\n\n{rules.split_marker('GH-53', 3, 1)}",
+    }
+    await split(part, Configuration(product_dir=tmp_path), ports)
+
+    assert ports.tracker.opened_issues[2][1] == (
+        "Blocked by: #101, #102\n\nDrop the old strings.\n\nKind: change\n\n## Invariants\n\n"
+        "1. No string is hard coded.\n2. Every part ships alone.\n\n"
+        "Part 3 of 3 of GH-60. The plan and its interview are in `.agentic/tasks/GH-60.md`; "
+        "the original task branch `agentic/GH-60` is context for reading, nothing to bring in."
+        "\n\n<!-- agentic-split: GH-60 part 3 depth 2 -->\n\n<!-- agentic-closes: #60 -->"
+    )
+
+
+async def test_a_part_carries_the_sources_lineage_once_after_its_split_marker(tmp_path):
+    lineage = "<!-- agentic-reroot: #40 count 1 -->"
+    ports = ports_with_numbered_issues()
+    part = {
+        **STATE,
+        "id": "GH-60",
+        "parts": GUARDED,
+        "description": f"Build it.\n\n{rules.split_marker('GH-53', 3, 1)}\n\n{lineage}",
+    }
+    await split(part, Configuration(product_dir=tmp_path), ports)
+
+    bodies = [body for _, body in ports.tracker.opened_issues]
+    for number, body in enumerate(bodies, 1):
+        assert body.count("<!-- agentic-reroot") == 1
+        assert f"{rules.split_marker('GH-60', number, 2)}\n\n{lineage}" in body
+
+
 async def test_a_task_that_is_not_a_part_writes_no_closes_marker(tmp_path):
     ports = ports_with_numbered_issues()
     await split({**STATE, "parts": GUARDED}, Configuration(product_dir=tmp_path), ports)

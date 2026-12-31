@@ -42,8 +42,10 @@ sequenceDiagram
    `agentic/core/process/application/poll.py:gather_launches`, que reúne los issues
    abiertos con esa etiqueta y sin documento de tarea todavía.
 2. **Decisión y lanzamiento.** `agentic/core/process/domain/rules.py:poll_plan` decide
-   cuántas corridas caben bajo `max_concurrent_runs`: lanza tantos listos como cupos
-   libres queden, primero el que más issues abiertos desbloquea
+   cuántas corridas caben bajo el límite en vigor
+   (`agentic/core/process/application/effective_limit.py:effective_limit`, leído una vez por
+   ronda; el lanzador de la evaluación todavía no lo obedece, #1641): lanza tantos listos como
+   cupos libres queden, primero el que más issues abiertos desbloquea
    (`agentic/core/process/domain/launch_order.py`, con una lectura de issues abiertos por
    ronda para contar dependientes), y cada listo que no sale queda con una razón en el
    diario. `agentic/core/process/application/poll.py:execute` lanza un hijo por cada
@@ -120,6 +122,14 @@ sequenceDiagram
    que ya no es la aprobada, o que no se puede leer, escribe la fila `spec-scope` y escala
    `spec_changed` o `spec_unreadable` antes de `rules.system_approves`, del push especulativo y de
    todo revisor, sin mover ningún contador.
+   Si la rama toca una superficie de seguridad
+   (`agentic/core/process/application/review.py:_security_surface`), la misma llamada del revisor
+   lleva además el eje de seguridad (`agentic/core/process/application/security_axis.py`,
+   ADR-0126): el bloque con las áreas tocadas y el esquema `SecurityReview`, y nunca la revisión
+   `light`. Un hallazgo sin camino de ataque completo no bloquea
+   (`agentic/core/process/domain/security_findings.py:settled`), el detalle queda en la sección de
+   la revisión del documento de tarea, y la unidad guarda `security_axis`. Sin superficie, la
+   llamada es la de siempre.
 6. **Integración y entrega.** Antes de despachar a un Developer, `integrate` llama a
    `agentic/core/process/application/spec_guard.py:cut` bajo una spec: re-registra `commit` como la
    base de la rama o la rechaza. Luego `integrate` une las ramas de las subtareas; `owner_rules` y el pase

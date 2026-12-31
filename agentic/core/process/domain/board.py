@@ -233,7 +233,7 @@ def _stack_paused(facts: IssueFacts, status: Status | None) -> tuple[Etapa, str]
 
 def _stage(facts: IssueFacts) -> tuple[Etapa | None, str | None]:
     status = None if facts.document is None else _STATUSES.get(str(facts.document.get("status")))
-    if status == "split":
+    if status in ("split", "rerooted"):
         return None, None
     if facts.closed:
         if facts.closed_at is not None and hecho_expired(hecho_until(facts.closed_at), facts.today):

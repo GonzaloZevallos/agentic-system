@@ -24,6 +24,7 @@ from agentic.core.process.domain.drawing import (
     flag_verdicts,
     interview_check,
     interviewer_check,
+    marked_line,
     normalize_drawing,
     question_numbers,
     question_ref,
@@ -490,6 +491,17 @@ def test_a_visible_question_without_a_check_is_rejected():
     reason = _check(visible=(1, 2))
     assert reason is not None and "Q2" in reason
     assert _check(checks=[Chk("screen", "Q1", "matches", HOME, "Title")]) is not None
+
+
+def test_the_marked_line_names_each_marked_question_once_in_order():
+    assert marked_line([7, 4, 5, 4]) == "Marked visible (one drawing check each): Q4, Q5, Q7"
+    assert marked_line([]) == ""
+
+
+def test_every_visible_question_without_a_check_is_named_once_in_order():
+    checks = [Chk("question", "Q4", "matches", HOME, "Title"), Chk("screen", "Q5", "unverified")]
+    reason = _check(visible=(7, 4, 5, 7), checks=checks)
+    assert reason == "Q5, Q7 are marked visible but have no drawing check"
 
 
 def test_unverified_covers_a_visible_question_without_a_drawing():

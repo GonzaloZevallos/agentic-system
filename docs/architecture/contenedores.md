@@ -54,8 +54,11 @@ toma, con espera acotada, solo cuando una clave pasó el umbral
 Hay un poller por producto, como servicio de usuario de systemd. Se instala con
 `scripts/install-poller.sh`, que renderiza la plantilla
 `scripts/systemd/agentic-poll.service.in`; la unidad corre `agentic poll --product-dir <dir>`
-desde el stage0 (`Restart=on-failure`, `KillMode=process`, para que reiniciarlo no mate las
-corridas que lanzó). El bucle es `agentic/cli.py:_poll`: una ronda de
+desde el stage0 (`Restart=on-failure`, `KillMode=process`). Una corrida ubicada vive en un scope
+de `agentic.slice`, fuera de la unidad del poller
+(`agentic/core/process/adapters/shell/cpu_placement.py:SystemdCpuPlacement`, ADR-0128);
+`KillMode=process` cubre a las que no se pudieron ubicar, para que reiniciar el poller no las
+mate. El bucle es `agentic/cli.py:_poll`: una ronda de
 `agentic/core/process/application/poll.py:run_once` cada cierto intervalo, bajo un lock por
 producto. Cada ronda lee `upstream()` una sola vez (un fetch) y, antes de `run_once`, compara
 el checkout del producto con esa punta, solo leyendo (`Workspace.fast_forward_view`,
@@ -65,6 +68,14 @@ lee de ese checkout queda viejo. Una ronda reúne lo que hay que hacer (lanzar t
 pausadas, aterrizar y mergear pull requests, cerrar) y lo decide en
 `agentic/core/process/domain/rules.py:poll_plan`. El poller no corre ningún rol: lanza
 procesos hijos con `agentic/cli.py:SpawnLauncher`, y cada hijo es una invocación de la CLI.
+
+**El corte.** Con SIGTERM, SIGHUP o SIGINT, el handler de `_signal_guarded` (`agentic/cli.py`) llama
+primero a `_StopRequest.ask`, que solo pone un booleano, sin locks. Lo leen entre fases `_poll` y
+`_reexec` (`agentic/cli.py`) y `run_once`, `_round` y `execute`
+(`agentic/core/process/application/poll.py`). La acción en curso termina y no empieza ningún hijo
+nuevo, `reflect` incluido. Límites: no promete salir antes de los 90 s de `systemd`. Una sola acción con
+GitHub colgado o esperando su turno de escritura (`FilesystemWriteGate.take`), o un heal que ya está
+corriendo, puede pasarlos.
 
 `agentic poll --product-dir <dir> --dry-run --once` es la ronda de prueba (GH-622): lee todo y
 no escribe nada. `--once` solo se acepta junto con `--dry-run`, y `--dry-run` se rechaza con
@@ -185,7 +196,9 @@ Un producto es un repo aparte con su `.agentic/stack.yaml`. El sistema le escrib
 tres lugares:
 
 - el documento de la tarea, bajo `.agentic/tasks/`
-  (`agentic/core/process/adapters/filesystem/documents.py:FilesystemTaskDocuments`);
+  (`agentic/core/process/adapters/filesystem/documents.py:FilesystemTaskDocuments`), y a su
+  lado el `.lock` con el que se escribe un cierre sin pisar otro
+  (`agentic/core/process/adapters/filesystem/documents.py:FilesystemTaskDocuments.record_closure`);
 - los worktrees de git, en `.agentic/worktrees/`: uno por tarea y uno por subtarea, sobre
   ramas `agentic/<tarea>` (`agentic/core/process/adapters/git/workspace.py:WORKTREES`,
   `agentic/core/process/adapters/git/workspace.py:GitWorkspace`);

@@ -6,7 +6,10 @@ before dispatching here; this module carries the step out in an order that is sa
 twice. Git says what landed (`slice_landed`, never `landed_slices` alone); the slice's merge
 facts are `landing.slice_facts`'; `rules.auto_merge_decision` alone decides whether it
 merges; the merge goes only through `Tracker.merge`. The slice's pull request is opened with
-`closes_issue=False` and is never the document's `pull_request`."""
+`closes_issue=False` and is never the document's `pull_request`.
+
+While a landing batch is in flight (`landing_batch.holds_slice`) the slice neither opens nor
+merges, and neither hold refuses it."""
 
 from __future__ import annotations
 
@@ -19,9 +22,10 @@ from pathlib import Path
 from ..domain import ci, presubmit, rules
 from ..domain import landing as landing_rules
 from ..domain.check_schedule import CheckPriority
+from ..domain.landing_batch import holds_slice
 from ..domain.pull_request import with_required_lines
 from ..domain.task import TaskState, add_flakes
-from . import api_break, ci_flakes, landing_plan
+from . import api_break, ci_flakes, landing_batch_facts, landing_plan
 from .checkouts import task_base
 from .landing_plan import LandingContext
 from .poll import ci_gate, read_criteria
@@ -73,6 +77,22 @@ def _stamp(context: LandingContext, **keys: object) -> dict[str, object]:
                 entry = item
     context.ports.documents.record_closure(context.task_id, {"landing": written})
     return entry
+
+
+def _batch_holds(context: LandingContext, master: str) -> bool:
+    """Whether a landing batch holds this slice, from the records as they are now. The stack
+    key `merge_batch` at `master` is read first: off or unreadable, nothing else is."""
+    ports = context.ports
+    if ports.live is None:
+        return False
+    try:
+        key = ports.stack.merge_batch(master)
+    except (ValueError, OSError):
+        return False
+    if not key:
+        return False
+    records = landing_batch_facts.stored_records(ports, ports.live.snapshot(), key)
+    return holds_slice(records, key, datetime.fromisoformat((context.clock or _now)()))
 
 
 def _refuse(context: LandingContext, reference: object, why: str) -> None:
@@ -326,6 +346,9 @@ def _decide(
     if ports.workspace.upstream().sha != master:
         _refuse(context, reference, "master moved before the merge")
         return
+    if _batch_holds(context, master):
+        context.log(f"agentic: land: {context.task_id}: slice held: a landing batch is in flight")
+        return
     try:
         ports.tracker.merge(reference, head)
     except TrackerTurnRefused as exc:
@@ -347,7 +370,7 @@ def _decide(
 def land_slice(context: LandingContext) -> None:
     """Carries out the `land_slice` entry already recorded for the head. Idempotent: units
     git says landed only complete the record; an entry with a pull request goes straight to
-    the decision; one without builds, checks, pushes and opens first."""
+    the decision; one without builds, checks, pushes and opens first, unless a batch holds it."""
     ports = context.ports
     loaded = ports.documents.load(context.task_id) or {}
     entry = open_entry(landing_plan.live_entries(loaded), context.head)
@@ -372,6 +395,13 @@ def land_slice(context: LandingContext) -> None:
         return
     reference = entry.get("slice_pull_request")
     if not isinstance(reference, str) or not reference:
+        if _batch_holds(context, master):
+            # The CI wait is counted from `at`: restamped, it starts when the hold ends.
+            _stamp(context, at=(context.clock or _now)())
+            context.log(
+                f"agentic: land: {context.task_id}: slice held: a landing batch is in flight"
+            )
+            return
         k = sum(1 for e in landing_plan.all_entries(loaded) if e.get("step") == "land_slice")
         branch = f"{rules.task_branch(context.task_id)}.slice-{k}"
         reference = _open(context, raw, units, branch, master)

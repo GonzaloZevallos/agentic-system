@@ -11,6 +11,8 @@ from agentic.core.process.application.presubmit import (
     Readiness,
     Reuse,
     affected_plan,
+    left_to_ci_lines,
+    listed_plan,
 )
 from agentic.core.process.domain import forward_base
 from agentic.core.process.domain.check_schedule import CheckPriority
@@ -224,3 +226,55 @@ def test_the_builder_gives_none_without_an_affected_plan_and_carries_the_set_oth
         "abc", COMMANDS, ("*.lock",), LISTED
     )
     assert affected_plan(ports, "abc", ["tests"]) == AffectedPlan("abc", COMMANDS, ("*.lock",))
+
+
+# The helpers for a gate that reads the names itself.
+
+FORMS_AT_BASE = {"tests": "pytest --since {base}", "e2e": "playwright --since {base}"}
+
+
+def listed_stack(*listed: str) -> MemoryStack:
+    return MemoryStack(affected_checks=FORMS_AT_BASE, full_on_ci=listed)
+
+
+def test_the_listed_plan_keeps_only_the_listed_checks_of_the_tier():
+    ports = memory_ports(stack=listed_stack("tests", "e2e"))
+    plan = listed_plan(ports, "abc", ["tests", "lint"])
+    assert plan is not None
+    assert plan.commands == {"tests": "pytest --since {base}"}
+    assert plan.full_on_ci == {"tests"}
+
+
+@pytest.mark.parametrize(
+    ("listed", "names"),
+    [
+        ((), ["tests"]),
+        (("e2e",), ["tests"]),
+        (("lint",), ["lint"]),
+    ],
+    ids=["nothing-listed", "listed-outside-the-tier", "listed-without-an-affected-form"],
+)
+def test_the_listed_plan_is_none_when_the_tier_leaves_nothing_to_ci(listed, names):
+    assert listed_plan(memory_ports(stack=listed_stack(*listed)), "abc", names) is None
+
+
+def test_the_log_lines_name_each_check_left_to_ci_and_its_cause():
+    gate = build(MemoryCommands(**{AFFECTED: [RED, RED]}))
+    gate()
+    assert left_to_ci_lines(gate.results or []) == [
+        "check tests: affected form failed, full form left to CI (affected_red)"
+    ]
+
+
+def test_the_log_line_of_an_undecided_row_never_says_it_failed():
+    gate = build(MemoryCommands(**{AFFECTED: [EMPTY]}))
+    gate()
+    assert left_to_ci_lines(gate.results or []) == [
+        "check tests: affected form decided nothing, full form left to CI (script_empty)"
+    ]
+
+
+def test_there_are_no_log_lines_when_nothing_was_left_to_ci():
+    gate = build(MemoryCommands())
+    gate()
+    assert left_to_ci_lines(gate.results or []) == [] == left_to_ci_lines([])

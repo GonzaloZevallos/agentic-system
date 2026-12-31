@@ -157,7 +157,6 @@ def test_run_gh_a_connect_failure_writes_one_line_and_raises_unreachable(stderr)
 @pytest.mark.parametrize(
     ("returncode", "stderr"),
     [
-        (1, "HTTP 401: Bad credentials"),
         (1, "Could not resolve to an Issue with the number of 9"),
         (4, INCIDENT_STDERR),
         (1, ""),
@@ -170,6 +169,17 @@ def test_run_gh_other_failures_stay_the_plain_failed_wording(returncode, stderr)
         call()
     assert type(raised.value) is ValueError
     assert str(raised.value) == f"failed: {stderr.strip()}"
+    assert lines == []
+
+
+def test_run_gh_a_failure_in_the_bare_form_carries_its_status():
+    # go-gh v2.16.0 `HTTPError.Error()`, built from the source, not captured.
+    stderr = "HTTP 401: Bad credentials (https://api.github.com/graphql)"
+    call, lines = _gh(_raising(subprocess.CalledProcessError(1, ["gh"], stderr=stderr)))
+    with pytest.raises(ValueError) as raised:
+        call()
+    assert type(raised.value) is ValueError
+    assert str(raised.value) == f"failed: {stderr} (HTTP 401)"
     assert lines == []
 
 
@@ -541,21 +551,32 @@ def test_without_a_policy_a_502_is_the_same_value_error_and_writes_no_line():
         ("non-200 OK status code: 504 Gateway Timeout body: x", 504),
         ("gh: API rate limit exceeded for user ID 1. (HTTP 403)", 403),
         ("", None),
-        ("HTTP 401: Bad credentials", None),
+        # The bare form, from the pinned source: go-gh v2.16.0 `pkg/api/errors.go`,
+        # `HTTPError.Error()`, which `gh repo view` prints as is (`internal/ghcmd/cmd.go`,
+        # `printError`). Built from those format strings, not captured.
+        ("HTTP 500: 500 Internal Server Error (https://api.github.com/graphql)", 500),
+        ("HTTP 502 (https://api.github.com/graphql)", 502),
+        ("HTTP 401: Bad credentials", 401),
+        ("HTTP 503: first line (https://api.github.com/graphql)\nsecond line", 503),
+        ("a warning\nHTTP 504: Gateway Timeout (https://api.github.com/graphql)", 504),
+        ("the server said HTTP 500: no (https://api.github.com/graphql)", None),
+        ("  HTTP 500: indented", None),
+        ("HTTP 500 is what it answered", None),
+        ("HTTP 5000: no", None),
         ("error connecting to api.github.com", None),
         ("gh: Not Found (HTTP 4040)", None),
         ("gh: Not Found (HTTP 40)", None),
     ],
 )
-def test_http_status_reads_the_three_forms_gh_prints_and_nothing_else(stderr, status):
+def test_http_status_reads_the_forms_gh_prints_and_nothing_else(stderr, status):
     assert http_status(stderr) == status
 
 
-def test_the_transient_statuses_are_the_gateway_errors():
-    assert GH_TRANSIENT_STATUSES == frozenset({502, 503, 504})
+def test_the_transient_statuses_are_500_and_the_gateway_errors():
+    assert GH_TRANSIENT_STATUSES == frozenset({500, 502, 503, 504})
 
 
-@pytest.mark.parametrize("status", [502, 503, 504])
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
 def test_a_gateway_status_is_retried_and_ends_transient_with_the_status(status):
     clock = _Clock()
     run = _script(*[_failed(f"gh: Server Error (HTTP {status})")] * 3)
@@ -586,6 +607,24 @@ def test_without_a_policy_a_gateway_status_fails_at_once_with_the_suffix(status)
     assert lines == []
 
 
+def test_a_500_in_the_bare_form_then_success_is_retried():
+    # go-gh v2.16.0 `HTTPError.Error()`, built from the source, not captured.
+    clock = _Clock()
+    run = _script(_failed("HTTP 500 (https://api.github.com/graphql)"), "ok")
+    call, _ = _retrying(run, clock)
+    assert call() == "ok" and len(run.calls) == 2
+
+
+def test_a_4xx_in_the_bare_form_is_refused_and_not_retried():
+    clock = _Clock()
+    run = _script(_failed("HTTP 404: Not Found (https://api.github.com/graphql)"))
+    call, lines = _retrying(run, clock)
+    with pytest.raises(TrackerRefused) as raised:
+        call()
+    assert raised.value.status == 404
+    assert len(run.calls) == 1 and lines == []
+
+
 def test_a_refusal_under_a_policy_carries_its_status():
     clock = _Clock()
     run = _script(_failed("gh: Not Found (HTTP 404)"))
@@ -599,12 +638,12 @@ def test_a_refusal_under_a_policy_carries_its_status():
 
 def test_a_refusal_without_a_status_has_none_and_no_suffix():
     clock = _Clock()
-    run = _script(_failed("HTTP 404: Not Found"))
+    run = _script(_failed("Could not resolve to an Issue with the number of 9"))
     call, _ = _retrying(run, clock)
     with pytest.raises(TrackerRefused) as raised:
         call()
     assert raised.value.status is None
-    assert str(raised.value) == "failed: HTTP 404: Not Found"
+    assert str(raised.value) == "failed: Could not resolve to an Issue with the number of 9"
 
 
 def test_a_rate_limit_that_runs_out_carries_the_status_and_a_timeout_none():

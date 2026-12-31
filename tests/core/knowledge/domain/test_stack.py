@@ -14,6 +14,7 @@ from agentic.core.process.domain.design import (
 )
 from agentic.core.process.domain.docs import Docs
 from agentic.core.process.domain.presubmit import FAILED_IDS_TOKEN
+from agentic.core.process.domain.security_surface import SECURITY_AREAS
 from agentic.core.process.domain.suppressions import Forbidden
 
 
@@ -758,6 +759,25 @@ def test_a_merge_disjoint_that_is_not_a_bool_is_an_error_never_read_as_a_no(valu
     declared = {"checks": {"tests": "pytest"}, "merge_disjoint": value}
     with pytest.raises(ValueError, match=r"stack.yaml: expected `merge_disjoint`.*true or false"):
         stack.merge_disjoint(declared, "stack.yaml")
+
+
+# -- `merge_batch`: the opt-in to land several pull requests on one CI run (GH-1476) ------
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_merge_batch_reads_a_declared_bool_as_it_is(value):
+    assert stack.merge_batch({"checks": {"tests": "pytest"}, "merge_batch": value}, "x") is value
+
+
+def test_a_product_that_does_not_declare_merge_batch_lands_one_pull_request_at_a_time():
+    assert stack.merge_batch({"checks": {"tests": "pytest"}}, "x") is False
+
+
+@pytest.mark.parametrize("value", ["true", 1, None, [True]])
+def test_a_merge_batch_that_is_not_a_bool_is_an_error_never_read_as_a_no(value):
+    declared = {"checks": {"tests": "pytest"}, "merge_batch": value}
+    with pytest.raises(ValueError, match=r"stack.yaml: expected `merge_batch`.*true or false"):
+        stack.merge_batch(declared, "stack.yaml")
 
 
 # -- `adr_naming`: how the product names its ADRs (GH-611) --------------------------------
@@ -2010,6 +2030,60 @@ def test_a_risk_area_error_names_the_offending_entry():
 def test_risk_areas_is_a_key_the_stack_knows_and_documents():
     assert "risk_areas" in stack.KEYS
     assert [ref.name for ref in stack.KEY_REFERENCE] == list(stack.KEYS)
+
+
+def test_a_product_that_declares_no_security_paths_adds_no_glob():
+    assert stack.security_paths({"checks": {"tests": "pytest"}}, "x") == {}
+
+
+def test_security_paths_keep_the_file_order_with_each_glob_stripped():
+    data = {"security_paths": {"tenant-data": [" src/billing/* "], "sign-in": ["a/*", "b/*"]}}
+
+    found = stack.security_paths(data, "x")
+
+    assert list(found.items()) == [
+        ("tenant-data", ("src/billing/*",)),
+        ("sign-in", ("a/*", "b/*")),
+    ]
+
+
+def test_security_paths_is_a_key_the_stack_knows():
+    assert "security_paths" in stack.KEYS
+
+
+def test_security_paths_present_but_empty_is_refused():
+    for value in (None, {}):
+        with pytest.raises(ValueError, match=r"stack.yaml: `security_paths`"):
+            stack.security_paths({"security_paths": value}, "stack.yaml")
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        (["src/*"], r"expected `security_paths` to be a mapping"),
+        ({"billing": ["src/*"]}, r"'billing' under `security_paths` is not a security area"),
+        ({"secrets": []}, r"'secrets' under `security_paths` needs a non-empty list"),
+        ({"secrets": "ops/*"}, r"'secrets' under `security_paths` needs a non-empty list"),
+        ({"secrets": [3]}, r"'secrets' under `security_paths` has 3, not a non-blank string"),
+        ({"secrets": [" "]}, r"'secrets' under `security_paths` has ' ', not a non-blank string"),
+        ({"secrets": ["a[b"]}, r"'secrets' under `security_paths` has 'a\[b', not a usable glob"),
+    ],
+    ids=[
+        "not-a-mapping",
+        "unknown-area",
+        "empty-list",
+        "not-a-list",
+        "not-a-string",
+        "blank",
+        "bad",
+    ],
+)
+def test_a_wrong_security_paths_is_refused_naming_the_entry_and_the_areas(value, message):
+    with pytest.raises(ValueError, match=rf"stack.yaml: .*{message}") as refused:
+        stack.security_paths({"security_paths": value}, "stack.yaml")
+
+    for area in SECURITY_AREAS:
+        assert area in str(refused.value)
 
 
 def api_break_data(entry=None):

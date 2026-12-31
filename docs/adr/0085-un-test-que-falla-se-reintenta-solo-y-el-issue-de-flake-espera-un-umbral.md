@@ -139,3 +139,9 @@ ejecutor (apostrophe prohíbe esas cachés) reintente solo lo que falló:
    `expandable` y `clean_flake_ids`, y se le agregó `}}`.
 5. **Carga.** El token debe aparecer una sola vez como palabra suelta en `rerun_checks.command`, y se rechaza
    en cualquier otra clave con comando. Una forma sin token se comporta exactamente como antes.
+
+## Nota (2026-12-28, GH-1653)
+
+Para este repo queda reemplazado el punto 1 de la adenda GH-479 («La forma es la caché de pytest,
+no ids»): la forma de `tests` lleva `{failed_ids}`. Ver la
+[adenda GH-1653 de ADR-0066](0066-un-chequeo-rojo-se-reintenta-una-vez-dentro-de-la-puerta.md).

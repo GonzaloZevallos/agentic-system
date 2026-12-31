@@ -6,10 +6,10 @@ Generada por `scripts/docs/generate.py` recorriendo `agentic.cli.build_parser()`
 
 ```text
 usage: agentic [-h]
-               {run,resume,close,merge,land,restore,stop,eval,stack,stage0,board,scores,dashboards,poll,reflect,perf} ...
+               {run,resume,close,merge,land,restore,stop,eval,stack,stage0,board,scores,dashboards,poll,reflect,perf,runs-limit} ...
 
 positional arguments:
-  {run,resume,close,merge,land,restore,stop,eval,stack,stage0,board,scores,dashboards,poll,reflect,perf}
+  {run,resume,close,merge,land,restore,stop,eval,stack,stage0,board,scores,dashboards,poll,reflect,perf,runs-limit}
     run                 run one task through the feature path
     resume              resume the task of issue N where it paused
     close               record the human's verdict on a task's pull request and close it
@@ -31,15 +31,18 @@ positional arguments:
     dashboards          the Langfuse dashboards as code (GH-274)
     poll                a long-lived process per product (GH-137): closes merged pull requests,
                         retakes a pause an external API cut caused once its own wait elapses, and
-                        launches the next unblocked issue; role runs never pass
-                        AGENTIC_MAX_CONCURRENT_RUNS, plus one reserved slot that only a land step
-                        for a delivered task may use (`rules.LAND_HEADROOM`, ADR-0045), while a
-                        merge or checks-only land child runs beside them, at most one per machine
+                        launches the next unblocked issue; role runs never pass the effective run
+                        limit (`agentic runs-limit`; AGENTIC_MAX_CONCURRENT_RUNS is its last
+                        fallback), plus one reserved slot that only a land step for a delivered task
+                        may use (`rules.LAND_HEADROOM`, ADR-0045), while a merge or checks-only land
+                        child runs beside them, at most one per machine
     reflect             what closed tasks' returns teach each role (ADR-0043): candidate playbook
                         deltas on the branch agentic/playbook, in one pull request for a person to
                         merge
     perf                measure a product against the performance budgets its stack declares
                         (GH-318, ADR-0059); exits 0 within, 1 over, 2 inconclusive, 3 refused
+    runs-limit          this machine's run limit: how many runs every product's poller keeps alive
+                        at once; the evaluation launcher does not obey it yet (#1641)
 
 options:
   -h, --help            show this help message and exit
@@ -120,11 +123,14 @@ options:
 ## `agentic merge`
 
 ```text
-usage: agentic merge [-h] --issue N [--product-dir PRODUCT_DIR]
+usage: agentic merge [-h] --issue N [--batch N,N] [--product-dir PRODUCT_DIR]
 
 options:
   -h, --help            show this help message and exit
   --issue N
+  --batch N,N           the members of a green landing batch, in order (GH-1482, ADR-0121): each one
+                        is merged only on the batch's run, and the first that is not merged ends the
+                        command; --issue is the task the command is registered under
   --product-dir PRODUCT_DIR
                         root of the product repo (AGENTIC_PRODUCT_DIR)
 ```
@@ -471,4 +477,51 @@ options:
                         root of the product repo (AGENTIC_PRODUCT_DIR)
   --revision SHA        the code under test (default HEAD); the harness is HEAD
   --overlay PATH        copy PATH from the product's HEAD into the measured checkout (repeatable)
+```
+
+## `agentic runs-limit`
+
+```text
+usage: agentic runs-limit [-h] {set,auto,show} ...
+
+positional arguments:
+  {set,auto,show}
+    set            set the limit by hand; the next poll round obeys it, the evaluation launcher does
+                   not yet (#1641)
+    auto           remove the value set by hand
+    show           print the limit in force, its source, its end and where it is stored
+
+options:
+  -h, --help       show this help message and exit
+```
+
+## `agentic runs-limit set`
+
+```text
+usage: agentic runs-limit set [-h] [--until TIME] N
+
+positional arguments:
+  N             runs at once, 1 or more
+
+options:
+  -h, --help    show this help message and exit
+  --until TIME  ISO 8601 instant the value ends at, local time when it has no zone; default no end
+```
+
+## `agentic runs-limit auto`
+
+```text
+usage: agentic runs-limit auto [-h]
+
+options:
+  -h, --help  show this help message and exit
+```
+
+## `agentic runs-limit show`
+
+```text
+usage: agentic runs-limit show [-h]
+
+options:
+  -h, --help  show this help message and exit
 ```

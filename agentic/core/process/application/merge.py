@@ -31,11 +31,13 @@ from ..domain import (
     merge_trust,
     presubmit,
     rules,
+    security_surface,
 )
 from ..domain import landing as landing_rules
 from ..domain.adr_dated import Undated
 from ..domain.check_schedule import CheckPriority
 from ..domain.ci_push import scrub
+from ..domain.landing_batch import MergeBatch
 from ..domain.presubmit import CiDispatch
 from ..domain.task import (
     CiCause,
@@ -49,6 +51,7 @@ from ..domain.task import (
     add_tracker_failures,
 )
 from . import adr_collision, ci_flakes, ci_push, ci_trust, landing_flakes, landing_plan
+from .batch_cover import BatchCover
 from .checkouts import task_base
 from .deliver import READY
 from .delivered import files_patch, size_patch
@@ -160,6 +163,13 @@ class MergeResult:
     method: str | None = None
 
 
+# The closed reasons only the batch merge child stops with (GH-1482). Not a `MergeRefusal`: they
+# leave the member to today's path and are only logged.
+BatchStop = Literal["batch_uncovered", "member_busy"]
+BATCH_UNCOVERED: BatchStop = "batch_uncovered"
+MEMBER_BUSY: BatchStop = "member_busy"
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
@@ -233,7 +243,10 @@ def merge_task(
     sleep: Callable[[float], None] = time.sleep,
     registry: RunRegistry | None = None,
     label_timeline: LabelTimeline | None = None,
+    batch_only: bool = False,
 ) -> MergeResult:
+    """`batch_only` is the batch merge child's mode (GH-1482, ADR-0121): the member lands only on
+    a green batch run that covers it, so no check runs and no CI run is requested for it."""
     raw = ports.documents.load(task_id)
     reference = raw.get("pull_request") if raw else None
     if raw is None or not reference:
@@ -304,6 +317,8 @@ def merge_task(
     )
     ran_checks = False
     ran_fresh = False
+    # GH-1518: the one instant the transient merge delay is read at.
+    started_at = _instant(clock())
 
     def decide(document: TaskState) -> rules.MergeFacts:
         base_facts = replace(
@@ -316,6 +331,7 @@ def merge_task(
                 master,
                 touched,
                 comments,
+                started_at,
             ),
             eval_set_unread=eval_set_unread_of(upstream, eval_set),
         )
@@ -408,7 +424,9 @@ def merge_task(
     facts = decide_guarded(raw)
     decision = rules.auto_merge_decision(facts)
     if decision.kind == "wait":
-        return MergeResult("stopped", "ci_wait")
+        return MergeResult("stopped", _wait_reason(facts))
+    if batch_only and decision.kind == "run_checks":
+        return _uncovered(task_id, log)
     if decision.kind == "run_checks":
         assert head is not None  # a decision never asks for checks without a head
         run_checks(task_id, raw, head, master, base, cfg, ports, facts.attempts + 1, log)
@@ -417,6 +435,22 @@ def merge_task(
         facts = decide_guarded(raw)
         decision = rules.auto_merge_decision(facts)
     cause: CiCause | None = None
+    batch: MergeBatch | None = None
+    if decision.kind == "ci_run" or (batch_only and decision.kind == "merge"):
+        assert head is not None  # neither decision is reached without a head
+        # GH-1481: asked once, only here; a green batch run stands in for this member's own. In
+        # batch mode (GH-1482) a `merge` needs it too, so the predicate is asked here as well.
+        if not batch_only or rules.batch_may_cover(facts):
+            batch = BatchCover(ports, number, raw, head, master, log).covering()
+        if batch is not None:
+            batched = replace(facts, batch_covered=True)
+            again = rules.auto_merge_decision(batched)
+            if again.kind == "merge":
+                facts, decision = batched, again
+            else:
+                batch = None
+        if batch_only and batch is None:
+            return _uncovered(task_id, log)
     if decision.kind == "ci_run":
         # GH-463: a `ci:` product never runs its suite here; one fresh GitHub run decides.
         assert head is not None  # a decision never asks for a run without a head
@@ -438,7 +472,7 @@ def merge_task(
             # reread belongs to a later invocation, so the refusal stands as it always did.
             decision = rules.MergeDecision("refuse", "ci_no_verdict")
         if decision.kind in ("wait", "ci_run"):
-            return MergeResult("stopped", "ci_wait")
+            return MergeResult("stopped", _wait_reason(facts))
     if decision.kind == "refuse":
         assert decision.reason is not None
         if decision.reason == "ci_untrusted_no_dispatch" and head is not None:
@@ -487,15 +521,19 @@ def merge_task(
         head=head,
     )
     relied = _ci_links(report, facts.ci_required) if _merges_on_ci(facts) else None
-    if rules.declares_ci(facts) and relied is None:
+    if relied is None and (rules.declares_ci(facts) or batch is not None):
         # A `ci:` product never merged on a local check (GH-463): a recorded GitHub pass or a
         # fresh run decided it, and only the fresh run has a report of its own to link.
         relied = _ci_links(report, facts.ci_required) if fresh_runs else []
+        if batch is not None:
+            link = batch.run_id or batch.ci_ref
+            relied = [{"name": f"landing batch {batch.id}", "link": link}]
     inert_from = (
         _inert_from(raw, master) if facts.masters_covered is True and not cover.flipped else None
     )
     try:
-        record = cover.record(ran_checks, ran_fresh)
+        # A batch run is a run: a merge it covered never says trust skipped the CI (GH-1481).
+        record = cover.record(ran_checks, ran_fresh or batch is not None)
     except ValueError:
         record = None
     trusted = record is not None and record.mode == "trust"
@@ -519,6 +557,11 @@ def merge_task(
         bodies,
         record,
     )
+
+
+def _uncovered(task_id: str, log: Callable[[str], None]) -> MergeResult:
+    log(f"agentic: merge: {task_id}: {BATCH_UNCOVERED}: no green landing batch covers it")
+    return MergeResult("stopped", BATCH_UNCOVERED)
 
 
 def _with_ci_flakes(
@@ -678,6 +721,11 @@ class _Fresh:
     stopped: MergeResult | None = None
     report: ci.CiReport | None = None
     cause: CiCause | None = None
+
+
+def _wait_reason(facts: rules.MergeFacts) -> str:
+    """What a `wait` of the decision waits on (GH-1518)."""
+    return "ci_wait" if rules.merge_delay_left(facts) is None else "transient_wait"
 
 
 def _instant(text: str) -> datetime:
@@ -1222,10 +1270,13 @@ def _facts(
     master: str,
     touched: tuple[str, ...] | None,
     comments: Sequence[IssueComment] | None,
+    now: datetime,
 ) -> rules.MergeFacts:
     pr_head = pull_request.head_oid if pull_request is not None else None
     return replace(
-        _merge_facts(task_id, raw, pull_request, eval_set, number, master, comments=comments),
+        _merge_facts(
+            task_id, raw, pull_request, eval_set, number, master, comments=comments, now=now
+        ),
         touched_paths=touched,
         ci_untrusted=rules.ci_untrusted(touched),
         # GH-462: whether the recorded dispatched run of the base's workflow stands for this head.
@@ -1246,7 +1297,7 @@ def settlement_facts(
     # Settling reads no thread (`plan_settlement.settleable` ignores `open_escalation`): without
     # comments the fact is the unknown one (`thread_unread` while the thread is needed), which no
     # decision over these facts takes for clear.
-    return _merge_facts(task_id, raw, pull_request, None, number, master, comments=None)
+    return _merge_facts(task_id, raw, pull_request, None, number, master, comments=None, now=None)
 
 
 def run_checks(
@@ -1430,6 +1481,8 @@ def _merge(
         intent["auto_merge_inert_from"] = inert_from
     if record is not None:
         intent["merge_trust"] = merge_trust.trust_mapping(record)
+    # GH-1518: what an attempt that sends no merge puts back.
+    trust_before = (ports.documents.load(task_id) or {}).get("merge_trust")
     ports.documents.record_closure(task_id, intent)
     try:
         method = ports.tracker.merge(reference, head)
@@ -1467,6 +1520,8 @@ def _merge(
             clock,
             sleep,
             bodies,
+            merge_sent=exc.merge_sent,
+            trust_before=trust_before,
         )
     except ValueError as exc:
         return _after_failure(
@@ -1502,7 +1557,7 @@ def _merge(
         )
     if record is not None and (trust_line := merge_trust.relied_on_line(record)) is not None:
         text += "\n\n" + trust_line
-    if accepted := _accepted_without_a_fix(ports.documents.load(task_id) or {}):
+    if accepted := _accepted_without_a_fix(ports.documents.load(task_id) or {}, task_id):
         text += "\n\nAccepted without a fix:\n" + accepted
     _note(task_id, text, ports)
     return _merged(task_id, MergeResult("merged", method=method), ports, log, clock, sleep)
@@ -1580,13 +1635,17 @@ def _record_failure(task_id: str, failure: TrackerFailure, ports: Ports) -> None
     ports.documents.record_closure(task_id, {"tracker_failures": rows})
 
 
-def _accepted_without_a_fix(document: TaskState) -> str:
+def _accepted_without_a_fix(document: TaskState, task_id: str) -> str:
     """The task's own `important` rows (`rules.important_partition`'s `owned` and `plan`)
     still open at the merge, one line each, a row owned by several units once; empty when
-    there are none (the comment then has no such section)."""
+    there are none (the comment then has no such section). `security` rows read their public
+    text, so those of one area share one line."""
     part = rules.important_partition(document)
-    rows: dict[tuple[str, str], str] = {}
+    rows: dict[tuple[str, ...], str] = {}
     for row in [*(r for owned in part.owned.values() for r in owned), *part.plan]:
+        if (public := security_surface.public_text(row, task_id)) is not None:
+            rows.setdefault((public,), f"- {public}")
+            continue
         rows.setdefault((row["location"], row["claim"]), f"- `{row['location']}`: {row['claim']}")
     return "\n".join(rows.values())
 
@@ -1604,22 +1663,34 @@ def _after_failure(
     clock: Callable[[], str] = _now,
     sleep: Callable[[float], None] = time.sleep,
     bodies: Sequence[str] = (),
+    *,
+    merge_sent: bool = True,
+    trust_before: object = None,
 ) -> MergeResult:
     """`Tracker.merge` raised (GH-196). The failed call is counted first, before anything
-    else is read: a terminal class spends the whole budget, any other one call of it. The
-    pull request is then read again: still `OPEN` means the merge did not happen, so the
+    else is read, by `rules.merge_failure_record`: a counted class spends the budget of
+    `MERGE_CALLS_MAX`, an uncounted one (GH-1518) only adds a transient and dates the delay.
+    The pull request is then read again: still `OPEN` means the merge did not happen, so the
     intent is withdrawn (a later human merge of this head is the human's) and the decision
-    itself says whether the budget is spent -- the comment is the last failure's, once;
-    `MERGED` keeps the intent; anything else, or a read that fails, keeps it and says so.
+    over the updated facts says whether a bound is spent -- the comment is the last
+    failure's, once; `MERGED` keeps the intent; anything else, or a read that fails, keeps
+    it and says so. An uncounted failure keeps the trust record, as `gh_unreadable` does,
+    since the merge may have landed; with `merge_sent=False` nothing was sent, so nothing is
+    read again and `trust_before`, the record this attempt's intent replaced, is put back.
     `error` is the raw text of the CLI and goes to `log` only."""
-    count = (
-        rules.MERGE_CALLS_MAX
-        if failure in rules.TERMINAL_MERGE_FAILURES
-        else facts.merge_failures + 1
-    )
-    ports.documents.record_closure(
-        task_id, {"merge_failures": {"head": head, "count": count, "failure": failure}}
-    )
+    now = _instant(clock())
+    stored = (ports.documents.load(task_id) or {}).get("merge_failures")
+    record = rules.merge_failure_record(stored, head, failure, now)
+    ports.documents.record_closure(task_id, {"merge_failures": record})
+    failed = replace(facts, **rules.merge_failure_facts(record, head, now))
+    uncounted = failure in rules.UNCOUNTED_MERGE_FAILURES
+    if uncounted and not merge_sent:
+        patch: dict[str, object] = {"auto_merge_head": ""}
+        written = (ports.documents.load(task_id) or {}).get("merge_trust")
+        if written is not None or trust_before is not None:
+            patch["merge_trust"] = trust_before
+        ports.documents.record_closure(task_id, patch)
+        return _still_open(task_id, head, failed, failure, error, ports, log, bodies)
     try:
         current = ports.tracker.pull_request(reference)
     except (ValueError, OSError) as exc:
@@ -1629,25 +1700,13 @@ def _after_failure(
         )
         return MergeResult("stopped", "ambiguous")
     if current is not None and current.state == "OPEN":
-        if failure == "gh_unreadable":
+        if uncounted or failure == "gh_unreadable":
             # The response was lost: the merge may still have landed, so the trust record stays
             # for the unclosed-trust hold to read (GH-1245).
             ports.documents.record_closure(task_id, {"auto_merge_head": ""})
         else:
             _withdraw(task_id, ports)
-        decision = rules.auto_merge_decision(
-            replace(facts, merge_failures=count, merge_failure=failure)
-        )
-        if decision.kind == "refuse" and decision.reason == "merge_failed":
-            log(f"agentic: merge: {task_id}: merge failed ({failure}: {error}), budget spent")
-            return _refuse(
-                task_id, head, "merge_failed", ports, failure=failure, facts=facts, bodies=bodies
-            )
-        log(
-            f"agentic: merge: {task_id}: merge failed ({failure}: {error}), "
-            f"{count} of {rules.MERGE_CALLS_MAX}"
-        )
-        return MergeResult("refused", "merge_failed")
+        return _still_open(task_id, head, failed, failure, error, ports, log, bodies)
     if current is not None and current.state == "MERGED":
         # GH-599: it landed after all, so the lead time is read off the pull request just read.
         ports.documents.record_closure(
@@ -1660,6 +1719,37 @@ def _after_failure(
         "pull request not open: intent kept"
     )
     return MergeResult("stopped", "ambiguous")
+
+
+def _still_open(
+    task_id: str,
+    head: str,
+    facts: rules.MergeFacts,
+    failure: rules.MergeFailure,
+    error: str,
+    ports: Ports,
+    log: Callable[[str], None],
+    bodies: Sequence[str],
+) -> MergeResult:
+    """The result of a failed call that merged nothing, over the updated `facts`."""
+    decision = rules.auto_merge_decision(facts)
+    if decision.kind == "refuse" and decision.reason == "merge_failed":
+        log(f"agentic: merge: {task_id}: merge failed ({failure}: {error}), budget spent")
+        return _refuse(
+            task_id, head, "merge_failed", ports, failure=failure, facts=facts, bodies=bodies
+        )
+    if failure in rules.UNCOUNTED_MERGE_FAILURES:
+        log(
+            f"agentic: merge: {task_id}: merge failed ({failure}: {error}), transient "
+            f"{facts.merge_transient} of {rules.MERGE_TRANSIENT_MAX}, next call in "
+            f"{rules.transient_merge_delay(facts.merge_transient)} s"
+        )
+        return MergeResult("stopped", failure)
+    log(
+        f"agentic: merge: {task_id}: merge failed ({failure}: {error}), "
+        f"{facts.merge_failures} of {rules.MERGE_CALLS_MAX}"
+    )
+    return MergeResult("refused", "merge_failed")
 
 
 def _ci_evidence(

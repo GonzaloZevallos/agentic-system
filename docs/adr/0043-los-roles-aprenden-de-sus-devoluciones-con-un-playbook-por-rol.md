@@ -152,3 +152,171 @@ Ninguna familia de métricas nueva, ninguna `FindingCategory`, ningún valor de
 `EscalationClass`, ningún cambio a `ROLE_RETRIES` ni a los topes. Fuera de alcance:
 fine-tuning, cambiar categorías o severidades, y aplicar solos los cambios mayores (orden
 de etapas, roles), que siguen siendo propuestas para el humano.
+
+## Adenda (GH-1650): un ítem inválido ya no cuesta el playbook entero
+
+- **Dos lectores, una regla.** `playbook.parse` sigue estricto y `playbook.read` saltea el
+  ítem inválido y lo lista en `Reading.invalid`; los dos validan con `playbook.parse_item` y
+  el mismo paso de ids duplicados. Una falla del archivo entero levanta en los dos. El
+  prompt usa `read` (`FilesystemPrompts.playbook`) y nombra por stderr cada entrada salteada
+  con `playbook.report_line`: archivo, id o posición y un código de `playbook.Reason`.
+- **La reflexión lee tolerante y reescribe.** `reflect_run.load_playbooks` y las lecturas de
+  los commits de fusión usan `playbook.read`, `playbook_candidates.read_candidates` y
+  `read_archived`. Reescribir tras esa lectura es seguro porque toda escritura lleva las
+  entradas inválidas, iguales como datos. Lo salteado no cuenta como ausente: su id y su
+  lección quedan reservados (`playbook.reserved_for`; un candidato inválido no reserva nada)
+  y una lección presente pero inválida en el commit de fusión no se anota como rechazada. La
+  secuencia está en `docs/architecture/flujos/reflexion.md`.
+- **Qué sigue estricto.** El aterrizaje (`playbook_land.content_verdict`) responde
+  `invalid`. `reflected.yaml` y `rejected.yaml` son la memoria de lo pagado y lo rechazado y
+  no admiten lectura parcial.
+- **El poller lanza también cuando no puede leer.** Si `reflect_run.pending` levanta un
+  error de los que `poll.reflect_lines` ya atrapaba, lanza el mismo `reflect --all` y nombra
+  la clase del error. Enmienda la frase de arriba «el poller lo llama tras los cierres, solo
+  cuando el producto tiene tareas elegibles», la cota diaria de «Costo» (pasa a contar los
+  ciclos que lanzaron un hijo) y la de ADR-0056 «lanza `reflect` cuando `pending` no está
+  vacío».
+- **Límites conocidos, sin backoff.** Un ítem malo en un commit de fusión viejo ya no lanza
+  en cada ronda un hijo que falla; una falla del archivo entero en ese commit sí, con su log
+  y sus lecturas de `gh`. Por el código de `reflect_run.gather` y `_todo` (no se corrió), ese
+  hijo falla antes de llamar al modelo. Una entrada salteada puede pasar inadvertida: solo la
+  nombra una línea en stderr. Una falla del archivo entero, incluida la del playbook o el
+  `candidates.yaml` de un commit de fusión viejo, detiene toda reflexión hasta que una
+  persona actúa. La segunda entrada de un id duplicado pasa a ser válida cuando la primera
+  sale. Una falla transitoria de `gh` en `pending` también lanza un hijo. Una fecha
+  imposible sin comillas (`2026-13-01`) hace levantar a `yaml.safe_load`, así que falla el
+  archivo entero.
+
+## Adenda (GH-1659): las reglas del estado de la rama `agentic/playbook`
+
+La rama nunca se pone al día con default después de que su PR se fusiona. Esta parte agrega
+las reglas y la parte 2 las conecta. Viven en
+`agentic/core/process/domain/playbook_branch.py`, sin I/O.
+
+- **Tablas de decisión puras**, para que el orden de las filas viva en un solo lugar.
+- **Hechos de tres valores** (`Containment` de `domain/ci.py`): una lectura fallida nunca
+  pasa por un «no» y no reemplaza la rama; da `Stop` con su motivo.
+- **`needs_head`**: «no leído» no es «ilegible» (`HeadUnreadable`); el head del PR se lee
+  solo cuando una fila lo necesita, sin meter un callable en el dominio.
+- **Default conocido**: solo con `ref != "HEAD"`, sha y `fetch_failed` falso sobre la
+  respuesta de `Workspace.upstream()` (`application/ports.py`, `Upstream`). Si no, no hay
+  fast-forward ni lease por «está en default».
+
+### Rama local (`local_verdict`)
+
+Con default conocido, la primera fila que aplica:
+
+| Hechos | Veredicto | Por qué |
+|---|---|---|
+| tip en default | `fast_forward` | no hay nada que perder y no hace falta el PR |
+| PR indeterminable o head necesario ilegible | `Stop` | no se sabe si el trabajo se publicó |
+| PR abierto o nunca hubo | `keep` | el trabajo sigue vivo |
+| terminado, tip en su head | `replace` | ya se publicó entero |
+| terminado, merge base de tip y head fuera de default | `replace` | la rama arrastra commits del PR que default no tiene |
+| terminado, merge base en default | `keep_and_deliver` | hay commits que ningún PR llevó |
+
+La fila del merge base fuera de default cubre un PR cerrado sin fusionar y también uno fusionado
+con squash o rebase: ahí el contenido sí llegó a default, pero con otros sha. En los dos casos,
+un PR nuevo desde esta rama volvería a proponer esos commits. El reemplazo archiva además los
+commits locales que no están en el head, o sea que ningún PR llevó: quedan en la rama archivada
+(`archive/playbook-<tip>`, el nombre que hoy usa `reflect_run.reflect`) y a la rama nueva solo
+pasa lo que `rebuild_ledger` toma de su ledger.
+
+Sin default conocido: PR indeterminable, `Stop`; abierto o nunca hubo, `keep`. Terminado, la
+primera fila: `fetch_failed` o sin sha, `Stop`; head no leído, `needs_head`, o ilegible,
+`Stop`; tip igual a `HEAD`, `keep`; tip en el head, `replace`; tip en `HEAD`, `replace`; merge
+base fuera de `HEAD`, `replace`; merge base en `HEAD`, `keep_and_deliver`. Una rama cuyo tip
+es el commit del que partiría el reemplazo no se reemplaza, y sin ese commit tampoco.
+
+### Tip remoto (`remote_verdict`)
+
+| Hechos, en orden | Veredicto | Por qué |
+|---|---|---|
+| ausente o ancestro del tip local | `push` | no se pisa nada |
+| no se pudo traer | `Stop` | un sha ilegible no es descartable ni «adelantado» |
+| en default conocido o en el head del PR terminado | `Lease` sobre ese sha | ya está publicado |
+| adelante, PR abierto | `fast_forward_then_push` | son commits del PR vivo |
+| divergido, PR abierto | `merge_then_push` | se conservan los dos lados |
+| adelante o divergido sin PR abierto | `Stop` | nadie responde por esos commits |
+
+### Entrega (`delivery`)
+
+El punto de partida es default si se conoce, si no el sha de `upstream()`. Sin sha, el tip
+cuenta como no contenido. Con PR indeterminable, `Stop`. El `Stop` de la tabla remota gana.
+
+| Hechos | Push | PR | Por qué |
+|---|---|---|---|
+| PR abierto, tips distintos | sí | actualizar el cuerpo | hay commits nuevos |
+| PR abierto, tips iguales | no | nada | ya está entregado |
+| sin PR abierto, contenido | no | nada | no hay nada que entregar |
+| sin PR abierto, no contenido, tips distintos | sí | abrir | falta publicar |
+| sin PR abierto, no contenido, tips iguales | no | abrir | falta solo el PR |
+
+Las tablas remota y de entrega toman el tip local **después** de actuar sobre la tabla local:
+sus hechos se calculan con la rama ya movida. Antes de preguntar ancestría hay que traer el
+sha, porque `GitWorkspace.is_ancestor` responde `False` para un objeto ausente. Sin ancestro
+común, `GitWorkspace.merge_base` levanta y el hecho llega como `unknown`.
+
+### El ledger tras un reemplazo (`rebuild_ledger`)
+
+La base es `playbook_candidates.merge_ledgers` sobre el ledger del tip nuevo, el del head del
+PR terminado, el del `HEAD` principal y los bloques de PR: gana la primera fuente, así que
+ninguna clave del tip sobre el que se escribe se pierde. De la rama archivada solo entran las
+entradas que esperan reintento (`Entry.waits_retry`) y no están hechas en la base, y la
+entrada completa y hecha de una clave que la base conoce solo por un bloque, que no trae más
+que el costo. Los contadores salen solo de las fuentes publicadas. Las claves omitidas se
+calculan contra el ledger devuelto, por hechas y por `decisions`, para poder nombrarlas.
+
+`keys_still_due` deja del lote lo que falta: una clave `@review` sale si está hecha, una
+`@decision` solo si además sus `decisions` cubren las del documento. El lote nunca crece.
+
+### Dos diferencias con el texto del issue
+
+- La entrada en espera que se traslada toma `decisions` y `applied` de la base (0 y vacío si
+  no hay). `decisions` es la cuenta de la última lectura buena: si esa lectura solo existe en
+  la rama archivada, conservarla saltearía esa decisión y la lección se perdería.
+- Sin default conocido, un PR terminado sin sha de `upstream()` detiene: no hay commit del que
+  partiría el reemplazo.
+
+### Demoras y riesgos conocidos
+
+Una lección que nunca llegó a un PR nunca se anota como rechazada. Los commits sin entregar, y
+un PR que no se pudo abrir, esperan a la próxima tarea recién cerrada.
+
+- Un commit fallido deja el worktree sucio y las corridas siguientes fallan hasta limpiarlo.
+- Un ledger ilegible en una rama vieja detiene la corrida antes de la puesta al día.
+- Un conflicto real con ediciones del dueño hace fallar cada corrida hasta que se resuelva.
+- Una tarea omitida se paga dos veces y puede abrir dos veces una lección del sistema.
+- Un fetch fallido que `GitWorkspace.upstream` informa como `HEAD` todavía puede reemplazar
+  desde un `HEAD` viejo: no se pierde trabajo, pero el PR nuevo puede tener conflictos.
+
+## Adenda (GH-1668): el aviso cuando la reflexión falla seguido
+
+Tres corridas fallidas seguidas de `agentic reflect` abren un issue en el tracker del producto;
+las siguientes reemplazan su cuerpo y la primera que funciona lo cierra
+(`application/reflect_notice.py`). Lo que la corrida imprime, devuelve y levanta no cambia.
+
+- **Qué es un fallo.** Una corrida que levanta una `Exception`, un lote cortado por el entorno
+  (`Outcome.stopped`) o un lote donde fallaron todas las tareas (`domain/reflection_health.py`).
+  Funciona la que además llega a leer los playbooks; la que no tiene nada que hacer no dice nada.
+- **Dónde vive la racha.** En `<padre de run_registry_dir>/reflection/<clave>.json`, fuera de todo
+  checkout para sobrevivir a la rotación de stage0. La clave es `reaping.product_key` del
+  directorio resuelto del producto.
+- **Sin etiqueta.** El aviso es para una persona: con `agentic` el sistema lo tomaría como tarea.
+- **Escritura atómica repetida.** `adapters/reflection_record.py` copia la de otros adaptadores
+  en vez de compartirla, para no tocarlos en este cambio.
+- **Costo.** A lo sumo una corrida fallida por vuelta del poller; desde el tercer fallo, un
+  listado más una actualización o una creación.
+
+Límites conocidos:
+
+- Los fallos anteriores al lock (armar los puertos, argumentos, "not a git repository") no cuentan.
+- Una deuda sin pagar espera otra corrida (el poller no cambia), y un cierre reintentado puede
+  repetir su comentario.
+- La cola puede vaciarse con el issue abierto: tareas `failed` para siempre, o un ledger
+  commiteado antes de una entrega fallida.
+- Una tarea sin hechos cuenta en `reflected` y puede tapar un fallo total.
+- Un issue cuyo cierre falló conserva la cuenta vieja durante hasta dos fallos nuevos.
+- No hay backoff.
+- Checkouts separados o movidos llevan rachas separadas pero comparten el issue: uno puede
+  cerrarlo y el otro abre uno nuevo en su próximo fallo desde el tercero.

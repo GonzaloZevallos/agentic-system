@@ -116,23 +116,62 @@ def developer_excerpt(state: TaskState, ports: Ports, unit: str, head: str) -> s
     message); `dispatch` is the fixed
     line and no read; `none` is empty. Composed from `ci_excerpt` alone, so no text of a log
     reaches the Developer without the notice in front."""
+    text, _ = developer_excerpt_and_logs(state, ports, unit, head, ids_need_logs=False)
+    return text
+
+
+def developer_excerpt_and_logs(
+    state: TaskState, ports: Ports, unit: str, head: str, *, ids_need_logs: bool
+) -> tuple[str, list[ci.JobLog]]:
+    """`developer_excerpt`, with the failed jobs' logs for the reader of the failed test ids,
+    from one `failed_job_logs` call at most. Where the excerpt is read, its read serves both;
+    where it is not and `ids_need_logs`, the one read is for the ids. A read that raised, or no
+    `CiLogs`, gives no logs and is not tried again. Blocking; never raises. The logs are kept
+    before anything is made of them, so whoever reads them never changes the excerpt."""
+    kept: list[ci.JobLog] = []
+
+    def keep(logs: Sequence[ci.JobLog]) -> str:
+        kept.extend(logs)
+        return landing.test_failure_excerpt(logs)
+
+    due = "none"
+    excerpt = ""
     try:
-        match rules.full_checks_excerpt_due(state, unit, head):
+        due = rules.full_checks_excerpt_due(state, unit, head)
+        match due:
             case "dispatch":
-                return DISPATCH_LINE
+                excerpt = DISPATCH_LINE
             case "read":
-                return _read_for_developer(state, ports, unit)
-            case _:
-                return ""
+                excerpt = _read_for_developer(state, ports, unit, keep)
     except Exception:
-        return ""
+        excerpt = ""
+    if ids_need_logs and due != "read":
+        kept.extend(_logs_of_record(state, ports))
+    return excerpt, kept
 
 
-def _read_for_developer(state: TaskState, ports: Ports, unit: str) -> str:
+def _logs_of_record(state: TaskState, ports: Ports) -> list[ci.JobLog]:
+    """The failed jobs' logs of the red record's own head, or none."""
+    record = state.get("full_checks")
+    if ports.ci_logs is None or record is None:
+        return []
+    try:
+        return ports.ci_logs.failed_job_logs(_reference(state), record["head"])
+    except Exception:
+        return []
+
+
+def _reference(state: TaskState) -> str:
+    return f"agentic-ci/{state['id']}"
+
+
+def _read_for_developer(
+    state: TaskState, ports: Ports, unit: str, render: Callable[[Sequence[ci.JobLog]], str]
+) -> str:
     """Today's excerpt, untouched (`_failed_excerpt`), then the paragraph on the hung jobs of
     the record, joined once and only after the excerpt is built, so a failure in the paragraph
     never loses text already read and a record with no hung entry gives today's bytes."""
-    base = _failed_excerpt(state, ports, unit)
+    base = _failed_excerpt(state, ports, unit, render)
     hung = _hung_paragraph(state, ports)
     if not hung:
         return base
@@ -143,15 +182,17 @@ def _read_for_developer(state: TaskState, ports: Ports, unit: str) -> str:
     return f"{base}\n\n{CI_LOG_NOTICE}{hung}"
 
 
-def _failed_excerpt(state: TaskState, ports: Ports, unit: str) -> str:
+def _failed_excerpt(
+    state: TaskState, ports: Ports, unit: str, render: Callable[[Sequence[ci.JobLog]], str]
+) -> str:
     record = state.get("full_checks")
     if record is None:
         return ""
     text, records = ci_excerpt(
         ports,
-        f"agentic-ci/{state['id']}",
+        _reference(state),
         record["head"],
-        landing.test_failure_excerpt,
+        render,
         on_error=_ignore,
     )
     if not text:

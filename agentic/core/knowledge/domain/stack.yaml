@@ -111,6 +111,17 @@ checks:
 #     description: Invoice totals, taxes and payouts
 #     paths: ["app/billing/**"]
 #
+# `security_paths`: optional (GH-1585). Globs of your own added to a security area, for the
+# security surface the review derives: `sign-in`, `permissions`, `tenant-data`,
+# `route-or-input`, `external-content`, `secrets`, `dependencies` or `ci-permissions`. They only
+# add to the built-in patterns. Matching is case-sensitive, `*` crosses `/`, and `*/x` misses an
+# `x` at the root. Read at the task's base, so an edit governs from the next task. An invalid
+# entry refuses the run at preflight.
+#
+# security_paths:
+#   tenant-data: ["src/billing/*"]
+#   secrets: ["ops/vault/*"]
+#
 # `forbidden`: optional. A list of rules the Edit/Write hook denies a Developer from
 # adding: each names a `pattern`, the `extensions` it applies to, and the `reason` a
 # denial carries verbatim. One that was already in the file is not the task's. What a

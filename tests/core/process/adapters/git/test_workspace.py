@@ -2314,3 +2314,31 @@ def test_checkout_size_does_not_follow_a_root_that_is_a_symlink(tmp_path):
 
     with pytest.raises(NotADirectoryError):
         GitWorkspace(tmp_path, IDENTITY).checkout_size(tmp_path / "checkout")
+
+
+# -- GH-1581: the archived task document stays local -------------------------------------------
+
+
+@pytest.mark.parametrize("lease", [None, ""], ids=["plain", "leased on an absent ref"])
+@pytest.mark.parametrize("branch", ["archive/x", "refs/heads/archive/x"])
+def test_an_archived_ref_is_never_pushed(product, branch, lease):
+    ws = GitWorkspace(product, IDENTITY)
+    git("branch", "archive/x", cwd=product)
+    before = git("for-each-ref", "--format=%(refname)", cwd=_remote(product))
+
+    with pytest.raises(GitError, match="under archive/ and is never pushed"):
+        ws.push(branch, lease=lease)
+
+    assert git("for-each-ref", "--format=%(refname)", cwd=_remote(product)) == before
+
+
+def test_the_lock_sidecar_is_excluded_once_and_without_a_gitignore(product):
+    ws = GitWorkspace(product, IDENTITY)
+    ws.exclude_system_files()
+    ws.exclude_system_files()
+    exclude = (product / ".git/info/exclude").read_text().splitlines()
+    assert exclude.count(".agentic/tasks/*.lock") == 1
+    (product / ".agentic/tasks").mkdir(parents=True)
+    (product / f"{DOCUMENT}.lock").write_text("")
+    assert git("status", "--porcelain", cwd=product) == ""
+    assert not (product / ".gitignore").exists()

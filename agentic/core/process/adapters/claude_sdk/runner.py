@@ -47,6 +47,11 @@ the attempt is stalled, and when it is, reaps the attempt by its mark before any
 cancelled; only a CLI that survives the reap has its scope cancelled. The attempt then
 fails as `AttemptFailed(reason="stall")` -- never as the "interrupted" of an external
 cancellation, which stays what it was (GH-299, ADR-0057).
+
+A machine shutdown can kill a role's CLI before the run hears of its own signal (GH-1622).
+A session that broke (`AttemptFailed(reason="sdk")`) therefore waits a bounded time for the
+run's stop flag, without blocking the event loop, before it leaves as the role's failure:
+with the flag, the attempt leaves as the cancellation or as `RunStopped`.
 """
 
 from __future__ import annotations
@@ -90,8 +95,10 @@ from ...application.ports import (
     Presubmit,
     ProcessReaper,
     RawResult,
+    RunStopped,
     SchemaGuard,
     Scratch,
+    StopFlag,
 )
 from ...application.presubmit import CheckoutPresubmit
 from ...application.run_check import RunCheck
@@ -143,6 +150,12 @@ KNOWN_TOOLS = frozenset(
 # `options.stderr` is set; `options_for` below never sets it, so that use is dead code
 # here.
 MAX_BUFFER_BYTES: int = 16 * 1024 * 1024
+
+# How long a failed attempt waits for the run's stop flag, how often it looks, and how
+# long the cancellation that follows the flag is given to arrive (GH-1622).
+STOP_ARRIVAL_S: float = 2.0
+STOP_POLL_S: float = 0.05
+STOP_CANCEL_S: float = 5.0
 
 
 def options_for(
@@ -309,6 +322,7 @@ class ClaudeSdkRunner:
         check_results_dir: Path | None = None,
         scratch: Scratch | None = None,
         free_space: FreeSpace | None = None,
+        stop_flag: StopFlag | None = None,
     ):
         # `verbose` streams each role's generation to `stream` (stderr by default).
         # `env` is added to every role's process: the git identity, for one.
@@ -333,6 +347,9 @@ class ClaudeSdkRunner:
         # `TMPDIR` and no reading, as before.
         self.scratch = scratch
         self.free_space = free_space
+        # The run's stop flag (GH-1622), `None` when nothing can ever set it: then a failed
+        # attempt waits for nothing.
+        self.stop_flag = stop_flag
 
     async def run_once(
         self,
@@ -359,7 +376,12 @@ class ClaudeSdkRunner:
         token of its own, and reaped once its stream is closed, whichever way it ended.
         With `declared_checks`, a role that executes has its own check runs noted by the
         Bash hooks (`CheckRunLog`, GH-467), timed by this runner's `clock` and stamped by
-        `now`; they leave on the result, or on the `AttemptFailed` of a failed attempt."""
+        `now`; they leave on the result, or on the `AttemptFailed` of a failed attempt.
+
+        A shutdown can kill the CLI before the run hears of its own signal, so an
+        `AttemptFailed(reason="sdk")` waits up to `STOP_ARRIVAL_S` for the stop flag, after
+        the reap. A flag that arrives gives the cancellation up to `STOP_CANCEL_S` and then
+        raises `RunStopped`; without one the same failure leaves."""
         token = uuid.uuid4().hex
         hooks = HookActivity(self.clock)
         # One flag per attempt (GH-1169), set on every exit before anything is reaped: the
@@ -407,6 +429,8 @@ class ClaudeSdkRunner:
                 exc.enospc = exc.enospc or hooks.enospc or _caused_by_enospc(exc)
                 if runs is not None:
                     exc.check_runs = runs.snapshot()
+                if exc.reason == "sdk" and self.stop_flag is not None:
+                    await _raise_if_stopped(self.stop_flag)
                 raise
             except BaseException:
                 # A cancellation, or the process being asked to die: nothing to record, and
@@ -858,6 +882,18 @@ def _bound_check_tool(check_tool: CheckTool | None, abandon: AttemptAbandon) -> 
     if isinstance(check_tool, RunCheck):
         return _AbandonableCheck(check_tool, abandon)
     return check_tool
+
+
+async def _raise_if_stopped(stop: StopFlag) -> None:
+    """Returns when `stop` is not set within `STOP_ARRIVAL_S`. When it is, waits for the
+    cancellation the signal brings, and raises `RunStopped` if none came in `STOP_CANCEL_S`.
+    Both waits yield to the event loop."""
+    with anyio.move_on_after(STOP_ARRIVAL_S):
+        while not stop.is_set():
+            await anyio.sleep(STOP_POLL_S)
+    if stop.is_set():
+        await anyio.sleep(STOP_CANCEL_S)
+        raise RunStopped
 
 
 def _opened(

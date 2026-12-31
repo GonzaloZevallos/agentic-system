@@ -13,6 +13,7 @@ import pytest
 
 from agentic.core.process.adapters.filesystem.documents import FilesystemTaskDocuments
 from agentic.core.process.adapters.filesystem.lock import FilesystemRunLock
+from agentic.core.process.adapters.filesystem.run_limit_store import FilesystemRunLimitStore
 from agentic.core.process.adapters.filesystem.run_registry import FilesystemRunRegistry
 from agentic.core.process.adapters.filesystem.scratch import FilesystemScratch
 from agentic.core.process.application import dry_run, poll, ports
@@ -27,6 +28,7 @@ from agentic.core.process.application.dry_run import (
     read_only_ports,
 )
 from agentic.core.process.domain.notify import NotifiedRecord
+from agentic.core.process.domain.run_limit import ManualLimit
 from tests.conformance import tracker_queue_entries_agree_with_queue
 from tests.fakes import MemoryTracker, memory_ports
 
@@ -195,6 +197,31 @@ def test_the_refusal_is_no_error_a_gatherer_handles():
     assert not banned & set(DryRunRefused.__mro__)
 
 
+def test_a_dry_round_reads_trees_and_health_and_publishes_or_fetches_nothing():
+    class Inner:
+        def tree_of(self, commit: str) -> str:
+            return "tree"
+
+        def load(self) -> None:
+            return None
+
+    wrapped, *_, log = read_only_ports(
+        memory_ports(batch_git=Inner(), master_health=Inner()), Raises(), Raises(), None
+    )
+    git, health = wrapped.batch_git, wrapped.master_health
+    assert git is not None and health is not None
+    assert git.tree_of("c") == "tree" and health.load() is None
+    assert git.merge_step("a", "b") == ports.MergeStepUnread()
+    assert git.fetch_commit("a") is False
+    assert git.publish_batch("GH-1", "a") is None
+    assert [line.split()[1] for line in log.writes] == [
+        "batchgit.merge_step",
+        "batchgit.fetch_commit",
+        "batchgit.publish_batch",
+    ]
+    assert log.refused == []
+
+
 def test_every_port_comes_back_wrapped_and_the_untabled_ones_refuse():
     base = memory_ports(experiment=Raises(), scratch=Raises(), free_space=Raises())
     wrapped, reg, lck, launcher, log = read_only_ports(base, Raises(), Raises(), None)
@@ -227,6 +254,7 @@ def test_the_reads_of_the_real_filesystem_adapters_leave_the_disk_alone(tmp_path
     before = _tree(tmp_path)
     audited = {
         "RunLock": (FilesystemRunLock(root / "runs"), {"read": ("T",), "refusal": ("T",)}),
+        "RunLimitStore": (FilesystemRunLimitStore(root / "limit"), {"read": ()}),
         "RunRegistry": (
             FilesystemRunRegistry(root / "registry"),
             {
@@ -260,6 +288,21 @@ def test_the_reads_of_the_real_filesystem_adapters_leave_the_disk_alone(tmp_path
         for name, args in calls.items():
             getattr(adapter, name)(*args)
     assert _tree(tmp_path) == before
+
+
+def test_a_dry_round_reads_the_run_limits_and_writes_none(tmp_path):
+    store = FilesystemRunLimitStore(tmp_path / "limit")
+    stored = ManualLimit(3, NOW, None)
+    store.set_manual(stored)
+    ports_in = memory_ports(run_limits_store=store)
+    world, *_, log = read_only_ports(ports_in, Raises(), Raises(), None)
+    before = _tree(tmp_path)
+
+    assert world.run_limits_store.read() == ports.StoredLimits(manual=stored)
+    world.run_limits_store.set_manual(ManualLimit(1, NOW, None))
+    world.run_limits_store.clear_manual()
+
+    assert _tree(tmp_path) == before and len(log.writes) == 2
 
 
 def test_the_audits_reject_what_they_should(tmp_path):

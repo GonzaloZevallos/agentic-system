@@ -11,6 +11,8 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
   - [domain: landing (parte 4)](classes-process-domain-landing-4.md)
+  - [domain: landing (parte 5)](classes-process-domain-landing-5.md)
+  - [domain: landing (parte 6)](classes-process-domain-landing-6.md)
   - [domain: machine (parte 1)](classes-process-domain-machine-1.md)
   - [domain: machine (parte 2)](classes-process-domain-machine-2.md)
   - [domain: machine (parte 3)](classes-process-domain-machine-3.md)
@@ -18,8 +20,10 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
   - [domain: machine (parte 5)](classes-process-domain-machine-5.md)
   - [domain: machine (parte 6)](classes-process-domain-machine-6.md)
   - [domain: machine (parte 7)](classes-process-domain-machine-7.md)
+  - [domain: machine (parte 8)](classes-process-domain-machine-8.md)
   - [domain: playbook (parte 1)](classes-process-domain-playbook-1.md)
   - [domain: playbook (parte 2)](classes-process-domain-playbook-2.md)
+  - [domain: playbook (parte 3)](classes-process-domain-playbook-3.md)
   - [domain: roles (parte 1)](classes-process-domain-roles-1.md)
   - [domain: roles (parte 2)](classes-process-domain-roles-2.md)
   - [domain: roles (parte 3)](classes-process-domain-roles-3.md)
@@ -28,6 +32,7 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
   - [domain: state (parte 1)](classes-process-domain-state-1.md)
   - [domain: state (parte 10)](classes-process-domain-state-10.md)
   - [domain: state (parte 11)](classes-process-domain-state-11.md)
+  - [domain: state (parte 12)](classes-process-domain-state-12.md)
   - [domain: state (parte 2)](classes-process-domain-state-2.md)
   - [domain: state (parte 3)](classes-process-domain-state-3.md)
   - [domain: state (parte 4)](classes-process-domain-state-4.md)
@@ -39,13 +44,12 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
 
 ```mermaid
 classDiagram
-    class schemas__TechPlanWithAssumptions["TechPlanWithAssumptions"]
-    class schemas__UiDesignDraft["UiDesignDraft"]
     class schemas__UiDesignItem["UiDesignItem"]
     class schemas__UiDesignReview["UiDesignReview"]
     class schemas__UiFinalDesignReview["UiFinalDesignReview"]
     class schemas__Verdict["Verdict"]
     class schemas__VerdictWithSpecDraft["VerdictWithSpecDraft"]
+    class security_findings__Settled["Settled"]
     class stack_signals__Signals["Signals"]
     class tracker_items__CommentItem["CommentItem"]
     class tracker_items__HumanItem["HumanItem"]
@@ -57,9 +61,7 @@ classDiagram
 ## Relaciones con otras páginas
 
 - [domain: roles (parte 3)](classes-process-domain-roles-3.md)
-  - `schemas.UiDesignDraft` hereda de `schemas.DesignDraft`
   - `schemas.UiDesignItem` hereda de `schemas.DesignItem`
 - [domain: roles (parte 5)](classes-process-domain-roles-5.md)
-  - `schemas.TechPlanWithAssumptions` hereda de `schemas.TechPlan`
   - `schemas.UiDesignReview` hereda de `schemas.RoleOutput`
   - `schemas.Verdict` hereda de `schemas.RoleOutput`

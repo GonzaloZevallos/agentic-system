@@ -16,6 +16,7 @@ sequenceDiagram
     participant GitHub
     Poller->>Merge: spawn merge --issue N
     Merge->>GitHub: auto_merge_decision
+    Merge->>Merge: BatchCover, only on ci_run: a covered member merges with no fresh run
     GitHub-->>Merge: refusal (CI, findings, master moved...)
     Poller->>Land: spawn land --issue N
     Note over Land: --turn head (default); --turn conflict_lane (inert until GH-1335) skips recovery and release, takes only sync_master and marks its entry as the lane's
@@ -37,7 +38,7 @@ sequenceDiagram
     else budget spent, ledger only
         Land->>GitHub: escalate_ledger asks the human once, then none
     else budget spent, a clean slice exists
-        Land->>GitHub: land_slice lands what is approved
+        Land->>GitHub: land_slice lands what is approved, or waits while a landing batch holds it
     else budget spent, no slice
         Land->>Land: diagnose, then sync_master, restart or escalate
     end
@@ -50,6 +51,9 @@ sequenceDiagram
    `agentic/core/process/domain/rules.py:auto_merge_decision` si mergear. Cuando dice que no,
    el motivo es uno de los rechazos de la tabla del ADR-0048: CI sin terminar o roto,
    hallazgos abiertos, cabeza no revisada, master movido, intentos agotados.
+   Una espera tras un 5xx de GitHub al mergear (GH-1518,
+   `agentic/core/process/domain/rules.py:merge_delay_left`) no es un rechazo sino un `wait` de la
+   decisión: no empieza ningún aterrizaje.
    Uno de ellos es `open_escalation` (GH-784): una pausa de tracker, `owner_decision_unbuilt` o un
    `Escalated:` vivo (`agentic/core/process/application/merge.py:escalation_hold`). Es del humano:
    el aterrizaje no hace nada y el poller imprime `left to the human: open_escalation`.
@@ -113,6 +117,17 @@ sequenceDiagram
    que cuenta esa entrada como tomada solo si el `stack_since` pedido es `None` o igual al suyo. Así
    una espera liberada por una persona, con la cabeza aún sin poder traerse, empieza otra de 12 h y
    escala de nuevo, mientras `merge.py` y `resume.py`, que no pasan el valor, la leen como tomada.
+   **Cobertura de lote (GH-1481, [ADR-0121](../../adr/0121-lotes-de-aterrizaje.md)).** Antes de
+   pedir una corrida fresca, y sólo cuando la decisión es `ci_run`,
+   `agentic/core/process/application/merge.py:merge_task` pregunta una vez a
+   `agentic/core/process/application/batch_cover.py:BatchCover`. Si un lote verde cubre al miembro,
+   `agentic/core/process/domain/rules.py:_ci_run_decision` responde `merge` en vez de `ci_run` y no
+   hay corrida propia; en cualquier otro caso sigue el camino de hoy.
+   **El hijo de merge del lote (GH-1482).** `agentic merge --issue <dueño> --batch 12,15,18` mergea
+   los miembros en orden (`agentic/core/process/application/merge_batch.py:merge_batch`), cada uno
+   con `merge_task(batch_only=True)`: ahí la cobertura se pregunta también ante un `merge`, un
+   miembro no cubierto termina como `batch_uncovered` sin checks ni corrida, y el primero que no se
+   mergea corta el lote. Nada en producción lanza este hijo todavía.
 2. **El poller lanza `land`.** `agentic/core/process/application/poll.py:gather_merges`
    reúne también los candidatos a aterrizar, pero solo los de la Cabeza del orden de aterrizaje
    de cada producto. `agentic/core/process/application/poll.py:evaluate_landing_order` (solo
@@ -162,13 +177,14 @@ sequenceDiagram
    `dry_run`, el volumen no está retenido (`held` es la retención del volumen, nunca
    `starts_nothing` ni `holds_unread`: una lectura fallida de `agentic-hold` no lo detiene), existe
    el puerto `MasterHealthStore`, el tip es un sha de 40 hex, el fetch anduvo, no queda un commit
-   local fuera, la ref no es `HEAD` y el stack declara `merge_disjoint` en ese tip. Si corre, lee el
+   local fuera, la ref no es `HEAD` y el stack declara `merge_disjoint` o `merge_batch` en ese tip. Si corre, lee el
    CI de la rama vigilada en el tip (`watched_branch_ci`, todo `gh` dentro de
    `GhCallLog.caller('master_health')`), lo pliega en la `MasterHealth` del producto con una tabla
    cerrada sobre `ci.ci_state` y `runs_completed` y la guarda: es el único llamador de
    `MasterHealthStore.save`, y guarda antes de la lectura fresca de issues abiertos. Una ronda que
    no pudo leer el CI no guarda nada ni toca `last_seen`; un verde de menos de
-   `MASTER_HEALTH_REFRESH_S` en el mismo tip se salta la lectura. Mientras master está rojo dice
+   `MASTER_HEALTH_REFRESH_S` en el mismo tip se salta la lectura. Con master rojo y `merge_disjoint`
+   declarado (con solo `merge_batch` la salud se guarda y no dice ni abre nada) dice
    `agentic: poll: trust held: master red at <sha>, last green <sha>` y abre a lo sumo un issue de
    arreglo por producto: su cuerpo sale solo de `merge_trust.fix_issue_body` y su título es la frase
    fija `Master is red at <12 primeros del sha>`, de modo que ningún texto de commit, log, documento
@@ -276,6 +292,20 @@ sequenceDiagram
    `landing_adr._finish`); `landing.adr_decisions_spent` es el único que lo lee: un `checks_red`
    sin esa clave (juzgado contra la suite entera) no gasta cupo y uno con cualquier `gate_tier`,
    incluso desconocido, sí.
+   **ADR-0125 (`full_on_ci`):** vale para las dos puertas de aterrizaje, la del apply
+   (`landing_adr._gate`, con o sin pasada del Developer) y la de la regeneración
+   (`landing_regenerate._green`). Un chequeo del nivel que está en `full_on_ci` y tiene forma
+   afectada corre solo esa forma (`presubmit.listed_plan`, medida contra la base de la tarea),
+   también en sus reintentos; la completa la decide el CI. Una corrida afectada que no decidió
+   nada no pone la puerta en rojo. Un chequeo listado deja una línea en el log del aterrizaje,
+   con la causa, cuando su fila lleva `left_to_ci`, esté la puerta verde o no
+   (`presubmit.left_to_ci_lines`): cuando algo forzaba la completa (un glob de respaldo, el stack
+   o paths desconocidos) o la afectada no pasó. Una afectada que pasa sin nada que forzara la
+   completa no deja línea (`agentic/core/process/domain/presubmit.py:left_to_ci_cause`). En la
+   pasada del Developer, además, `landing_adr._developer` rechaza a mano el comando completo de
+   todo chequeo listado declarado en la base, esté o no en el nivel
+   (`run_check.hand_run_refusal`), se lo dice en el prompt (`describe_checks(on_ci=...)`) y anota
+   `forms` en la corrida (`landing_adr._record_forms`). Sin la llave, todo corre como antes.
    **GH-579:** los límites se informan por línea (sin archivo entero; fin de línea o salto final
    solos están dentro de límites), las líneas (b)/(c) son `bound`, lo que la decisión deja igual se
    nombra con `keep <ruta>:<línea>` en un commit (`kept_spots`; `role_failed` si un `spot` ni
@@ -462,3 +492,14 @@ sequenceDiagram
    humano, lo dice sin mencionar `--fresh`, y si la forma del escalado solo la mueve un reinicio
    (libro mayor, diagnóstico de profundidad 1) lo dice en vez de enviar a `land`, que responde
    `not_live` o `escalated_needs_restart` sin escribir nada.
+
+## El paso del lote en la ronda
+
+Con `merge_batch`, `BatchStep.decide` (`agentic/core/process/application/poll_batch.py`) corre dentro del lock, después de `gather_merges` y antes de `poll_plan` (`_round` en `agentic/core/process/application/poll.py`). Ver [lote de aterrizaje](lote-de-aterrizaje.md).
+
+Mientras hay un lote en vuelo se retienen lanzamientos:
+
+- **Poller.** `_round` aplica `poller_may_launch` (`agentic/core/process/domain/landing_batch.py`) sobre `BatchStep.holds`: no lanza ningún merge, tampoco los del carril rápido, ni el landing o el carril de conflicto de un miembro. Los aterrizajes y carriles de conflicto de quienes no son miembros salen igual. El carril de conflicto termina en un push y no en un merge. Un aterrizaje cuyo paso es `land_slice` sí mergea, así que también para quien no es miembro lo frena la retención del slice (abajo). El filtro va después de armar lo que `gather_orphans` da por atendido, así que un issue retenido no se lanza como huérfano. Si la lectura del lote falla, retiene a los miembros de los registros guardados que siguen en plazo (`within_deadline`).
+- **Slice.** `land_slice` (`agentic/core/process/application/landing_slice.py`) pregunta a `holds_slice` en dos puntos: antes de abrir el pull request del slice, cuando todavía no hay ninguno (no construye nada, vuelve a sellar `at` y termina), y justo antes de `tracker.merge` (termina sin mergear). Ninguno llama a `_refuse` ni agrega a `refused_slices`.
+
+La retención termina cuando el lote se disuelve o al vencer su plazo, con una excepción: si el fetch de master sigue fallando, `next_record` devuelve `Running` antes de mirar el plazo, y el poller retiene sin límite mientras el slice deja de retener al vencer. Los demás límites están en [lote de aterrizaje](lote-de-aterrizaje.md).

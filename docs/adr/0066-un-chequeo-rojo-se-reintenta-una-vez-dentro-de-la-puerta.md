@@ -105,3 +105,31 @@ regenerates them after each merge; a branch only proves that generation still wo
   que con un generador roto el chequeo cuesta unas 2 × `generate` (en apostrophe, unos 2 × 202 s).
 - **Fuera de alcance.** `docs.inputs` (saltar el chequeo en el nivel rápido) queda diferido: ver
   el addendum GH-603 de ADR-0074.
+
+## Adenda (2026-12-28, GH-1653): el reintento de `tests` elige por ids y no por la caché
+
+Es un cambio deliberado del reintento común de un flake en este repo. La forma
+`rerun_checks.tests.command` pasa a ser `uv run pytest -m "not llm" {failed_ids}`, sigue siendo
+serial y `test_id` no cambia. Se necesita porque la forma con la caché no permite pedir una lista
+dada de tests. No cambia código Python: el mecanismo de GH-530 (ADR-0085) ya estaba.
+
+- **Qué se reintenta.** Los ids que `presubmit.failed_ids` lee de la salida de esta corrida roja,
+  que `rerun_form_command` cita con `shlex.quote`, y no todo lo que la caché local todavía guarde.
+  Vale en las tres puertas (entrega, merge y `full_checks`), según la adenda de ADR-0085 sobre la
+  forma, que ya había reemplazado lo que este ADR dice arriba en «Qué comando».
+- **Cuándo corre el comando entero.** `rerun_command` no usa la forma si un id no es `expandable`
+  o si la lista citada supera `FAILED_IDS_ARG_BYTES`, como tampoco si no leyó ningún id o si
+  `ids_complete` no vale.
+- **Un id cortado por `test_id`.** Un parámetro que contiene ` - ` queda truncado, la forma vuelve
+  roja sin nombrar ningún id pedido, `rerun_resolved` la da por no resuelta y también corre el
+  comando entero. `--last-failed` sí resolvía este caso: es una regresión chica y aceptada.
+- **Un rojo con líneas `FAILED` y `ERROR`.** `test_id` no lee las líneas `ERROR`, así que un
+  reintento verde de los ids `FAILED` puede dar por resuelto el chequeo sin que el test con error
+  haya vuelto a correr. El hueco se acepta: no se amplía `test_id` ni se agrega una guarda. El job
+  `check` de CI es un respaldo parcial, porque su reintento con `--last-failed` incluye los tests
+  con error, pero un error intermitente puede pasar en los dos. Un rojo con sólo líneas `ERROR`
+  sigue reintentando el comando entero, porque `failed_ids` no lee ningún id.
+- **CI conserva la caché a propósito.** El reintento de `.github/workflows/ci.yml` sigue con
+  `--last-failed`: la puerta local elige por ids y CI elige por caché.
+- **Desde cuándo rige.** La clave se lee en la base de la tarea, así que gobierna desde la tarea
+  siguiente a la que mergea el cambio.

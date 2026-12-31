@@ -343,3 +343,58 @@ def test_a_product_without_ci_still_gets_run_checks():
 
 def test_the_gain_probe_asks_for_ci_covered_too():
     assert rules.gain_probe_wanted(_facts())
+
+
+# --- a green landing batch (GH-1481) ----------------------------------------------------------
+
+_REREADABLE = {"merge_ci": (_pair(outcome="no_verdict"),)}
+
+
+@pytest.mark.parametrize("over", [{}, _REREADABLE], ids=["a first run", "a reread"])
+def test_a_batch_cover_replaces_both_fresh_runs_with_the_merge(over):
+    assert rules.auto_merge_decision(_facts(**over)) == CI_RUN
+    assert rules.auto_merge_decision(_facts(batch_covered=True, **over)) == MERGE
+
+
+@pytest.mark.parametrize("over", [{}, _REREADABLE], ids=["a first run", "a reread"])
+@pytest.mark.parametrize(
+    "guard",
+    [
+        {"ci_plan_only": ("perf",), "ci_required": ("check", "perf"), "ci_verdict": None},
+        {"ci_untrusted": True, "ci_dispatch_declared": True},
+        {"ci_untrusted": None},
+    ],
+    ids=["names of the plan's own", "untrusted", "unknown trust"],
+)
+def test_a_batch_cover_never_decides_these_members(guard, over):
+    # A plan-only name with a verdict is what reaches `ci_run`: the gate waits without one.
+    guard = {**guard, "ci_verdict": _verdict("green")}
+    assert rules.auto_merge_decision(_facts(batch_covered=True, **guard, **over)) == CI_RUN
+
+
+_STALE = tuple(_pair(master=sha * 40, outcome="stale") for sha in "123456")
+_SPENT = tuple(_pair(master=sha * 40, republished=True, outcome="no_verdict") for sha in "123456")
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"ci_untrusted": True},
+        {"merge_ci": _STALE[: ci.CI_STALE_PAIRS_MAX]},
+        {"merge_ci": _SPENT[: ci.CI_NO_VERDICT_PAIRS_MAX]},
+        {"ci_verdict": _verdict("red", failing=(RED,))},
+        {"ci_verdict": _verdict("pending")},
+        {"ci_verdict": None},
+        {"status": "in_progress"},
+        {"open_blocking": 1},
+        {"in_eval_set": True},
+        {"conflicts": True},
+        {"pr_state": "CLOSED"},
+        {"reviewed_head": NEWER},
+        {"merge_failures": rules.MERGE_CALLS_MAX},
+    ],
+)
+def test_a_batch_cover_changes_no_refusal_and_no_wait(over):
+    today = rules.auto_merge_decision(_facts(**over))
+    assert today.kind in ("refuse", "wait")
+    assert rules.auto_merge_decision(_facts(batch_covered=True, **over)) == today
