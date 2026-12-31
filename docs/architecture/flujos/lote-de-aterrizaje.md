@@ -54,3 +54,17 @@ El poller (`_round` en `agentic/core/process/application/poll.py`), con `BatchSt
 1. `read`, antes del lock del registry.
 2. `decide`, dentro del lock, después de juzgar los merges. No compone con un hijo `merge` vivo del producto ni si el master cambió desde `read`.
 3. `launch`, al soltar el lock, también ante un pedido de stop o una excepción. En esos casos no trae los heads que faltan y sus líneas van a stderr.
+
+Las retenciones mientras hay un lote en vuelo usan estas piezas:
+
+- `BatchStep.holds` (`agentic/core/process/application/poll_batch.py`) es `Decision.holds`. Si la lectura del lote falló, son los miembros de los registros guardados en plazo, leídos con `stored_records` (`agentic/core/process/application/landing_batch_facts.py`), sin escribir nada ni usar la red.
+- `_round` filtra sus lanzamientos con `poller_may_launch` (`agentic/core/process/domain/landing_batch.py`).
+- `land_slice` (`agentic/core/process/application/landing_slice.py`) usa `stored_records` y `holds_slice`, con la clave `merge_batch` leída en master.
+
+Límites:
+
+- La retención termina cuando el lote se disuelve o al vencer su plazo (`within_deadline`), con una excepción: si el fetch de master sigue fallando, `next_record` devuelve `Running` antes de mirar el plazo. El poller retiene entonces sin límite, y el slice deja de retener al vencer.
+- Si falla la escritura de una disolución, el poller deja de retener y el slice espera hasta el plazo o hasta la siguiente escritura que salga bien.
+- Un slice que ya estaba abierto cuando aterriza un lote puede ser rechazado después porque master se movió, y ese rechazo cuenta. Es un riesgo que ADR-0121 acepta.
+- Todavía nada lanza en producción el hijo que mergea un lote (`ended_owners=()` en `poll_batch.py`), así que el stack no debe declarar `merge_batch`.
+- La excepción del presupuesto de la Cabeza por el tiempo del lote (punto 21 de ADR-0121) no está implementada.
