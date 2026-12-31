@@ -29,3 +29,27 @@ def test_a_prompt_that_drops_a_category_is_reported(prompt: str) -> None:
 
 def test_a_design_finding_is_the_developers() -> None:
     assert playbook.attribute("review", "platform_enhancement", "standard-design") == "developer"
+
+
+HUMAN_LINE = (
+    "a Human decision that names an invariant or a forbidden path overrides it; "
+    "a delivery that follows it does not breach it"
+)
+
+
+@pytest.mark.parametrize("prompt", REVIEW_PROMPTS)
+@pytest.mark.parametrize(
+    "pinned",
+    [
+        "`needs_owner`",
+        "`Owner-citable`",
+        "`invariant:<n>`",
+        "`forbidden:<prefix>`",
+        "`spec:<path>`",
+        "A marked row never shares its `file:line` with another row.",
+        HUMAN_LINE,
+    ],
+)
+def test_each_review_prompt_explains_the_owner_marker(prompt: str, pinned: str) -> None:
+    # Joined on whitespace: the prompts are wrapped at the column, and a wrap is not a change.
+    assert pinned in " ".join((PROMPTS / f"{prompt}.md").read_text().split())

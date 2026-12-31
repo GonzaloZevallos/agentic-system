@@ -16,13 +16,16 @@ from . import presubmit
 # The tool's description, which reaches the model with the tool definitions and never with
 # the system prompt: a product that declares no tiers renders the Developer prompt it always
 # did (ADR-0064).
-DESCRIPTION = (
+_DESCRIPTION_HEAD = (
     "Run one of the product's declared checks in your checkout, through the system. Run by "
     "hand, through this tool, only the checks for what you touched; the delivery gate runs "
     "the rest and reuses your passes on the same tree. The exit status, the output and the "
-    "time come from the system, never from you. A check with an affected form runs that form "
-    "first, then the full command if it is not green, and the reply states which form ran."
+    "time come from the system, never from you. "
 )
+_FORM_RULE = (
+    "A check with an affected form runs that form first, then the full command if it is not green"
+)
+DESCRIPTION = f"{_DESCRIPTION_HEAD}{_FORM_RULE}, and the reply states which form ran."
 
 # Why a verification's pass is not stored: it is not a check the gate declares, so there is no
 # result of it the gate could ever reuse (ADR-0065 addendum, GH-451).
@@ -95,13 +98,21 @@ def saturated(before: float | None, after: float | None, cores: int) -> bool:
     return max(readings, default=0.0) >= cores
 
 
-def description(verifications: Sequence[str]) -> str:
+def description(verifications: Sequence[str], full_on_ci: Sequence[str] = ()) -> str:
     """The tool's description: `DESCRIPTION` as it always was when the product declares no
-    verification, and with their names after it when it does."""
+    verification and leaves no check to CI. With `full_on_ci` its last sentence excepts those
+    checks; with verifications their names follow."""
+    text = DESCRIPTION
+    if full_on_ci:
+        text = (
+            f"{_DESCRIPTION_HEAD}{_FORM_RULE}, except these, which run only the affected form "
+            f"here while CI runs the full one: {', '.join(full_on_ci)}. The reply states which "
+            "form ran."
+        )
     if not verifications:
-        return DESCRIPTION
+        return text
     return (
-        f"{DESCRIPTION} It also runs the product's declared verifications, which take longer "
+        f"{text} It also runs the product's declared verifications, which take longer "
         f"than a Bash step may: {', '.join(verifications)}."
     )
 
@@ -150,6 +161,8 @@ class CheckRun:
     # The form a declared check ran and why, as the system recorded it; None for a verification
     # and for a refused name, whose reply has no `form:` line.
     form: presubmit.GateForm | None = None
+    # The row neither passed nor failed (`presubmit.decided_nothing`, the only source of it).
+    undecided: bool = False
 
 
 def unknown_check(name: str, declared: Sequence[str]) -> str:
@@ -161,6 +174,12 @@ def unknown_check(name: str, declared: Sequence[str]) -> str:
 HAND_WORKERS = 1
 
 
+def left_to_ci_listed(name: str, full_on_ci: Collection[str], affected: Mapping[str, str]) -> bool:
+    """Whether the full form of `name` belongs to CI: it is in `full_on_ci` and has an affected
+    form, the condition `plan_form` uses. A name without an affected form is not listed."""
+    return name in full_on_ci and name in affected
+
+
 def suite_refusal(
     name: str,
     *,
@@ -170,6 +189,8 @@ def suite_refusal(
     red: Collection[str],
     base: str,
     stores: bool | None,
+    full_on_ci: Collection[str] = (),
+    has_tool: bool = True,
 ) -> str | None:
     """Why a hand run of the declared check `name` is refused, or None to run it (ADR-0065,
     addendum 2026-11-25). The delivery gate runs `delivery` on its own, so a hand run of one
@@ -178,13 +199,20 @@ def suite_refusal(
     Developer is reproducing it). A check with an affected form is refused whatever `stores`
     says; one without is refused only when this call's pass would not be stored (`stores is
     False`), because a stored pass is what the gate reuses. `stores` is None for a caller that
-    never stores (the Bash hook): only the first rule is judged there. Pure: the caller reads
-    the tree and gives the answer."""
-    if name in verifications or name not in delivery or name in red:
+    never stores (the Bash hook): only the first rule is judged there. A listed check
+    (`left_to_ci_listed`) is refused to the Bash hook even outside `delivery` or in `red`,
+    since its full form is CI's; `has_tool` says whether its text may name `run_check`. Pure:
+    the caller reads the tree and gives the answer."""
+    if name in verifications:
         return None
+    listed = left_to_ci_listed(name, full_on_ci, affected)
+    if not (listed and stores is None) and (name not in delivery or name in red):
+        return None
+    if listed:
+        return _left_to_ci_refusal(name, affected[name], base, name in delivery, has_tool)
     command = affected.get(name)
     if command is not None:
-        shown = presubmit.workers_command(presubmit.affected_command(command, base), HAND_WORKERS)
+        shown = _hand_form(command, base)
         return (
             f"`{name}` is run by the delivery gate when you deliver, so it is not run in full "
             f"by hand. While you work, run its affected form with Bash: `{shown}` (or one test "
@@ -201,6 +229,28 @@ def suite_refusal(
     return None
 
 
+def _hand_form(command: str, base: str) -> str:
+    """An affected form as a hand run in Bash is told to type it."""
+    return presubmit.workers_command(presubmit.affected_command(command, base), HAND_WORKERS)
+
+
+def _left_to_ci_refusal(name: str, command: str, base: str, delivered: bool, has_tool: bool) -> str:
+    """The refusal of a listed check: it never says the gate or `run_check` runs it in full."""
+    text = (
+        f"The full form of `{name}` is run by CI, so it is not run by hand. While you work, run "
+        f"its affected form with Bash: `{_hand_form(command, base)}` (or one test file or test "
+        f"id), then commit and deliver."
+    )
+    text += (
+        f" The delivery gate runs that affected form of `{name}` when you deliver."
+        if delivered
+        else f" The delivery gate does not run `{name}`."
+    )
+    if has_tool:
+        text += f" `run_check`, when it runs `{name}`, runs only that affected form."
+    return text
+
+
 def unrecorded_reason(
     *,
     passed: bool,
@@ -213,6 +263,7 @@ def unrecorded_reason(
     witness_agreed: bool,
     store: bool,
     tree_read: bool = True,
+    undecided: bool = False,
 ) -> str | None:
     """Why a pass is not stored, or None when it is (invariant 3 of ADR-0065): a pass on a
     clean tree with a commit, a fingerprint, a valid setup-tree record, no drift and a
@@ -221,6 +272,8 @@ def unrecorded_reason(
     already in the store and is never written again."""
     if reused:
         return None
+    if undecided:
+        return "the affected form decided nothing"
     if not passed:
         return "the check did not pass"
     if not committed:
@@ -248,15 +301,18 @@ def _load(figure: float | None) -> str:
 
 def form_line(form: presubmit.GateForm) -> str:
     """The `form:` line of a reply: the affected form alone, or the full one with the cause and,
-    when there are any, the glob and the path that forced it."""
-    if form["mode"] == "affected-only":
+    when there are any, the glob and the path that forced it. A full form left to CI is said with
+    the same detail."""
+    left = form.get("left_to_ci", False)
+    if form["mode"] == "affected-only" and not left:
         return "form: affected-only"
     detail = [f"cause: {form['cause']}"]
     if "glob" in form:
         detail.append(f"glob: {form['glob']}")
     if "path" in form:
         detail.append(f"path: {form['path']}")
-    return f"form: full ({', '.join(detail)})"
+    shown = "affected-only, full form left to CI" if left else "full"
+    return f"form: {shown} ({', '.join(detail)})"
 
 
 def render(run: CheckRun) -> str:
@@ -268,8 +324,14 @@ def render(run: CheckRun) -> str:
         lines.append(form_line(run.form))
     if run.outcome is not None:
         lines.append(f"outcome: {run.outcome}")
-    # A machine too loaded to say is never reported as a red (invariant of GH-451).
-    if run.outcome not in (Outcome.NOT_READY, Outcome.UNVERIFIED):
+    # A machine too loaded to say is never reported as a red (invariant of GH-451), and neither
+    # is a run that decided nothing.
+    if run.undecided:
+        lines.append(
+            "nothing was decided: the affected form selected nothing or could not decide, and "
+            "CI runs the full form"
+        )
+    elif run.outcome not in (Outcome.NOT_READY, Outcome.UNVERIFIED):
         lines.append(f"passed: {'yes' if run.passed else 'no'}")
     lines.append(f"reused: {'yes' if run.reused else 'no'}")
     if run.cores is not None:

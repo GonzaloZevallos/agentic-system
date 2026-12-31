@@ -1,14 +1,17 @@
-Esta página muestra las clases públicas de los módulos del grupo `checks` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 4 de 4, con las clases en orden alfabético por módulo y clase.
+Esta página muestra las clases públicas de los módulos del grupo `checks` de `agentic.core.process.domain` y sus relaciones (herencia, composición, agregación y asociación); las relaciones con clases de otras páginas no se dibujan y se listan debajo del diagrama. Cada clase se identifica por su módulo y su nombre: si dos clases de la página se llaman igual, la etiqueta incluye el módulo. El grupo se dividió por cantidad: esta es la parte 4 de 5, con las clases en orden alfabético por módulo y clase.
 
 - Padre: [Clases de domain](classes-process-domain.md)
 - Hermanas:
   - [domain: checks (parte 1)](classes-process-domain-checks-1.md)
   - [domain: checks (parte 2)](classes-process-domain-checks-2.md)
   - [domain: checks (parte 3)](classes-process-domain-checks-3.md)
+  - [domain: checks (parte 5)](classes-process-domain-checks-5.md)
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
   - [domain: landing (parte 4)](classes-process-domain-landing-4.md)
+  - [domain: landing (parte 5)](classes-process-domain-landing-5.md)
+  - [domain: landing (parte 6)](classes-process-domain-landing-6.md)
   - [domain: machine (parte 1)](classes-process-domain-machine-1.md)
   - [domain: machine (parte 2)](classes-process-domain-machine-2.md)
   - [domain: machine (parte 3)](classes-process-domain-machine-3.md)
@@ -16,8 +19,10 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
   - [domain: machine (parte 5)](classes-process-domain-machine-5.md)
   - [domain: machine (parte 6)](classes-process-domain-machine-6.md)
   - [domain: machine (parte 7)](classes-process-domain-machine-7.md)
+  - [domain: machine (parte 8)](classes-process-domain-machine-8.md)
   - [domain: playbook (parte 1)](classes-process-domain-playbook-1.md)
   - [domain: playbook (parte 2)](classes-process-domain-playbook-2.md)
+  - [domain: playbook (parte 3)](classes-process-domain-playbook-3.md)
   - [domain: roles (parte 1)](classes-process-domain-roles-1.md)
   - [domain: roles (parte 2)](classes-process-domain-roles-2.md)
   - [domain: roles (parte 3)](classes-process-domain-roles-3.md)
@@ -27,6 +32,7 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
   - [domain: state (parte 1)](classes-process-domain-state-1.md)
   - [domain: state (parte 10)](classes-process-domain-state-10.md)
   - [domain: state (parte 11)](classes-process-domain-state-11.md)
+  - [domain: state (parte 12)](classes-process-domain-state-12.md)
   - [domain: state (parte 2)](classes-process-domain-state-2.md)
   - [domain: state (parte 3)](classes-process-domain-state-3.md)
   - [domain: state (parte 4)](classes-process-domain-state-4.md)
@@ -38,17 +44,17 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
 
 ```mermaid
 classDiagram
+    class performance__Result["Result"]
+    class performance__Run["Run"]
+    class performance__Scenario["Scenario"]
+    class presubmit__AffectedPlan["AffectedPlan"]
+    class presubmit__ApiBreakLine["ApiBreakLine"]
+    class presubmit__BudgetBreach["BudgetBreach"]
+    class presubmit__CheckResult["CheckResult"]
+    class presubmit__CiCover["CiCover"]
+    class presubmit__CiDispatch["CiDispatch"]
+    class presubmit__GateForm["GateForm"]
+    class presubmit__PlannedForm["PlannedForm"]
     class presubmit__RedCheck["RedCheck"]
     class presubmit__RerunForm["RerunForm"]
-    class presubmit__TimeoutFact["TimeoutFact"]
-    class presubmit__UngrantedWorkers["UngrantedWorkers"]
-    class presubmit__WitnessResult["WitnessResult"]
-    class run_check__CheckRun["CheckRun"]
-    class run_check__Outcome["Outcome"]
-    class run_check__Retry["Retry"]
-    class run_check__Verification["Verification"]
-    class run_check__VerificationCall["VerificationCall"]
-    class run_check__WallOverCeiling["WallOverCeiling"]
-    class suppressions__Forbidden["Forbidden"]
-    run_check__VerificationCall --> run_check__Outcome
 ```

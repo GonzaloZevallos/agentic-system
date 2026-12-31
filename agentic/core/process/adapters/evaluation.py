@@ -183,6 +183,7 @@ class EvaluationWorkspace:
             "gain_paths",
             "git_version",
             "head",
+            "head_on_a_ref",
             "integration_paths",
             "introduced_paths",
             "is_ancestor",

@@ -5,8 +5,10 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
   - [application: build](classes-process-application-build.md)
   - [application: checks (parte 1)](classes-process-application-checks-1.md)
   - [application: checks (parte 2)](classes-process-application-checks-2.md)
-  - [application: definition](classes-process-application-definition.md)
+  - [application: definition (parte 1)](classes-process-application-definition-1.md)
+  - [application: definition (parte 2)](classes-process-application-definition-2.md)
   - [application: landing (parte 1)](classes-process-application-landing-1.md)
+  - [application: landing_batch](classes-process-application-landing_batch.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
   - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
@@ -14,6 +16,7 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
   - [application: reflection (parte 2)](classes-process-application-reflection-2.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
   - [application: support (parte 10)](classes-process-application-support-10.md)
+  - [application: support (parte 11)](classes-process-application-support-11.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
   - [application: support (parte 3)](classes-process-application-support-3.md)
   - [application: support (parte 4)](classes-process-application-support-4.md)
@@ -25,14 +28,14 @@ Esta página muestra las clases públicas de los módulos del grupo `landing` de
 
 ```mermaid
 classDiagram
-    class landing_sync__Carried["Carried"]
     class landing_sync__HeadContext["HeadContext"]
     class landing_sync__Merges["Merges"]
     class landing_sync__ResumeContext["ResumeContext"]
+    class landing_sync__ResumeNotRegistered["ResumeNotRegistered"]
+    class landing_sync__ResumeNotStarted["ResumeNotStarted"]
     class landing_sync__SettleContext["SettleContext"]
     class merge__MergeResult["MergeResult"]
-    class merge_trust_gate__HeldResult["HeldResult"]
-    class merge_trust_gate__TrustDecision["TrustDecision"]
+    class merge_batch__BatchOutcome["BatchOutcome"]
     class tracker_items__SystemRun["SystemRun"]
     landing_sync__SettleContext --|> landing_sync__ResumeContext
 ```

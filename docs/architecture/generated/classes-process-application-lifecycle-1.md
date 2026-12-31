@@ -5,15 +5,18 @@ Esta página muestra las clases públicas de los módulos del grupo `lifecycle` 
   - [application: build](classes-process-application-build.md)
   - [application: checks (parte 1)](classes-process-application-checks-1.md)
   - [application: checks (parte 2)](classes-process-application-checks-2.md)
-  - [application: definition](classes-process-application-definition.md)
+  - [application: definition (parte 1)](classes-process-application-definition-1.md)
+  - [application: definition (parte 2)](classes-process-application-definition-2.md)
   - [application: landing (parte 1)](classes-process-application-landing-1.md)
   - [application: landing (parte 2)](classes-process-application-landing-2.md)
+  - [application: landing_batch](classes-process-application-landing_batch.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
   - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - [application: reflection (parte 1)](classes-process-application-reflection-1.md)
   - [application: reflection (parte 2)](classes-process-application-reflection-2.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
   - [application: support (parte 10)](classes-process-application-support-10.md)
+  - [application: support (parte 11)](classes-process-application-support-11.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
   - [application: support (parte 3)](classes-process-application-support-3.md)
   - [application: support (parte 4)](classes-process-application-support-4.md)
@@ -26,16 +29,16 @@ Esta página muestra las clases públicas de los módulos del grupo `lifecycle` 
 ```mermaid
 classDiagram
     class archive__ArchiveResult["ArchiveResult"]
-    class budget_round__BudgetCarry["budget_round.BudgetCarry"]
-    class budget_round__BudgetSink["BudgetSink"]
     class carve_out__CarveData["CarveData"]
     class carve_out__CarveRefused["CarveRefused"]
     class dry_run__DryRunLog["DryRunLog"]
     class dry_run__DryRunRefused["DryRunRefused"]
     class dry_run__ReadOnly["ReadOnly"]
+    class effective_limit__EffectiveLimit["EffectiveLimit"]
+    class effective_limit__LimitSetting["LimitSetting"]
     class notify__NotifyCarry["NotifyCarry"]
     class poll__Abandoned["Abandoned"]
-    class poll__BudgetCarry["poll.BudgetCarry"]
+    class poll__BudgetCarry["BudgetCarry"]
     class poll__CiRound["CiRound"]
     class poll__ConflictLanes["ConflictLanes"]
 ```

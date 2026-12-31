@@ -6,10 +6,13 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
   - [domain: checks (parte 2)](classes-process-domain-checks-2.md)
   - [domain: checks (parte 3)](classes-process-domain-checks-3.md)
   - [domain: checks (parte 4)](classes-process-domain-checks-4.md)
+  - [domain: checks (parte 5)](classes-process-domain-checks-5.md)
   - [domain: landing (parte 1)](classes-process-domain-landing-1.md)
   - [domain: landing (parte 2)](classes-process-domain-landing-2.md)
   - [domain: landing (parte 3)](classes-process-domain-landing-3.md)
   - [domain: landing (parte 4)](classes-process-domain-landing-4.md)
+  - [domain: landing (parte 5)](classes-process-domain-landing-5.md)
+  - [domain: landing (parte 6)](classes-process-domain-landing-6.md)
   - [domain: machine (parte 1)](classes-process-domain-machine-1.md)
   - [domain: machine (parte 2)](classes-process-domain-machine-2.md)
   - [domain: machine (parte 3)](classes-process-domain-machine-3.md)
@@ -17,8 +20,10 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
   - [domain: machine (parte 5)](classes-process-domain-machine-5.md)
   - [domain: machine (parte 6)](classes-process-domain-machine-6.md)
   - [domain: machine (parte 7)](classes-process-domain-machine-7.md)
+  - [domain: machine (parte 8)](classes-process-domain-machine-8.md)
   - [domain: playbook (parte 1)](classes-process-domain-playbook-1.md)
   - [domain: playbook (parte 2)](classes-process-domain-playbook-2.md)
+  - [domain: playbook (parte 3)](classes-process-domain-playbook-3.md)
   - [domain: roles (parte 1)](classes-process-domain-roles-1.md)
   - [domain: roles (parte 2)](classes-process-domain-roles-2.md)
   - [domain: roles (parte 3)](classes-process-domain-roles-3.md)
@@ -27,6 +32,7 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
   - [domain: state (parte 1)](classes-process-domain-state-1.md)
   - [domain: state (parte 10)](classes-process-domain-state-10.md)
   - [domain: state (parte 11)](classes-process-domain-state-11.md)
+  - [domain: state (parte 12)](classes-process-domain-state-12.md)
   - [domain: state (parte 2)](classes-process-domain-state-2.md)
   - [domain: state (parte 3)](classes-process-domain-state-3.md)
   - [domain: state (parte 4)](classes-process-domain-state-4.md)
@@ -38,9 +44,6 @@ Esta página muestra las clases públicas de los módulos del grupo `roles` de `
 
 ```mermaid
 classDiagram
-    class schemas__FinalDesignReview["FinalDesignReview"]
-    class schemas__FinalValidation["FinalValidation"]
-    class schemas__FinalValidationWithAssumptions["FinalValidationWithAssumptions"]
     class schemas__Finding["Finding"]
     class schemas__FitBucket["FitBucket"]
     class schemas__FitDecision["FitDecision"]
@@ -48,20 +51,27 @@ classDiagram
     class schemas__InterviewTurn["InterviewTurn"]
     class schemas__LandingDiagnosis["LandingDiagnosis"]
     class schemas__LessonDelta["LessonDelta"]
+    class schemas__NeedsOwner["NeedsOwner"]
     class schemas__PRD["PRD"]
     class schemas__Part["Part"]
     class schemas__PerfBudget["PerfBudget"]
-    schemas__FinalValidationWithAssumptions --|> schemas__FinalValidation
+    class schemas__PerfScenario["PerfScenario"]
+    class schemas__PlanCritique["PlanCritique"]
+    class schemas__PlanSize["PlanSize"]
+    class schemas__PlatformAnswers["PlatformAnswers"]
 ```
 
 ## Relaciones con otras páginas
 
 - [domain: roles (parte 3)](classes-process-domain-roles-3.md)
+  - `schemas.DefinitionSize` hereda de `schemas.PlanSize`
   - `schemas.DefinitionTurn` hereda de `schemas.InterviewTurn`
-  - `schemas.FinalDesignReview` hereda de `schemas.DesignReview`
 - [domain: roles (parte 5)](classes-process-domain-roles-5.md)
-  - `schemas.FinalValidation` hereda de `schemas.RoleOutput`
   - `schemas.InterviewTurn` hereda de `schemas.RoleOutput`
   - `schemas.LandingDiagnosis` hereda de `schemas.RoleOutput`
   - `schemas.PRD` hereda de `schemas.RoleOutput`
+  - `schemas.PlanCritique` hereda de `schemas.RoleOutput`
+  - `schemas.PlanSize` hereda de `schemas.RoleOutput`
+  - `schemas.PlatformAnswersWithAssumptions` hereda de `schemas.PlatformAnswers`
+  - `schemas.PlatformAnswers` hereda de `schemas.RoleOutput`
   - `schemas.SolutionTurn` hereda de `schemas.InterviewTurn`

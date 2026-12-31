@@ -2,7 +2,7 @@
 product that keeps the queue moving without a human watching it. Each round closes
 every task whose pull request already merged, retakes every pause an external API cut
 caused once its own wait elapsed, and launches at most one more unblocked issue -- never
-past the machine-wide concurrency cap (`Configuration.max_concurrent_runs`). Every
+past the machine-wide effective run limit (`effective_limit.effective_limit`). Every
 action is a detached `agentic close|resume|run|merge|land` child (`Launcher.spawn`); no
 role ever runs in this process (the plan's own invariant). Only a child that can spend a
 model session counts against that cap (`rules.counts_against_cap`): a merge child or a
@@ -21,6 +21,7 @@ decides in `rules.interrupted_run`."""
 from __future__ import annotations
 
 import functools
+import math
 import sys
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -61,6 +62,7 @@ from ..domain.boot import boot_verdict
 from ..domain.conflict_memo import ConflictMemo
 from ..domain.github_budget import RESOURCES, is_fresh
 from ..domain.landing import IssueRef, LandingStep, LandingStepKind
+from ..domain.landing_batch import poller_may_launch
 from ..domain.landing_order import Turn
 from ..domain.pull_memo import PullMemo
 from ..domain.retakes import (
@@ -93,6 +95,7 @@ from . import (
     conflict_lane_round,
     footprint_round,
     format_hold,
+    landing_batch_facts,
     landing_lane,
     landing_plan,
     notify,
@@ -114,11 +117,13 @@ from .conflict_record import (
     record_conflicts,
 )
 from .drawing_probe import DrawingCarry, screens_due_since
+from .effective_limit import effective_limit
 from .format_release import FormatReleaseCarry, release_fixed_holds
 from .issue_reads import ServedRound, serve_round
 from .master_health import MasterRedCarry
 from .master_health import observe as observe_master_health
 from .merge_trust_gate import ledger_documents
+from .poll_batch import BatchStep, batch_owners
 from .ports import (
     CheckoutCorrupt,
     GitError,
@@ -128,6 +133,7 @@ from .ports import (
     LaunchAttempt,
     Launcher,
     ListMayBeCut,
+    LiveSnapshot,
     LockRecord,
     OpenPullRequests,
     Ports,
@@ -376,7 +382,25 @@ class CiRound:
             return ports.tracker.ci_report(reference)
 
 
-def gather_closes(ports: Ports, pulls: PullRound | None = None) -> list[int]:
+def _walked(ports: Ports, snapshot: LiveSnapshot | None) -> Sequence[str]:
+    """The ids a gatherer that skips closed documents loads (GH-1499): the snapshot's live ones,
+    or every id without one. It only narrows: each document is judged once loaded."""
+    return ports.documents.ids() if snapshot is None else snapshot.live_ids()
+
+
+def _reopened(snapshot: LiveSnapshot, task_ids: Collection[str]) -> LiveSnapshot:
+    """`snapshot` with `task_ids` live: documents this round saved after taking it, and the save
+    drops `closed_at`."""
+    documents = tuple(
+        replace(d, summary=replace(d.summary, closed=False)) if d.task_id in task_ids else d
+        for d in snapshot.documents
+    )
+    return replace(snapshot, documents=documents)
+
+
+def gather_closes(
+    ports: Ports, pulls: PullRound | None = None, *, snapshot: LiveSnapshot | None = None
+) -> list[int]:
     """Every task whose pull request already merged and whose document has not
     recorded a closure yet (`agentic close`'s own candidates, read the same facts
     `cli._close_all` already does): closed once, since the next round no longer finds
@@ -385,7 +409,7 @@ def gather_closes(ports: Ports, pulls: PullRound | None = None) -> list[int]:
     under `closes`; the memo then keeps only the references seen here."""
     closes: list[int] = []
     seen: list[str] = []
-    for task_id in ports.documents.ids():
+    for task_id in _walked(ports, snapshot):
         number = ports.inbox.issue_of(task_id)
         if number is None:
             continue
@@ -412,7 +436,7 @@ def gather_closes(ports: Ports, pulls: PullRound | None = None) -> list[int]:
 
 
 def _recorded(raw: TaskState, key: str) -> dict[str, object]:
-    """A record the merge verb wrote (`merge_checks`, `merge_attempts`, `merge_failures`),
+    """A record the merge verb wrote (`merge_checks`, `merge_attempts`),
     read with `.get`: absent on every document that never saw one, and anything that is not
     a mapping reads as absent too. `merge_checks` also holds `checks` (default `[]`) and
     `failed_step` (default None) since GH-212, read with `.get` and absent on older ones."""
@@ -429,22 +453,20 @@ def _merge_facts(
     current_master: str | None,
     *,
     comments: Sequence[IssueComment] | None,
+    now: datetime | None,
     eval_set_unread: rules.EvalSetUnread | None = None,
 ) -> rules.MergeFacts:
     """What the poller can know about a delivered task before any worktree exists, every
     fact off the product checkout's own document, the tracker and the upstream sha --
     never the pull request's copy of the document. `touched_paths` stays `None`: the diff
-    is the verb's to read, in its worktree."""
+    is the verb's to read, in its worktree. `now` dates the transient merge delay and has no
+    default (GH-1518); `None` reads no delay, for a caller that decides no merge."""
     unit = rules.reviewed_unit(raw)
     pr_head = pull_request.head_oid if pull_request is not None else None
     checks = _recorded(raw, "merge_checks")
     attempts = _recorded(raw, "merge_attempts")
-    failures = _recorded(raw, "merge_failures")
     passed = checks.get("passed")
     count = attempts.get("count")
-    failed_count = failures.get("count")
-    failed_here = failures.get("head") == pr_head
-    failure = failures.get("failure")
     step = checks.get("failed_step")
     partition = rules.important_partition(raw)
     perf_convened, perf_verdict, perf_head = rules.perf_merge_facts(raw)
@@ -488,8 +510,7 @@ def _merge_facts(
         checks_passed=passed if isinstance(passed, bool) else None,
         current_master=current_master,
         followups_filed=raw.get("followups_filed") is True,
-        merge_failures=failed_count if isinstance(failed_count, int) and failed_here else 0,
-        merge_failure=failure if failed_here and failure in get_args(rules.MergeFailure) else None,
+        **rules.merge_failure_facts(raw.get("merge_failures"), pr_head, now),
         failed_step=(
             step
             if checks.get("head") == pr_head and step in get_args(presubmit.FailedStep)
@@ -772,6 +793,15 @@ def ci_wait_line(
     return f"agentic: poll: auto-merge #{number} -> waiting: ci {what} ({bound})"
 
 
+def merge_retry_line(number: int, left_s: float) -> str:
+    """The poller's line for a pending transient merge delay (GH-1518)."""
+    seconds = math.ceil(left_s)
+    return (
+        f"agentic: poll: auto-merge #{number} -> waiting: merge retry after gh_transient "
+        f"({seconds}s left)"
+    )
+
+
 ConflictSource = Literal["github", "probe", "recorded"]
 
 
@@ -846,6 +876,8 @@ class MergeAssessment:
     unfetchable: dict[str, object] | None = None
     # The conflict git recorded applies to this exact (head, master) pair; never GitHub's reading.
     recorded_conflict: bool = False
+    # `facts` as the CI gate reads them, before any CI answer: what a landing batch judges.
+    gated_facts: rules.MergeFacts | None = None
 
 
 @dataclass(frozen=True)
@@ -962,6 +994,7 @@ def assess_merge(
     # `not_ready`, or one the document alone answers, costs no read.
     from .merge import thread_needed
 
+    now = now or datetime.now(UTC)
     facts = _merge_facts(
         task_id,
         raw,
@@ -970,6 +1003,7 @@ def assess_merge(
         number,
         current_master,
         comments=_thread(ports, task_id, number, threads) if thread_needed(raw) else [],
+        now=now,
         eval_set_unread=eval_set_unread,
     )
     # GH-492: the base reading of the conflict is GitHub's and the one git recorded for this
@@ -1041,7 +1075,7 @@ def assess_merge(
         # probe (an escalated child's record is cleared even when nothing was read); the expiry
         # facts are filled only in a turn where a head was read missing. `landing_step` reads them,
         # the decision does not.
-        clock, facts = _unfetchable_clock(raw, facts, now or datetime.now(UTC))
+        clock, facts = _unfetchable_clock(raw, facts, now)
     unread = False
     source: ConflictSource | None = None
     if (
@@ -1063,7 +1097,8 @@ def assess_merge(
         facts = replace(facts, conflicts=conflicts)
         decision = rules.auto_merge_decision(gated(facts))
     report = None
-    if gate.names and decision.kind != "refuse":
+    if gate.names and decision.kind != "refuse" and rules.merge_delay_left(facts) is None:
+        # A pending merge delay (GH-1518) waits whatever the CI says, so nothing is read.
         # Every refusal ahead of the CI's is ruled out: only now is the report read.
         if ci_round is not None:
             report = ci_round.report(ports, str(reference))
@@ -1086,6 +1121,7 @@ def assess_merge(
         source if facts.conflicts else None,
         unfetchable=clock or None,
         recorded_conflict=recorded,
+        gated_facts=gated(facts),
     )
 
 
@@ -1224,11 +1260,11 @@ def _adr_collision(
         return None
 
 
-def awaiting_merge(ports: Ports) -> bool:
+def awaiting_merge(ports: Ports, *, snapshot: LiveSnapshot | None = None) -> bool:
     """Whether any task has a pull request and no closure: the one cheap read, on exactly
     what `gather_merges` itself filters on, that decides if the round needs the upstream
     sha at all (a fetch). Whether such a task may merge is `rules.auto_merge_decision`'s."""
-    for task_id in ports.documents.ids():
+    for task_id in _walked(ports, snapshot):
         raw = ports.documents.load(task_id) or {}
         if raw.get("pull_request") and not raw.get("closed_at"):
             return True
@@ -1470,7 +1506,12 @@ LandingCandidate = tuple[str, int, TaskState, bool]
 
 
 def _landing_candidates(
-    ports: Ports, skip: frozenset[int], busy: frozenset[str], lock: OrderLock
+    ports: Ports,
+    skip: frozenset[int],
+    busy: frozenset[str],
+    lock: OrderLock,
+    *,
+    snapshot: LiveSnapshot | None = None,
 ) -> list[LandingCandidate]:
     """The landing-order members, ordered, as `(task_id, number, raw, assessable)` (GH-1333):
     every task with an issue outside `skip`, no `closed_at` and a pull request, each judged once
@@ -1479,7 +1520,7 @@ def _landing_candidates(
     round reads a lock or a document for the order, shared by `gather_merges` (which batches the
     CI over the assessable ones) and `evaluate_landing_order`."""
     out: list[LandingCandidate] = []
-    for task_id in ports.documents.ids():
+    for task_id in _walked(ports, snapshot):
         number = ports.inbox.issue_of(task_id)
         if number is None or number in skip:
             continue
@@ -1512,6 +1553,7 @@ def evaluate_landing_order(
     ci_round: CiRound | None = None,
     available: int = 0,
     drawing: DrawingCarry | None = None,
+    snapshot: LiveSnapshot | None = None,
 ) -> LandingRound:
     """The first phase (GH-588): `assess_merge` over every task with a pull request and no
     `closed_at`, and the head of the landing order over them (`landing_order.advance`, the one
@@ -1537,7 +1579,7 @@ def evaluate_landing_order(
     the default 0 is the round as it was."""
     now = now or datetime.now(UTC)
     if candidates is None:
-        candidates = _landing_candidates(ports, skip, busy, lock)
+        candidates = _landing_candidates(ports, skip, busy, lock, snapshot=snapshot)
     entries: list[OrderEntry] = []
     members: list[landing_order.Member] = []
 
@@ -2064,6 +2106,8 @@ def gather_merges(
     pulls: PullRound | None = None,
     drawing: DrawingCarry | None = None,
     conflict_lanes: ConflictLanes | None = None,
+    snapshot: LiveSnapshot | None = None,
+    collector: landing_batch_facts.Collector | None = None,
 ) -> list[int]:
     """Every delivered, unclosed task `rules.auto_merge_decision` finds worth a merge
     child -- `merge` or `run_checks` -- and a line appended to `lines` for each one it
@@ -2103,8 +2147,10 @@ def gather_merges(
     read and the refusal note. `judged` (when given, GH-1291) collects, for each task whose pull
     request the round assessed and that can lead the order, whether it waits on a person
     (`landing.waits_on_human`, as the order read it): footprint admission's only view of the merge
-    pass. `conflict_lanes` (GH-1335, when given) turns the conflict lanes on over its `available`
-    slots: a waiting member chosen as a lane, or one whose lane is open (the retake), is no longer
+    pass. `collector` (GH-1691, when given) takes the pass's readings, order and queue for a
+    landing batch: output only. `conflict_lanes` (GH-1335, when given) turns the conflict lanes on
+    over its `available` slots:
+    a waiting member chosen as a lane, or one whose lane is open (the retake), is no longer
     skipped with its waiting line but collected in `conflict_lanes.candidates` (the retakes first)
     with that line stored, to be printed after the plan if it is not slotted; it asks
     `_landing_step` for the `conflict_lane` turn, which reads and writes nothing."""
@@ -2115,14 +2161,17 @@ def gather_merges(
     found: list[int] = []
     # GH-1333: the members are judged once, and the CI of the assessable ones is read in one
     # batch: a local of this round, so no later round is served from it.
-    candidates = _landing_candidates(ports, skip, busy, lock)
+    candidates = _landing_candidates(ports, skip, busy, lock, snapshot=snapshot)
     declared: dict[str, tuple[str, ...]] = {}
     ci_round = CiRound.read(
         ports,
         [
             str(raw["pull_request"])
             for _, _, raw, assessable in candidates
-            if assessable and _gated_by_ci(ports, raw, declared)
+            if assessable
+            # GH-1518: a pending merge delay waits whatever the CI says, so it is not batched.
+            and rules.recorded_delay_left(raw.get("merge_failures"), now) is None
+            and _gated_by_ci(ports, raw, declared)
         ],
     )
     round_ = evaluate_landing_order(
@@ -2146,7 +2195,10 @@ def gather_merges(
         ci_round=ci_round,
         available=conflict_lanes.available if conflict_lanes is not None else 0,
         drawing=drawing,
+        snapshot=snapshot,
     )
+    if collector is not None:
+        _collect_batch(collector, round_)
     lane_members: list[conflict_lane_round.LaneMember] = []
     lane_steps: dict[int, LandingStep] = {}
 
@@ -2277,7 +2329,12 @@ def gather_merges(
             head = pull_request.head_oid if pull_request is not None else None
             out.append(f"agentic: poll: auto-merge #{number} -> conflict unread ({head})")
         if decision.kind == "wait":
-            out.append(ci_wait_line(number, facts, report))
+            left = rules.merge_delay_left(facts)
+            out.append(
+                ci_wait_line(number, facts, report)
+                if left is None
+                else merge_retry_line(number, left)
+            )
         elif decision.kind == "refuse":
             line = f"agentic: poll: auto-merge #{number} -> left to the human: {decision.reason}"
             if decision.reason == "eval_set_unreadable" and facts.eval_set_unread is not None:
@@ -2600,6 +2657,7 @@ def gather_resumes(
     skip: frozenset[int] = frozenset(),
     format_rules: dict[int, FormatCarried] | None = None,
     labels: Mapping[int, tuple[str, ...] | None] | None = None,
+    snapshot: LiveSnapshot | None = None,
 ) -> list[rules.ResumeCandidate]:
     """Every paused task `rules.auto_resumable` finds eligible, with the `since`/
     `prior`/`limit` `rules.next_attempt_at` needs, and the `chase_prior`/`ceiling_spent`
@@ -2611,7 +2669,7 @@ def gather_resumes(
     is no wait to measure `since` from. An issue in `skip` (GH-899: a stacked child the round
     holds) is not evaluated and its comments are not read."""
     resumes: list[rules.ResumeCandidate] = []
-    for task_id in ports.documents.ids():
+    for task_id in _walked(ports, snapshot):
         number = ports.inbox.issue_of(task_id)
         if number is None or number in skip:
             continue
@@ -2792,6 +2850,8 @@ def hold_format_failures(
     lock: RunLock,
     busy: Collection[str],
     labels: Mapping[int, tuple[str, ...] | None] | None = None,
+    *,
+    snapshot: LiveSnapshot | None = None,
 ) -> list[str]:
     """The hold step of the format retakes (GH-1019), a sibling of `escalate_persisted_limits`:
     for every paused task whose format retakes are spent and has no hold, `_write_format_hold`;
@@ -2799,7 +2859,7 @@ def hold_format_failures(
     for a task with a free writer (`stack_hold.free_writer`: no live run, no live lock), and the
     caller never calls it in a dry round. A task with `noted_at` costs no call."""
     out: list[str] = []
-    for task_id in ports.documents.ids():
+    for task_id in _walked(ports, snapshot):
         number = ports.inbox.issue_of(task_id)
         if number is None:
             continue
@@ -2825,6 +2885,8 @@ def rate_limit_escalations(
     now: datetime,
     at_work: Callable[[str], bool],
     out: list[str],
+    *,
+    snapshot: LiveSnapshot | None = None,
 ) -> None:
     """GitHub's rate-limit pause after 12 h (GH-989), read from the documents alone: a round
     with nothing owed makes no tracker call. For each task not at work: when
@@ -2835,7 +2897,7 @@ def rate_limit_escalations(
     verbs: a failure is recorded in `tracker_failures` and the round goes on, and
     `rate_limit_noticed_at` is stamped only when both landed, so a failed one is retried by the
     next round and a comment that landed is never posted twice."""
-    for task_id in ports.documents.ids():
+    for task_id in _walked(ports, snapshot):
         if ports.inbox.issue_of(task_id) is None or at_work(task_id):
             continue
         raw = ports.documents.load(task_id) or {}
@@ -3565,15 +3627,28 @@ def _arm_counts(
     registry: RunRegistry,
     product: str,
     queued: Mapping[int, TaskState | None],
+    *,
+    snapshot: LiveSnapshot | None = None,
 ) -> dict[str, int]:
     """Tasks per arm name, each counted once: the documents under this experiment's id (the
     queue's own were loaded already) and the launch records with an arm whose issue has no
     document yet."""
     counts: dict[str, int] = {}
     loaded = {ports.inbox.task_id(n): doc for n, doc in queued.items() if doc is not None}
-    for task_id in ports.documents.ids():
-        doc = loaded[task_id] if task_id in loaded else ports.documents.load(task_id)
-        given = (doc or {}).get("assignment")
+    if snapshot is None:
+        found = (
+            loaded[task_id] if task_id in loaded else ports.documents.load(task_id)
+            for task_id in ports.documents.ids()
+        )
+        assignments = [(doc or {}).get("assignment") for doc in found]
+    else:
+        assignments = [doc.get("assignment") for doc in loaded.values()]
+        assignments += [
+            given
+            for task_id, given in snapshot.assignments(declaration.id).items()
+            if task_id not in loaded
+        ]
+    for given in assignments:
         if given is not None and given.get("experiment") == declaration.id:
             counts[given["arm"]] = counts.get(given["arm"], 0) + 1
     for number, doc in queued.items():
@@ -3771,24 +3846,28 @@ def unaccounted_lines(
 
 def reflect_lines(cfg: Configuration, ports: Ports, launcher: Launcher, argv0: str) -> list[str]:
     """Launches `agentic reflect --all` (ADR-0043) -- a detached child, like every other
-    action here -- only when the product has closed tasks nobody reflected on yet. It reads
-    and spawns and nothing else: no task state, no document, no lock of a task. Any doubt
-    (a `gh` or git failure, an unreadable record) reads as nothing to reflect on, and a
-    failed spawn is a line, never the round's end. The child takes the `playbook` run lock
-    itself, so a second spawn while one is working refuses and exits."""
+    action here -- when the product has closed tasks nobody reflected on yet, or when that
+    cannot be read (a `gh` or git failure, an unreadable record): the child reads again and
+    says why, and the line names only the error's class. It reads and spawns and nothing
+    else: no task state, no document, no lock of a task. A failed spawn is a line, never the
+    round's end. The child takes the `playbook` run lock itself, so a second spawn while one
+    is working refuses and exits."""
+    unread = ""
     try:
         due = reflect_run.pending(cfg, ports)
-    except (ValueError, OSError, GitError, KeyError, TypeError):
-        # a malformed `gh` item must never fail the poll round (invariant 12)
-        return []
-    if not due:
-        return []
+    except (ValueError, OSError, GitError, KeyError, TypeError) as error:
+        # never fails the poll round (invariant 12); the message may carry text of a record
+        unread = f" (pending tasks could not be read: {type(error).__name__})"
+    else:
+        if not due:
+            return []
     argv = [argv0, "reflect", "--all", "--product-dir", str(cfg.product_dir)]
     try:
         pid = launcher.spawn(argv)
     except OSError as exc:
-        return [f"agentic: poll: reflect -> not launched: {exc}"]
-    return [f"agentic: poll: reflect {len(due)} task(s) -> pid {pid}"]
+        return [f"agentic: poll: reflect{unread} -> not launched: {exc}"]
+    what = unread or f" {len(due)} task(s)"
+    return [f"agentic: poll: reflect{what} -> pid {pid}"]
 
 
 def _argv(argv0: str, command: str, number: int, product_dir: str, *extra: str) -> list[str]:
@@ -3975,6 +4054,35 @@ def _announce_spent(ports: Ports, cfg: Configuration, notice: RetakesSpent) -> l
     return lines
 
 
+_STOPPED_BEFORE_EXECUTE = "agentic: poll: stopped before execute"
+
+
+def _collect_batch(collector: landing_batch_facts.Collector, round_: LandingRound) -> None:
+    """One merge pass's readings, order and queue, as a landing batch reads them."""
+    for entry in round_.entries:
+        assessed = entry.outcome
+        reading = landing_batch_facts.MemberReading(
+            entry.raw, abandoned=isinstance(assessed, Abandoned)
+        )
+        if isinstance(assessed, MergeAssessment):
+            pull = assessed.pull_request
+            reading = landing_batch_facts.MemberReading(
+                entry.raw,
+                member=entry.member,
+                head=None if pull is None else pull.head_oid,
+                facts=assessed.gated_facts,
+                decision=assessed.decision,
+            )
+        collector.readings[entry.number] = reading
+    collector.order = landing_order.Order(round_.head, round_.yielded)
+    collector.queue = tuple(e.member for e in round_.entries if e.member is not None)
+
+
+def _asked(stop: Callable[[], bool] | None) -> bool:
+    """Whether the poller was asked to stop (GH-1500). Without `stop` nobody can ask."""
+    return stop is not None and stop()
+
+
 def execute(
     actions: Sequence[rules.PollAction],
     cfg: Configuration,
@@ -3992,6 +4100,7 @@ def execute(
     spent_notices: Mapping[int, RetakesSpent] | None = None,
     format_rules: Mapping[int, FormatCarried] | None = None,
     stack_hints: Mapping[int, StackHint] | None = None,
+    stop: Callable[[], bool] | None = None,
 ) -> list[str]:
     """Carries out this round's actions, in the order `rules.poll_plan` already fixed:
     a detached `agentic close|resume|run` child each, through `launcher.spawn` alone --
@@ -4021,12 +4130,37 @@ def execute(
     that `gather_orphans` made. A `retakes_spent` action announces the spent budget of
     `spent_notices[issue]` (`_announce_spent`), spawning nothing. A `resume` of an issue in
     `format_rules` (GH-1019) counts its format retake before the spawn (`_count_format_retake`),
-    here and nowhere else."""
+    here and nowhere else.
+
+    `stop` (GH-1500) is read before each action and nowhere else: never between a charge and its
+    spawn, nor inside the wait for registration. The action in progress finishes and the next
+    does not start. What one action can block for; a child is spawned detached and never waited
+    to its end, and a `gh` call is bounded by `GH_TIMEOUT_S` (60 s) plus the drain of a killed
+    `gh`, the poller having no retry policy. A write (label, comment) first waits its
+    machine-wide write turn (`FilesystemWriteGate.take`), refused only past `GH_RATE_WAIT_MAX_S`
+    (900 s), and the poller's `NullStopFlag` does not cut that wait:
+
+    - `close`: the spawn alone.
+    - `launch`, `merge`, `land`: the spawn and `await_registration` (`REGISTER_WAIT_S`, 60 s);
+      a conflict lane retake posts one comment first, another `gh` call.
+    - `resume`, `retake`: the spawn, one comment (a `gh` call) and `await_registration`; a
+      retake also reads the issue's comments for its count, another `gh` call.
+    - `retakes_spent`: no spawn; `release_processes` reaps three scopes, each
+      `REAP_GRACE_S` + `REAP_KILL_WAIT_S` (7 s), then a label call and a comment call.
+
+    The stop lets any of these finish, so it promises no exit time."""
     product = ports.stack.product()
     product_dir = str(cfg.product_dir)
     total_attempts = len(rules.LAUNCH_SCHEDULE)
     lines: list[str] = []
-    for action in actions:
+    for started, action in enumerate(actions):
+        if _asked(stop):
+            lines.append(
+                f"agentic: poll: stopped after {started} of {len(actions)} actions"
+                if started
+                else _STOPPED_BEFORE_EXECUTE
+            )
+            break
         task_id = ports.inbox.task_id(action.issue)
         if action.kind == "close":
             argv = _argv(argv0, "close", action.issue, product_dir)
@@ -4319,18 +4453,6 @@ def _record_conflicts(
         now=now,
         out=out,
     )
-
-
-def _sweep_busy(
-    ports: Ports, registry: RunRegistry, actions: Sequence[rules.PollAction]
-) -> frozenset[str]:
-    """The tasks the worktree sweep leaves alone this round (GH-824), as `GH-N`: this product's
-    registered runs, read fresh after `execute`, and the issue of every action of the round,
-    a close included. A land is registered before it takes the task's lock and a child just
-    spawned may not hold it yet, so the lock alone is not enough."""
-    product = ports.stack.product()
-    running = {r.task_id for r in registry.live() if r.product == product}
-    return frozenset(running | {ports.inbox.task_id(a.issue) for a in actions})
 
 
 def _exempt_candidates(
@@ -4753,6 +4875,7 @@ def run_once(
     heal_carry: HealCarry | None = None,
     drawing_carry: DrawingCarry | None = None,
     budget_carry: BudgetCarry | None = None,
+    stop: Callable[[], bool] | None = None,
 ) -> list[str]:
     """One round: gather, decide (`rules.poll_plan`), carry out. The slot count and the
     launch candidates are read under `registry.exclusive()` together (Tech Lead plan):
@@ -4765,13 +4888,14 @@ def run_once(
     The merges (GH-178) are gathered inside the same exclusive section, from the same
     memoised upstream, and only when some delivered task awaits one: `eval_set` is the
     issues whose merge is the human's verdict, `None` when it could not be read, which
-    refuses every merge (`rules.auto_merge_decision`). The slots are `cfg.max_concurrent_runs`
-    minus the live children `rules.counts_against_cap` says count; the others (`merge`,
-    `land_checks`) are passed to `poll_plan` as `live_exempt`, from the same `live()` read,
-    and the tasks that have any live child of this product are `busy`: no merge or land
-    candidate is gathered for them (GH-263). A `land_model` land may use one slot above the
-    cap (`rules.LAND_HEADROOM`, GH-270): `land_slots` is computed here from the same `live`
-    and nothing else. One line per `PollPlan.deferred` item ends the
+    refuses every merge (`rules.auto_merge_decision`). The slots are the effective run limit
+    (`effective_limit.effective_limit`, read once a round from `ports.run_limits_store`; its
+    notes join the round's output) minus the live children `rules.counts_against_cap` says
+    count; the others (`merge`, `land_checks`) are passed to `poll_plan` as `live_exempt`,
+    from the same `live()` read, and the tasks that have any live child of this product are
+    `busy`: no merge or land candidate is gathered for them (GH-263). A `land_model` land may
+    use one slot above the limit (`rules.LAND_HEADROOM`, GH-270): `land_slots` is computed
+    here from the same limit and `live`. One line per `PollPlan.deferred` item ends the
     round's output, and `nothing to do this round` is printed only when there is nothing
     at all to say. The GH-375 board mirror (`board_sync.mirror`) runs last, outside the
     exclusive section, and its notes join the others; with no board in `ports` it makes no
@@ -4817,7 +4941,11 @@ def run_once(
     `ports.github_budget`, a round that returned normally ends with `agentic: poll: github budget
     core=N graphql=N search=N` (`unknown` for a resource missing or stale; `unread (<Class>)` when
     the read failed), read from `stored()` in a dry or rate-limited round and from `current()`
-    otherwise, and only when it differs from the last one. Output only, never a metric."""
+    otherwise, and only when it differs from the last one. Output only, never a metric.
+    `stop` (GH-1500) is the poller's cooperative stop, read between the steps of the round: once
+    it answers True before `execute`, no action runs and the output is the lines of the writes
+    already made plus `stopped before execute`; `execute` reads it before each action; after
+    it, each remaining step is skipped and the budget line is not read."""
     result = _round(
         cfg,
         ports,
@@ -4844,14 +4972,37 @@ def run_once(
         pull_memo=pull_memo,
         heal_carry=heal_carry,
         drawing_carry=drawing_carry,
+        stop=stop,
     )
-    if ports.github_budget is None or budget_carry is None:
+    if ports.github_budget is None or budget_carry is None or _asked(stop):
         return result.lines
     line = budget_line(ports.github_budget, now, stored=dry_run or result.limited)
     if line == budget_carry.last:
         return result.lines
     budget_carry.last = line
     return [*result.lines, line]
+
+
+def _past_batch_holds(
+    holds: tuple[int, ...],
+    merges: list[int],
+    lands: list[rules.LandCandidate],
+    lane_round: ConflictLanes,
+) -> tuple[list[int], list[rules.LandCandidate], list[str]]:
+    """The merges and lands a landing batch leaves of the round's. A held lane candidate leaves
+    `lane_round`, and its waiting line comes back to be printed."""
+    kept, lines = [], []
+    for lane in lane_round.candidates:
+        if poller_may_launch(holds, lane.number, "lane"):
+            kept.append(lane)
+        elif lane.waiting_line:
+            lines.append(lane.waiting_line)
+    lane_round.candidates = kept
+    return (
+        [n for n in merges if poller_may_launch(holds, n, "merge")],
+        [c for c in lands if poller_may_launch(holds, c.issue, "land")],
+        lines,
+    )
 
 
 def _round(
@@ -4881,14 +5032,32 @@ def _round(
     pull_memo: PullMemo | None = None,
     heal_carry: HealCarry | None = None,
     drawing_carry: DrawingCarry | None = None,
+    stop: Callable[[], bool] | None = None,
 ) -> RoundResult:
     """The body of `run_once`: one round, its lines and whether a GitHub read of it was cut by the
     rate limit (`RoundResult.limited`)."""
     pulls = PullRound(pull_memo, ports) if pull_memo is not None else None
     if pull_memo is not None:
         pull_memos.advanced(pull_memo)
-    closes = gather_closes(ports, pulls)
     swept: list[str] = []
+    hold_lines: list[str] = []
+    human_lines: list[str] = []
+    release_lines: list[str] = []
+    merge_lines: list[str] = []
+    limited = False  # GH-1134: a GitHub read of this round was cut by the rate limit
+
+    def cut() -> RoundResult:
+        """A round stopped before `execute`: every line of a write already made, and no more."""
+        said = [*swept, *hold_lines, *human_lines, *release_lines, *merge_lines]
+        return RoundResult([*said, _STOPPED_BEFORE_EXECUTE], limited)
+
+    if _asked(stop):
+        return cut()
+    # GH-1499: the round's one snapshot; it narrows which documents the gatherers load.
+    snapshot = ports.live.snapshot() if ports.live is not None else None
+    closes = gather_closes(ports, pulls, snapshot=snapshot)
+    if _asked(stop):
+        return cut()
     dry_skipped = [f"dry-run: skipped {name}" for name in DRY_RUN_SKIPPED] if dry_run else []
     if not dry_run:
         # GH-348: before the launches, so a dependent sees its blocker CLOSED this same round;
@@ -4928,29 +5097,39 @@ def _round(
         # commit to judge); the one `registry.exclusive()` builds below is not shared with it.
         sweep_upstream = functools.cache(read_upstream)  # GH-1296: its failure is the round's too
         part_verdict = functools.partial(_part_verdict, cfg, ports, sweep_upstream)
+        if _asked(stop):
+            return cut()
         swept = [
             *split_sweep.sweep(ports, queued_all, verdict=part_verdict, report_failures=False),
             *swept,
         ]
+        if _asked(stop):
+            return cut()
         # GH-391: first the scratch of closed tasks and dead owners goes, then both volumes are
         # read, so a round that frees room starts its children in the same round.
         swept = [*scratch_sweep.sweep(ports, now), *swept]
+        if _asked(stop):
+            return cut()
         # GH-798: a task that ended tracker_only without the re-plan it was owed is said once.
         swept = [*flag_stranded(ports, queued_all), *swept]
+        if _asked(stop):
+            return cut()
         # GH-376: the CI refs of ended tasks with no live run, the only place they are deleted.
-        swept = [*ci_ref_sweep.sweep(ports, {r.task_id for r in registry.live()}), *swept]
+        kept = {r.task_id for r in registry.live()} | batch_owners(snapshot)
+        swept = [*ci_ref_sweep.sweep(ports, kept), *swept]
     held, hold_lines = scratch_sweep.read_holds(cfg, ports)
     # GH-839: the round's one read of the issues labelled agentic-hold, only when the volumes
     # leave the round free to start anything; a read that failed starts nothing.
     held_issues: frozenset[int] = frozenset()
     holds_unread = False
-    limited = False  # GH-1134: a GitHub read of this round was cut by the rate limit
     if not held:
         held_issues, unread_line, limited = _read_held(ports)
         if unread_line is not None:
             holds_unread = True
             hold_lines.append(unread_line)
     starts_nothing = bool(held) or holds_unread
+    if _asked(stop):
+        return cut()
     # GH-899: before any gatherer, so a stacked child whose parent says wait is evaluated by none
     # of them; the episodes (the note, the row, the seal of `resumed_at`) are written here too, so
     # the time a child was held never counts as quiet. A dry or space-held round writes nothing.
@@ -4986,30 +5165,41 @@ def _round(
         for r in registry.live()
         if r.product == mine and (number := ports.inbox.issue_of(r.task_id)) is not None
     )
-    release_lines: list[str] = []
+    if _asked(stop):
+        return cut()
     if not dry_run and not starts_nothing:
         # GH-1020: a noted hold whose refusal issue is fixed is released before the resumes, so
         # the task is retaken in this same round; outside `registry.exclusive()`, and the reads
         # of the step all happen before it takes a task's lock.
         live_tasks = {r.task_id for r in registry.live() if r.product == mine}
+        released: list[str] = []
         release_lines = release_fixed_holds(
             ports,
             lock,
             lambda task_id: stack_hold.free_writer(task_id, live_tasks, lock),
             format_release_carry if format_release_carry is not None else FormatReleaseCarry(),
             skip=stack_held | at_work,
+            snapshot=snapshot,
+            released=released,
         )
+        if snapshot is not None:
+            snapshot = _reopened(snapshot, released)
+    if _asked(stop):
+        return cut()
     resumes = gather_resumes(
         ports,
         now,
         skip=stack_held | at_work,
         format_rules=format_rules,
         labels=None if starts_nothing or dry_run or refs_note else _labels_of(open_refs),
+        snapshot=snapshot,
     )
     crash_retakes: dict[int, CrashRetake] = {}
     spent_notices: dict[int, RetakesSpent] = {}
     seen: dict[int, Seen] = {}
     reported: set[int] = set()
+    if _asked(stop):
+        return cut()
     retakes, human_lines = gather_retakes(
         ports,
         lock,
@@ -5024,6 +5214,7 @@ def _round(
         queue=list(queued_all) if cache_wired else None,
     )
     human_lines += release_lines
+    release_lines = []  # said through `human_lines` from here on
     human_lines += escalate_persisted_limits(cfg, ports, resumes)
     if not dry_run:
         # GH-1019: the task whose format retakes are spent is held, and its Nota announced; only
@@ -5033,6 +5224,7 @@ def _round(
             lock,
             {r.task_id for r in registry.live() if r.product == mine},
             None if starts_nothing or refs_note else _labels_of(open_refs),
+            snapshot=snapshot,
         )
     if not starts_nothing and not dry_run:
         # GH-989: the GitHub limit's 12 h persist and notice, from the documents alone; a task
@@ -5044,10 +5236,13 @@ def _round(
             now,
             lambda task_id: task_id in working or lock.refusal(task_id) is not None,
             human_lines,
+            snapshot=snapshot,
         )
     ranks = gather_closeness(ports, [*retakes, *crash_retakes, *(r.issue for r in resumes)])
     # Outside the lock, and only with pacing on: pacing off reads and writes nothing.
     fresh, skipped = _recent_spend(ports, now) if cfg.spend_pacing else ([], 0)
+    if _asked(stop):
+        return cut()
     # GH-1291: the footprint reads, all before the lock; only a round that can start a launch.
     carry = footprint_carry if footprint_carry is not None else footprint_round.FootprintCarry()
     round_footprints: footprint_round.RoundFootprints | None = None
@@ -5059,7 +5254,11 @@ def _round(
                 ports, carry, tip, open_refs, refs_note, list(queued)
             )
             pauses = _pause_kinds(ports, round_footprints.in_flight)
+    if _asked(stop):
+        return cut()
+    batch = BatchStep(cfg, ports, lock, merge_lines, now, dry_run, stop, sleep)
     if master_red_carry is not None:
+        merge_batch = batch.read(upstream().sha, snapshot)
         # GH-1244: the master-health step; it never raises, and it makes no call in a dry or
         # volume-held round (`held` is the volume hold, not `starts_nothing`).
         hold_lines += observe_master_health(
@@ -5071,8 +5270,11 @@ def _round(
             dry_run=dry_run,
             held=bool(held),
             documents=lambda: ledger_documents(ports.documents, ports.inbox),
+            merge_batch=merge_batch,
         )
-    with registry.exclusive():
+    with batch, registry.exclusive():
+        if _asked(stop):
+            return cut()
         running = registry.live()
         # `rules.counts_against_cap` decides what takes a slot; the children that run no
         # model (`merge`, `land_checks`) are counted apart, for the planning to bound.
@@ -5087,7 +5289,8 @@ def _round(
             for r in running
             if r.product == product and landing_order.integrates(r.kind)
         }
-        available = max(cfg.max_concurrent_runs - live, 0)
+        run_limit = effective_limit(ports.run_limits_store, cfg, now)
+        available = max(run_limit.limit - live, 0)
         pace: rules.SpendPace | None = None
         spend_notes: list[str] = []
         if cfg.spend_pacing:
@@ -5107,7 +5310,9 @@ def _round(
         experiment_notes: list[str] = []
         declaration = _declared_experiment(cfg, ports, experiment_notes)
         arm_counts = (
-            _arm_counts(declaration, ports, registry, product, queued_all) if declaration else {}
+            _arm_counts(declaration, ports, registry, product, queued_all, snapshot=snapshot)
+            if declaration
+            else {}
         )
         # GH-1238: built here, after every tracker write of the round, and used by the three
         # gatherers below; it ends with the round.
@@ -5135,6 +5340,8 @@ def _round(
             reads=reads,
             served=served,
         )
+        if _asked(stop):
+            return cut()
         dependents = launch_order.dependents(launch_edges(open_refs, queued_all, queue_blockers))
         conflict_round = begin_round(conflict_carry, None) if conflict_carry is not None else None
         merges: list[int] = []
@@ -5142,7 +5349,6 @@ def _round(
         judged: dict[int, bool] = {}
         backed_off_merges: list[int] = []
         backoff_ends: dict[int, datetime] = {}
-        merge_lines: list[str] = []
         lands: list[rules.LandCandidate] = []
         reruns: list[int] = []
         lane_round = ConflictLanes(0 if starts_nothing else available)
@@ -5151,7 +5357,7 @@ def _round(
             drawing_carry.memo = drawing_memo.prune(
                 drawing_memo.next_round(drawing_carry.memo), upstream().sha
             )
-        if awaiting_merge(ports):
+        if awaiting_merge(ports, snapshot=snapshot):
             merges = gather_merges(
                 ports,
                 eval_set,
@@ -5181,8 +5387,14 @@ def _round(
                 pulls=pulls,
                 drawing=drawing_carry,
                 conflict_lanes=lane_round,
+                snapshot=snapshot,
+                collector=batch.collector,
             )
             _spend_lane_budget(ports, lane_round, spent_notices, now)
+        if _asked(stop):
+            return cut()
+        # Outside the `if` above: a stored batch is judged though no task awaits a merge.
+        batch.decide(running, product, upstream, starts_nothing)
         for number in reruns:
             blocker_reports.append(rules.BlockerReport())
             # A fresh run is a launch of an issue that already has a document: the launch
@@ -5229,7 +5441,12 @@ def _round(
                 served=served,
             )
             ranks.update({n: rules.closeness(raw) for n in orphans if (raw := queued[n])})
+        if _asked(stop):
+            return cut()
         cache_notes = _save_issue_cache(ports, served, loaded_entries, queued_all)
+        # After `acting`, so a held issue is no orphan.
+        merges, lands, held_lines = _past_batch_holds(batch.holds, merges, lands, lane_round)
+        merge_lines += held_lines
         tasks_root = (cfg.product_dir / document.TASKS_SUBDIR).resolve()
         own_key = rules.root_key(str(tasks_root))
         # GH-500: the exempt queue. The records of tasks a fact closed go first; every candidate
@@ -5265,6 +5482,7 @@ def _round(
             *spend_notes,
             *wait_notes,
             *exempt_wait_notes,
+            *(f"agentic: poll: {note}" for note in run_limit.notes),
             *_upstream_notes(upstream.cache_info().currsize > 0, upstream),
         ]
         plan_yielded = exempt_queue.behind(
@@ -5304,7 +5522,7 @@ def _round(
             lands=lands,
             live_exempt=own_exempt,
             pace=pace,
-            land_slots=max(cfg.max_concurrent_runs + rules.LAND_HEADROOM - live, 0),
+            land_slots=max(run_limit.limit + rules.LAND_HEADROOM - live, 0),
             closeness=ranks,
             others_landing=others_landing,
             earlier_land_wait=rules.land_queued_behind(previous, own_key, others),
@@ -5335,6 +5553,8 @@ def _round(
             held=starts_nothing,
             own_live_exempt=own_exempt > 0,
         )
+        if _asked(stop):
+            return cut()
         registry.publish_exempt_wait(
             tasks_root,
             product,
@@ -5408,6 +5628,7 @@ def _round(
                 spent_notices,
                 format_rules,
                 stack_hints,
+                stop=stop,
             )
         )
         # A deferred launch says why it waits in a line of its own (GH-836), after the others.
@@ -5432,7 +5653,8 @@ def _round(
         ]
         reported |= {d.issue for d in plan.deferred if d.kind == "orphan"}
         reported |= {d.issue for d in held_deferred}
-        if not starts_nothing:  # such a round starts nothing and its hold lines say why
+        # such a round starts nothing and its hold lines say why
+        if not starts_nothing and not _asked(stop):
             orphan_lines += unaccounted_lines(
                 ports,
                 lock,
@@ -5446,14 +5668,14 @@ def _round(
     # GH-824: after `execute`, so one slow removal never delays this round's launches or merges;
     # outside the exclusive section, since it takes no slot and starts no child. GH-865: a round
     # held with the product volume sweeps too, since closed worktrees are what fills that volume.
-    if sweep_carry is not None and not dry_run:
+    if sweep_carry is not None and not dry_run and not _asked(stop):
         if not held or rules.sweeps_when_held(held):
             sweep_lines, sweep_carry.memory = worktree_sweep.sweep(
                 ports,
                 lock,
                 sweep_carry.memory,
                 time.monotonic,
-                busy=_sweep_busy(ports, registry, plan.actions),
+                busy=worktree_sweep.busy_tasks(ports, registry, [a.issue for a in plan.actions]),
             )
             notes += sweep_lines
         elif not sweep_carry.held_said:
@@ -5461,7 +5683,7 @@ def _round(
             notes.append(WORKTREES_HELD_LINE)
     # GH-1296: the heal of the product checkout's git objects, after `execute`, outside the
     # exclusive section and never in a dry round; the failure it observes is this round's reads.
-    if heal_carry is not None and not dry_run:
+    if heal_carry is not None and not dry_run and not _asked(stop):
         if heal_carry.due:
             _heal_checkout(ports, heal_carry)
         heal_carry.observe(
@@ -5473,7 +5695,7 @@ def _round(
         )
     # GH-375: the board mirror, outside the exclusive section (it takes no slot and a Project
     # call may be slow). Its notes go with the others, so `nothing to do` is unaffected.
-    if not dry_run:
+    if not dry_run and not _asked(stop):
         notes += board_sync.mirror(
             ports,
             now,
@@ -5482,12 +5704,12 @@ def _round(
             stack_pauses=_stack_pauses(stack_view),
             conflicting=frozenset(conflicting),
         )
-        if notify_carry is not None:
+        if notify_carry is not None and not _asked(stop):
             notes += notify.poll_round(ports, now, notify_carry)
     # Outside the registry's exclusive section: reflecting takes no slot of the cap and
     # touches no task.
     # A held round starts no child at all, and the reflect child is one.
-    if not held and not dry_run:
+    if not held and not dry_run and not _asked(stop):
         lines += reflect_lines(cfg, ports, launcher, argv0)
     if round_footprints is not None and round_footprints.seen_keys is not None:
         carry.prune(round_footprints.seen_keys)

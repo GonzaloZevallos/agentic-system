@@ -141,9 +141,9 @@ def _proven_ratio(history: History) -> tuple[float, float] | None:
 
 
 def size_ratio(history: History) -> size_budget.Ratio:
-    """The floor on the declared hand-written size in force: the history's p90 ratio once it
-    proves one, else the fixed `UNPROVEN_RATIO`. The one derivation of the ratio: the prompt,
-    the plan check, the part's fit and the early check all read it (GH-592)."""
+    """The history's floor on the declared hand-written size: its p90 ratio once it proves one,
+    else the fixed `UNPROVEN_RATIO` (GH-592). The early check reads it as it is; which ratio a
+    task's plan is judged at is `rules.part_size_ratio`'s to decide."""
     return _proven_ratio(history) or size_budget.UNPROVEN_RATIO
 
 

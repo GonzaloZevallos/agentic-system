@@ -29,9 +29,10 @@ def matches(glob: str, path: str) -> bool:
 
 
 def glob_refusal(glob: str) -> str | None:
-    """The closed reason a declared glob is refused, or None: `empty`, `backslash`,
-    `absolute`, `parent` (a `..` segment) or `wildcard_root` (the first segment is a
-    pattern, so `**`, `*`, `*.md` and `**/x` could whitelist the whole tree)."""
+    """Guards an allow-list: the closed reason one of its globs is refused, or None: `empty`,
+    `backslash`, `absolute`, `parent` (a `..` segment) or `wildcard_root` (the first segment is a
+    pattern, so `**`, `*`, `*.md` and `**/x` could whitelist the whole tree). A glob that only
+    groups paths goes through `footprint_glob_refusal` instead."""
     if not glob.strip():
         return "empty"
     if "\\" in glob:
@@ -43,6 +44,36 @@ def glob_refusal(glob: str) -> str | None:
     first = _segments(glob)[0]
     if any(char in first for char in _WILDCARDS):
         return "wildcard_root"
+    return None
+
+
+def footprint_glob_refusal(glob: str) -> str | None:
+    """For globs that group paths, not for an allow-list (that is `glob_refusal`): why a
+    footprint glob (`hotspots`, `footprint_ignore`) is refused, as one closed reason, or None
+    (GH-1230): `empty` (blank once stripped), `backslash`, `absolute` (starts with `/`),
+    `parent` (a `..` segment), `unclosed_bracket` (a `[` with no `]` after it in the same
+    segment) and `matches_all` (once split on `/` and the empty segments dropped, every segment
+    is made only of `*`: `*`, `**`, `**/*`, `*/**`, `***`).
+
+    The rule is textual and is defined against the segment matcher `matches`, the
+    one the footprint comparison uses later: a glob this accepts is one that matcher can read,
+    and one it refuses would name every path. It is not the `_path_refusal` of knowledge's
+    `stack.py`, which refuses `docs/adr/**` and any glob with an empty literal prefix, nor
+    `glob_refusal`, which refuses `*.md` and `**/x`: a footprint glob may be both."""
+    text = glob.strip()
+    if not text:
+        return "empty"
+    if "\\" in text:
+        return "backslash"
+    if text.startswith("/"):
+        return "absolute"
+    segments = text.split("/")
+    if ".." in segments:
+        return "parent"
+    if any(_unclosed_bracket(segment) for segment in segments):
+        return "unclosed_bracket"
+    if all(set(segment) <= {"*"} for segment in segments):
+        return "matches_all"
     return None
 
 
@@ -115,3 +146,13 @@ def _match(glob: list[str], path: list[str]) -> bool:
     if head == "**":
         return any(_match(rest, path[skip:]) for skip in range(len(path) + 1))
     return bool(path) and fnmatchcase(path[0], head) and _match(rest, path[1:])
+
+
+def _unclosed_bracket(segment: str) -> bool:
+    position = segment.find("[")
+    while position != -1:
+        closing = segment.find("]", position + 1)
+        if closing == -1:
+            return True
+        position = segment.find("[", closing + 1)
+    return False

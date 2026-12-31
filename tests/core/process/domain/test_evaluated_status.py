@@ -48,7 +48,14 @@ def test_evaluated_ends_the_run_and_has_a_rank_of_its_own_in_closeness():
 
 def test_every_other_status_is_unchanged_by_the_new_terminal():
     ended = {s for s in get_args(Status) if rules.run_ended(s)}
-    assert ended == {"ready_for_review", "discarded", "split", "tracker_only", "evaluated"}
+    assert ended == {
+        "ready_for_review",
+        "discarded",
+        "split",
+        "tracker_only",
+        "evaluated",
+        "rerooted",
+    }
 
 
 def test_a_finished_evaluation_is_stamped_evaluated_with_its_clock():

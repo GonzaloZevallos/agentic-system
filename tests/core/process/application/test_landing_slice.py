@@ -4,17 +4,30 @@ Workspace and Tracker, reproducing GH-53 (three approved units, the sync budget 
 from __future__ import annotations
 
 import dataclasses
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from agentic.core.process.adapters.github.tracker import pull_request_number
-from agentic.core.process.application import landing
-from agentic.core.process.application.ports import RawResult, TrackerTurnRefused, Upstream
-from agentic.core.process.domain import ci
+from agentic.core.process.application import landing, landing_plan, landing_slice
+from agentic.core.process.application.ports import (
+    LiveDocument,
+    LiveSnapshot,
+    RawResult,
+    TrackerTurnRefused,
+    Upstream,
+)
+from agentic.core.process.domain import ci, landing_order
+from agentic.core.process.domain import landing as landing_rules
 from agentic.core.process.domain.ci import CiCheck, CiReport
+from agentic.core.process.domain.document import Summary
+from agentic.core.process.domain.landing_batch import MergeBatch
 from agentic.core.process.domain.presubmit import ApiBreakLine
 from agentic.core.process.domain.task import PullRequest
+from tests.core.process.application.landing_batch_doubles import a_record, snapshot, store
+from tests.core.process.application.test_batch_cover import BrokenDocuments
+from tests.core.process.application.test_landing_batch_facts import _merge_facts
 from tests.core.process.application.test_poll import _cfg
 from tests.core.process.application.test_poll_merge import HEAD, MASTER, URL, _HeldLocks, _ports
 from tests.fakes import FakeLauncher, FakeReaper, MemoryWorkspace, ScriptedRunner
@@ -96,7 +109,7 @@ def _world(integration: frozenset[str], runner: ScriptedRunner | None = None):
     return ports
 
 
-def _land(ports, launcher=None):
+def _land(ports, launcher=None, *, at: str = NOW):
     return landing.land(
         "GH-5",
         _cfg(Path("/nonexistent")),
@@ -105,7 +118,7 @@ def _land(ports, launcher=None):
         Upstream("origin/master", MASTER, None),
         frozenset(),
         lambda line: None,
-        clock=lambda: NOW,
+        clock=lambda: at,
         launcher=launcher,
         resume=lambda number: 777,
         turn="head",
@@ -530,3 +543,175 @@ def test_a_slice_pull_request_of_a_task_with_no_recorded_break_is_what_it_was():
     _land(ports, FakeLauncher())
 
     assert ports.tracker.pull_requests[0][2].startswith("Slice 1 of GH-5")
+
+
+def _later(seconds: float) -> str:
+    return (datetime.fromisoformat(NOW) + timedelta(seconds=seconds)).isoformat()
+
+
+class _Live:
+    def __init__(self, ports) -> None:
+        self.ports = ports
+        self.reads = 0
+
+    def snapshot(self):
+        self.reads += 1
+        return snapshot(self.ports)
+
+
+def _batch_world(*, key: bool = True):
+    ports = _world(frozenset({"integration.py"}))
+    ports.stack.declared_merge_batch = key
+    return dataclasses.replace(ports, live=_Live(ports))
+
+
+def _batch(age_s: float = 600) -> MergeBatch:
+    return dataclasses.replace(a_record(), at=datetime.fromisoformat(_later(-age_s)))
+
+
+def _dissolve(ports) -> None:
+    ports.documents.record_closure("GH-1", {"merge_batch": None})
+
+
+def _slices(ports) -> list[dict]:
+    return [e for e in _doc(ports)["landing"] if e["step"] == "land_slice"]
+
+
+def test_a_held_slice_opens_nothing_and_after_the_hold_opens_with_a_full_ci_wait():
+    ports = _batch_world()
+    _ci(ports, None, status="IN_PROGRESS")
+    store(ports, _batch(), 1)
+
+    _land(ports)
+    _land(ports, at=_later(1000))
+
+    assert ports.workspace.slice_builds == [] and ports.tracker.closes_issue_calls == []
+    [entry] = _slices(ports)
+    assert entry["at"] == _later(1000)
+    assert "closed_at" not in entry and "resolved_at" not in entry
+    assert landing_rules.refused_slices(_doc(ports)["landing"]) == {}
+
+    _dissolve(ports)
+    _land(ports, at=_later(1030))
+    # past the CI wait counted from the first pass, inside the one counted from the last held one
+    _land(ports, at=_later(1000 + ci.CI_WAIT_MAX_S - 1))
+
+    assert len(ports.workspace.slice_builds) == 1
+    assert ports.tracker.closed_pull_requests == [] and ports.tracker.merge_calls == []
+    assert "closed_at" not in _slices(ports)[-1]
+
+
+def test_a_batch_composed_while_the_slice_is_checked_stops_its_merge_without_a_refusal():
+    ports = _batch_world()
+    opened = ports.tracker.open_pull_request
+
+    def open_and_compose(*args, **kwargs):
+        store(ports, _batch(), 1)
+        return opened(*args, **kwargs)
+
+    ports.tracker.open_pull_request = open_and_compose
+
+    _land(ports)
+
+    [entry] = _slices(ports)
+    assert entry["slice_pull_request"] == SLICE_URL
+    assert "closed_at" not in entry and "resolved_at" not in entry
+    assert ports.tracker.merge_calls == [] and ports.tracker.closed_pull_requests == []
+
+    _dissolve(ports)
+    _land(ports)
+
+    assert ports.tracker.merge_calls == [(SLICE_URL, SLICE_HEAD)]
+
+
+@pytest.mark.parametrize("unreadable", [False, True])
+def test_an_expired_or_unreadable_record_holds_no_slice(unreadable: bool):
+    ports = _batch_world()
+    store(ports, _batch(ci.CI_WAIT_MAX_S), 1)
+    if unreadable:
+        ports.documents.record_closure("GH-1", {"merge_batch": {"id": "half a record"}})
+
+    _land(ports)
+
+    assert ports.tracker.merge_calls == [(SLICE_URL, SLICE_HEAD)]
+
+
+@pytest.mark.parametrize("beside", [False, True])
+def test_a_document_with_broken_yaml_is_skipped_and_a_readable_record_beside_it_still_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, beside: bool
+):
+    ports = _batch_world()
+    broken = BrokenDocuments(tmp_path, "GH-9")
+    load = ports.documents.load
+    monkeypatch.setattr(
+        ports.documents, "load", lambda i: broken.load(i) if i == "GH-9" else load(i)
+    )
+    listed = ports.live.snapshot
+    opaque = LiveDocument("GH-9", Summary(False, True, frozenset(), None, False))
+    monkeypatch.setattr(ports.live, "snapshot", lambda: LiveSnapshot((opaque, *listed().documents)))
+    if beside:
+        store(ports, _batch(), 1)
+
+    _land(ports)
+
+    assert ports.tracker.merge_calls == ([] if beside else [(SLICE_URL, SLICE_HEAD)])
+
+
+@pytest.mark.parametrize("unreadable", [False, True])
+def test_with_the_key_off_or_unreadable_the_slice_lands_and_no_document_is_read_for_the_hold(
+    unreadable: bool,
+):
+    ports = _batch_world(key=False)
+    store(ports, _batch(), 1)
+    if unreadable:
+
+        def broken(revision: str) -> bool:
+            raise ValueError("not a boolean")
+
+        ports.stack.merge_batch = broken
+
+    _land(ports)
+
+    assert ports.tracker.merge_calls == [(SLICE_URL, SLICE_HEAD)]
+    assert ports.live.reads == 0
+
+
+def test_restamping_a_held_slice_changes_no_other_reading_of_at():
+    ports = _batch_world()
+    store(ports, _batch(), 1)
+    diagnosis = {"head": HEAD, "step": "diagnose", "at": _later(-500), "resolved_at": "x"}
+    refused = {"head": HEAD, "step": "land_slice", "at": _later(-400), "closed_at": "x"}
+    held = {"head": HEAD, "step": "land_slice", "at": _later(-300), "slice_units": ["a", "b"]}
+    pause_log = [
+        {"kind": "escalation", "at": _later(-200)},
+        {"kind": "resumed", "at": _later(-100)},
+    ]
+    ports.documents.save(
+        {**_doc(ports), "landing": [diagnosis, refused, held], "pause_log": pause_log}
+    )
+
+    def readings():
+        entries = landing_plan.live_entries(_doc(ports))
+        since = datetime.fromisoformat(_later(-600))
+        return (
+            landing_order.unproductive_steps(entries, HEAD, since),
+            landing_rules.verdict_in_force(entries[0], HEAD, False, _doc(ports)["pause_log"]),
+        )
+
+    before = readings()
+    landing_slice.land_slice(
+        landing_plan.LandingContext(
+            task_id="GH-5",
+            cfg=_cfg(Path("/nonexistent")),
+            ports=ports,
+            step=landing_rules.LandingStep("land_slice", "attempts_exhausted", units=("a", "b")),
+            head=HEAD,
+            upstream=Upstream("origin/master", MASTER, None),
+            facts=_merge_facts(),
+            log=lambda line: None,
+            clock=lambda: NOW,
+        )
+    )
+
+    assert _slices(ports)[-1]["at"] == NOW != held["at"]
+    assert readings() == before == (1, False)

@@ -5,15 +5,18 @@ Esta página muestra las clases públicas de los módulos del grupo `reflection`
   - [application: build](classes-process-application-build.md)
   - [application: checks (parte 1)](classes-process-application-checks-1.md)
   - [application: checks (parte 2)](classes-process-application-checks-2.md)
-  - [application: definition](classes-process-application-definition.md)
+  - [application: definition (parte 1)](classes-process-application-definition-1.md)
+  - [application: definition (parte 2)](classes-process-application-definition-2.md)
   - [application: landing (parte 1)](classes-process-application-landing-1.md)
   - [application: landing (parte 2)](classes-process-application-landing-2.md)
+  - [application: landing_batch](classes-process-application-landing_batch.md)
   - [application: lifecycle (parte 1)](classes-process-application-lifecycle-1.md)
   - [application: lifecycle (parte 2)](classes-process-application-lifecycle-2.md)
   - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - [application: reflection (parte 2)](classes-process-application-reflection-2.md)
   - [application: support (parte 1)](classes-process-application-support-1.md)
   - [application: support (parte 10)](classes-process-application-support-10.md)
+  - [application: support (parte 11)](classes-process-application-support-11.md)
   - [application: support (parte 2)](classes-process-application-support-2.md)
   - [application: support (parte 3)](classes-process-application-support-3.md)
   - [application: support (parte 4)](classes-process-application-support-4.md)
@@ -32,9 +35,12 @@ classDiagram
     class board_migrate__Rejected["Rejected"]
     class board_migrate__SelfCheckFailed["SelfCheckFailed"]
     class board_migrate__UnknownOutcome["UnknownOutcome"]
+    class budget_round__BudgetCarry["BudgetCarry"]
+    class budget_round__BudgetSink["BudgetSink"]
     class issue_reads__CachedIssueStates["CachedIssueStates"]
     class issue_reads__ServedRound["ServedRound"]
     class plan_carve_out__Judged["Judged"]
+    class plan_carve_out__PlanSteps["PlanSteps"]
     issue_reads__ServedRound --> issue_reads__CachedIssueStates
 ```
 
@@ -42,7 +48,7 @@ classDiagram
 
 - [application: lifecycle (parte 3)](classes-process-application-lifecycle-3.md)
   - `issue_reads.ServedRound` se asocia con `round_reads.RoundReads`
-- [application: support (parte 10)](classes-process-application-support-10.md)
+- [application: support (parte 11)](classes-process-application-support-11.md)
   - `plan_carve_out.Judged` se asocia con `run_role.Output`
-- [application: support (parte 6)](classes-process-application-support-6.md)
+- [application: support (parte 7)](classes-process-application-support-7.md)
   - `issue_reads.ServedRound` se asocia con `ports.Ports`

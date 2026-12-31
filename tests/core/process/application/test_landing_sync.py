@@ -19,6 +19,7 @@ import pytest
 
 from agentic.core.measurement.domain import metrics
 from agentic.core.process.adapters.filesystem import FilesystemTaskDocuments
+from agentic.core.process.adapters.filesystem.lock import FilesystemRunLock
 from agentic.core.process.application import landing, landing_sync, merge, registration
 from agentic.core.process.application.deliver import deliver
 from agentic.core.process.application.landing_plan import LandingContext
@@ -28,7 +29,7 @@ from agentic.core.process.application.ports import (
     Upstream,
     UpstreamMerge,
 )
-from agentic.core.process.application.registration import REGISTER_WAIT_S
+from agentic.core.process.application.registration import REGISTER_WAIT_S, ResumeStart
 from agentic.core.process.domain import landing as landing_rules
 from agentic.core.process.domain import playbook, rules
 from agentic.core.process.domain.check_results import check_key
@@ -620,14 +621,51 @@ def test_a_spawn_that_answers_a_pid_is_counted_on_the_last_entry_and_keeps_the_c
     assert entry["resume_spawned_at"] == "2026-10-14T12:10:00+00:00"
 
 
-@pytest.mark.parametrize("resume", [None, _Resumer(None)], ids=["no_resumer", "no_pid"])
-def test_a_spawn_that_answers_no_pid_writes_no_counter(tmp_path, resume):
+def test_with_no_resumer_nothing_is_written(tmp_path):
     ports = _on_disk(tmp_path)
     before = ports.documents.load("GH-5")
 
-    assert landing_sync.spawn_and_mark(_Spawning(ports, resume)) is None
+    assert landing_sync.spawn_and_mark(_Spawning(ports, None)) is None
 
     assert ports.documents.load("GH-5") == before
+
+
+@pytest.mark.parametrize("before", [{}, {"resume_spawns": 1, "resume_spawned_at": "t0"}])
+def test_a_failed_start_carries_what_puts_the_mark_back(tmp_path, before):
+    ports = _on_disk(tmp_path)
+    [entry] = ports.documents.load("GH-5")["landing"]
+    ports.documents.record_closure("GH-5", {"landing": [{**entry, **before}]})
+
+    with pytest.raises(landing_sync.ResumeNotStarted) as raised:
+        landing_sync.spawn_and_mark(_Spawning(ports, _Resumer(None)), lambda: "t1")
+
+    [marked] = ports.documents.load("GH-5")["landing"]
+    assert marked["resume_spawned_at"] == "t1"
+    landing_sync.put_mark_back(ports, "GH-5", raised.value)
+    assert ports.documents.load("GH-5")["landing"] == [{**entry, **before}]
+
+
+def test_the_mark_is_on_the_document_when_the_resume_is_spawned(tmp_path):
+    ports = _on_disk(tmp_path)
+    seen: list[object] = []
+
+    def resume(number: int) -> int:
+        seen.append(ports.documents.load("GH-5")["landing"][-1].get("resume_spawns"))
+        return 4242
+
+    landing_sync.spawn_and_mark(_Spawning(ports, resume))
+
+    assert seen == [1]
+
+
+def test_with_no_landing_entry_there_is_nothing_to_mark_and_it_still_spawns(tmp_path):
+    ports = memory_ports(documents=FilesystemTaskDocuments(tmp_path))
+    ports.documents.save({"id": "GH-5", "title": "t", "description": "d"})
+    resumer = _Resumer(4242)
+
+    assert landing_sync.spawn_and_mark(_Spawning(ports, resumer)) == 4242
+    assert resumer.numbers == [5]
+    assert not ports.documents.load("GH-5").get("landing")
 
 
 def test_a_reopened_landing_is_resumed_through_spawn_and_mark(tmp_path):
@@ -666,10 +704,15 @@ def _entry(kind="role", product="product", task_id="GH-5"):
 def _waiting_on(entries, slept=None):
     """What `cli._land` wires: the shared wait over a registry, this product's `role` entry."""
     registry = MemoryRunRegistry(entries)
-    return lambda task_id: registration.await_registration(
-        registry, task_id, 2.0, (slept if slept is not None else []).append,
-        kind="role", product="product",
-    )  # fmt: skip
+
+    def wait(task_id: str) -> ResumeStart:
+        found = registration.await_registration(
+            registry, task_id, 2.0, (slept if slept is not None else []).append,
+            kind="role", product="product",
+        )  # fmt: skip
+        return ResumeStart("registered") if found else ResumeStart("pending", "still alive")
+
+    return wait
 
 
 def _spawn_waiting(tmp_path, entries):
@@ -698,9 +741,13 @@ def test_this_products_role_entry_satisfies_the_wait_and_nothing_is_logged_for_i
     ids=["other_product", "own_land_entry", "nothing"],
 )
 def test_an_entry_that_is_not_this_products_role_expires_the_wait_with_one_line(tmp_path, entries):
-    pid, lines, ports = _spawn_waiting(tmp_path, entries)
+    ports = _on_disk(tmp_path)
+    lines: list[str] = []
+    context = _Spawning(ports, _Resumer(4242), lines.append, _waiting_on(entries))
 
-    assert pid == 4242
+    with pytest.raises(landing_sync.ResumeNotRegistered, match="still alive"):
+        landing_sync.spawn_and_mark(context, lambda: "2026-10-14T12:00:00+00:00")
+
     expired = [line for line in lines if "not registered" in line]
     assert expired == [
         f"agentic: land: GH-5: resume pid 4242 not registered after {REGISTER_WAIT_S:g} s"
@@ -708,10 +755,23 @@ def test_an_entry_that_is_not_this_products_role_expires_the_wait_with_one_line(
     assert ports.documents.load("GH-5")["landing"][-1]["resume_spawns"] == 1
 
 
+def test_a_resume_that_exited_is_a_failed_start_that_carries_its_reason(tmp_path):
+    ports = _on_disk(tmp_path)
+    context = _Spawning(
+        ports, _Resumer(4242), await_resume=lambda t: ResumeStart("exited", "refused: busy")
+    )
+
+    with pytest.raises(landing_sync.ResumeNotStarted, match="refused: busy") as raised:
+        landing_sync.spawn_and_mark(context, lambda: "2026-10-14T12:00:00+00:00")
+
+    landing_sync.put_mark_back(ports, "GH-5", raised.value)
+    assert "resume_spawns" not in ports.documents.load("GH-5")["landing"][-1]
+
+
 def test_a_wait_that_raises_propagates_and_leaves_the_mark_written(tmp_path):
     ports = _on_disk(tmp_path)
 
-    def boom(task_id: str) -> bool:
+    def boom(task_id: str) -> ResumeStart:
         raise OSError("registry unreadable")
 
     context = _Spawning(ports, _Resumer(4242), await_resume=boom)
@@ -727,22 +787,68 @@ def test_the_mark_is_written_before_the_wait_starts(tmp_path):
     ports = _on_disk(tmp_path)
     seen: list[object] = []
 
-    def look(task_id: str) -> bool:
+    def look(task_id: str) -> ResumeStart:
         seen.append(ports.documents.load("GH-5")["landing"][-1].get("resume_spawns"))
-        return True
+        return ResumeStart("registered")
 
     landing_sync.spawn_and_mark(_Spawning(ports, _Resumer(4242), await_resume=look))
 
     assert seen == [1]
 
 
-def test_with_no_pid_there_is_no_mark_and_no_wait(tmp_path):
+def test_with_no_pid_there_is_no_wait(tmp_path):
     ports = _on_disk(tmp_path)
     waited: list[str] = []
-    context = _Spawning(ports, _Resumer(None), await_resume=lambda t: waited.append(t) or True)
 
-    assert landing_sync.spawn_and_mark(context) is None
+    def wait(task_id: str) -> ResumeStart:
+        waited.append(task_id)
+        return ResumeStart("registered")
+
+    context = _Spawning(ports, _Resumer(None), await_resume=wait)
+
+    with pytest.raises(landing_sync.ResumeNotStarted):
+        landing_sync.spawn_and_mark(context)
     assert waited == []
+
+
+def _foreign_head():
+    ports = _ports(5)
+    ports.tracker.head_oid = FOREIGN
+    return ports
+
+
+def _conflicting():
+    ports = _ports(
+        5,
+        checks=False,
+        merge_checks={"head": HEAD, "master": MASTER, "passed": False, "failed_step": "conflict"},
+    )
+    ports.workspace.upstream_merges[MASTER] = UpstreamMerge(False, ("shared.py",), HEAD)
+    return ports
+
+
+@pytest.mark.parametrize(
+    ("reopening", "step"),
+    [(_foreign_head, "re_review"), (_conflicting, "sync_master")],
+    ids=["re_review", "sync_master"],
+)
+def test_a_reopening_spawns_its_resume_with_the_task_lock_free(tmp_path, reopening, step):
+    ports = reopening()
+    world = _World(ports, tmp_path)
+    world.locks = FilesystemRunLock(tmp_path / "runs")
+    at_spawn: list[tuple[str | None, object]] = []
+
+    def resume(number: int) -> int:
+        entry = _document(ports)["landing"][-1]
+        at_spawn.append((world.locks.refusal(f"GH-{number}"), entry.get("resume_spawns")))
+        return 777
+
+    world.resume = resume
+
+    world.tick()
+
+    assert [r.step for r in world.landed] == [step]
+    assert at_spawn == [(None, 1)]
 
 
 def test_the_land_has_let_go_of_the_task_lock_when_it_starts_waiting_for_its_resume(tmp_path):
@@ -751,27 +857,85 @@ def test_the_land_has_let_go_of_the_task_lock_when_it_starts_waiting_for_its_res
     ports = _ports(5)
     ports.tracker.head_oid = FOREIGN
     world = _World(ports, tmp_path)
-    held_during_wait: list[bool] = []
+    world.locks = FilesystemRunLock(tmp_path / "runs")
+    held_during_wait: list[str | None] = []
 
-    def wait(task_id: str) -> bool:
-        held_during_wait.append(world.locks.held(task_id))
-        return True
+    def wait(task_id: str) -> ResumeStart:
+        held_during_wait.append(world.locks.refusal(task_id))
+        return ResumeStart("registered")
 
     world.await_resume = wait
 
     world.tick()
 
     assert world.resumed == [5]
-    assert held_during_wait == [False]
-    assert world.locks.taken == ["GH-5"]
+    assert held_during_wait == [None]
+
+
+def _land_waiting(ports, tmp_path, resume, state, detail=""):
+    return landing.land(
+        "GH-5",
+        _cfg(tmp_path),
+        ports,
+        FilesystemRunLock(tmp_path / "runs"),
+        Upstream("origin/master", MASTER, None),
+        frozenset(),
+        lambda line: None,
+        clock=lambda: "2026-10-14T00:00:00+00:00",
+        live=LIVE,
+        resume=resume,
+        await_resume=lambda task_id: ResumeStart(state, detail),
+        turn="head",
+    )
+
+
+@pytest.mark.parametrize(
+    ("reopening", "step"),
+    [(_foreign_head, "re_review"), (_conflicting, "sync_master")],
+    ids=["re_review", "sync_master"],
+)
+def test_a_registered_resume_is_dispatched(tmp_path, reopening, step):
+    result = _land_waiting(reopening(), tmp_path, _Resumer(777), "registered")
+
+    assert (result.kind, result.step) == ("dispatched", step)
+
+
+def test_a_resume_that_exited_is_stopped_with_its_reason_and_the_next_land_spawns_it(tmp_path):
+    ports, resumer = _foreign_head(), _Resumer(777)
+
+    result = _land_waiting(ports, tmp_path, resumer, "exited", "refused: busy")
+
+    assert (result.kind, result.reason) == ("stopped", "resume_not_started: refused: busy")
+    assert "resume_spawns" not in _document(ports)["landing"][-1]
+    assert FilesystemRunLock(tmp_path / "runs").read("GH-5") is None
+    assert _land_waiting(ports, tmp_path, resumer, "registered").kind == "dispatched"
+    assert resumer.numbers == [5, 5]
+
+
+def test_an_unregistered_live_resume_keeps_its_mark_and_is_not_spawned_twice(tmp_path):
+    ports, resumer = _foreign_head(), _Resumer(777)
+
+    result = _land_waiting(ports, tmp_path, resumer, "pending", "pid 777, log x.log")
+
+    assert (result.kind, result.reason) == (
+        "stopped",
+        "resume_not_registered: pid 777, log x.log",
+    )
+    marked = _document(ports)["landing"][-1]
+    assert marked["resume_spawns"] == 1
+    assert FilesystemRunLock(tmp_path / "runs").read("GH-5") is None
+    _land_waiting(ports, tmp_path, resumer, "registered")  # inside the grace
+    assert resumer.numbers == [5]
+    assert _document(ports)["landing"][-1] == marked
 
 
 def test_a_land_whose_wait_fails_still_leaves_no_lock_behind(tmp_path):
     ports = _ports(5)
     ports.tracker.head_oid = FOREIGN
     world = _World(ports, tmp_path)
+    world.locks = FilesystemRunLock(tmp_path / "runs")
 
-    def boom(task_id: str) -> bool:
+    def boom(task_id: str) -> ResumeStart:
         raise OSError("registry unreadable")
 
     world.await_resume = boom
@@ -781,7 +945,7 @@ def test_a_land_whose_wait_fails_still_leaves_no_lock_behind(tmp_path):
     except OSError:
         pass  # whether the land lets it out or records it is not this test's business
 
-    assert not world.locks.held("GH-5")
+    assert world.locks.read("GH-5") is None
 
 
 def test_the_conflict_reason_is_what_it_was_without_docs_and_regenerates_with_them():

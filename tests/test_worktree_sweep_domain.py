@@ -1,6 +1,6 @@
 """GH-824: the worktree sweep's pure decisions.
 
-Seam: `agentic.core.process.domain.worktree_sweep` (task_of, due, verdict, checkout_fate,
+Seam: `agentic.core.process.domain.worktree_sweep` (task_of, due, eligibility, checkout_fate,
 remember, say, MEMO_TTL_ROUNDS)."""
 
 from __future__ import annotations
@@ -18,12 +18,12 @@ from agentic.core.process.domain.worktree_sweep import (
     SweepMemory,
     checkout_fate,
     due,
+    eligibility,
     remember,
     rewind,
     say,
     space_outcome,
     task_of,
-    verdict,
 )
 
 
@@ -146,25 +146,55 @@ def test_ttl_table_has_one_value_per_outcome() -> None:
 
 
 @pytest.mark.parametrize(
-    ("state", "removes"),
-    [("CLOSED", True), ("OPEN", False), ("closed", False), ("", False), ("MERGED", False)],
+    ("status", "issue_state", "reason"),
+    [
+        ("split", None, "split"),
+        ("split", "OPEN", "split"),
+        ("split", "CLOSED", "split"),
+        (None, "CLOSED", "closed"),
+        ("done", "CLOSED", "closed"),
+        (None, None, None),
+        ("done", "OPEN", None),
+        ("Split", "closed", None),
+        ("", "", None),
+        (None, "MERGED", None),
+    ],
 )
-def test_verdict_removes_only_for_exactly_closed(state: str, removes: bool) -> None:
-    assert verdict(state) is removes
+def test_eligibility_is_split_by_status_else_closed_by_the_exact_issue_state(
+    status: str | None, issue_state: str | None, reason: str | None
+) -> None:
+    assert eligibility(status, issue_state) == reason
 
 
 @pytest.mark.parametrize(
-    ("is_checkout", "committed", "fate"),
+    ("is_checkout", "clean", "on_ref", "scratch", "fate"),
     [
-        (False, None, "empty"),
-        (False, True, "empty"),
-        (True, True, "clean"),
-        (True, False, "dirty"),
-        (True, None, "dirty"),
+        (False, None, None, False, "empty"),
+        (False, None, None, True, "empty"),
+        (True, True, True, False, "clean"),
+        (True, False, True, False, "changes"),
+        (True, False, False, False, "changes"),  # changes are said before the ref
+        (True, None, True, False, "unreadable"),
+        (True, True, None, False, "unreadable"),
+        (True, True, False, False, "off_ref"),
+        (True, True, None, True, "clean"),  # scratch: exempt from the ref rule only
+        (True, True, False, True, "clean"),
+        (True, False, None, True, "changes"),
+        (True, None, None, True, "unreadable"),
     ],
 )
-def test_checkout_fate(is_checkout: bool, committed: bool | None, fate: str) -> None:
-    assert checkout_fate(is_checkout, committed) == fate
+def test_checkout_fate(
+    is_checkout: bool, clean: bool | None, on_ref: bool | None, scratch: bool, fate: str
+) -> None:
+    assert checkout_fate(is_checkout, clean, on_ref, scratch) == fate
+
+
+@pytest.mark.parametrize(
+    ("name", "scratch"),
+    [("merge-GH-7", True), ("slice-GH-7", True), ("GH-7", False), ("GH-7.merge-x", False)],
+)
+def test_is_scratch(name: str, scratch: bool) -> None:
+    assert sweep.is_scratch(name) is scratch
 
 
 def test_say_is_true_only_the_first_time_a_task_and_cause_pair_is_said() -> None:

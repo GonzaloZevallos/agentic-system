@@ -8,6 +8,7 @@ second product arrived and it is this repo (README.md, 8; ADR-0017).
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
@@ -15,6 +16,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from ..domain import document
 from ..domain.board import Field, FieldWrite
 from ..domain.board_schema import FieldNode, Step
 from ..domain.check_schedule import CheckPriority
@@ -40,9 +42,11 @@ from ..domain.playbook_land import LandAttempt
 from ..domain.presubmit import ApiBreakLine, CheckResult, CiCover, CiDispatch, RerunForm
 from ..domain.rate_limit_wait import RateLimitReading
 from ..domain.reaping import ReapedProcess
+from ..domain.reflection_health import ReflectionHealth
 from ..domain.roles import Role
 from ..domain.rules import Commit, LandWait, MergeFailure, RunKind, SpendRun, motive
 from ..domain.run_check import Verification
+from ..domain.run_limit import AutomaticLimit, ManualLimit, Unknown
 from ..domain.scratch import (
     OwnerKind,
     PartitionListing,
@@ -50,6 +54,7 @@ from ..domain.scratch import (
     SpaceReading,
     SweepDecision,
 )
+from ..domain.security_surface import SecurityArea
 from ..domain.size_budget import NumstatRow
 from ..domain.spec_delivery import SpecCause, SpecContract, SpecReadCause, SpecReadRefusal
 from ..domain.stage0_rotation import (
@@ -391,6 +396,63 @@ class LandRecord(Protocol):
     def save(self, product: str, attempt: LandAttempt) -> None: ...
 
 
+class ReflectionRecord(Protocol):
+    """The reflection health of a product, kept outside every checkout so it survives a stage0
+    rotation. A record that is missing, unreadable or of another version loads as `None`; a
+    save that cannot write raises `OSError`."""
+
+    def load(self, product: str) -> ReflectionHealth | None: ...
+
+    def save(self, product: str, health: ReflectionHealth) -> None: ...
+
+
+@dataclass(frozen=True)
+class LiveDocument:
+    """One document of a `LiveSnapshot`. `error` is why it could not be summarized."""
+
+    task_id: str
+    summary: document.Summary
+    error: Exception | None = None
+
+
+@dataclass(frozen=True)
+class LiveSnapshot:
+    """One view of the task corpus, sorted by task id. A document that could not be
+    summarized is live and has every key; it raises only from `assignments`."""
+
+    documents: tuple[LiveDocument, ...]
+
+    def live_ids(self) -> tuple[str, ...]:
+        """The ids of the documents that are not closed."""
+        return tuple(d.task_id for d in self.documents if not d.summary.closed)
+
+    def ids_with(self, key: str) -> tuple[str, ...]:
+        """A superset of the ids whose frontmatter has `key`, by its raw name, non-empty,
+        closed documents included."""
+        return tuple(d.task_id for d in self.documents if d.summary.opaque or key in d.summary.keys)
+
+    def assignments(self, experiment_id: str) -> dict[str, dict[str, Any]]:
+        """A copy of the `assignment` of each document under `experiment_id` by task id, closed
+        ones included. Raises the failure of the first document that could not be summarized."""
+        for found in self.documents:
+            if found.error is not None:
+                raise found.error
+        return {
+            d.task_id: copy.deepcopy(dict(given))
+            for d in self.documents
+            if (given := d.summary.assignment) is not None
+            and given.get("experiment") == experiment_id
+        }
+
+
+class LiveTasks(Protocol):
+    """What a poll round asks about the whole corpus, without loading each document."""
+
+    def snapshot(self) -> LiveSnapshot:
+        """The corpus as it is now. Does not raise for a bad document."""
+        ...
+
+
 class TaskDocuments(Protocol):
     """The single per-task document (ADR-0001), stored in the product repo."""
 
@@ -419,6 +481,11 @@ class TaskDocuments(Protocol):
         (GH-464). A document that cannot be read, or whose `flakes` is not a list of records,
         contributes nothing, and so does a task without flakes. Only what is on disk now: an
         archived run's flakes are not here (ADR-0078), so the count is a lower bound."""
+        ...
+
+    def status(self, task_id: str) -> str | None:
+        """The status of the task's document. None when the document is missing, unreadable
+        or unparseable, or when the status is not a string."""
         ...
 
     def load(self, task_id: str) -> dict | None:
@@ -567,7 +634,8 @@ class Prompts(Protocol):
 
     def playbook(self, role: Role) -> Playbook:
         """The role's playbook (ADR-0043): empty for a role the table does not name or a
-        product that has none; a malformed one raises `ValueError`."""
+        product that has none. An invalid item is skipped and reported; a file that is not a
+        playbook raises `ValueError`."""
         ...
 
     def spec_block(self, name: str) -> str:
@@ -639,6 +707,13 @@ class ProductStack(Protocol):
         """The names of the checks the delivery gate runs, the fast tier, in the file's
         order (`core.knowledge`), as the commit `revision` declares them. Empty when the
         product declares no tiers, which is the gate of today, byte for byte."""
+        ...
+
+    def full_on_ci(self, revision: str) -> tuple[str, ...]:
+        """The checks whose full form CI runs, on the integrated head (`core.knowledge`), as the
+        commit `revision` declares them, in declared order. Empty when the product declares
+        none. Raises `ValueError` when the key is malformed, or declared by a product with no
+        `ci`."""
         ...
 
     def rerun_checks(self, revision: str) -> dict[str, RerunForm]:
@@ -746,6 +821,18 @@ class ProductStack(Protocol):
         there but not a boolean."""
         ...
 
+    def merge_batch(self, revision: str) -> bool:
+        """Whether several approved pull requests may land on one shared CI run
+        (`core.knowledge`), as the commit `revision` declares it. Opt-in: `False` when the key is
+        absent. The merge verb's batch cover reads it, and the poller round to compose a batch.
+        Raises `ValueError` when the key is there but not a boolean."""
+        ...
+
+    def security_paths(self, revision: str) -> Mapping[SecurityArea, tuple[str, ...]]:
+        """The globs `security_paths` adds to each security area at `revision`, `{}` where the
+        key is absent. Raises `ValueError` for a declaration that cannot be read."""
+        ...
+
     def risk_areas(self, revision: str) -> tuple[RiskArea, ...]:
         """The areas of risk the product declares for classification (`core.knowledge`), as the
         commit `revision` declares them, in file order. Empty when the key is absent. Raises
@@ -834,7 +921,8 @@ class CommandResult:
 
 class RunStopped(BaseException):
     """The run was told to stop (SIGTERM or SIGHUP) while a product command was running or
-    about to run. Not an `Exception`: nothing in between may swallow it -- the delivery gate,
+    about to run, or while a role's SDK session broke (GH-1622). Not an `Exception`: nothing
+    in between may swallow it -- the delivery gate,
     the flake rerun, the thread pools of the presubmit, the `except Exception` of a graph
     node -- the same reason `PerfInterrupted` is not one. It is never a `CommandResult`, a
     rejection, a flake or a line of the task document: the stop is not a verdict on the work."""
@@ -1023,12 +1111,17 @@ class Checkout:
 
 class MergeCallFailed(ValueError):
     """`Tracker.merge` failed (GH-196). `failure` is the closed class the adapter decided at
-    the step that raised, never by reading the CLI's text; `str()` is the raw error, for the
-    merge verb's log lines and nowhere else."""
+    the step that raised: the adapter alone classifies, reading of the CLI's text only the
+    HTTP status, through `http_status`, and callers never read it. `str()` is the raw error,
+    for the merge verb's log lines and nowhere else. `merge_sent=False` means the failure
+    came from the read before the merge, so nothing was sent; `True` is only the default and
+    is not proof that the merge was sent (`no_merge_method` and an unreadable `repo view`
+    keep it)."""
 
-    def __init__(self, failure: MergeFailure, message: str):
+    def __init__(self, failure: MergeFailure, message: str, *, merge_sent: bool = True):
         super().__init__(message)
         self.failure = failure
+        self.merge_sent = merge_sent
 
 
 class ListMayBeCut(ValueError):
@@ -1266,6 +1359,58 @@ class PendingPaths(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class MergeStepClean:
+    """The member merged: `tree` is the merged tree and `commit` the prefix commit to merge the
+    next member onto."""
+
+    tree: str
+    commit: str
+
+
+@dataclass(frozen=True)
+class MergeStepConflict:
+    """git found a conflict."""
+
+
+@dataclass(frozen=True)
+class MergeStepUnread:
+    """git could not say: a failure, a timeout or a missing commit. Neither clean nor conflict."""
+
+
+MergeStep = MergeStepClean | MergeStepConflict | MergeStepUnread
+
+
+class BatchGit(Protocol):
+    """The git facts of a landing batch, and its publication. No method moves a ref under
+    `refs/heads/` or touches a checkout.
+
+    The caller owns the walk over the members: each step takes the commit of the previous one.
+    The tree of (member head, master) is the tree of `merge_step(master, head)`."""
+
+    def merge_step(self, base_commit: str, head: str) -> MergeStep:
+        """Merge `head` onto `base_commit` in the object database. A member that changes nothing
+        is clean, with the tree of `base_commit`. The same two commits give the same `commit`.
+        Reads only the local object database: a commit missing from it is unread."""
+        ...
+
+    def tree_of(self, commit: str) -> str | None:
+        """The tree of `commit`, `None` when it cannot be read. Reads only the local object
+        database: a commit missing from it is `None`."""
+        ...
+
+    def fetch_commit(self, sha: str) -> bool:
+        """Fetch the commit `sha` from `origin` when it is missing, under a timeout, and say
+        whether it is now in the local object database. The only method that fetches. Never
+        raises for a failed or timed-out fetch. Must not be called under the registry lock."""
+        ...
+
+    def publish_batch(self, owner_task_id: str, sha: str) -> None:
+        """Point the batch dispatch ref of `owner_task_id` on `origin` at `sha`, whatever it
+        held. Raises `GitError` with `stderr` on failure; no retry."""
+        ...
+
+
 class Workspace(Protocol):
     """The product repository as git sees it (ADR-0011): one branch and worktree per
     task, one per subtask, all idempotent so a use case can ask again."""
@@ -1327,7 +1472,19 @@ class Workspace(Protocol):
         ...
 
     def is_clean(self, path: Path) -> bool:
-        """No uncommitted change, tracked or untracked, under the checkout at `path`."""
+        """No uncommitted change, tracked or untracked, under the checkout at `path`. Ignored
+        files do not count. Untracked files count whatever `status.showUntrackedFiles` says.
+        Raises `GitError` when git cannot answer."""
+        ...
+
+    def head_on_a_ref(self, path: Path) -> bool:
+        """Whether the HEAD of the checkout at `path` is contained in a branch, a
+        remote-tracking branch or a tag (`refs/heads`, `refs/remotes`, `refs/tags`).
+        `refs/stash`, the per-worktree refs (`refs/worktree`, `refs/bisect`,
+        `refs/rewritten`) and the system's `refs/agentic/*` do not count: they are temporary
+        or disappear with the checkout, so they do not protect a commit. Raises `GitError`
+        when git cannot answer, a timeout included, or the checkout's `.git` is not a regular
+        file."""
         ...
 
     def differs_outside(self, path: Path, verified: str, head: str, excluded: str) -> bool:
@@ -1545,9 +1702,9 @@ class Workspace(Protocol):
         ...
 
     def remote_dispatch_refs(self) -> tuple[str, ...]:
-        """The task ids `origin` holds a `refs/agentic-ci-dispatch/<id>` ref for (GH-463), without
-        the namespace: what `ci_ref_sweep` walks. A failed read or an unreachable origin
-        raises `GitError`: it is never an empty answer."""
+        """The names `origin` holds a `refs/agentic-ci-dispatch/<name>` ref for (GH-463), task
+        ids and batch names, without the namespace: what `ci_ref_sweep` walks. A failed read or an
+        unreachable origin raises `GitError`: it is never an empty answer."""
         ...
 
     def remote_refs(self, prefix: str) -> tuple[str, ...]:
@@ -2262,7 +2419,9 @@ class Tracker(Protocol):
         automatic-merge decision was taken on, never "whatever is there now"), and returns
         the method used. Raises `MergeCallFailed` (a `ValueError`) when the tracker refuses
         -- the head moved, a check or a rule blocks it, the pull request is not open, the
-        reference is unreadable -- carrying the class of the step that failed. `method`
+        reference is unreadable -- carrying the class of the step that failed and `merge_sent`,
+        `False` only when it was the read before the merge, so nothing was sent; `True` is not
+        proof that the merge was sent. `method`
         `None` takes the first method the repository allows, as always; `"merge"` takes a
         merge commit or nothing: a repository without them raises
         `MergeCallFailed("no_merge_method")` and merges nothing."""
@@ -3253,6 +3412,32 @@ class SpecUnreadable(Exception):
         self.cause: SpecReadCause = "spec_unreadable"
 
 
+class CpuPlacement(Protocol):
+    """Lowers the CPU priority of this process and of everything it starts (GH-1623)."""
+
+    def lower(self) -> str | None:
+        """`None` when placed, else the reason it was not, on one line. Never raises and
+        never blocks without a bound."""
+        ...
+
+
+@dataclass(frozen=True)
+class Presence:
+    """The readings that say whether the owner is at the computer (GH-1614), named and
+    typed as in `Readings`."""
+
+    idle: timedelta | Unknown
+    media_or_call: bool | Unknown
+    microphone_in_use: bool | Unknown
+
+
+class PresenceReader(Protocol):
+    def read(self) -> Presence:
+        """Each reading is a value or an `Unknown` with its reason, on its own. Never
+        raises."""
+        ...
+
+
 def utc_now() -> str:
     """The instant, ISO-8601 UTC at millisecond precision: the default `Ports.now`, the one
     clock an application node stamps a `pause_log` `at` from. A test hands its own."""
@@ -3279,6 +3464,12 @@ class Ports:
     # `caller` scope opened here is the one the adapters' `record` reads. No default: a
     # construction that forgets it would charge every read to `other`.
     gh_calls: GhCallLog
+    # How a run gives way to the owner's own work (GH-1623). No default: a construction that
+    # forgets it would leave a run at full priority without a word.
+    cpu_placement: CpuPlacement
+    # The manual and automatic run limits (GH-1636). No default: a construction that forgets
+    # it could not tell a limit set by hand from none. Not `limits`, below.
+    run_limits_store: RunLimitStore
     # Not a port: the run as a process, shared by every branch of a fan-out, with
     # nothing outside it to talk to (`limits.py`). It rides here because `Ports` is
     # what a use case receives.
@@ -3354,6 +3545,14 @@ class Ports:
     # The GitHub account's budget (GH-1085). `None` reads none, which is how every run went
     # before it existed; nothing acts on it yet.
     github_budget: GithubBudget | None = None
+    # The view of the main tasks corpus (GH-1498). `None` offers none. The poll round, the CLI
+    # and the merge verb's batch cover (GH-1481) read it. Where a caller replaces only
+    # `documents` (`cli.py`, `langgraph/graph.py`, `schedule.py`) it keeps pointing at the main
+    # corpus, so none of those readers may run on replaced ports.
+    live: LiveTasks | None = None
+    # The git reads of a landing batch (GH-1481). `None` covers no merge with a batch run, which
+    # is how every merge went before it existed.
+    batch_git: BatchGit | None = None
 
 
 class Stage0Store(Protocol):
@@ -3598,6 +3797,32 @@ class MasterHealthStore(Protocol):
 
     def save(self, health: MasterHealth) -> None:
         """Writes `health` whole and atomically."""
+        ...
+
+
+@dataclass(frozen=True)
+class StoredLimits:
+    """One read of the run limit store: what it holds and a note per damaged file."""
+
+    manual: ManualLimit | None = None
+    automatic: AutomaticLimit | None = None
+    notes: tuple[str, ...] = ()
+
+
+class RunLimitStore(Protocol):
+    """The manual and automatic run limits of this machine. Nothing writes the automatic
+    one through this port yet."""
+
+    def read(self) -> StoredLimits:
+        """Never raises because of what is stored and never changes it."""
+        ...
+
+    def set_manual(self, limit: ManualLimit) -> None:
+        """Writes `limit` whole and atomically; a failed write raises."""
+        ...
+
+    def clear_manual(self) -> None:
+        """Removes the manual value, absent or not; a failed removal raises."""
         ...
 
 

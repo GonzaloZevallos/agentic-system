@@ -165,7 +165,11 @@ async def test_a_diff_under_a_declared_risk_glob_ends_on_the_full_path(config):
             tech_lead=[planned(), planned()],
             tech_lead_ephemeral=[questions(done=True), questions(done=True)],
             developer=[delivered()],
-            tech_lead_review=[reviewed("approved"), reviewed("approved")],
+            tech_lead_review=[
+                # `migrations/` is a security surface: the review answers `security_findings`.
+                reviewed("approved", security_findings=[]),
+                reviewed("approved", security_findings=[]),
+            ],
         ),
     )
     fakes.tracker.states[1] = IssueState("OPEN", "", None, None, ())

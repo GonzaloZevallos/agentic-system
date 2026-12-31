@@ -23,8 +23,9 @@ from . import parallel_factor
 CycleClass = Literal["closed", "open", "excluded"]
 
 # The ends that are no delivery of their own: the run built nothing for a pull request to
-# carry (a split parent, a bug ruled expected, a plan that is only tracker work).
-NO_DELIVERY: frozenset[Status] = frozenset({"split", "discarded", "tracker_only"})
+# carry (a split parent, a bug ruled expected, a plan that is only tracker work, a part whose
+# work moved to another issue).
+NO_DELIVERY: frozenset[Status] = frozenset({"split", "discarded", "tracker_only", "rerooted"})
 
 
 def _runs(document: Mapping[str, Any]) -> list[RoleRun]:

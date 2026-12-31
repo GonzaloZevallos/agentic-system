@@ -5,6 +5,7 @@ tracker failure may put in the document."""
 
 import inspect
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -18,11 +19,13 @@ from agentic.core.process.application.carve_out import (
     refusals,
 )
 from agentic.core.process.application.ports import IssueState, ListMayBeCut, TrackerRateLimited
-from agentic.core.process.domain import carve_out, rules
+from agentic.core.process.application.split import split
+from agentic.core.process.domain import carve_out, reroot, rules
 from agentic.core.process.domain.landing import IssueRef
 from agentic.core.process.domain.roles import TECH_LEAD
 from agentic.core.process.domain.schemas import FitDecision
 from agentic.core.process.domain.task import WAITING_ON_HUMAN, apply
+from agentic.shared.configuration import Configuration
 from tests.fakes import MemoryDocuments, MemoryInbox, MemoryTracker, memory_ports
 
 NOW = "2026-11-14T10:00:00+00:00"
@@ -583,3 +586,35 @@ def test_finish_carve_answers_the_remainder_of_the_saved_plan_and_saves_nothing(
     assert [s["id"] for s in rest["subtasks"]] == ["a"] and rest["integration"] == "wire a"
     assert patch["carve_out"]["outcome"] == "applied" and "outcome" not in state["carve_out"]
     assert calls == [] and ports.documents.saved == []
+
+
+@pytest.mark.anyio
+async def test_a_follow_up_keeps_the_lineage_so_the_leaf_below_it_is_capped(tmp_path: Path) -> None:
+    lineage = "<!-- agentic-reroot: #40 count 1 -->"
+    ports, _, inner = _setup()
+
+    _run(ports, {**STATE, "description": f"Carve it.\n\n{lineage}"})
+
+    ((_, follow_up),) = inner.opened_issues
+    assert follow_up.count("<!-- agentic-reroot") == 1
+    assert reroot.count(follow_up) == 1
+    # The follow-up is split, and its part split again, down to a leaf at the depth cap.
+    body, task_id = follow_up, "GH-800"
+    for depth in (1, rules.MAX_SPLIT_DEPTH):
+        below = memory_ports()
+        below.tracker.issue_numbers_from = 900 + depth
+        part = {"title": "Leaf", "body": "Build it.", "depends_on": []}
+        state: Any = {
+            "id": task_id,
+            "title": "t",
+            "description": body,
+            "status": "planned",
+            "parts": [part],
+        }
+        await split(state, Configuration(product_dir=tmp_path), below)
+        ((_, body),) = below.tracker.opened_issues
+        task_id = f"GH-{900 + depth}"
+
+    part_of = rules.split_part_of(body)
+    assert part_of is not None and part_of[2] == rules.MAX_SPLIT_DEPTH
+    assert reroot.refusal(part_of, body, rules.MAX_SPLIT_DEPTH, True) == "reroot_capped"

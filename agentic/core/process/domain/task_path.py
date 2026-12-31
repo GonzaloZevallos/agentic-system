@@ -312,6 +312,11 @@ def _matcher(glob: object) -> re.Pattern[str] | None:
         return None
 
 
+def usable_glob(glob: object) -> bool:
+    """Whether a path glob can be matched, by the rule every matcher here applies."""
+    return _matcher(glob) is not None
+
+
 def risk_hits(
     areas: Sequence[tuple[str, Sequence[str]]], touched_paths: Sequence[str] | None
 ) -> RiskVerdict:

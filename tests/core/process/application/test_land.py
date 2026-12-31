@@ -5,12 +5,16 @@ respawned, twice at most, never within the grace period of a spawn, never for a 
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
+
+from agentic.core.process.adapters.filesystem.lock import FilesystemRunLock
 from agentic.core.process.adapters.github.tracker import pull_request_number
 from agentic.core.process.application import landing, landing_sync
-from agentic.core.process.application.ports import Upstream
+from agentic.core.process.application.ports import LockHeld, Upstream
 from agentic.core.process.domain import landing as landing_rules
 from tests.core.process.application.test_poll import _cfg
 from tests.core.process.application.test_poll_merge import (
@@ -293,3 +297,131 @@ def test_a_manual_land_of_the_head_says_nothing_about_the_order():
     _land(ports, _Spawner(), _Clock(), lines)
 
     assert NOT_HEAD not in lines
+
+
+# ---- the land's own lock and the resume it spawns (GH-1555) ----------------------------------
+
+
+class _LockWatcher:
+    """A resumer that records, at the moment it is called, what the resume it stands for would
+    be told by the real lock."""
+
+    def __init__(self, lock: FilesystemRunLock, pid: int | None = 4242) -> None:
+        self.lock, self.pid = lock, pid
+        self.refusals: list[str | None] = []
+
+    def __call__(self, number: int) -> int | None:
+        self.refusals.append(self.lock.refusal(f"GH-{number}"))
+        return self.pid
+
+
+def _land_locked(ports, lock, resume, lines=None, clock=None):
+    return landing.land(
+        "GH-5",
+        _config(),
+        ports,
+        lock,
+        Upstream("origin/master", MASTER, None),
+        frozenset(),
+        (lines if lines is not None else []).append,
+        clock=clock or _Clock(),
+        resume=resume,
+        turn="head",
+    )
+
+
+def test_a_recovery_spawns_its_resume_with_the_task_lock_free(tmp_path):
+    ports, lock = _stuck(), FilesystemRunLock(tmp_path / "runs")
+    watcher = _LockWatcher(lock)
+
+    _land_locked(ports, lock, watcher)
+
+    assert watcher.refusals == [None]
+    assert lock.read("GH-5") is None
+
+
+def _no_pid(number: int) -> int | None:
+    return None
+
+
+def _no_process(number: int) -> int | None:
+    raise OSError("no more processes")
+
+
+@pytest.mark.parametrize(
+    ("failing", "reason"),
+    [
+        (_no_pid, "the launcher answered no pid"),
+        (_no_process, "spawn failed: no more processes"),
+    ],
+    ids=["no_pid", "os_error"],
+)
+@pytest.mark.parametrize(
+    "before",
+    [{}, {"resume_spawns": 1, "resume_spawned_at": "2026-10-14T12:00:00+00:00"}],
+    ids=["never_spawned", "spawned_once"],
+)
+def test_a_resume_that_does_not_start_is_stopped_and_the_next_land_spawns_it(
+    tmp_path, failing, reason, before
+):
+    ports = _stuck()
+    ports.documents.record_closure("GH-5", {"landing": [{**ENTRY, **before}]})
+    lock, clock = FilesystemRunLock(tmp_path / "runs"), _Clock()
+    units = ports.documents.load("GH-5")["subtasks"]
+
+    result = _land_locked(ports, lock, failing, clock=clock)
+
+    assert (result.kind, result.reason) == ("stopped", f"resume_not_started: {reason}")
+    assert _last(ports) == {**ENTRY, **before}
+    assert ports.documents.load("GH-5")["subtasks"] == units
+    assert lock.read("GH-5") is None
+
+    watcher = _LockWatcher(lock)
+    again = _land_locked(ports, lock, watcher, clock=clock)
+
+    assert (again.kind, watcher.refusals) == ("dispatched", [None])
+
+
+@pytest.mark.parametrize("holder", ["another_process", "taken_between_read_and_acquire"])
+def test_a_document_whose_lock_somebody_else_holds_is_not_written_back(tmp_path, holder):
+    ports, lines = _stuck(), []
+    runs = tmp_path / "runs"
+
+    class _Lock(FilesystemRunLock):
+        def read(self, task_id):
+            # A holder that `read` does not show yet and `acquire` then finds.
+            return None if holder == "taken_between_read_and_acquire" else super().read(task_id)
+
+        def acquire(self, task_id, command):
+            record = FilesystemRunLock.read(self, task_id)
+            if record is not None:
+                raise LockHeld(record, "held")
+            return super().acquire(task_id, command)
+
+    lock = _Lock(runs)
+
+    def takes_the_lock_and_fails(number: int) -> int | None:
+        record = {"pid": 1, "host": "elsewhere", "started_at": "t", "command": "resume"}
+        runs.mkdir(parents=True, exist_ok=True)
+        (runs / "GH-5.lock").write_text(json.dumps(record), encoding="utf-8")
+        return None
+
+    result = _land_locked(ports, lock, takes_the_lock_and_fails, lines)
+
+    assert result.kind == "stopped"
+    assert _last(ports)["resume_spawns"] == 1
+    assert any("document left alone" in line for line in lines)
+    assert FilesystemRunLock(runs).read("GH-5").host == "elsewhere"
+
+
+def test_a_mark_somebody_rewrote_since_is_not_put_back(tmp_path):
+    ports, lock = _stuck(), FilesystemRunLock(tmp_path / "runs")
+    later = {**ENTRY, "resume_spawns": 2, "resume_spawned_at": "2026-10-14T13:00:00+00:00"}
+
+    def rewritten_and_failed(number: int) -> int | None:
+        ports.documents.record_closure("GH-5", {"landing": [later]})
+        return None
+
+    _land_locked(ports, lock, rewritten_and_failed)
+
+    assert _last(ports) == later

@@ -68,7 +68,7 @@ def test_it_is_the_prune_shape_rotate_takes():
 
 def test_an_unreadable_proc_prunes_nothing_and_says_so_in_fixed_words():
     store = Store(current=NAMES[1])
-    assert run(store, Unreadable()) == ["prune: unreadable"]
+    assert run(store, Unreadable()) == ["prune: unreadable (proc)"]
     assert store.removed == []
 
 
@@ -80,7 +80,14 @@ def test_a_store_that_cannot_be_read_prunes_nothing_and_leaks_no_path(read):
         raise PermissionError(13, "Permission denied", "/stage0-root/secret-path")
 
     setattr(store, read, unreadable)
-    assert run(store, frozenset()) == ["prune: unreadable"]
+    assert run(store, frozenset()) == ["prune: unreadable (stage0)"]
+    assert store.removed == []
+
+
+def test_a_naive_mtime_prunes_nothing_and_names_the_stage0_state():
+    store = Store(current=NAMES[9])
+    store.stages = lambda: [(name, datetime(2026, 11, 1)) for name in NAMES]
+    assert run(store, frozenset()) == ["prune: unreadable (stage0)"]
     assert store.removed == []
 
 

@@ -90,3 +90,102 @@ documento completo.
   escaneo.
 - Solo los tests que envejecen sus archivos con el reloj inyectado toman el camino de acierto;
   el resto de la suite escribe archivos frescos y sigue probando el camino de hoy.
+
+## Addendum (GH-1498): un resumen por documento para `LiveTasks`
+
+El cache de parseo no alcanza cuando el corpus supera `BUDGET`: lo que no entra se reparsea en
+cada pasada, y una ronda recorre el corpus varias veces. El puerto `LiveTasks` (`ports.py`)
+responde tres preguntas sin cargar cada documento: cuáles están vivos, cuáles tienen una clave y
+qué asignación tienen. Lo implementa `FilesystemTaskDocuments.snapshot`, al lado del cache de
+parseo: `load` e `ids` no cambian y todavía nadie en producción lee el puerto.
+
+- **Resumen.** `document.summarize` recorre el frontmatter línea por línea, con el mismo cerco
+  `_FRONTMATTER` que `document.parse`; solo el bloque `assignment` pasa por `yaml.safe_load`, y
+  si no alcanza se usa `document.parse`. El adaptador lo memoiza con la misma tupla de `fstat`
+  y la misma ventana de carrera que `load`, fuera de `BUDGET`, y lo poda junto con los ids.
+- **Vivo por defecto.** Un documento se informa cerrado solo con exactamente una línea
+  `closed_at` en la columna 0, sin continuación y con una fecha y hora. Cualquier otra forma es
+  viva. Una línea de columna 0 que el recorrido no reconoce, o un salto de línea que solo YAML
+  lee (`\x85`, U+2028, U+2029), deja el documento vivo y presente en `ids_with` de toda clave.
+  Uno que no se puede resumir, además, hace que `assignments` levante
+  su error (`snapshot` no levanta); no se memoiza, así que se vuelve a abrir en cada snapshot.
+  Equivocarse cuesta una lectura de más, nunca una tarea perdida.
+- **Costo.** Un `os.stat` por documento por snapshot (lineal en N); un documento sin cambios no
+  se vuelve a abrir. El arranque en frío es una lectura por documento; solo pasan por YAML los
+  bloques `assignment`, y un documento opaco o con un bloque que no alcanza se parsea
+  entero (el corpus medido no tiene asignaciones).
+- **Fuera de la garantía.** El recorrido no valida YAML: texto a mano en la columna 0 dentro de
+  un escalar entre comillas de varias líneas se lee como una clave. Un YAML roto fuera del bloque
+  `assignment` hoy levanta en `_arm_counts` (`poll.py`) y no levanta en `assignments`.
+  `security_surfaces: null` se cuenta como vacío aunque `from_frontmatter` lo convierte en la
+  lista completa de áreas.
+
+### Medición
+
+`uv run python -m tests.live_tasks_corpus` (`tests/live_tasks_corpus.py`): 30 documentos vivos y
+390 cerrados de ~174 KB, 73 099 452 bytes. Antes del cambio, una ronda ociosa bajo `cProfile`:
+129,20 s la primera (595 parseos) y 45,59 s la estable (210 parseos), casi todo en
+`yaml.safe_load`. Después, el mismo corpus, sin perfilador (`--compare`):
+
+| | en frío | estable |
+|---|---|---|
+| recorrida `ids()` + `load` | 25,07 s (420 parseos) | 2,17 s (35 parseos) |
+| `snapshot()` | 0,68 s (0 parseos) | 0,013 s (0 aperturas) |
+
+Los tiempos de las dos mediciones no son comparables entre sí (la primera va perfilada y es una
+ronda entera). Los números de ronda con el puerto en uso llegan en la parte 2.
+
+## Addendum (GH-1499): la ronda lee un snapshot
+
+`poll._round` toma un solo `ports.live.snapshot()` al empezar, antes de `gather_closes`, y lo pasa
+como `snapshot: LiveSnapshot | None = None`, el patrón de `reads: RoundReads | None`. El snapshot
+solo elige candidatos: cada gatherer que carga un documento le aplica las mismas condiciones de
+antes. `poll._arm_counts` no carga ninguno: lee las asignaciones del snapshot.
+
+- **`live_ids()`** (`poll._walked`): `gather_closes`, `awaiting_merge`, `_landing_candidates`,
+  `gather_resumes`, `hold_format_failures` y `rate_limit_escalations`.
+- **`ids_with("format_hold")`**: `format_release.release_fixed_holds`, cerrados incluidos; sigue sin
+  mirar `closed_at`.
+- **`assignments(declaration.id)`**: `poll._arm_counts`; un documento de la cola ya cargado gana.
+- **`snapshot=None`**: cada gatherer recorre `ports.documents.ids()` como antes; es lo que pasa
+  fuera de la ronda, en `landing.py` (`evaluate_landing_order`) y en
+  `measurement/application/eval_commands.py` (`gather_resumes`). `gather_retakes` y
+  `landing_lane._task_of_issue` no cambian. `cli._round_eval_set` toma su propio snapshot, porque
+  llama a `awaiting_merge` fuera de `run_once`.
+- **Dry run.** `dry_run.READS` clasifica `LiveTasks.snapshot` como lectura; sin eso
+  `read_only_ports` rechaza la primera ronda en seco.
+- **Cuándo se toma.** Un documento que otro proceso crea, reabre o retiene después se ve en la ronda
+  siguiente. Uno que se cierra después es inocuo: el gatherer lo recarga y vuelve a mirar.
+- **Lo que reabre la propia ronda.** `release_fixed_holds` guarda sin `closed_at` después del
+  snapshot; anota los ids liberados en `released` y `poll._reopened` los marca vivos, sin tomar otro
+  snapshot, así que se retoman en la misma ronda.
+
+### Lo que cambia y lo que sigue lineal
+
+- Un documento con `closed_at` legible y YAML roto lo saltean los seis gatherers de `live_ids()`;
+  con `snapshot=None` levantan como antes. Una ronda que no está retenida ni en seco todavía puede
+  levantar `YAMLError` en `poll.reflect_lines`, después de sus efectos (`ValueError`, `KeyError` y
+  `TypeError` ya se atrapan ahí: en esos casos solo no se lanza reflect). `scratch_sweep`,
+  `close_issues` y `ci_ref_sweep` pueden levantar antes, así que no siempre falla al final.
+- `reflect_run.pending` todavía carga todos los documentos: una ronda normal sigue siendo lineal en
+  la historia. `footprint_round._in_flight` también carga documentos cerrados en algunas rondas (las
+  que calculan footprints, si el issue sigue abierto o no se pudo leer la lista de abiertos).
+
+### Medición con el puerto en uso
+
+`uv run python -m tests.live_tasks_corpus`, mismo corpus que GH-1498, rondas ociosas bajo
+`cProfile`; "antes" es la misma corrida sin cablear `live`:
+
+| ronda ociosa | antes | con el snapshot |
+|---|---|---|
+| primera | 182,45 s (2520 aperturas, 595 parseos) | 81,91 s (990 aperturas, 420 parseos) |
+| estable | 59,30 s (2520 aperturas, 210 parseos) | 10,03 s (570 aperturas, 35 parseos) |
+
+De los 10,03 s estables, 9,85 s son `reflect_run.pending`. Son números de una máquina y no una
+aserción: el guardián cuenta aperturas y parseos (`tests/core/process/application/test_poll_live.py`).
+
+## Addendum (GH-1650): un error en `pending` ya no calla a reflect
+
+Donde arriba dice que ante `ValueError`, `KeyError` y `TypeError` «solo no se lanza reflect»:
+`poll.reflect_lines` ahora lanza `reflect --all` y dice que no pudo leer las pendientes
+(adenda de ADR-0043). Un `yaml.YAMLError` suelto sigue escapando de `reflect_lines`.

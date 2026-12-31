@@ -36,6 +36,7 @@ from typing import (
 
 from . import drawing
 from .ci_push import PushKind
+from .ci_rerun_record import CiRerunRecord
 from .landing_order import LaneDecision, YieldReason
 from .lead_time import LeadTime
 from .plan_route import CriticState, Route
@@ -52,6 +53,7 @@ from .presubmit import (
 from .reaping import ReapedProcess
 from .refusal import OutputRefusal as OutputRefusal
 from .refusal import RefusalRule as RefusalRule
+from .security_surface import SecurityArea
 from .size_budget import ActualSize, PlanSize
 from .spec_delivery import SpecContract, SpecDraftRecord, SpecRefusalRecord
 from .stall import LastEvent
@@ -82,11 +84,18 @@ Status = Literal[
     # task carrying `evaluation` here instead of `deliver`. An end like `tracker_only`, with
     # no pull request and no tracker write.
     "evaluated",
+    # A part of a split whose work moved to another issue (GH-1454). An end like `split`, with
+    # no pull request. No code writes it yet.
+    "rerooted",
 ]
 WAITING_ON_HUMAN: Status = "waiting_on_human"
 # The system's own subtask: the integrator joins the others on the task branch
 # (ADR-0011). Only when there is more than one.
 INTEGRATION = "integration"
+
+# The paths the system keeps on the machine and never stages on a delivery branch: the task
+# documents, the run records, the logs and the worktrees. Closed: the one place that names them.
+UNSTAGEABLE = (".agentic/tasks/", ".agentic/runs/", ".agentic/logs/", ".agentic/worktrees/")
 SubtaskStatus = Literal["pending", "delivered", "approved", "returned"]
 # Who returned a subtask (ADR-0040): `review`, the default every reader's `.get` falls
 # back to, including every document written before this key existed; `final_validation`
@@ -118,11 +127,15 @@ FindingCategory = Literal[
     "plan-calibration",
     "plan-invariant",
     "integration-crosscut",
+    "security",
 ]
 # The categories only the system writes (GH-1075): a check that timed out with no failing test is
 # an observation about the machine, not a defect of the branch. No role is offered one, none
 # returns a subtask, and `timeout_rows` is the only place that creates a row with one.
 SYSTEM_CATEGORIES: frozenset[str] = frozenset({"process-check-timeout"})
+# Not the same as a system category, which never returns a subtask: an unoffered one does, but
+# no role is offered it yet.
+UNOFFERED_CATEGORIES: frozenset[str] = frozenset({"security"})
 # What a text finding is about (the Tech Writer's review): `copy-unwritten` is a person-facing
 # text in the diff that Tech Writer never wrote, `copy-criteria-written` one it wrote that
 # breaks the product's writing criteria, `copy-criteria-changed` one the Developer changed
@@ -500,6 +513,23 @@ class DirectionVerdict:
 
 
 ASSUMPTION_MAX_CHARS = 240
+
+
+class ReplacedPart(TypedDict):
+    """One replaced part of a split: `issue` is the replaced leaf's issue number, `by` its
+    successor's, and `part` the part number, kept for audit only."""
+
+    part: int
+    issue: int
+    by: int
+
+
+class RerootedAs(TypedDict):
+    """Where a task's work moved to: `issue` is the number of the issue the task was re-rooted
+    as, and `at` the timestamp its writer recorded."""
+
+    issue: int
+    at: str
 
 
 class AssumptionRow(TypedDict):
@@ -1678,6 +1708,9 @@ class RoleRun(TypedDict):
     # (GH-1075), ordered by check and capped at `ROLE_TIMEOUTS_MAX` (`capped_timeouts`).
     # Absent on a run recorded before this field existed, and on one with no timeout.
     timeouts: NotRequired[list[TimeoutFact]]
+    # What became of the tests CI failed when the Developer was reopened, counts only. Absent on
+    # older runs and on one no CI return reopened; read with `.get()`.
+    ci_rerun: NotRequired[CiRerunRecord]
 
 
 class InterviewStats(TypedDict):
@@ -1712,6 +1745,9 @@ class ChangesRequested(TypedDict):
     # `2` on a return of a restarted attempt (GH-593, `restart.attempt`): absent on a return of
     # the first attempt, so a document written before restarts reads every entry as attempt 1.
     attempt: NotRequired[int]
+    # The review pass that returned (GH-1489), written only above 1: an entry without it stands
+    # for pass 1, which is all `restart.repeated_return` reads it as.
+    version: NotRequired[int]
 
 
 class EscalationPatch(TypedDict):
@@ -1778,7 +1814,7 @@ class ReleasePatch(TypedDict, total=False):
 class FinishedPatch(TypedDict):
     """The two keys `rules.finished` writes together, spread into a bigger patch literal."""
 
-    status: Literal["discarded", "split", "tracker_only", "evaluated"]
+    status: Literal["discarded", "split", "tracker_only", "evaluated", "rerooted"]
     finished_at: str
 
 
@@ -1815,6 +1851,8 @@ class FindingRecord(TypedDict):
     status: FindingStatus
     # The corrected text a copy row proposes (`domain.copy`); absent on every other row.
     proposed: NotRequired[str]
+    # A `security` row's area (`security_surface`); absent on every other row.
+    security_area: NotRequired[SecurityArea]
     # What the reviewer reported when the system lowered it (`lower_unbacked_blocks`); the key
     # is absent on a finding the system did not lower.
     reported_severity: NotRequired[Severity]
@@ -1822,6 +1860,9 @@ class FindingRecord(TypedDict):
     # `lower_landing_blocks`); the key is absent unless the list is non-empty, and
     # `rules.landing_notes` is its one reader.
     landing_checks: NotRequired[list[str]]
+    # The finding carried a verified `needs_owner` marker: only the owner can resolve it. Absent
+    # otherwise, never `False`; the question, options and cites are not copied here.
+    needs_owner: NotRequired[Literal[True]]
 
 
 def system_written(category: str) -> bool:
@@ -1915,6 +1956,10 @@ class Subtask(TypedDict, total=False):
     # existed and on a subtask with no screen of its own -- every read is
     # `.get("screens", [])`.
     screens: list[str]
+    # The security areas the unit touches and whether the security axis ran on it, both
+    # written by its review (`application/review.py`); absent on older documents.
+    security_surface: list[SecurityArea]
+    security_axis: bool
     status: SubtaskStatus
     branch: str
     # Commit the branch started from: the first review diffs from it.
@@ -2854,9 +2899,19 @@ class TaskState(TaskInput, total=False):
     split_repointed_at: NotRequired[str]
     split_closed_at: NotRequired[str]
     split_abandoned_at: NotRequired[str]
+    # The parts of a split that were replaced by another issue. `split_sweep.part_numbers` reads
+    # it, so the re-point and the parent's verdict follow the successor. Nothing writes it yet.
+    replaced_parts: NotRequired[list[ReplacedPart]]
+    # The issue the task's work moved to, and when; `rules.rerooted` reads it. Nothing writes
+    # it yet.
+    rerooted_as: NotRequired[RerootedAs]
     # A human decided the task builds whole although its estimate does not fit; the plan
     # check then accepts a plan that does not fit and refuses a split one.
     fit_waived: Annotated[bool, last]
+    # A part at the split-depth cap whose plan was built judged at its declared size, without
+    # the size margin. `planned_size` and `actual_size` are the figures to compare; nothing
+    # reads it yet.
+    no_size_margin: Annotated[bool, last]
     # The pause of a part whose plan is over the line (`rules.part_over_line`): the question
     # is "build it whole or stop". Set with the pause, written False when it is answered.
     fit_question: Annotated[bool, last]
@@ -2901,6 +2956,8 @@ class TaskState(TaskInput, total=False):
     # Absent in a document written before, which reads as empty.
     ci_required: list[str]
     required_paths: list[str]
+    # The security areas the plan declared; applies to every unit. Absent means nothing declared.
+    security_surfaces: list[SecurityArea]
     # The reason of the API break the plan approved (GH-610), one sanitized line; absent or empty
     # when the plan approves none. `landing.recorded_api_break` is its one reader.
     api_break: str
@@ -2931,6 +2988,9 @@ class TaskState(TaskInput, total=False):
     # `version` of the section's last run at the restart. `rules.last_session` skips every run
     # of the section at or below it, so a restarted Developer never resumes the archived attempt.
     session_floor: Annotated[dict[str, int], merge]
+    # Per unit, the review pass at or below which a return no longer counts as the previous one
+    # of a repeat (GH-1489): written only by `rules.resumed`, with a human's decision.
+    repeat_floor: Annotated[dict[str, int], merge]
     # Where a `PM: final validation` run settled its own earlier rows
     # (`plan_settlement.on_approval` / `on_return`), appended in that run's patch and never
     # derived from `runs` at read time. Applied per record by `rules.findings_rows`.
@@ -2953,6 +3013,15 @@ class TaskState(TaskInput, total=False):
     # cannot delete a key) reads as no record. Written only by `stacking.unfetchable_patch` and
     # read only through `stacking.parse_unfetchable`.
     stack_unfetchable: StackUnfetchable | None
+    # The landing batch this task owns (ADR-0121), as `serialize_merge_batch` writes it; parsed
+    # only by `landing_batch.parse_merge_batch`.
+    merge_batch: dict[str, object] | None
+    # The batch that used up this pull request head, as `serialize_batch_spent` writes it; read
+    # only by `landing_batch.spent`.
+    batch_spent: dict[str, object] | None
+    # The last prefix tree of a batch that passed green, as `serialize_batch_green` writes it;
+    # parsed only by `landing_batch.parse_batch_green`.
+    batch_green: dict[str, object] | None
     # The objects escalation (GH-1296); written only by `rules.setup_unprepared` for
     # `OBJECTS_STEP`, read only by `rules.objects_escalated`.
     objects_pause: ObjectsPause

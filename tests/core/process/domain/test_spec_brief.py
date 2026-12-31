@@ -16,8 +16,10 @@ from pydantic import BaseModel
 from agentic.core.process.adapters.filesystem import FilesystemPrompts
 from agentic.core.process.domain import spec_brief
 from agentic.core.process.domain.roles import ROLES
+from agentic.core.process.domain.security_surface import SECURITY_AREAS
 from agentic.core.process.domain.spec_assumptions import SPEC_SCHEMAS, schema_for
 from agentic.core.process.domain.spec_brief import (
+    SECURITY_BLOCK,
     block_for,
     block_name_ok,
     block_refusal,
@@ -279,7 +281,19 @@ def test_the_derived_set_check_fails_against_an_empty_table(monkeypatch):
 def test_the_blocks_on_disk_are_exactly_the_blocks_of_the_table():
     assert {path.stem for path in SPEC_PROMPTS.glob("*.md")} == set(
         spec_brief.SPEC_BLOCKS.values()
-    ) | {spec_brief.DRAFT_BLOCK}
+    ) | set(spec_brief.STANDALONE_BLOCKS)
+
+
+def test_the_shipped_security_block_is_not_refused():
+    text = FilesystemPrompts(ROOT / "no-overlay").spec_block(SECURITY_BLOCK)
+    assert block_refusal(text) is None
+    assert block_refusal(text + "\n{{x}}\n") == "template"
+    assert block_refusal(text + f"\n{SPEC_FENCE}\n") == "fence"
+
+
+def test_the_security_block_names_every_security_area():
+    named = set(TICK.findall(block_text(SECURITY_BLOCK)))
+    assert set(SECURITY_AREAS) <= named
 
 
 @pytest.mark.parametrize("name", sorted(set(spec_brief.SPEC_BLOCKS.values())))
@@ -378,7 +392,9 @@ def test_the_interview_section_names_no_field_the_two_answer_schemas_do_not_shar
     assert len(interview) == 2
 
 
-@pytest.mark.parametrize("name", sorted(set(spec_brief.SPEC_BLOCKS.values())))
+@pytest.mark.parametrize(
+    "name", sorted({*spec_brief.SPEC_BLOCKS.values(), *spec_brief.STANDALONE_BLOCKS})
+)
 def test_every_block_path_is_in_the_affected_fallback_glob(name):
     stack = yaml.safe_load((ROOT / ".agentic/stack.yaml").read_text(encoding="utf-8"))
     (glob,) = [g for g in stack["affected_fallback"] if g.startswith("agentic/*/prompts/")]

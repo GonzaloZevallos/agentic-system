@@ -92,3 +92,68 @@ def test_a_command_with_braces_of_its_own_is_rendered_not_formatted():
     affected = {"tests": "sh -c 'echo ${HOME} {base} {workers}'"}
     text = refusal("tests", affected=affected)
     assert text is not None and "echo ${HOME} abc123 1" in text
+
+
+def listed_refusal(
+    stores: bool | None,
+    *,
+    delivery: tuple[str, ...] = DELIVERY,
+    red: frozenset[str] = frozenset(),
+    has_tool: bool = True,
+) -> str | None:
+    return suite_refusal(
+        "tests",
+        delivery=delivery,
+        affected=AFFECTED,
+        verifications=(),
+        red=red,
+        base=BASE,
+        stores=stores,
+        full_on_ci=("tests",),
+        has_tool=has_tool,
+    )
+
+
+@pytest.mark.parametrize("has_tool", [True, False])
+@pytest.mark.parametrize(
+    ("stores", "delivery"),
+    [(True, DELIVERY), (False, DELIVERY), (None, DELIVERY), (None, ())],
+)
+def test_a_listed_check_is_refused_naming_ci_and_never_promising_a_full_run(
+    stores, delivery, has_tool
+):
+    text = listed_refusal(stores, delivery=delivery, has_tool=has_tool)
+    assert text is not None
+    assert "CI" in text and "Bash" in text
+    assert f"uv run pytest -n {HAND_WORKERS} $(git diff --name-only {BASE}) --dist load" in text
+    assert ("delivery gate runs that affected form" in text) is ("tests" in delivery)
+    assert ("run_check" in text) is has_tool
+    assert "will run it in full" not in text and "runs the suite" not in text
+
+
+def test_a_listed_check_is_refused_to_the_bash_hook_even_when_red():
+    text = listed_refusal(None, red=frozenset({"tests"}))
+    assert text is not None and "CI" in text
+
+
+@pytest.mark.parametrize("stores", [True, False])
+def test_run_check_stays_open_for_a_listed_check_that_is_red_or_outside_the_delivery(stores):
+    assert listed_refusal(stores, red=frozenset({"tests"})) is None
+    assert listed_refusal(stores, delivery=()) is None
+
+
+def test_a_listed_name_without_an_affected_form_is_not_listed():
+    assert refusal("lint", stores=None) is None
+    assert (
+        suite_refusal(
+            "lint",
+            delivery=DELIVERY,
+            affected=AFFECTED,
+            verifications=(),
+            red=(),
+            base=BASE,
+            stores=None,
+            full_on_ci=("lint",),
+        )
+        is None
+    )

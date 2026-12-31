@@ -581,6 +581,43 @@ def test_a_restarted_task_whose_live_document_lost_the_old_flakes_contributes_no
     assert documents.flakes_since(datetime(2000, 1, 1, tzinfo=UTC)) == {}
 
 
+# --- status (GH-1554) -------------------------------------------------------------------
+
+
+def test_status_reads_the_status_of_a_document(tmp_path):
+    documents = FilesystemTaskDocuments(tmp_path)
+    documents.save(_doc(status="split"))
+
+    assert documents.status("T-1") == "split"
+
+
+def test_status_of_a_missing_document_is_none(tmp_path):
+    assert FilesystemTaskDocuments(tmp_path).status("T-1") is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["---\n: : [unclosed\n---\n", "---\n- status\n- split\n---\n"],
+    ids=["broken yaml", "frontmatter is a list"],
+)
+def test_status_of_a_document_that_cannot_be_parsed_is_none(tmp_path, text):
+    documents = FilesystemTaskDocuments(tmp_path)
+    path = documents.path_for("T-1")
+    path.parent.mkdir(parents=True)
+    path.write_text(text, encoding="utf-8")
+
+    assert documents.status("T-1") is None
+
+
+def test_status_that_is_not_a_string_is_none(tmp_path):
+    documents = FilesystemTaskDocuments(tmp_path)
+    path = documents.path_for("T-1")
+    path.parent.mkdir(parents=True)
+    path.write_text("---\nid: T-1\nstatus: 7\n---\n", encoding="utf-8")
+
+    assert documents.status("T-1") is None
+
+
 def test_a_ci_escalation_entry_with_its_timing_and_jobs_round_trips_unchanged(tmp_path):
     """GH-467: the CI timing of a `no_verdict` escalation (jobs included) survives a save and a
     load, and a record carrying one writes back exactly what it was given."""
@@ -685,3 +722,47 @@ def test_the_green_heads_of_a_run_survive_a_save_and_a_document_without_them_loa
     assert "green_heads" not in loaded["runs"][0]
     older = {**loaded["runs"][0], "section": "Developer: a", "slug": "developer"}
     assert task.green_heads_for({**loaded, "runs": [older]}, "a") == {}
+
+
+def test_two_concurrent_closures_on_different_keys_both_survive(tmp_path, monkeypatch):
+    documents = FilesystemTaskDocuments(tmp_path)
+    documents.save({"id": "T-1", "title": "t", "description": "d"})
+    real = document.record_closure
+    first_has_read, second_done = threading.Event(), threading.Event()
+
+    def held(raw, values):
+        if "closed_at" in values:
+            first_has_read.set()
+            # Without the lock the second call finishes here; with it, this times out.
+            second_done.wait(timeout=0.5)
+        return real(raw, values)
+
+    monkeypatch.setattr(document, "record_closure", held)
+
+    def second():
+        documents.record_closure("T-1", {"split_closed_at": "2026-11-19T11:00:00Z"})
+        second_done.set()
+
+    one = threading.Thread(
+        target=documents.record_closure, args=("T-1", {"closed_at": "2026-11-19T10:00:00Z"})
+    )
+    other = threading.Thread(target=second)
+    one.start()
+    assert first_has_read.wait(timeout=10)
+    other.start()
+    one.join(timeout=10)
+    other.join(timeout=10)
+
+    loaded = documents.load("T-1")
+    assert loaded["closed_at"] == "2026-11-19T10:00:00Z"
+    assert loaded["split_closed_at"] == "2026-11-19T11:00:00Z"
+    assert documents.ids() == ["T-1"]
+
+
+def test_record_closure_on_a_missing_document_raises_and_leaves_no_sidecar(tmp_path):
+    documents = FilesystemTaskDocuments(tmp_path)
+
+    with pytest.raises(FileNotFoundError):
+        documents.record_closure("T-1", {"closed_at": "2026-11-19T10:00:00Z"})
+
+    assert list(tmp_path.iterdir()) == []

@@ -5,12 +5,24 @@ lives apart so the landing can use it without importing the poller."""
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Literal
 
 from ..domain.rules import RunKind
 from .ports import RunRegistry
 
 REGISTER_WAIT_S = 60.0
 REGISTER_POLL_INTERVAL_S = 1.0
+
+
+@dataclass(frozen=True)
+class ResumeStart:
+    """What became of the resume a `land` spawned (GH-1555): `registered`, `exited` without
+    ever registering, or `pending`, still alive and unregistered when the wait ran out.
+    `detail` says why it exited, or where to look for a pending one."""
+
+    state: Literal["registered", "exited", "pending"]
+    detail: str = ""
 
 
 def await_registration(
@@ -21,6 +33,7 @@ def await_registration(
     *,
     kind: RunKind | None = None,
     product: str | None = None,
+    gone: Callable[[], bool] | None = None,
 ) -> bool:
     """Up to `timeout_s`, in `REGISTER_POLL_INTERVAL_S` steps, until a child of `task_id`
     shows up in `registry.live()` (Human decision, issue #137): so a second poll round never
@@ -31,7 +44,9 @@ def await_registration(
     the same id; with neither, any entry of the task id matches, as before. Returns whether it
     showed up in time -- best-effort only, the same shape `cli._registered`'s own write
     already has: a child that never registers within the timeout is not retried here,
-    and the caller goes on rather than hang forever on one that crashed before it could."""
+    and the caller goes on rather than hang forever on one that crashed before it could.
+    `gone`, when given, says the child's process has ended (GH-1555): the wait then stops
+    early with `False`. It is asked only after the registry was read."""
     waited = 0.0
     while True:
         if any(
@@ -41,7 +56,7 @@ def await_registration(
             for r in registry.live()
         ):
             return True
-        if waited >= timeout_s:
+        if waited >= timeout_s or (gone is not None and gone()):
             return False
         sleep(REGISTER_POLL_INTERVAL_S)
         waited += REGISTER_POLL_INTERVAL_S

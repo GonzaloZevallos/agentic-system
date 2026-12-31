@@ -10,6 +10,7 @@ Esta página muestra los módulos del grupo `lifecycle` de `application` y los i
   - [application: definition (parte 2)](packages-process-application-definition-2.md)
   - [application: landing (parte 1)](packages-process-application-landing-1.md)
   - [application: landing (parte 2)](packages-process-application-landing-2.md)
+  - [application: landing_batch](packages-process-application-landing_batch.md)
   - [application: lifecycle (parte 1)](packages-process-application-lifecycle-1.md)
   - [application: reflection (parte 1)](packages-process-application-reflection-1.md)
   - [application: reflection (parte 2)](packages-process-application-reflection-2.md)
@@ -19,6 +20,7 @@ Esta página muestra los módulos del grupo `lifecycle` de `application` y los i
 ```mermaid
 graph TD
     g_application__build["build (grupo)"]
+    g_application__checks["checks (grupo)"]
     g_application__definition["definition (grupo)"]
     g_application__landing["landing (grupo)"]
     g_application__lifecycle__1["lifecycle parte 1 (grupo)"]
@@ -26,6 +28,7 @@ graph TD
     g_application__support["support (grupo)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
     g_pkg__domain["domain (paquete)"]
+    m_application__registration["application.registration"]
     m_application__relabel["application.relabel"]
     m_application__restore["application.restore"]
     m_application__resume["application.resume"]
@@ -34,6 +37,8 @@ graph TD
     m_application__schedule["application.schedule"]
     m_application__stage0_rotate["application.stage0_rotate"]
     m_application__stop["application.stop"]
+    m_application__registration --> g_application__support
+    m_application__registration --> g_pkg__domain
     m_application__relabel --> g_application__definition
     m_application__relabel --> g_application__support
     m_application__relabel --> g_pkg__domain
@@ -43,6 +48,7 @@ graph TD
     m_application__restore --> g_pkg__domain
     m_application__restore --> m_application__resume
     m_application__resume --> g_application__build
+    m_application__resume --> g_application__checks
     m_application__resume --> g_application__definition
     m_application__resume --> g_application__landing
     m_application__resume --> g_application__lifecycle__1

@@ -1,6 +1,8 @@
 """`rules.ci_ref` and `rules.stale_ci_refs` (GH-376): the name of the ref the full tier
 publishes, and which of those refs the poller may sweep. Pure."""
 
+import pytest
+
 from agentic.core.process.domain import rules
 
 
@@ -49,3 +51,21 @@ def test_stale_dispatch_refs_keep_the_input_order() -> None:
         "GH-9",
         "GH-3",
     )
+
+
+# -- the batch name in the dispatch namespace ----------------------------------------------
+
+
+def test_a_batch_name_inverts_to_the_task_that_owns_it() -> None:
+    name = rules.batch_dispatch_id("GH-12")
+    assert name == "batch-GH-12"
+    assert rules.ci_dispatch_ref(name) == "refs/agentic-ci-dispatch/batch-GH-12"
+    assert rules.batch_dispatch_owner(name) == "GH-12"
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["batch-", "batch-x", "batch-GH-", "GH-12", "batch-GH-1x", "xbatch-GH-1", "batch-GH-1\n"],
+)
+def test_a_name_that_is_not_exactly_a_batch_name_has_no_owner(name: str) -> None:
+    assert rules.batch_dispatch_owner(name) is None
