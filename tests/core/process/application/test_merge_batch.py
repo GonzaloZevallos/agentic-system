@@ -220,3 +220,201 @@ def test_a_covered_member_never_records_that_it_merged_on_trust():
     assert world.doc()["auto_merge_ci"] == [ROW]
     record = world.record()
     assert record is not None and record.mode == "full"
+
+
+# GH-1482: `batch_only`, the mode the batch merge child lands each member with.
+
+
+def _batch_call(ports, tmp_path, lines=None, number: int = 5):
+    return merge.merge_task(
+        f"GH-{number}",
+        number,
+        _cfg(tmp_path),
+        ports,
+        Upstream("origin/master", MASTER, None),
+        frozenset(),
+        (lines if lines is not None else []).append,
+        _Clock(),
+        batch_only=True,
+    )
+
+
+def _uncovered(ports, result, lines) -> None:
+    """Nothing ran, no run was asked, no attempt was counted and nothing was said but a log."""
+    assert (result.kind, result.reason) == ("stopped", "batch_uncovered")
+    _no_run(ports)
+    assert ports.tracker.merge_calls == [] and ports.tracker.comments == []
+    assert "merge_attempts" not in _document(ports)
+    assert "merge_refusal" not in _document(ports)
+    assert [line for line in lines if "batch_uncovered" in line]
+
+
+def test_batch_mode_runs_no_local_check_for_a_member_that_needs_one(tmp_path):
+    ports, lines = _batched(), []
+    ports = dataclasses.replace(ports, stack=MemoryStack(checks={"tests": "x"}, merge_batch=True))
+
+    result = _batch_call(ports, tmp_path, lines)
+
+    _uncovered(ports, result, lines)
+
+
+def test_batch_mode_refuses_as_today_and_asks_nothing_of_the_batch(tmp_path):
+    ports = _batched()
+    ports.documents.save({**_document(ports), "status": "in_progress"})
+
+    result = _batch_call(ports, tmp_path)
+
+    assert (result.kind, result.reason) == ("refused", "not_ready")
+    assert ports.live.scans == 0 and ports.tracker.merge_calls == []
+
+
+def test_batch_mode_stops_on_todays_wait(tmp_path):
+    ports = _batched()
+    recorded = {"head": HEAD, "transient": 1, "transient_at": _Clock()()}
+    ports.documents.save({**_document(ports), "merge_failures": recorded})
+
+    result = _batch_call(ports, tmp_path)
+
+    assert (result.kind, result.reason) == ("stopped", "transient_wait")
+    _no_run(ports)
+    assert ports.live.scans == 0 and ports.tracker.merge_calls == []
+
+
+def test_batch_mode_merges_a_covered_member_that_would_need_a_fresh_run(tmp_path):
+    ports = _batched()
+
+    result = _batch_call(ports, tmp_path)
+
+    assert result.kind == "merged"
+    _no_run(ports)
+    assert _document(ports)["auto_merge_ci"] == [ROW]
+    assert ports.live.scans == 1
+
+
+def _green_own_ci(ports) -> None:
+    """The member's own run is green and fresh: its first decision is `merge`."""
+    ports.tracker.ci_answers = [_report(_check(), _check("docs"), base=MASTER)]
+
+
+def test_batch_mode_keeps_the_members_own_links_when_its_own_run_carries_the_merge(tmp_path):
+    ports = _batched()
+    _green_own_ci(ports)
+
+    result = _batch_call(ports, tmp_path)
+
+    assert result.kind == "merged"
+    assert [row["name"] for row in _document(ports)["auto_merge_ci"]] == ["web"]
+    assert ports.live.scans == 1
+
+
+def test_batch_mode_writes_the_batch_row_for_a_covered_merge_with_no_ci_links_of_its_own(
+    tmp_path,
+):
+    """No `ci:`, so the first decision is `merge` on the recorded checks: the batch run is the
+    only CI there is to name."""
+    ports = _batched()
+    ports = dataclasses.replace(ports, stack=MemoryStack(checks={"tests": "x"}, merge_batch=True))
+    recorded = {"head": HEAD, "master": MASTER, "passed": True}
+    ports.documents.save({**_document(ports), "merge_checks": recorded})
+
+    result = _batch_call(ports, tmp_path)
+
+    assert result.kind == "merged"
+    _no_run(ports)
+    assert _document(ports)["auto_merge_ci"] == [ROW]
+    assert "CI relied on:\n- landing batch batch-1: 77" in _auto_merged(ports)
+
+
+def plan_names(ports) -> None:
+    ports.documents.save({**_document(ports), "ci_required": ["docs"]})
+
+
+@pytest.mark.parametrize("change", [master_moved, other_head, git_unread, plan_names])
+def test_batch_mode_does_not_merge_an_uncovered_member_whose_first_decision_is_merge(
+    tmp_path, change
+):
+    ports, lines = _batched(), []
+    _green_own_ci(ports)
+    change(ports)
+
+    result = _batch_call(ports, tmp_path, lines)
+
+    _uncovered(ports, result, lines)
+
+
+@pytest.mark.parametrize("change", [master_moved, other_head, plan_names])
+def test_batch_mode_requests_no_run_for_an_uncovered_member_that_needs_one(tmp_path, change):
+    ports, lines = _batched(), []
+    ports.tracker.ci_answers = [_report(_check(), _check("docs"))]  # stale: needs a run
+    change(ports)
+
+    result = _batch_call(ports, tmp_path, lines)
+
+    _uncovered(ports, result, lines)
+
+
+def test_batch_mode_with_the_key_off_merges_nothing(tmp_path):
+    ports, lines = _batched(key=False), []
+
+    result = _batch_call(ports, tmp_path, lines)
+
+    _uncovered(ports, result, lines)
+
+
+def test_a_member_that_trust_would_merge_is_merged_on_the_batch_and_not_recorded_as_trust():
+    """Trust flips the old pair's gain to inert, so the first decision is already `merge`."""
+    world = TrustWorld(ci=True)
+    world.ports.stack.declared_merge_batch = True
+    stored = _batch((7, "a" * 40), (8, HEAD_2), base=landing_batch.Base(NEW, BASE_TREE))
+    world.ports.documents.save({**world.doc(), "merge_batch": stored})
+    world.ports.documents.save({"id": "GH-8", "pull_request": URL.format(8)})
+    world.ports.tracker.prs[URL.format(8)] = dataclasses.replace(_pr(), head_oid=HEAD_2)
+    for issue in (7, 8):
+        world.ports.tracker.states[issue] = IssueState("OPEN", "", None, None, ())
+    world.ports = dataclasses.replace(world.ports, live=Live("GH-7"), batch_git=_git(master=NEW))
+
+    result = merge.merge_task(
+        "GH-7",
+        7,
+        _cfg(world.ports.workspace.ROOT),
+        world.ports,
+        Upstream("origin/master", NEW, None),
+        frozenset(),
+        [].append,
+        batch_only=True,
+    )
+
+    assert result.kind == "merged"
+    assert world.doc()["auto_merge_ci"] == [ROW]
+    record = world.record()
+    assert record is not None and record.mode == "full"
+
+
+def test_batch_mode_lands_member_two_after_member_one_merged_and_closed(tmp_path):
+    ports = _batched()
+    assert _batch_call(ports, tmp_path).kind == "merged"
+    ports.documents.save({**_document(ports), "closed_at": _Clock()()})
+    ports.tracker.states[5] = IssueState("CLOSED", "", None, None, ())
+    ports.workspace.upstream_answer = Upstream("origin/master", NEXT_MASTER, None)
+    ports.workspace.conflict_answers[(HEAD_2, NEXT_MASTER)] = False
+    ports = dataclasses.replace(ports, batch_git=_git(NEXT_MASTER, TREE_1, TREE_2))
+    ports.tracker.ci_answers = [_report(_check(), head=HEAD_2)]
+
+    result = merge.merge_task(
+        "GH-6",
+        6,
+        _cfg(tmp_path),
+        ports,
+        Upstream("origin/master", NEXT_MASTER, None),
+        frozenset(),
+        [].append,
+        _Clock(),
+        batch_only=True,
+    )
+
+    assert result.kind == "merged"
+    _no_run(ports)
+    assert _document(ports, "GH-6")["auto_merge_ci"] == [ROW]
+    for task_id in ("GH-5", "GH-6"):
+        written = set(_document(ports, task_id))
+        assert not written & {"batch_spent", "batch_green"}

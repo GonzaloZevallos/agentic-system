@@ -107,7 +107,8 @@ from .core.process.application.footprint_round import FootprintCarry
 from .core.process.application.format_release import FormatReleaseCarry
 from .core.process.application.landing import land
 from .core.process.application.master_health import MasterRedCarry
-from .core.process.application.merge import merge_task
+from .core.process.application.merge import MEMBER_BUSY, MergeResult, merge_task
+from .core.process.application.merge_batch import merge_batch
 from .core.process.application.notify import NotifyCarry
 from .core.process.application.ports import (
     GhCallLog,
@@ -454,6 +455,14 @@ def build_parser() -> CommandTree:
         "with the upstream master (GH-178, ADR-0045); the poller spawns it, nobody else needs to",
     )
     merge.add_argument("--issue", type=int, metavar="N", required=True)
+    merge.add_argument(
+        "--batch",
+        type=_batch_members,
+        metavar="N,N",
+        help="the members of a green landing batch, in order (GH-1482, ADR-0121): each one is "
+        "merged only on the batch's run, and the first that is not merged ends the command; "
+        "--issue is the task the command is registered under",
+    )
     merge.add_argument("--product-dir", help="root of the product repo (AGENTIC_PRODUCT_DIR)")
     land = add(
         ("land",),
@@ -1060,6 +1069,7 @@ def main() -> None:
                 cfg,
                 bind_task(ports, task_id),
                 composition.label_timeline(cfg),
+                batch=args.batch,
             )
         elif args.command == "land":
             task_id = ports.inbox.task_id(args.issue)
@@ -2830,6 +2840,17 @@ async def _refuse_a_started_task(app, config: RunnableConfig, task_id: str, port
     raise CannotStart(f"{task_id} {why}. {hint}")
 
 
+def _batch_members(text: str) -> tuple[int, ...]:
+    """`--batch`: comma-separated positive issue numbers, none of them twice."""
+    parts = text.split(",")
+    if not all(re.fullmatch(r"[1-9][0-9]*", part) for part in parts):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a list of issue numbers such as 12,15")
+    members = tuple(int(part) for part in parts)
+    if len(set(members)) != len(members):
+        raise argparse.ArgumentTypeError(f"{text!r} names an issue twice")
+    return members
+
+
 def _positive_usd(text: str) -> float:
     """An argparse type: a cost in USD above zero."""
     try:
@@ -3350,6 +3371,8 @@ async def _merge(
     ports: Ports,
     label_timeline: LabelTimeline | None = None,
     gh_calls: GhCallLog | None = None,
+    *,
+    batch: tuple[int, ...] | None = None,
 ) -> None:
     """`agentic merge --issue N` (GH-178, ADR-0045): the task's pull request merged when
     `rules.auto_merge_decision` says so, after the checks ran on its head merged with the
@@ -3357,10 +3380,13 @@ async def _merge(
     money and opens no span, like `close`. The closure runs in this process once the pull
     request is merged. Whatever the outcome, the `gh` launches of the whole command are drained
     once and exported (`_report_gh_budget`); `gh_calls` is the log, the process one when left
-    out."""
+    out. With `batch` (GH-1482) the members are merged instead (`_merge_batch_pull_requests`)."""
     log = gh_calls if gh_calls is not None else composition.process_call_log()
     try:
-        await _merge_pull_request(task_id, issue, cfg, ports, label_timeline)
+        if batch is None:
+            await _merge_pull_request(task_id, issue, cfg, ports, label_timeline)
+        else:
+            _merge_batch_pull_requests(task_id, batch, cfg, ports, label_timeline)
     finally:
         _report_gh_budget("merge", log)
 
@@ -3381,23 +3407,78 @@ async def _merge_pull_request(
         raw = ports.documents.load(task_id)
         if raw is None or not raw.get("pull_request"):
             raise CannotStart(f"{task_id} has no pull request to merge")
-        upstream = ports.workspace.upstream()
-        result = merge_task(
-            task_id,
-            issue,
-            cfg,
-            ports,
-            upstream,
-            _upstream_eval_set(ports, upstream),
-            lambda line: print(line, flush=True),
-            registry=_registry_for(cfg),
-            label_timeline=label_timeline,
-        )
-        closed = (
-            _close_document(task_id, cfg, ports, label_timeline=label_timeline)
-            if result.kind == "merged"
-            else None
-        )
+        result, closed = _merge_locked(task_id, issue, cfg, ports, label_timeline)
+    _print_merge(task_id, result, closed)
+
+
+def _merge_batch_pull_requests(
+    owner_id: str,
+    members: tuple[int, ...],
+    cfg: Configuration,
+    ports: Ports,
+    label_timeline: LabelTimeline | None,
+) -> None:
+    """`agentic merge --batch` (GH-1482): one registration, under the `--issue` task, for the
+    whole command; each member under its own task's run lock, closure included."""
+    lock = _lock_for(cfg)
+    _low_priority(ports)
+
+    def merge_member(number: int) -> MergeResult:
+        task_id = ports.inbox.task_id(number)
+        closed = None
+        try:
+            with _locked(lock, task_id):
+                result, closed = _merge_locked(
+                    task_id,
+                    number,
+                    cfg,
+                    bind_task(ports, task_id),
+                    label_timeline,
+                    batch_only=True,
+                )
+        except CannotStart as exc:
+            if not isinstance(exc.__cause__, LockHeld):
+                raise
+            result = MergeResult("stopped", MEMBER_BUSY)
+        _print_merge(task_id, result, closed)
+        return result
+
+    with _registered(_registry_for(cfg), product_name(ports), owner_id, "merge"):
+        merge_batch(members, merge_member)
+
+
+def _merge_locked(
+    task_id: str,
+    issue: int,
+    cfg: Configuration,
+    ports: Ports,
+    label_timeline: LabelTimeline | None,
+    *,
+    batch_only: bool = False,
+) -> tuple[MergeResult, _ClosureOutcome | None]:
+    """The merge and, when it merged, the closure of a task whose run lock the caller holds."""
+    upstream = ports.workspace.upstream()
+    result = merge_task(
+        task_id,
+        issue,
+        cfg,
+        ports,
+        upstream,
+        _upstream_eval_set(ports, upstream),
+        lambda line: print(line, flush=True),
+        registry=_registry_for(cfg),
+        label_timeline=label_timeline,
+        batch_only=batch_only,
+    )
+    closed = (
+        _close_document(task_id, cfg, ports, label_timeline=label_timeline)
+        if result.kind == "merged"
+        else None
+    )
+    return result, closed
+
+
+def _print_merge(task_id: str, result: MergeResult, closed: _ClosureOutcome | None) -> None:
     suffix = f": {result.reason}" if result.reason else ""
     print(f"agentic: merge: {task_id} -> {result.kind}{suffix}", flush=True)
     if closed is not None and closed.status != "closed":
