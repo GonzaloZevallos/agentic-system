@@ -223,9 +223,9 @@ def sweep_all(
                         tracker_failed,
                         partial(on_dead, task),
                         lambda _outcome, _error: None,
-                        log,
-                        dry_run,
-                        measure,
+                        log=log,
+                        dry_run=dry_run,
+                        measure=measure,
                     )
             except (TrackerCallFailed, LockHeld, GitError, OSError, ValueError) as exc:
                 outcome, error = _exception_outcome(exc)

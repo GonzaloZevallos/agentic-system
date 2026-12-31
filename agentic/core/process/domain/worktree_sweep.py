@@ -105,8 +105,9 @@ class CheckoutVerdict:
 
 @dataclass(frozen=True)
 class Verdict:
-    """What one pass did with one task. `reason` is why it was eligible, None when its
-    checkouts were never judged; `error` is the error or lock text, when there is one."""
+    """What one pass did with one task. `reason` is why it was eligible, None when the pass
+    never got as far as judging its checkouts; `checkouts` can be empty with a reason set, when
+    judging them raised. `error` is the error or lock text, when there is one."""
 
     task: str
     outcome: VerdictOutcome
