@@ -307,6 +307,24 @@ def test_batch_mode_keeps_the_members_own_links_when_its_own_run_carries_the_mer
     assert ports.live.scans == 1
 
 
+def test_batch_mode_writes_the_batch_row_for_a_covered_merge_with_no_ci_links_of_its_own(
+    tmp_path,
+):
+    """No `ci:`, so the first decision is `merge` on the recorded checks: the batch run is the
+    only CI there is to name."""
+    ports = _batched()
+    ports = dataclasses.replace(ports, stack=MemoryStack(checks={"tests": "x"}, merge_batch=True))
+    recorded = {"head": HEAD, "master": MASTER, "passed": True}
+    ports.documents.save({**_document(ports), "merge_checks": recorded})
+
+    result = _batch_call(ports, tmp_path)
+
+    assert result.kind == "merged"
+    _no_run(ports)
+    assert _document(ports)["auto_merge_ci"] == [ROW]
+    assert "CI relied on:\n- landing batch batch-1: 77" in _auto_merged(ports)
+
+
 def plan_names(ports) -> None:
     ports.documents.save({**_document(ports), "ci_required": ["docs"]})
 
@@ -367,6 +385,7 @@ def test_a_member_that_trust_would_merge_is_merged_on_the_batch_and_not_recorded
     )
 
     assert result.kind == "merged"
+    assert world.doc()["auto_merge_ci"] == [ROW]
     record = world.record()
     assert record is not None and record.mode == "full"
 

@@ -93,6 +93,21 @@ def test_the_batch_is_parsed_in_order_and_left_out_without_the_flag():
     assert parser.parse_args(["merge", "--issue", "9"]).batch is None
 
 
+def test_main_hands_the_batch_to_the_child(tmp_path, monkeypatch):
+    """Dropped, `--batch` would silently run the owner's single merge, checks and CI runs
+    included."""
+    (tmp_path / ".agentic").mkdir()
+    world = World(tmp_path, monkeypatch)
+    world.fake_merges(monkeypatch)
+    monkeypatch.setattr(cli, "default_ports", lambda *args, **kwargs: world.ports)
+    argv = ["agentic", "merge", "--issue", "5", "--batch", "5,6", "--product-dir", str(tmp_path)]
+    monkeypatch.setattr("sys.argv", argv)
+
+    cli.main()
+
+    assert world.tried == [(5, True), (6, True)]
+
+
 @pytest.mark.anyio
 async def test_each_member_is_closed_under_its_own_lock_before_the_next(tmp_path, monkeypatch):
     world = World(tmp_path, monkeypatch)
