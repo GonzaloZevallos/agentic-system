@@ -7,7 +7,7 @@ cuándo se disuelve) son de `agentic/core/process/domain/landing_batch.py`.
 
 ```mermaid
 sequenceDiagram
-    participant Caller as Caller
+    participant Caller as Poller
     participant Round as landing_batch_round
     participant Rules as landing_batch
     participant Git as BatchGit

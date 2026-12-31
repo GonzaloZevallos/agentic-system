@@ -172,13 +172,14 @@ sequenceDiagram
    `dry_run`, el volumen no está retenido (`held` es la retención del volumen, nunca
    `starts_nothing` ni `holds_unread`: una lectura fallida de `agentic-hold` no lo detiene), existe
    el puerto `MasterHealthStore`, el tip es un sha de 40 hex, el fetch anduvo, no queda un commit
-   local fuera, la ref no es `HEAD` y el stack declara `merge_disjoint` en ese tip. Si corre, lee el
+   local fuera, la ref no es `HEAD` y el stack declara `merge_disjoint` o `merge_batch` en ese tip. Si corre, lee el
    CI de la rama vigilada en el tip (`watched_branch_ci`, todo `gh` dentro de
    `GhCallLog.caller('master_health')`), lo pliega en la `MasterHealth` del producto con una tabla
    cerrada sobre `ci.ci_state` y `runs_completed` y la guarda: es el único llamador de
    `MasterHealthStore.save`, y guarda antes de la lectura fresca de issues abiertos. Una ronda que
    no pudo leer el CI no guarda nada ni toca `last_seen`; un verde de menos de
-   `MASTER_HEALTH_REFRESH_S` en el mismo tip se salta la lectura. Mientras master está rojo dice
+   `MASTER_HEALTH_REFRESH_S` en el mismo tip se salta la lectura. Con master rojo y `merge_disjoint`
+   declarado (con solo `merge_batch` la salud se guarda y no dice ni abre nada) dice
    `agentic: poll: trust held: master red at <sha>, last green <sha>` y abre a lo sumo un issue de
    arreglo por producto: su cuerpo sale solo de `merge_trust.fix_issue_body` y su título es la frase
    fija `Master is red at <12 primeros del sha>`, de modo que ningún texto de commit, log, documento
