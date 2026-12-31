@@ -19,6 +19,7 @@ from ..domain.ci_push import scrub
 from ..domain.landing_batch import (
     Base,
     Batch,
+    BatchCause,
     BatchFacts,
     BatchPatch,
     BatchVerdict,
@@ -85,12 +86,22 @@ class Launch:
 
 
 @dataclass(frozen=True)
+class DissolvedBatch:
+    """A batch this round dissolved: its owner issue and why."""
+
+    owner: int
+    cause: BatchCause
+
+
+@dataclass(frozen=True)
 class Decision:
-    """`holds`: the issues of the live batch; `missing`: the heads to fetch after the lock."""
+    """`holds`: the issues of the live batch; `missing`: the heads to fetch after the lock;
+    `dissolved`: the stored batch this round dissolved, only once its patches were written."""
 
     holds: tuple[int, ...] = ()
     launch: Launch | None = None
     missing: tuple[str, ...] = ()
+    dissolved: DissolvedBatch | None = None
 
 
 @dataclass(frozen=True)
@@ -148,7 +159,7 @@ def decide(
     stored = stored_batch(ports, snapshot)
     writes = not (dry or starts_nothing)
     if stored.record is not None:
-        return Decision(holds=_resolve_stored(seen, stored.record, members, ports, lock, writes))
+        return _resolve_stored(seen, stored.record, members, ports, lock, writes)
     blocked = stored.unreadable or seen.unreadable_owner or not composing.allowed or not seen.key
     if blocked or not seen.ci_names or seen.dispatch is None:
         return Decision()
@@ -185,8 +196,8 @@ def _resolve_stored(
     ports: Ports,
     lock: RunLock,
     writes: bool,
-) -> tuple[int, ...]:
-    """Apply `next_record` to the stored batch and return the holds it leaves."""
+) -> Decision:
+    """Apply `next_record` to the stored batch: the holds it leaves, or what it dissolved."""
     owner = record.members[0].issue
     judged = (seen.owner, seen.record_id) == (owner, record.id)
     verdict: BatchVerdict = seen.verdict if judged else "pending"
@@ -199,14 +210,13 @@ def _resolve_stored(
         now=datetime.fromisoformat(ports.now()),
     )
     outcome = next_record(record, facts)
-    if writes:
-        # A failed write changes no hold: the record stays and the next round repeats it.
-        _write(ports, lock, outcome.patches, owner)
+    # A failed write changes no hold: the record stays and the next round repeats it.
+    written = writes and _write(ports, lock, outcome.patches, owner)
     match outcome:
         case Dissolved():
-            return ()
+            return Decision(dissolved=DissolvedBatch(owner, outcome.cause) if written else None)
         case Running() | Merge():
-            return tuple(m.issue for m in record.members)
+            return Decision(holds=tuple(m.issue for m in record.members))
         case _ as unreachable:
             assert_never(unreachable)
 
