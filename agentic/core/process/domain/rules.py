@@ -7863,7 +7863,7 @@ def _ci_run_decision(facts: MergeFacts) -> MergeDecision:
         return MergeDecision("merge", None)
     if facts.ci_untrusted is True and not facts.ci_dispatch_declared:
         return MergeDecision("refuse", "ci_untrusted_no_dispatch")
-    batched = facts.batch_covered and facts.ci_untrusted is False and not facts.ci_plan_only
+    batched = facts.batch_covered and batch_may_cover(facts)
     run = MergeDecision("merge" if batched else "ci_run", None)
     counts = merge_ci.pair_counts(facts.merge_ci, facts.pr_head)
     if counts.stale >= ci.CI_STALE_PAIRS_MAX:
@@ -7873,6 +7873,12 @@ def _ci_run_decision(facts: MergeFacts) -> MergeDecision:
     if counts.no_verdict >= ci.CI_NO_VERDICT_PAIRS_MAX:
         return MergeDecision("refuse", "ci_no_verdict")
     return run
+
+
+def batch_may_cover(facts: MergeFacts) -> bool:
+    """Whether a green landing batch run may stand in for this member's own CI (GH-1481,
+    ADR-0121): its trust is known to hold and its plan requires no name of its own."""
+    return facts.ci_untrusted is False and not facts.ci_plan_only
 
 
 def _covered_trusted(facts: MergeFacts) -> bool:
