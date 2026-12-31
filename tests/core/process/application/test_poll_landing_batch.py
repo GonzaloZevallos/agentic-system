@@ -10,8 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from agentic.core.process.application import master_health, poll
+from agentic.core.process.application import landing_batch_facts, master_health, poll
 from agentic.core.process.application.ports import (
+    IssueState,
     LiveSnapshot,
     LockRecord,
     Ports,
@@ -19,9 +20,12 @@ from agentic.core.process.application.ports import (
     TrackerUnreachable,
     Upstream,
 )
-from agentic.core.process.domain.ci import CiCheck, CiReport, CiUnreadable
+from agentic.core.process.application.stack_facts import StackMemo
+from agentic.core.process.domain import rules
+from agentic.core.process.domain.ci import CiCheck, CiReport, CiUnreadable, DispatchedRun
+from agentic.core.process.domain.landing_batch import ParentUnmerged
 from agentic.core.process.domain.merge_trust import MasterHealth
-from agentic.core.process.domain.task import PullRequest
+from agentic.core.process.domain.task import PullRequest, StackParent
 from agentic.shared.configuration import Configuration
 from tests.core.process.application.landing_batch_doubles import (
     MASTER,
@@ -77,6 +81,20 @@ class Tracker(MemoryTracker):
         assert not self.lock_state.held, "gh under the registry lock"
         return super().dispatch_ci(workflow, ref, inputs)
 
+    def dispatched_ci(self, workflow: str, since: str) -> tuple[DispatchedRun, ...] | CiUnreadable:
+        assert not self.lock_state.held, "gh under the registry lock"
+        return super().dispatched_ci(workflow, since)
+
+
+class Workspace(MemoryWorkspace):
+    def __init__(self, lock_state: _Held) -> None:
+        super().__init__()
+        self.lock_state = lock_state
+
+    def upstream(self) -> Upstream:
+        assert not self.lock_state.held, "git fetch of master under the registry lock"
+        return super().upstream()
+
 
 class Registry(MemoryRunRegistry):
     def __init__(self, lock_state: _Held) -> None:
@@ -103,16 +121,20 @@ class Locks(FakeLock):
 class Live:
     def __init__(self, ports: Callable[[], Ports]) -> None:
         self.ports = ports
+        self.reads = 0
 
     def snapshot(self) -> LiveSnapshot:
+        self.reads += 1
         return snapshot(self.ports())
 
 
 class Health:
     def __init__(self, health: MasterHealth) -> None:
         self.health = health
+        self.loads = 0
 
     def load(self) -> MasterHealth:
+        self.loads += 1
         return self.health
 
     def save(self, health: MasterHealth) -> None:
@@ -127,19 +149,21 @@ class World:
         self.tracker = Tracker()
         self.tracker.lock_state = state
         self.registry = Registry(state)
-        self.workspace = MemoryWorkspace()
+        self.workspace = Workspace(state)
         self.workspace.upstream_answer = Upstream("origin/master", MASTER, None)
         self.documents = MemoryDocuments()
         self.stack = a_stack()
         self.stack.declared_merge_batch = key
+        self.live = Live(lambda: self.ports)
+        self.health = Health(MasterHealth(MASTER, NOW, "green", None))
         self.ports = memory_ports(
             documents=self.documents,
             workspace=self.workspace,
             stack=self.stack,
             tracker=self.tracker,
-            master_health=Health(MasterHealth(MASTER, NOW, "green", None)),
+            master_health=self.health,
             batch_git=self.git,
-            live=Live(lambda: self.ports),
+            live=self.live,
             now=NOW.isoformat,
         )
         self.launcher = FakeLauncher()
@@ -212,14 +236,20 @@ def test_two_compatible_members_save_a_record_and_start_one_run_that_a_later_rou
     assert len(world.tracker.dispatch_calls) == 1
 
 
-def test_the_key_off_writes_no_batch_and_says_nothing_of_one(tmp_path: Path) -> None:
-    world = World(tmp_path, key=False)
+def test_the_key_off_makes_the_calls_and_says_the_lines_of_a_round_with_no_batch_port(
+    tmp_path: Path,
+) -> None:
+    world = World(tmp_path / "off", key=False)
+    control = World(tmp_path / "control", key=False)
+    control.ports = replace(control.ports, batch_git=None)
 
     lines = world.round()
 
-    assert not [line for line in lines if "batch" in line]
-    assert world.record() is None
-    assert world.git.merges == [] and world.tracker.dispatch_calls == []
+    assert lines == control.round()
+    assert (world.live.reads, world.health.loads) == (control.live.reads, control.health.loads)
+    assert world.tracker.dispatched_reads == control.tracker.dispatched_reads
+    assert world.git.calls == [] and world.git.merges == [] and world.git.fetched == []
+    assert world.record() is None and world.tracker.dispatch_calls == []
 
 
 @pytest.mark.parametrize(("kind", "composes"), [("merge", False), ("land_checks", True)])
@@ -284,12 +314,16 @@ def test_a_stop_after_decide_still_launches_the_saved_batch_once_and_fetches_not
 
 
 def test_a_stop_fetches_no_missing_head(tmp_path: Path) -> None:
-    world = World(tmp_path)
+    control = World(tmp_path / "control")
+    control.git.absent = {sha("head 2")}
+    control.round()
+    assert control.git.fetched == [sha("head 2")]
+    world = World(tmp_path / "stopped")
     world.git.absent = {sha("head 2")}
 
     world.round(stop=lambda: bool(world.git.merges))
 
-    assert world.git.fetched == []
+    assert world.git.merges and world.git.fetched == []
 
 
 def test_an_exception_from_execute_propagates_after_the_batch_is_launched_once(
@@ -370,3 +404,50 @@ def test_the_sweep_keeps_the_batch_ref_of_a_closed_owner(tmp_path: Path) -> None
     world.round()
 
     assert "batch-GH-1" in world.workspace.dispatch_refs
+
+
+def _stacked_follower(world: World) -> None:
+    """GH-3, delivered and green, stacked on the unmerged head of GH-1."""
+    world.ready(3)
+    record = StackParent(issue=1, task_id="GH-1", head=sha("head 1"), started_at=NOW.isoformat())
+    world.documents.record_closure("GH-3", {"stack_parent": dict(record)})
+    world.tracker.states[1] = IssueState("OPEN", "", (), None)
+
+
+def test_a_stacked_follower_assessed_under_a_ci_gate_has_no_decision_to_batch_on(
+    tmp_path: Path,
+) -> None:
+    world = World(tmp_path)
+    _stacked_follower(world)
+    raw = world.documents.load("GH-3")
+    assert raw is not None
+
+    assessed = poll.assess_merge(
+        world.ports,
+        "GH-3",
+        raw,
+        3,
+        frozenset(),
+        MASTER,
+        cfg=world.cfg,
+        memo=StackMemo(),
+    )
+
+    assert isinstance(assessed, poll.MergeAssessment)
+    assert assessed.decision == rules.MergeDecision("refuse", "stack_parent_unmerged")
+    reading = landing_batch_facts.MemberReading(
+        raw, head=sha("head 3"), facts=assessed.gated_facts, decision=assessed.decision
+    )
+    facts = landing_batch_facts.batch_facts({3: reading}, world.workspace, MASTER, NOW)[3]
+    assert (facts.stack, facts.decision) == (ParentUnmerged(1), None)
+
+
+def test_a_stacked_follower_stays_out_of_the_batch_its_parent_joins(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    _stacked_follower(world)
+
+    world.round()
+
+    record = world.record()
+    assert isinstance(record, dict)
+    assert [member["issue"] for member in record["members"]] == [1, 2]
