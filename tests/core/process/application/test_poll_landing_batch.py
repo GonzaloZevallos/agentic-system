@@ -638,18 +638,18 @@ def test_a_resume_goes_ahead_during_a_batch(tmp_path: Path) -> None:
 
 
 def test_a_person_s_merge_order_on_a_member_goes_ahead_during_a_batch(tmp_path: Path) -> None:
-    world = _in_flight(tmp_path)
+    control, world = _in_flight(tmp_path / "off", key=False), _in_flight(tmp_path / "on")
     world.round()
     assert not _launched(world)  # the round holds the member's merge
 
-    merge.merge_task(
-        "GH-1",
-        1,
-        world.cfg,
-        world.ports,
-        world.workspace.upstream_answer,
-        frozenset(),
-        lambda line: None,
-    )
+    def order(of: World) -> merge.MergeResult:
+        upstream = of.workspace.upstream_answer
+        return merge.merge_task(
+            "GH-1", 1, of.cfg, of.ports, upstream, frozenset(), lambda line: None
+        )
 
-    assert world.tracker.merge_calls == [(URL.format(1), sha("head 1"))]
+    result = order(world)
+
+    # the verb reaches its own CI gate, exactly as with the key off: nothing holds it
+    assert result == order(control)
+    assert result.reason == "ci_wait"
