@@ -23,6 +23,7 @@ from agentic.core.process.application.worktree_sweep import SweepCarry, sweep
 from agentic.core.process.domain.worktree_sweep import (
     SWEEP_READS_MAX,
     SWEEP_WALL_S,
+    SweepLimits,
     SweepMemory,
 )
 from agentic.shared.configuration import Configuration
@@ -306,6 +307,18 @@ def test_no_task_starts_after_the_wall_budget() -> None:
 
     assert tracker.reads == [1] and workspace.cleaned == ["GH-1"]
     assert set(memory.memos) == {"GH-1"} and lines[-1].startswith("agentic: sweep: removed")
+
+
+@pytest.mark.parametrize(
+    ("limits", "read"),
+    [(SweepLimits(tasks=1, wall_s=None), [1]), (SweepLimits(tasks=None, wall_s=None), [1, 2, 3])],
+)
+def test_a_round_takes_the_limits_it_is_given(limits: SweepLimits, read: list[int]) -> None:
+    ports, _, tracker = world("GH-1", "GH-2", "GH-3", closed=(1, 2, 3))
+
+    sweep(ports, Lock(), SweepMemory(), Clock(step=SWEEP_WALL_S), limits=limits)
+
+    assert tracker.reads == read
 
 
 def git(*args: str, cwd: Path) -> str:
