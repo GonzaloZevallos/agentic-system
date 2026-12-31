@@ -50,7 +50,10 @@ classDiagram
     class task_path__RiskHit["RiskHit"]
     class task_path__RiskNone["RiskNone"]
     class task_path__RiskUnreadable["RiskUnreadable"]
+    class worktree_sweep__CheckoutVerdict["CheckoutVerdict"]
+    class worktree_sweep__SweepLimits["SweepLimits"]
     class worktree_sweep__SweepMemory["SweepMemory"]
+    class worktree_sweep__Verdict["Verdict"]
 ```
 
 ## Relaciones con otras páginas

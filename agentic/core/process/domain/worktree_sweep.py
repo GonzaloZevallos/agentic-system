@@ -1,7 +1,8 @@
 """The worktree sweep's decisions (GH-824): which task a directory under
 `.agentic/worktrees` belongs to, which tasks one round looks at, what a round remembers and
-what it says only once, and what a pass reports it did with each task (`Verdict`). Pure: no I/O, no clock; a round is a counter the caller advances by
-calling `due`. The application module reads the tracker and the disk and removes."""
+what it says only once, and what a pass reports it did with each task (`Verdict`). Pure: no
+I/O, no clock; a round is a counter the caller advances by calling `due`. The application
+module reads the tracker and the disk and removes."""
 
 from __future__ import annotations
 
