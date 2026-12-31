@@ -306,6 +306,7 @@ CLUSTERS: Mapping[str, str] = {
     "domain.spec_delivery": "state",
     "domain.spec_route": "state",
     "domain.speculation": "checks",
+    "domain.split_tree": "landing",
     "domain.stack_review": "roles",
     "domain.stack_signals": "roles",
     "domain.stacking": "landing",
