@@ -1,5 +1,5 @@
 """The round of a landing batch in three steps (ADR-0121, GH-1690): `read` before the registry
-lock, `decide` inside it and `launch` after it. No production caller yet.
+lock, `decide` inside it and `launch` after it. `poll_batch` calls them from the poller.
 
 `domain/landing_batch` judges; this module reads facts and applies its patches. The one record it
 builds itself is the initial one, saved before anything is published."""
@@ -106,9 +106,11 @@ class Decision:
 
 @dataclass(frozen=True)
 class Launched:
-    """`dissolved`: the batch could not be started and its record was resolved in this round."""
+    """`dissolved`: the batch could not be started and its record was resolved in this round.
+    `failed`: it could not be started, resolved or not."""
 
     dissolved: bool = False
+    failed: bool = False
 
 
 def read(
@@ -232,13 +234,14 @@ def launch(
 ) -> Launched:
     """After the registry lock; may use the network. It starts only the batch this round saved,
     once: no later round reruns or republishes it. Then it fetches the missing heads."""
-    dissolved = False
+    dissolved = failed = False
     if decision.launch is not None and not _start(decision.launch, ports, git, log, sleep):
+        failed = True
         dissolved = _cancel(decision.launch, ports, lock)
     for head in decision.missing[:HEAD_FETCHES_PER_ROUND]:
         if not git.fetch_commit(head):
             break
-    return Launched(dissolved)
+    return Launched(dissolved, failed)
 
 
 def _start(
