@@ -87,7 +87,7 @@ def test_a_slice_is_held_while_the_key_is_on_and_some_record_is_within_its_deadl
 
 @pytest.mark.parametrize(
     ("action", "member", "other"),
-    [("merge", False, False), ("land", False, True), ("conflict_lane", False, True)],
+    [("merge", False, False), ("land", False, True), ("lane", False, True)],
 )
 def test_a_batch_holds_every_merge_and_only_its_members_other_actions(
     action: HeldAction, member: bool, other: bool

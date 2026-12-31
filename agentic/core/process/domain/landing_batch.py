@@ -52,8 +52,10 @@ BatchCause = Literal[
 ]
 """Why a batch was dissolved: the closed set of ADR-0121."""
 
-HeldAction = Literal["merge", "land", "conflict_lane"]
-"""What the poller may launch and a batch may hold: `land` is a landing or a regeneration."""
+HeldAction = Literal["merge", "land", "lane"]
+"""What the poller may launch and a batch may hold: `land` is a landing or a regeneration, `lane` a
+conflict lane, named apart from the mark's key, which only `conflict_lane.py` and its readers
+spell."""
 
 
 @dataclass(frozen=True)

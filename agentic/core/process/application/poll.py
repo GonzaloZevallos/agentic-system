@@ -4993,7 +4993,7 @@ def _past_batch_holds(
     `lane_round`, and its waiting line comes back to be printed."""
     kept, lines = [], []
     for lane in lane_round.candidates:
-        if poller_may_launch(holds, lane.number, "conflict_lane"):
+        if poller_may_launch(holds, lane.number, "lane"):
             kept.append(lane)
         elif lane.waiting_line:
             lines.append(lane.waiting_line)
