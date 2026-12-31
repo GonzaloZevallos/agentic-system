@@ -173,12 +173,9 @@ def _terminals(node: TreeNode, children: _Children) -> list[str]:
         return [node["id"]]
     kids = children[node["id"]]
     local = {kid["id"]: n for n, kid in enumerate(kids, 1)}
+    # Only the edges are read, and a split node's text is never checked.
     records = [
-        PartRecord(
-            title=kid["title"],
-            body=kid["body"],
-            depends_on=[local[target] for target in kid["depends_on"]],
-        )
+        PartRecord(title="", body="", depends_on=[local[target] for target in kid["depends_on"]])
         for kid in kids
     ]
     return [

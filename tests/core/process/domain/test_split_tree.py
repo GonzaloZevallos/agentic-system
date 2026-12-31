@@ -219,6 +219,20 @@ def test_a_node_without_a_depth_is_refused_before_it_is_read() -> None:
         flatten(tree(node("1"), TreeNode(**loaded)))
 
 
+def test_the_text_of_a_split_node_is_never_needed() -> None:
+    stored = node("1.1", leaf=False)
+    loaded = {key: value for key, value in stored.items() if key not in ("title", "body")}
+    split = tree(
+        node("1", leaf=False),
+        node("2", "1"),
+        TreeNode(**loaded),
+        node("1.1.1"),
+    )
+
+    assert shape(split) == ("complete", None)
+    assert edges(split)["T2"] == [(1, "2 needs 1")]
+
+
 def test_a_reason_of_text_max_and_a_blank_body_on_a_split_node_pass() -> None:
     reason = "x" * TEXT_MAX
     split = tree(node("1"), node("2", "1", reasons=[reason], leaf=False, body=" "), node("2.1"))
