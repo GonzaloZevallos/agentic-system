@@ -18,8 +18,26 @@ from ..domain.landing_batch import (
     MergeBatch,
     ParentUnmerged,
     parse_batch_spent,
+    parse_merge_batch,
 )
-from .ports import GitError, Ports, Workspace
+from .ports import GitError, LiveSnapshot, Ports, Workspace
+
+
+def stored_records(ports: Ports, snapshot: LiveSnapshot, key: bool) -> tuple[MergeBatch, ...]:
+    """The `merge_batch` records the corpus holds, closed documents included, for a hold: an
+    unreadable record or document is skipped. With the key off nothing is loaded."""
+    if not key:
+        return ()
+    found = []
+    for task_id in snapshot.ids_with("merge_batch"):
+        try:
+            loaded = ports.documents.load(task_id) or {}
+        except (OSError, ValueError):
+            continue
+        record = parse_merge_batch(loaded.get("merge_batch"))
+        if record is not None:
+            found.append(record)
+    return tuple(found)
 
 
 @dataclass(frozen=True)
