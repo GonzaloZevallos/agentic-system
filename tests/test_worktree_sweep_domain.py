@@ -1,7 +1,7 @@
 """GH-824: the worktree sweep's pure decisions.
 
 Seam: `agentic.core.process.domain.worktree_sweep` (task_of, due, eligibility, checkout_fate,
-remember, say, MEMO_TTL_ROUNDS)."""
+remember, say, MEMO_TTL_ROUNDS, SweepLimits, VERDICT_OUTCOMES)."""
 
 from __future__ import annotations
 
@@ -12,10 +12,15 @@ import pytest
 
 from agentic.core.process.domain import worktree_sweep as sweep
 from agentic.core.process.domain.worktree_sweep import (
+    FULL_PASS_LIMITS,
     MEMO_TTL_ROUNDS,
+    POLLER_LIMITS,
     SWEEP_READS_MAX,
+    VERDICT_OUTCOMES,
     Outcome,
+    SweepLimits,
     SweepMemory,
+    VerdictOutcome,
     checkout_fate,
     due,
     eligibility,
@@ -247,3 +252,33 @@ def test_a_no_space_memo_is_looked_at_again_the_next_round() -> None:
     memory = rewind(remember(memory, "GH-1", "no_space"), "GH-1")
     ids, _ = due(names, memory)
     assert ids == ["GH-1", "GH-2"]
+
+
+def test_the_named_limits_are_the_pollers_and_none_at_all() -> None:
+    assert POLLER_LIMITS == SweepLimits(tasks=10, wall_s=30)
+    assert FULL_PASS_LIMITS == SweepLimits(tasks=None, wall_s=None)
+
+
+def test_due_honours_the_given_task_limit_and_with_none_returns_every_ready_task() -> None:
+    names = listing(*range(1, 26))
+    three, memory = due(names, SweepMemory(), SweepLimits(tasks=3, wall_s=None))
+    assert three == ["GH-1", "GH-2", "GH-3"] and memory.cursor == 3
+    everything, memory = due(names, SweepMemory(), FULL_PASS_LIMITS)
+    assert everything == [f"GH-{n}" for n in range(1, 26)] and memory.cursor == 25
+
+
+def test_the_verdict_table_covers_every_verdict_outcome() -> None:
+    assert set(VERDICT_OUTCOMES) == set(get_args(VerdictOutcome))
+    assert VERDICT_OUTCOMES == {
+        "removed": ("removed", False),
+        "kept": ("dirty", False),
+        "open": ("open", False),
+        "held": ("held", False),
+        "busy": (None, False),
+        "moved_on": (None, False),
+        "not_reached": (None, False),
+        "read_failed": ("read_failed", True),
+        "not_read": (None, True),
+        "removal_failed": ("removal_failed", True),
+        "no_space": ("no_space", True),
+    }
