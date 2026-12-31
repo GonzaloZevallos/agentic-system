@@ -8,6 +8,7 @@ import pytest
 from agentic import cli
 from agentic.core.process.application.merge import MergeResult
 from agentic.core.process.application.ports import IssueState, Upstream
+from agentic.core.process.domain.tracker_refs import pull_request_number
 from tests.core.process.application.test_merge_batch import (
     HEAD_2,
     NEXT_MASTER,
@@ -174,8 +175,9 @@ async def test_a_green_batch_lands_both_members_through_merge_task(tmp_path, mon
     git.trees[NEXT_MASTER] = TREE_1
     merged = ports.tracker.merge
 
-    def merge_and_move(*args, **kwargs):
-        answer = merged(*args, **kwargs)
+    def merge_and_move(reference, head_oid):
+        pull_request_number(reference)
+        answer = merged(reference, head_oid)
         ports.workspace.upstream_answer = Upstream("origin/master", NEXT_MASTER, None)
         ports.tracker.states[5] = IssueState("CLOSED", "", None, None, ())
         git.step = _git(NEXT_MASTER, TREE_1, TREE_2).step
