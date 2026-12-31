@@ -589,8 +589,8 @@ class FlagVocabulary(Protocol):
 @dataclass(frozen=True)
 class RiskArea:
     """An area of risk the product declares under `risk_areas` (`core.knowledge`, glossary:
-    Área de riesgo): its slug, a one-line description and the globs it covers. The globs are
-    only carried: nothing matches them yet."""
+    Área de riesgo): its slug, a one-line description and the globs it covers, which the risk
+    net matches against a task's diff."""
 
     id: str
     description: str

@@ -103,8 +103,8 @@ checks:
 #
 # `risk_areas`: optional (GH-591). The areas of risk this product adds to the six the system
 # ships, for the PjM's classification. Each has an `id` (a lowercase kebab-case slug, unique,
-# never a built-in id), a one-line `description` and, optional, `paths`: fnmatch globs, read
-# but matched by nothing yet. An invalid entry refuses the run at preflight.
+# never a built-in id), a one-line `description` and, optional, `paths`: fnmatch globs that a
+# task's diff is matched against. An invalid entry refuses the run at preflight.
 #
 # risk_areas:
 #   - id: invoicing
