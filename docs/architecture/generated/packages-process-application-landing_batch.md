@@ -22,10 +22,17 @@ graph TD
     g_application__support["support (grupo)"]
     g_domain__checks["checks (grupo de domain)"]
     g_domain__landing["landing (grupo de domain)"]
+    g_domain__machine["machine (grupo de domain)"]
     g_domain__state["state (grupo de domain)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
+    m_application__landing_batch_facts["application.landing_batch_facts"]
     m_application__landing_batch_round["application.landing_batch_round"]
     m_application__landing_batch_verdict["application.landing_batch_verdict"]
+    m_application__poll_batch["application.poll_batch"]
+    m_application__landing_batch_facts --> g_application__support
+    m_application__landing_batch_facts --> g_domain__landing
+    m_application__landing_batch_facts --> g_domain__machine
+    m_application__landing_batch_facts --> g_domain__state
     m_application__landing_batch_round --> g_application__support
     m_application__landing_batch_round --> g_domain__checks
     m_application__landing_batch_round --> g_domain__landing
@@ -36,4 +43,10 @@ graph TD
     m_application__landing_batch_verdict --> g_domain__checks
     m_application__landing_batch_verdict --> g_domain__landing
     m_application__landing_batch_verdict --> g_pkg__agentic__shared
+    m_application__poll_batch --> g_application__support
+    m_application__poll_batch --> g_domain__landing
+    m_application__poll_batch --> g_pkg__agentic__shared
+    m_application__poll_batch --> m_application__landing_batch_facts
+    m_application__poll_batch --> m_application__landing_batch_round
+    m_application__poll_batch --> m_application__landing_batch_verdict
 ```

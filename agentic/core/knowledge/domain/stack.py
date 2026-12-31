@@ -161,8 +161,8 @@ segment matcher cannot read, and a glob repeated within its key. `footprint_admi
 boolean, absent reading as `True`; `false` turns footprint-aware admission off.
 
 **`merge_batch`**: optional, a strict boolean, absent reading as `False`. `true` lets several
-approved pull requests land on one shared CI run: the merge verb reads it, and nothing composes
-a batch yet.
+approved pull requests land on one shared CI run: the poller composes the batch and the merge
+verb reads it.
 
 **`merge_inert`**: optional. A non-empty list of path globs the product promises none of its
 checks reads: master's gain since a recorded check pass that touches only those paths cannot
@@ -742,8 +742,8 @@ def merge_disjoint(data: object, source: object) -> bool:
 def merge_batch(data: object, source: object) -> bool:
     """Whether several approved pull requests may land on one shared CI run. Opt-in: a key
     absent is `False`, one landing per run. Present, it must be a real bool, as
-    `merge_disjoint` does: a typo never reads as a yes. The merge verb reads it; nothing composes
-    a batch yet."""
+    `merge_disjoint` does: a typo never reads as a yes. The poller composes the batch and the
+    merge verb reads it."""
     declared = _declared(data, source)
     if "merge_batch" not in declared:
         return False
@@ -2091,6 +2091,6 @@ KEY_REFERENCE: tuple[KeyReference, ...] = (
         Computed(),
         "boolean: true lets several approved pull requests land on one shared CI run; absent "
         "means false; the merge verb lets a member of a green batch merge with no fresh CI run, "
-        "and nothing composes a batch yet",
+        "and the poller composes the batch from approved pull requests",
     ),
 )

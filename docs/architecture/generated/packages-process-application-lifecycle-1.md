@@ -23,6 +23,7 @@ graph TD
     g_application__checks["checks (grupo)"]
     g_application__definition["definition (grupo)"]
     g_application__landing["landing (grupo)"]
+    g_application__landing_batch["landing_batch (grupo)"]
     g_application__lifecycle__2["lifecycle parte 2 (grupo)"]
     g_application__reflection["reflection (grupo)"]
     g_application__support["support (grupo)"]
@@ -58,6 +59,7 @@ graph TD
     m_application__poll --> g_application__checks
     m_application__poll --> g_application__definition
     m_application__poll --> g_application__landing
+    m_application__poll --> g_application__landing_batch
     m_application__poll --> g_application__lifecycle__2
     m_application__poll --> g_application__reflection
     m_application__poll --> g_application__support

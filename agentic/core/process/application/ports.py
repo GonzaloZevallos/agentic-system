@@ -824,8 +824,8 @@ class ProductStack(Protocol):
     def merge_batch(self, revision: str) -> bool:
         """Whether several approved pull requests may land on one shared CI run
         (`core.knowledge`), as the commit `revision` declares it. Opt-in: `False` when the key is
-        absent. The merge verb's batch cover reads it; nothing composes a batch yet. Raises
-        `ValueError` when the key is there but not a boolean."""
+        absent. The merge verb's batch cover reads it, and the poller round to compose a batch.
+        Raises `ValueError` when the key is there but not a boolean."""
         ...
 
     def security_paths(self, revision: str) -> Mapping[SecurityArea, tuple[str, ...]]:

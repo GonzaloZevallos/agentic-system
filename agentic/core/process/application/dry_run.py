@@ -31,6 +31,7 @@ from agentic.core.process.application.ports import (
     GitError,
     HealReport,
     Launcher,
+    MergeStepUnread,
     Ports,
     RunLock,
     RunRegistry,
@@ -142,6 +143,8 @@ READS = {
     "Launcher": frozenset(),
     # GH-1134: `stored` is a `load` of the store: no claim, no put, no `gh` call.
     "GithubBudget": _names("stored"),
+    "BatchGit": _names("tree_of"),
+    "MasterHealthStore": _names("load"),
 }
 
 # Writes whose return annotation admits `None`: noted, and `None` comes back.
@@ -169,6 +172,7 @@ NONE_WRITES = {
     ),
     "Scratch": _names("sweep"),
     "RunLimitStore": _names("clear_manual set_manual"),
+    "BatchGit": _names("publish_batch"),
 }
 
 
@@ -199,6 +203,11 @@ WRITES_VALUED: dict[str, dict[str, Factory]] = {
         "merge_base": _unreadable_base,  # its Protocol answer is a sha or a `GitError`
     },
     "Launcher": {"spawn": lambda inner, args: 0},
+    # `merge_step` writes a prefix commit and `fetch_commit` objects: neither runs.
+    "BatchGit": {
+        "merge_step": lambda inner, args: MergeStepUnread(),
+        "fetch_commit": lambda inner, args: False,
+    },
 }
 
 # Writes with no neutral value: no round reaches them, and if one does it is refused like an
@@ -211,6 +220,7 @@ UNREACHED = {
     ),
     "Scratch": _names("ensure_kept open"),
     "GithubBudget": _names("current"),  # claims the read in the store: a write
+    "MasterHealthStore": _names("save"),  # the master-health step skips a dry round
 }
 
 # Ports that are not ports: `Ports` carries the run's limits and its clock beside them. The
@@ -245,6 +255,8 @@ _LABELS = {
     "github_budget": "GithubBudget",
     "live": "LiveTasks",
     "run_limits_store": "RunLimitStore",
+    "batch_git": "BatchGit",
+    "master_health": "MasterHealthStore",
 }
 
 

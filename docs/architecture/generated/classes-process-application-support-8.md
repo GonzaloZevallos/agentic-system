@@ -47,6 +47,8 @@ classDiagram
 
 ## Relaciones con otras páginas
 
+- [application: landing_batch](classes-process-application-landing_batch.md)
+  - `poll_batch.BatchStep` se asocia con `ports.RunLock`
 - [application: support (parte 11)](classes-process-application-support-11.md)
   - `run_role.GuardChain` agrega a `ports.SchemaGuard`
 - [application: support (parte 4)](classes-process-application-support-4.md)

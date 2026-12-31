@@ -317,3 +317,29 @@ def test_members_outside_the_facts_make_the_record_stale():
     assert a_round(ports, FakeBatchGit(), members=now).holds == ()
     used = parse_batch_spent(stored(ports, 2, "batch_spent"))
     assert used is not None and (used.batch_id, used.cause) == (BATCH_ID, "stale_record")
+
+
+def test_a_written_dissolution_says_its_batch_and_cause():
+    ports = _ports(a_record(), listing=(run("FAILURE"),))
+
+    decided = a_round(ports, FakeBatchGit())
+
+    assert decided.dissolved == landing_batch_round.DissolvedBatch(1, "red")
+
+
+@pytest.mark.parametrize("unwritten", ["dry", "starts_nothing", "held"])
+def test_an_unwritten_dissolution_says_no_cause(unwritten):
+    ports = _ports(a_record())
+    stale = {1: MemberNow(sha("head 1"), False)}
+    lock = FakeLock(("GH-2",) if unwritten == "held" else ())
+
+    decided = a_round(
+        ports,
+        FakeBatchGit(),
+        lock,
+        members=stale,
+        dry=unwritten == "dry",
+        starts_nothing=unwritten == "starts_nothing",
+    )
+
+    assert (decided.holds, decided.dissolved) == ((), None)

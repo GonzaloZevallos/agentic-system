@@ -55,6 +55,8 @@ classDiagram
   - `presubmit.CheckoutPresubmit` agrega a `ports.Ports`
 - [application: landing (parte 1)](classes-process-application-landing-1.md)
   - `landing_plan.LandingContext` se asocia con `ports.Ports`
+- [application: landing_batch](classes-process-application-landing_batch.md)
+  - `poll_batch.BatchStep` se asocia con `ports.Ports`
 - [application: reflection (parte 1)](classes-process-application-reflection-1.md)
   - `issue_reads.ServedRound` se asocia con `ports.Ports`
 - [application: support (parte 1)](classes-process-application-support-1.md)

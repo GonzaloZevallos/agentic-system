@@ -35,8 +35,7 @@ classDiagram
     class landing_sync__ResumeNotStarted["ResumeNotStarted"]
     class landing_sync__SettleContext["SettleContext"]
     class merge__MergeResult["MergeResult"]
-    class merge_trust_gate__HeldResult["HeldResult"]
-    class merge_trust_gate__TrustDecision["TrustDecision"]
+    class merge_batch__BatchOutcome["BatchOutcome"]
     class tracker_items__SystemRun["SystemRun"]
     landing_sync__SettleContext --|> landing_sync__ResumeContext
 ```

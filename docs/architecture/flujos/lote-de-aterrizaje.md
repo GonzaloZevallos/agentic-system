@@ -2,12 +2,12 @@
 
 Una ronda de un lote (ADR-0121, [lotes de aterrizaje](../../adr/0121-lotes-de-aterrizaje.md)):
 `read`, `decide` y `launch` de `agentic/core/process/application/landing_batch_round.py`.
-Todavía no la llama nadie: ni el poller ni la CLI. Las reglas (quién entra, en qué orden y
+La llama el poller; la CLI no. Las reglas (quién entra, en qué orden y
 cuándo se disuelve) son de `agentic/core/process/domain/landing_batch.py`.
 
 ```mermaid
 sequenceDiagram
-    participant Caller as Caller
+    participant Caller as Poller
     participant Round as landing_batch_round
     participant Rules as landing_batch
     participant Git as BatchGit
@@ -46,3 +46,11 @@ sequenceDiagram
   dos veces (`agentic/core/process/application/landing_batch_round.py:decide`).
 - Si publicar o despachar falla, `launch` lo disuelve como `cancelled`
   (`agentic/core/process/application/landing_batch_round.py:_cancel`).
+
+## Quién la llama
+
+El poller (`_round` en `agentic/core/process/application/poll.py`), con `BatchStep` de `agentic/core/process/application/poll_batch.py`:
+
+1. `read`, antes del lock del registry.
+2. `decide`, dentro del lock, después de juzgar los merges. No compone con un hijo `merge` vivo del producto ni si el master cambió desde `read`.
+3. `launch`, al soltar el lock, también ante un pedido de stop o una excepción. En esos casos no trae los heads que faltan y sus líneas van a stderr.

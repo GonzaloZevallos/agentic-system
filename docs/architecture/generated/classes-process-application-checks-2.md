@@ -28,7 +28,8 @@ Esta página muestra las clases públicas de los módulos del grupo `checks` de 
 
 ```mermaid
 classDiagram
-    class merge_trust_cover__TrustCover["TrustCover"]
+    class merge_trust_gate__HeldResult["HeldResult"]
+    class merge_trust_gate__TrustDecision["TrustDecision"]
     class presubmit__CheckoutPresubmit["CheckoutPresubmit"]
     class presubmit__ForwardForm["ForwardForm"]
     class presubmit__Readiness["Readiness"]

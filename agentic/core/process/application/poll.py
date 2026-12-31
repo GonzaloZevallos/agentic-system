@@ -94,6 +94,7 @@ from . import (
     conflict_lane_round,
     footprint_round,
     format_hold,
+    landing_batch_facts,
     landing_lane,
     landing_plan,
     notify,
@@ -121,6 +122,7 @@ from .issue_reads import ServedRound, serve_round
 from .master_health import MasterRedCarry
 from .master_health import observe as observe_master_health
 from .merge_trust_gate import ledger_documents
+from .poll_batch import BatchStep, batch_owners
 from .ports import (
     CheckoutCorrupt,
     GitError,
@@ -873,6 +875,8 @@ class MergeAssessment:
     unfetchable: dict[str, object] | None = None
     # The conflict git recorded applies to this exact (head, master) pair; never GitHub's reading.
     recorded_conflict: bool = False
+    # `facts` as the CI gate reads them, before any CI answer: what a landing batch judges.
+    gated_facts: rules.MergeFacts | None = None
 
 
 @dataclass(frozen=True)
@@ -1116,6 +1120,7 @@ def assess_merge(
         source if facts.conflicts else None,
         unfetchable=clock or None,
         recorded_conflict=recorded,
+        gated_facts=gated(facts),
     )
 
 
@@ -2101,6 +2106,7 @@ def gather_merges(
     drawing: DrawingCarry | None = None,
     conflict_lanes: ConflictLanes | None = None,
     snapshot: LiveSnapshot | None = None,
+    collector: landing_batch_facts.Collector | None = None,
 ) -> list[int]:
     """Every delivered, unclosed task `rules.auto_merge_decision` finds worth a merge
     child -- `merge` or `run_checks` -- and a line appended to `lines` for each one it
@@ -2140,8 +2146,10 @@ def gather_merges(
     read and the refusal note. `judged` (when given, GH-1291) collects, for each task whose pull
     request the round assessed and that can lead the order, whether it waits on a person
     (`landing.waits_on_human`, as the order read it): footprint admission's only view of the merge
-    pass. `conflict_lanes` (GH-1335, when given) turns the conflict lanes on over its `available`
-    slots: a waiting member chosen as a lane, or one whose lane is open (the retake), is no longer
+    pass. `collector` (GH-1691, when given) takes the pass's readings, order and queue for a
+    landing batch: output only. `conflict_lanes` (GH-1335, when given) turns the conflict lanes on
+    over its `available` slots:
+    a waiting member chosen as a lane, or one whose lane is open (the retake), is no longer
     skipped with its waiting line but collected in `conflict_lanes.candidates` (the retakes first)
     with that line stored, to be printed after the plan if it is not slotted; it asks
     `_landing_step` for the `conflict_lane` turn, which reads and writes nothing."""
@@ -2188,6 +2196,8 @@ def gather_merges(
         drawing=drawing,
         snapshot=snapshot,
     )
+    if collector is not None:
+        _collect_batch(collector, round_)
     lane_members: list[conflict_lane_round.LaneMember] = []
     lane_steps: dict[int, LandingStep] = {}
 
@@ -4046,6 +4056,27 @@ def _announce_spent(ports: Ports, cfg: Configuration, notice: RetakesSpent) -> l
 _STOPPED_BEFORE_EXECUTE = "agentic: poll: stopped before execute"
 
 
+def _collect_batch(collector: landing_batch_facts.Collector, round_: LandingRound) -> None:
+    """One merge pass's readings, order and queue, as a landing batch reads them."""
+    for entry in round_.entries:
+        assessed = entry.outcome
+        reading = landing_batch_facts.MemberReading(
+            entry.raw, abandoned=isinstance(assessed, Abandoned)
+        )
+        if isinstance(assessed, MergeAssessment):
+            pull = assessed.pull_request
+            reading = landing_batch_facts.MemberReading(
+                entry.raw,
+                member=entry.member,
+                head=None if pull is None else pull.head_oid,
+                facts=assessed.gated_facts,
+                decision=assessed.decision,
+            )
+        collector.readings[entry.number] = reading
+    collector.order = landing_order.Order(round_.head, round_.yielded)
+    collector.queue = tuple(e.member for e in round_.entries if e.member is not None)
+
+
 def _asked(stop: Callable[[], bool] | None) -> bool:
     """Whether the poller was asked to stop (GH-1500). Without `stop` nobody can ask."""
     return stop is not None and stop()
@@ -5061,7 +5092,8 @@ def _round(
         if _asked(stop):
             return cut()
         # GH-376: the CI refs of ended tasks with no live run, the only place they are deleted.
-        swept = [*ci_ref_sweep.sweep(ports, {r.task_id for r in registry.live()}), *swept]
+        kept = {r.task_id for r in registry.live()} | batch_owners(snapshot)
+        swept = [*ci_ref_sweep.sweep(ports, kept), *swept]
     held, hold_lines = scratch_sweep.read_holds(cfg, ports)
     # GH-839: the round's one read of the issues labelled agentic-hold, only when the volumes
     # leave the round free to start anything; a read that failed starts nothing.
@@ -5201,7 +5233,9 @@ def _round(
             pauses = _pause_kinds(ports, round_footprints.in_flight)
     if _asked(stop):
         return cut()
+    batch = BatchStep(cfg, ports, lock, merge_lines, now, dry_run, stop, sleep)
     if master_red_carry is not None:
+        merge_batch = batch.read(upstream().sha, snapshot)
         # GH-1244: the master-health step; it never raises, and it makes no call in a dry or
         # volume-held round (`held` is the volume hold, not `starts_nothing`).
         hold_lines += observe_master_health(
@@ -5213,8 +5247,9 @@ def _round(
             dry_run=dry_run,
             held=bool(held),
             documents=lambda: ledger_documents(ports.documents, ports.inbox),
+            merge_batch=merge_batch,
         )
-    with registry.exclusive():
+    with batch, registry.exclusive():
         if _asked(stop):
             return cut()
         running = registry.live()
@@ -5330,10 +5365,13 @@ def _round(
                 drawing=drawing_carry,
                 conflict_lanes=lane_round,
                 snapshot=snapshot,
+                collector=batch.collector,
             )
             _spend_lane_budget(ports, lane_round, spent_notices, now)
         if _asked(stop):
             return cut()
+        # Outside the `if` above: a stored batch is judged though no task awaits a merge.
+        batch.decide(running, product, upstream, starts_nothing)
         for number in reruns:
             blocker_reports.append(rules.BlockerReport())
             # A fresh run is a launch of an issue that already has a document: the launch

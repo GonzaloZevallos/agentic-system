@@ -21,15 +21,14 @@ Esta página muestra los módulos del grupo `checks` de `application` y los impo
 graph TD
     g_application__checks__1["checks parte 1 (grupo)"]
     g_application__definition["definition (grupo)"]
-    g_application__landing["landing (grupo)"]
     g_application__support["support (grupo)"]
     g_pkg__agentic__shared["agentic.shared (paquete)"]
     g_pkg__domain["domain (paquete)"]
     m_application__format_hold["application.format_hold"]
     m_application__full_checks["application.full_checks"]
     m_application__master_health["application.master_health"]
-    m_application__merge_batch["application.merge_batch"]
     m_application__merge_trust_cover["application.merge_trust_cover"]
+    m_application__merge_trust_gate["application.merge_trust_gate"]
     m_application__presubmit["application.presubmit"]
     m_application__run_check["application.run_check"]
     m_application__schema_guard["application.schema_guard"]
@@ -44,10 +43,11 @@ graph TD
     m_application__full_checks --> m_application__presubmit
     m_application__master_health --> g_application__support
     m_application__master_health --> g_pkg__domain
-    m_application__merge_batch --> g_application__landing
-    m_application__merge_trust_cover --> g_application__landing
     m_application__merge_trust_cover --> g_application__support
     m_application__merge_trust_cover --> g_pkg__domain
+    m_application__merge_trust_cover --> m_application__merge_trust_gate
+    m_application__merge_trust_gate --> g_application__support
+    m_application__merge_trust_gate --> g_pkg__domain
     m_application__presubmit --> g_application__checks__1
     m_application__presubmit --> g_application__support
     m_application__presubmit --> g_pkg__agentic__shared
