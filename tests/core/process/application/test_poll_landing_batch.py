@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from agentic.core.process.application import landing_batch_facts, master_health, poll
+from agentic.core.process.application import landing_batch_facts, master_health, merge, poll
 from agentic.core.process.application.conflict_lane_round import ConflictLaneCandidate
 from agentic.core.process.application.ports import (
     IssueComment,
@@ -559,8 +559,7 @@ def test_a_batch_in_flight_holds_only_its_members_conflict_lanes(
     lines = world.round()
 
     assert (("land", lane) in _launched(world)) is goes
-    # a held lane keeps its waiting line; a slotted one says it is beside the head
-    assert any(line.startswith(f"agentic: poll: auto-merge #{lane} -> ") for line in lines)
+    assert (waiting in lines) is not goes  # a held lane still says what it waits on
 
 
 @pytest.mark.parametrize("record", ["expired", "unreadable"])
@@ -586,8 +585,18 @@ def test_a_failed_read_holds_in_a_round_that_writes_nothing(
     if quiet == "starts_nothing":
         world.tracker.held_issues_error = TrackerUnreachable("gh down")
 
+    received: list[tuple[int, ...]] = []
+    past = poll._past_batch_holds
+
+    def seen(holds: tuple[int, ...], *args: Any) -> Any:
+        received.append(holds)
+        return past(holds, *args)
+
+    monkeypatch.setattr(poll, "_past_batch_holds", seen)
+
     lines = world.round(dry_run=quiet == "dry")
 
+    assert received == [(1, 2)]
     assert not [line for line in lines if line.startswith("would merge")]
     assert not _launched(world)
 
@@ -598,8 +607,8 @@ def test_a_held_merge_stays_among_what_the_round_acts_on_for_the_orphans(
     world = _in_flight(tmp_path)
     acted: list[set[int]] = []
 
-    def orphans(*args: object, **kwargs: object) -> tuple[dict[int, int], list[str]]:
-        acted.append(set(args[5]))  # type: ignore[call-overload]
+    def orphans(*args: Any, **kwargs: Any) -> tuple[dict[int, int], list[str]]:
+        acted.append(set(args[5]))
         return {}, []
 
     monkeypatch.setattr(poll, "gather_orphans", orphans)
@@ -626,3 +635,21 @@ def test_a_resume_goes_ahead_during_a_batch(tmp_path: Path) -> None:
     world.round()
 
     assert _launched(world) == {("resume", 4)}
+
+
+def test_a_person_s_merge_order_on_a_member_goes_ahead_during_a_batch(tmp_path: Path) -> None:
+    world = _in_flight(tmp_path)
+    world.round()
+    assert not _launched(world)  # the round holds the member's merge
+
+    merge.merge_task(
+        "GH-1",
+        1,
+        world.cfg,
+        world.ports,
+        world.workspace.upstream_answer,
+        frozenset(),
+        lambda line: None,
+    )
+
+    assert world.tracker.merge_calls == [(URL.format(1), sha("head 1"))]
