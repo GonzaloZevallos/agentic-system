@@ -365,8 +365,11 @@ class GitWorkspace:
         return tuple(name for name in result.stdout.split("\0") if name)
 
     def is_clean(self, path: Path) -> bool:
-        # Explicit: `status.showUntrackedFiles=no` must not hide a file.
-        return not self._git("status", "--porcelain", "--untracked-files=normal", cwd=path)
+        # Explicit: `status.showUntrackedFiles=no` must not hide a file. No optional locks: a
+        # plain `status` refreshes stale stat data by rewriting the index, and this is a read.
+        return not self._git(
+            "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal", cwd=path
+        )
 
     def pending_paths(self, path: Path) -> tuple[str, ...]:
         # `_run`, never `_git`: `_git` strips, and the first record of an unstaged edit starts
