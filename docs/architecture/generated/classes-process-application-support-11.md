@@ -28,6 +28,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class run_role__EstimateCapReached["EstimateCapReached"]
     class run_role__EstimateStop["EstimateStop"]
     class run_role__GuardChain["GuardChain"]
     class run_role__Output["Output"]
@@ -46,6 +47,7 @@ classDiagram
 - [application: reflection (parte 1)](classes-process-application-reflection-1.md)
   - `plan_carve_out.Judged` se asocia con `run_role.Output`
 - [application: support (parte 10)](classes-process-application-support-10.md)
+  - `run_role.EstimateCapReached` hereda de `run_role.Escalating`
   - `run_role.PromptFailure` hereda de `run_role.Escalating`
   - `run_role.RoleFailure` hereda de `run_role.Escalating`
   - `run_role.TaskCapReached` hereda de `run_role.Escalating`

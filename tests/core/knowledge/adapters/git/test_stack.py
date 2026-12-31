@@ -11,7 +11,8 @@ import yaml
 
 from agentic.core.knowledge.adapters.git import GitStack
 from agentic.core.knowledge.domain import stack
-from agentic.core.process.application.ports import RiskArea
+from agentic.core.knowledge.domain.internal_declaration import InvalidInternalPaths
+from agentic.core.process.application.ports import InternalPaths, RiskArea
 from agentic.core.process.domain.design import Design, PrototypeListing
 from agentic.core.process.domain.docs import Docs
 
@@ -462,6 +463,34 @@ def test_merge_disjoint_is_read_at_the_given_revision_and_defaults_to_off(produc
         GitStack(product).merge_disjoint(bad)
 
 
+def test_internal_paths_come_back_as_the_process_type_from_the_revision_asked(product):
+    without = commit_stack(product, "checks:\n  tests: pytest\n")
+    with_key = commit_stack(
+        product,
+        "checks:\n  tests: pytest\ninternal_paths:\n"
+        "  tests: [tests/**]\n  other: [notes/**, tools/*.py]\n",
+    )
+    assert GitStack(product).internal_paths(with_key) == InternalPaths(
+        ("tests/**",), ("notes/**", "tools/*.py")
+    )
+    assert GitStack(product).internal_paths(without) == InternalPaths((), ())
+
+
+@pytest.mark.parametrize("beside", ["", "zz_future_key: 1\n"])
+def test_a_bad_internal_paths_glob_is_an_error_even_beside_an_unknown_key(product, beside):
+    base = commit_stack(
+        product, f"checks:\n  tests: pytest\ninternal_paths:\n  other: ['**/x']\n{beside}"
+    )
+    with pytest.raises(InvalidInternalPaths) as raised:
+        GitStack(product).internal_paths(base)
+    assert (raised.value.key, raised.value.reason) == ("internal_paths.other", "wildcard_root")
+
+
+def test_internal_paths_of_a_stack_that_is_not_a_mapping_are_empty(product):
+    base = commit_stack(product, "- internal_paths\n")
+    assert GitStack(product).internal_paths(base) == InternalPaths((), ())
+
+
 def test_merge_batch_is_read_at_the_given_revision_and_defaults_to_off(product):
     off = commit_stack(product, "checks:\n  tests: pytest\n")
     on = commit_stack(product, "checks:\n  tests: pytest\nmerge_batch: true\n")
@@ -627,7 +656,7 @@ def test_every_name_unprintable_is_only_counted(product):
     assert warned.lines[0].endswith("ignoring unknown key(s) +1 unprintable")
 
 
-# The six gates, with the declaration that turns each on and what it reads without it.
+# The gates, with the declaration that turns each on and what it reads without it.
 GATES = [
     ("merge_inert", "merge_inert: [notes/*.txt]\n", ("notes/*.txt",), ()),
     ("adr_naming", "adr_naming: dated\n", "dated", "numbered"),
@@ -635,6 +664,12 @@ GATES = [
     ("merge_batch", "merge_batch: true\n", True, False),
     ("stacking", "stacking: true\n", True, False),
     ("footprint_admission", "footprint_admission: false\n", False, True),
+    (
+        "internal_paths",
+        "internal_paths:\n  tests: [tests/**]\n",
+        InternalPaths(("tests/**",), ()),
+        InternalPaths((), ()),
+    ),
 ]
 
 
@@ -658,6 +693,7 @@ def test_a_gate_reads_its_value_without_an_unknown_key_and_its_closed_default_wi
         ("merge_batch", "merge_batch: 'true'\n"),
         ("stacking", "stacking: 'true'\n"),
         ("footprint_admission", "footprint_admission: 'no'\n"),
+        ("internal_paths", "internal_paths:\n  tests: ['*']\n"),
     ],
 )
 def test_a_broken_known_value_still_raises_beside_an_unknown_key(product, gate, broken):
@@ -715,9 +751,10 @@ def test_broken_yaml_is_chained_and_its_text_is_not_in_the_message(product):
         ("merge_batch", stack.StackUnreadable),
         ("stacking", stack.StackUnreadable),
         ("footprint_admission", stack.StackUnreadable),
+        ("internal_paths", InternalPaths((), ())),
     ],
 )
-def test_the_six_gates_over_the_three_failures(product, failure, gate, when_unreadable):
+def test_the_gates_over_the_three_failures(product, failure, gate, when_unreadable):
     revision = _unreadable_revisions(product)[failure]
     reader = GitStack(product)
     if when_unreadable is stack.StackUnreadable:
@@ -737,6 +774,7 @@ FAILS_CLOSED = frozenset(
         "merge_batch",
         "stacking",
         "footprint_admission",
+        "internal_paths",
     }
 )
 READS_KNOWN = {

@@ -152,7 +152,7 @@ _Avoid_: camino corto, fast path, atajo
 _Campo_: sin término de arte
 
 **Ruta interna**:
-El camino `internal` de una feature o un bug por encima de `small` (GH-1457), pensado para una tarea que no cambia ninguna pantalla, texto ni regla de producto. Qué hace interno a un cambio lo dice el **Veredicto de camino interno**. Igual que la **Ruta ligera**, se salta la definición, el diagnóstico, la rama de diseño, la validación final de PM y la revisión de textos (`task_path.skips_definition_path`); a diferencia de ella, no se salta QA Performance ni tiene el tope de 2 subtareas. La revisión y el CI son los mismos. Todavía ninguna tarea puede tomarlo: el stack todavía no admite `internal_paths` y todavía nadie declara una tarea interna (ADR-0122).
+El camino `internal` de una feature o un bug por encima de `small` (GH-1457), pensado para una tarea que no cambia ninguna pantalla, texto ni regla de producto. Qué hace interno a un cambio lo dice el **Veredicto de camino interno**. Igual que la **Ruta ligera**, se salta la definición, el diagnóstico, la rama de diseño, la validación final de PM y la revisión de textos (`task_path.skips_definition_path`); a diferencia de ella, no se salta QA Performance ni tiene el tope de 2 subtareas. La revisión y el CI son los mismos. Todavía ninguna tarea puede tomarlo: el stack ya admite `internal_paths`, pero todavía nadie declara una tarea interna (ADR-0122).
 _Avoid_: ruta corta, camino rápido, bandera interna
 _Campo_: sin término de arte
 

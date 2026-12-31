@@ -28,6 +28,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__OpenPullRequests["OpenPullRequests"]
     class ports__OwnerRuleEntry["OwnerRuleEntry"]
     class ports__PendingPaths["PendingPaths"]
     class ports__PerfLock["PerfLock"]
@@ -42,7 +43,6 @@ classDiagram
     class ports__Prompts["Prompts"]
     class ports__QueueEntry["QueueEntry"]
     class ports__RateLimitWatch["RateLimitWatch"]
-    class ports__RawResult["RawResult"]
     ports__Ports --> ports__ProcessReaper
     ports__Ports --> ports__ProductKnowledge
     ports__Ports --> ports__ProductStack
@@ -62,10 +62,10 @@ classDiagram
 - [application: support (parte 1)](classes-process-application-support-1.md)
   - `ports.Ports` se asocia con `limits.RunLimits`
 - [application: support (parte 10)](classes-process-application-support-10.md)
+  - `ports.Ports` se asocia con `ports.Tracker`
   - `ports.Ports` se asocia con `ports.Workspace`
 - [application: support (parte 2)](classes-process-application-support-2.md)
   - `ports.Ports` se asocia con `ports.CheckScheduler`
-  - `ports.RawResult` se asocia con `ports.CheckRuns`
 - [application: support (parte 3)](classes-process-application-support-3.md)
   - `ports.Ports` se asocia con `ports.Commands`
   - `ports.Ports` se asocia con `ports.CpuPlacement`
@@ -79,4 +79,3 @@ classDiagram
   - `ports.Ports` se asocia con `ports.SampleApp`
 - [application: support (parte 9)](classes-process-application-support-9.md)
   - `ports.Ports` se asocia con `ports.TaskDocuments`
-  - `ports.Ports` se asocia con `ports.Tracker`

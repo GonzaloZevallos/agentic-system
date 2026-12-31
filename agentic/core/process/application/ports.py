@@ -657,12 +657,20 @@ class FlagVocabulary(Protocol):
 @dataclass(frozen=True)
 class RiskArea:
     """An area of risk the product declares under `risk_areas` (`core.knowledge`, glossary:
-    Área de riesgo): its slug, a one-line description and the globs it covers. The globs are
-    only carried: nothing matches them yet."""
+    Área de riesgo): its slug, a one-line description and the globs it covers, which the risk
+    net matches against each subtask's diff."""
 
     id: str
     description: str
     paths: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class InternalPaths:
+    """The globs of the paths a task on the internal path may touch (`internal_paths`)."""
+
+    tests: tuple[str, ...]
+    other: tuple[str, ...]
 
 
 class ProductStack(Protocol):
@@ -837,6 +845,14 @@ class ProductStack(Protocol):
         """The areas of risk the product declares for classification (`core.knowledge`), as the
         commit `revision` declares them, in file order. Empty when the key is absent. Raises
         `ValueError` when the declaration is invalid, like its siblings."""
+        ...
+
+    def internal_paths(self, revision: str) -> InternalPaths:
+        """The paths the product lets the internal task path touch (`core.knowledge`, GH-1457),
+        as the commit `revision` declares them. A permission, so it fails closed, with both lists
+        empty: when the key is absent, when the revision cannot be read (not fetched, no file,
+        YAML that does not parse, not a mapping) and when the stack declares a top-level key this
+        system does not know. Raises `ValueError` when the key is there but invalid."""
         ...
 
     def forbidden(self, revision: str) -> Sequence[Forbidden]:

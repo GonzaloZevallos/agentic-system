@@ -16,7 +16,6 @@ construya una pieza saca su fila y sus «todavía no».
 
 | Todavía no construido | Lo construye |
 |---|---|
-| la clave `internal_paths` del stack y su lectura que falla cerrada | el resto de la parte 1 (GH-1465) |
 | `visible_area`, el orden único de promoción, `Subtask.touches` y la red del plan | la parte 2d (GH-1468) |
 | la red de la entrega | la parte 2c (GH-1469) |
 | la declaración por PjM o por una parte de un split | la parte 2b (GH-1470) |
@@ -37,7 +36,7 @@ construya una pieza saca su fila y sus «todavía no».
    `internal` sólo aplica por encima de `small`, y la parte de tareas por caminos cortos es `light`
    más `internal`.
 4. **Qué decidirá que un cambio es interno:** la declaración, la lista de permitidos
-   `internal_paths`, con sus dos listas `tests` y `other` (la clave del stack todavía no existe), y
+   `internal_paths`, con sus dos listas `tests` y `other`, y
    un conjunto cerrado de vetos. El veto es `FIXED_VETO`
    (`docs/product/**`, `DESIGN_STANDARDS.md`, `WRITING_STANDARDS.md`) más lo que agrega
    `design_veto` (el prototipo, las imágenes de captura y sus `paths`; una captura sin `paths` veta
@@ -65,6 +64,6 @@ construya una pieza saca su fila y sus «todavía no».
    `agentic/core/measurement/domain/dashboards.py` y `task_scores.py`. Cuando haya tareas internas,
    una tasa de promoción mayor al 50 % va a indicar que la lista de permitidos es demasiado angosta.
 9. **Falla cerrada.** Siguiendo ADR-0112 y ADR-0113, una clave `internal_paths` ausente o ilegible
-   va a significar las dos listas vacías, así que ninguna tarea será interna.
+   significa las dos listas vacías, así que ninguna tarea es interna.
 10. **Despliegue.** apostrophe va a declarar la clave recién cuando la parte 1 esté en las dos
     versiones de stage0, `current` y `previous`, y la parte 2b esté mergeada.

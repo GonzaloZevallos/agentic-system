@@ -28,6 +28,7 @@ Esta página muestra las clases públicas de los módulos del grupo `support` de
 
 ```mermaid
 classDiagram
+    class ports__RawResult["RawResult"]
     class ports__ReflectionRecord["ReflectionRecord"]
     class ports__RemergeDiffUnsupported["RemergeDiffUnsupported"]
     class ports__RepoOrigin["RepoOrigin"]
@@ -42,7 +43,6 @@ classDiagram
     class ports__SampleApp["SampleApp"]
     class ports__SampleAppHandle["SampleAppHandle"]
     class ports__SchemaGuard["SchemaGuard"]
-    class ports__Scratch["Scratch"]
 ```
 
 ## Relaciones con otras páginas
@@ -51,6 +51,8 @@ classDiagram
   - `poll_batch.BatchStep` se asocia con `ports.RunLock`
 - [application: support (parte 11)](classes-process-application-support-11.md)
   - `run_role.GuardChain` agrega a `ports.SchemaGuard`
+- [application: support (parte 2)](classes-process-application-support-2.md)
+  - `ports.RawResult` se asocia con `ports.CheckRuns`
 - [application: support (parte 4)](classes-process-application-support-4.md)
   - `ports.RemergeDiffUnsupported` hereda de `ports.GitError`
 - [application: support (parte 7)](classes-process-application-support-7.md)

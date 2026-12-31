@@ -170,9 +170,9 @@ def declared_stack(ports: Ports, revision: str = "HEAD") -> dict[str, str]:
     no task yet at preflight. `checks`, `witness`, `parallel_checks`, `affected_checks`,
     `affected_fallback` (ADR-0046), `delivery_checks`, `full_on_ci`, `rerun_checks` (ADR-0066),
     `check_budgets`, `verifications`, `check_timeouts`, `not_ready_exit` (GH-451), `merge_inert`
-    (GH-353), `generated` (GH-592), `risk_areas` (GH-591), `security_paths` (GH-1585),
-    `adr_naming` (GH-611), `hotspots`, `footprint_ignore` and `footprint_admission` (GH-1230),
-    `merge_batch`, `forbidden` and
+    (GH-353), `generated` (GH-592), `risk_areas` (GH-591), `internal_paths` (GH-1457),
+    `security_paths` (GH-1585), `adr_naming` (GH-611), `hotspots`, `footprint_ignore` and
+    `footprint_admission` (GH-1230), `merge_batch`, `forbidden` and
     `design` are all loaded here for validation only, so a broken one fails here and not when a
     worktree is born or a Developer delivers halfway through the run (issues #36, #37, #38;
     ADR-0040) -- the
@@ -192,6 +192,7 @@ def declared_stack(ports: Ports, revision: str = "HEAD") -> dict[str, str]:
     ports.stack.merge_inert(revision)
     ports.stack.generated(revision)
     ports.stack.risk_areas(revision)
+    ports.stack.internal_paths(revision)
     ports.stack.security_paths(revision)
     ports.stack.adr_naming(revision)
     ports.stack.hotspots(revision)

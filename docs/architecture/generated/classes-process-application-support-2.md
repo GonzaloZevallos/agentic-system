@@ -52,4 +52,5 @@ classDiagram
   - `run_role.Output` se asocia con `ports.CheckRuns`
 - [application: support (parte 7)](classes-process-application-support-7.md)
   - `ports.Ports` se asocia con `ports.CheckScheduler`
+- [application: support (parte 8)](classes-process-application-support-8.md)
   - `ports.RawResult` se asocia con `ports.CheckRuns`
