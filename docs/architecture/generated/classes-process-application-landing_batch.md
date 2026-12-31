@@ -37,4 +37,12 @@ classDiagram
     class landing_batch_round__Launched["Launched"]
     class landing_batch_verdict__BatchRead["BatchRead"]
     class landing_batch_verdict__StoredBatch["StoredBatch"]
+    class poll_batch__BatchStep["BatchStep"]
 ```
+
+## Relaciones con otras páginas
+
+- [application: support (parte 7)](classes-process-application-support-7.md)
+  - `poll_batch.BatchStep` se asocia con `ports.Ports`
+- [application: support (parte 8)](classes-process-application-support-8.md)
+  - `poll_batch.BatchStep` se asocia con `ports.RunLock`
